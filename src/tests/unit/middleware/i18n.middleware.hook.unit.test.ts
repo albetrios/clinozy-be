@@ -5,6 +5,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import i18nMiddleware from '@/shared/middlewares/core/i18n.middleware.js';
 import { SUPPORTED_LANGUAGES } from '@/shared/constants/i18n.constants.js';
 
+/** Values with every character i18next's default escaping rewrote (`/`, `&`, `"`, `'`, `<`, `>`). */
+const INTERPOLATED_VALUES = {
+  contentType: `text/x-"quoted"&'apostrophe'<tag>`,
+  purpose: 'avatar',
+  allowed: 'image/png, image/jpeg, image/webp',
+};
+
+/** The English message with those values inserted as written. */
+const INTERPOLATED_MESSAGE = `Content type "text/x-"quoted"&'apostrophe'<tag>" is not allowed for purpose "avatar". Allowed: image/png, image/jpeg, image/webp`;
+
 /**
  * D-1 — the language a request names must never grow what i18next loads.
  *
@@ -27,6 +37,9 @@ describe('i18n.middleware (onRequest hook)', () => {
     application.get('/probe', async (request) => ({
       language: request.language ?? null,
       translated: request.t?.('errors:routeNotFound') ?? null,
+    }));
+    application.get('/interpolated', async (request) => ({
+      translated: request.t?.('errors:uploadContentTypeNotAllowed', INTERPOLATED_VALUES) ?? null,
     }));
     await application.ready();
   });
@@ -85,5 +98,22 @@ describe('i18n.middleware (onRequest hook)', () => {
       [...SUPPORTED_LANGUAGES].sort(),
     );
     expect(loadedLanguages()).toEqual([...SUPPORTED_LANGUAGES].sort());
+  });
+
+  // i18next's default HTML-escaped interpolated values, so a JSON error read
+  // `Allowed: image&#x2F;png`. The shared options turn it off for the API and the worker.
+  it('inserts interpolated values as written in a request translation — no HTML escaping', async () => {
+    const response = await application.inject({ method: 'GET', url: '/interpolated' });
+
+    expect(response.json()).toEqual({ translated: INTERPOLATED_MESSAGE });
+    expect(response.body).not.toContain('&#x2F;');
+    expect(response.body).not.toContain('&amp;');
+  });
+
+  it('inserts interpolated values as written through the singleton the worker uses', async () => {
+    expect(i18next.options.interpolation?.escapeValue).toBe(false);
+    expect(
+      i18next.t('errors:uploadContentTypeNotAllowed', { lng: 'en', ...INTERPOLATED_VALUES }),
+    ).toBe(INTERPOLATED_MESSAGE);
   });
 });
