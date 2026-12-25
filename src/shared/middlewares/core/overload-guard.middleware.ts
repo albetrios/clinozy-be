@@ -139,9 +139,10 @@ const overloadGuardMiddleware: FastifyPluginAsync = async (application) => {
       connectionWaitShedMs: env.OVERLOAD_DB_ACQUIRE_WAIT_SHED_MS,
     });
     if (shedReason !== null) {
-      // Internal reason is logged by the error handler; 5xx responses never expose it.
+      // The signal is internal: the error handler logs it (its one line for this 503), and it is
+      // never the error's `reason`, which the handler shows to the client.
       throw new ServiceUnavailableError()
-        .withReason(shedReason)
+        .withLogReason(shedReason)
         .withRetryAfter(OVERLOAD_RETRY_AFTER_SECONDS);
     }
   });

@@ -46,9 +46,16 @@ export class AppError extends Error {
    * Optional stable, machine-readable sub-code (snake_case) the frontend can branch on
    * (e.g. `membership_already_exists`, `organization_slug_exists`) — distinct from the
    * status-class `code`. Set via {@link AppError.withReason}; the error handler serializes it as
-   * `error.reason` on non-5xx responses only.
+   * `error.reason` on every 4xx and on a 503, never on another 5xx. A stable cause the client can
+   * act on, so never internal detail.
    */
   reason?: string;
+  /**
+   * Why the server answered this, for its one log line only — an internal signal the client must
+   * not see, unlike {@link AppError.reason}. Set via {@link AppError.withLogReason}; the error
+   * handler logs it as the `reason` of a 503's `request.service_unavailable` warning.
+   */
+  logReason?: string;
   /**
    * Seconds the client should wait before retrying — the error handler sends it as `Retry-After`.
    * Set via {@link AppError.withRetryAfter}; meaningful on 429 and 503.
@@ -78,6 +85,15 @@ export class AppError extends Error {
    */
   withReason(reason: string): this {
     this.reason = reason;
+    return this;
+  }
+
+  /**
+   * Attaches {@link AppError.logReason} and returns `this` (fluent), e.g.
+   * `throw new ServiceUnavailableError().withLogReason('event_loop_overload')` — logged, never sent.
+   */
+  withLogReason(logReason: string): this {
+    this.logReason = logReason;
     return this;
   }
 
