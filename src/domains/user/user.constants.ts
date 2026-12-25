@@ -19,3 +19,12 @@ export type UserPresence = (typeof USER_PRESENCE)[keyof typeof USER_PRESENCE];
 
 /** All presence values, used to derive the CHECK and the DTO enum. */
 export const USER_PRESENCE_VALUES = Object.values(USER_PRESENCE) as UserPresence[];
+
+/**
+ * The partial unique index on a live user's email (`user.schema.ts`, `idx_users_email_unique`).
+ *
+ * @remarks
+ * The invited-user create race's loser hits it, and `UserService.findOrCreateInvitedByEmail` reads
+ * the winner instead of failing. A unit test pins that the schema still names the index so.
+ */
+export const USER_EMAIL_UNIQUE_INDEX = 'idx_users_email_unique';
