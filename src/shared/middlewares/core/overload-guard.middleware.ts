@@ -1,12 +1,16 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
 import { env } from '@/shared/config/env.config.js';
 import { ServiceUnavailableError } from '@/shared/errors/index.js';
 import { getSharedEventLoopHistogram } from '@/shared/utils/infrastructure/event-loop-monitor.js';
+import { createEventLoopStallMonitor } from '@/shared/utils/infrastructure/event-loop-stall-monitor.js';
 import {
   getActiveOrganizationRlsCheckoutCount,
   getOldestConnectionWaitMs,
 } from '@/infrastructure/database/pool/organization-rls-checkout-counter.js';
+
+/** Nanoseconds in one millisecond — the histogram records nanoseconds. */
+const NANOSECONDS_PER_MILLISECOND = 1_000_000;
 
 /** Sampling cadence for the event-loop-delay probe (ms). */
 const OVERLOAD_SAMPLE_INTERVAL_MS = 500;
@@ -97,9 +101,15 @@ function resolveShedReason(options: Parameters<typeof shouldShedRequest>[0]) {
  *   tunes independently.
  * - **Failure modes:** none surfaced to healthy traffic — at sane thresholds the guard is dormant
  *   under normal load. Allowlisted health/metrics paths are never shed.
+ * - **Stall log:** each sample's max and p99 also feed the event-loop stall monitor
+ *   (`createEventLoopStallMonitor`, `env.EVENT_LOOP_STALL_LOG_MS`, 0 disables): a window whose
+ *   delay reaches that threshold logs one `event_loop.stall` warning naming the requests in flight
+ *   by method and route pattern — tracked here from `onRequest` (once served, health and metrics
+ *   paths left out) to `onResponse` / `onRequestAbort` — so the code that held the loop can be found.
  * - **Side effects:** one shared `monitorEventLoopDelay` histogram + one unref'd interval timer
  *   (both cleared on `onClose`); the histogram is reset on `onReady` so the boot's own stall is
- *   never sampled as load; reads an in-process counter; throws on shed.
+ *   never sampled as load; reads an in-process counter; one map entry per request in flight while
+ *   the stall log is on; throws on shed.
  */
 const overloadGuardMiddleware: FastifyPluginAsync = async (application) => {
   const shedThresholdMs = env.OVERLOAD_MAX_EVENT_LOOP_DELAY_MS;
@@ -111,8 +121,19 @@ const overloadGuardMiddleware: FastifyPluginAsync = async (application) => {
   let recentEventLoopDelayMs = 0;
   const histogram = getSharedEventLoopHistogram();
 
+  // The stall log (`EVENT_LOOP_STALL_LOG_MS`, 0 disables) reads the same samples before each reset.
+  const stallMonitor =
+    env.EVENT_LOOP_STALL_LOG_MS > 0
+      ? createEventLoopStallMonitor({ stallLogThresholdMs: env.EVENT_LOOP_STALL_LOG_MS })
+      : null;
+
   const sampleTimer = setInterval(() => {
-    recentEventLoopDelayMs = histogram.percentile(99) / 1_000_000;
+    recentEventLoopDelayMs = histogram.percentile(99) / NANOSECONDS_PER_MILLISECOND;
+    stallMonitor?.recordSample({
+      maxDelayMs: histogram.max / NANOSECONDS_PER_MILLISECOND,
+      percentileDelayMs: recentEventLoopDelayMs,
+      nowMs: performance.now(),
+    });
     histogram.reset();
   }, OVERLOAD_SAMPLE_INTERVAL_MS);
   sampleTimer.unref();
@@ -128,9 +149,18 @@ const overloadGuardMiddleware: FastifyPluginAsync = async (application) => {
     clearInterval(sampleTimer);
   });
 
+  if (stallMonitor !== null) {
+    const forgetRequest = async (request: FastifyRequest) => {
+      stallMonitor.trackRequestEnd(request.id);
+    };
+    application.addHook('onResponse', forgetRequest);
+    application.addHook('onRequestAbort', forgetRequest);
+  }
+
   application.addHook('onRequest', async (request) => {
+    const path = request.url.split('?', 1)[0] ?? '';
     const shedReason = resolveShedReason({
-      path: request.url.split('?', 1)[0] ?? '',
+      path,
       recentEventLoopDelayMs,
       thresholdMs: shedThresholdMs,
       activeDbCheckouts: getActiveOrganizationRlsCheckoutCount(),
@@ -143,6 +173,14 @@ const overloadGuardMiddleware: FastifyPluginAsync = async (application) => {
       throw new ServiceUnavailableError()
         .withReason(shedReason)
         .withRetryAfter(OVERLOAD_RETRY_AFTER_SECONDS);
+    }
+    if (stallMonitor !== null && !OVERLOAD_ALLOWLISTED_PATHS.has(path)) {
+      stallMonitor.trackRequestStart({
+        requestId: request.id,
+        method: request.method,
+        route: request.routeOptions.url,
+        nowMs: performance.now(),
+      });
     }
   });
 };

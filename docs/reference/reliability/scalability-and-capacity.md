@@ -82,14 +82,27 @@ connections that open stay, a warning names the rest, and only a database that a
 the boot), so a freshly started process does not pay
 every connection handshake under its first burst.
 
-The structured `request.service_unavailable` log identifies the triggering signal
-as `event_loop_overload`, `database_pool_overload` or `database_pool_wait_overload`
-in its `reason` field. When several cross their thresholds, they take precedence in
+Each shed request logs one structured warning, the error handler's
+`request.service_unavailable`, whose `reason` field names the triggering signal:
+`event_loop_overload`, `database_pool_overload` or `database_pool_wait_overload`
+(any other `reason` there is another cause of a 503). When several cross their thresholds, they take precedence in
 that order. Internal
 reasons remain absent from the HTTP error body. A calm event loop therefore does
 not rule out deliberate database-pressure shedding. Compare checkout pressure,
 transaction duration and PostgreSQL activity before diagnosing the bottleneck;
 the connection gauge named `waiting` is not an application pool queue count.
+
+### Finding the code that stalled the loop
+
+A shed 503 and a `request.complete.slow` line say that the loop stalled, not what
+held it. When a 10-second window's event-loop delay reaches
+`EVENT_LOOP_STALL_LOG_MS` (default 200 ms; 0 disables), the guard logs one
+`event_loop.stall` warning: the window's max and p99 delay, its length, the
+process CPU spent in it (user and system ms — process-wide, never per request),
+the heap in use, and the requests in flight by method and route pattern (count
+and oldest age, the 20 oldest routes). CPU close to the window's length points at
+synchronous code on the named routes; a long delay with little CPU points at a
+garbage-collection pause or blocking I/O.
 
 In the historical single-instance ladder the event-loop valve **never fired**;
 in the oversubscribed cluster it fired ~4,900 times. See
