@@ -3,19 +3,46 @@ import { toText } from '@/shared/utils/validation/record-fields.util.js';
 /** Cells a spreadsheet would run as a formula (CSV injection) — prefixed with `'` on export. */
 const FORMULA_START = /^[=+\-@\t\r]/;
 
-/** One CSV cell: arrays joined with `|`, objects as JSON, quoted when needed, formulas defused. */
+/**
+ * A cell that is exactly a phone number — an optional `+`, then 10–15 digits — cannot hold a
+ * formula, so it is written as is: a `'+91…` phone breaks an import into another system.
+ */
+const PHONE_NUMBER = /^\+?[0-9]{10,15}$/;
+
+/**
+ * A cell that is entirely a plain decimal — an optional `-`, digits, an optional `.` and digits
+ * (`-12.5`, `-3`) — cannot hold a formula either, so a negative amount stays a number in the
+ * spreadsheet. `-1+cmd` and `-A1` are not plain decimals and are still defused.
+ */
+const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/;
+
+/**
+ * One item of an array cell: as is, unless it holds the separator `|` or a double quote — then in
+ * double quotes with its own doubled, so `red|blue` reads as one item, not two.
+ */
+function listItem(value: unknown): string {
+  const text = toText(value);
+  return /[|"]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+/**
+ * One CSV cell: arrays joined with `|` (each item through {@link listItem}), objects as JSON, quoted
+ * when needed, formulas defused — a phone number and a plain decimal kept as is.
+ */
 function csvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
-  let text = Array.isArray(value)
-    ? value.map((item: unknown) => toText(item)).join('|')
-    : toText(value);
-  if (FORMULA_START.test(text)) text = `'${text}`;
+  let text = Array.isArray(value) ? value.map(listItem).join('|') : toText(value);
+  if (FORMULA_START.test(text) && !PHONE_NUMBER.test(text) && !PLAIN_DECIMAL.test(text)) {
+    text = `'${text}`;
+  }
   return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 /**
  * Rows as RFC 4180 CSV — the header is the union of the rows' keys in first-seen order; cells
- * that start like a formula are prefixed with `'` so a spreadsheet shows them as text.
+ * that start like a formula are prefixed with `'` so a spreadsheet shows them as text — except a
+ * cell that is exactly a phone number or a plain decimal, which cannot run as a formula. An array is
+ * one cell, its items joined with `|`; an item that holds `|` or a double quote is in double quotes.
  */
 export function toCsv(rows: readonly Record<string, unknown>[]): string {
   const columns: string[] = [];
