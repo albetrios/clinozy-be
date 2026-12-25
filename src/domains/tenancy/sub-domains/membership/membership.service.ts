@@ -48,6 +48,7 @@ import {
   type MembershipRow,
   membershipStatusConsumesSeat,
   type MembershipUserSummary,
+  type MembershipOrganizationUserDataExport,
 } from './membership.types.js';
 import {
   validateCreateMembership,
@@ -1027,8 +1028,29 @@ export class MembershipService {
   }
 
   /**
+   * Refuses the Owner role (the owner's main role) in `role_ids`: a 400 on `role_ids`. Ownership
+   * passes only by transfer, so neither an invitation nor a role change gives it — not even the
+   * owner's own, who holds every code the grant guard asks for; each passes its own message.
+   */
+  private async assertNotOwnerRole(options: {
+    organization: OrganizationMembershipContext;
+    roleIds: readonly number[];
+    messageKey: 'errors:validation.inviteOwnerRole' | 'errors:validation.ownerRoleByRoleChange';
+  }): Promise<void> {
+    const ownerMembership = await this.membershipRepository.findByUserAndOrganization(
+      options.organization.owner_user_id,
+      options.organization.id,
+    );
+    if (ownerMembership && options.roleIds.includes(ownerMembership.role_id)) {
+      throw new ValidationError(options.messageKey, undefined, undefined, [
+        { field: 'role_ids', messageKey: options.messageKey },
+      ]);
+    }
+  }
+
+  /**
    * The checks a member add must pass, in order — a TEAM organization, `role_ids` that are live roles
-   * here (main first, D5), the caller holding every code those roles grant, and a free seat — and
+   * here (main first, D5) and not the Owner role, the caller holding every code those roles grant, and a free seat — and
    * what passed them. MUST run inside the organization's database context; the seat check takes the
    * per-organization seat lock, held until that context commits.
    *
@@ -1060,6 +1082,11 @@ export class MembershipService {
     });
     const [role, ...additionalRoles] = roles;
     if (!role) throw new ValidationError('errors:invalidInput');
+    await this.assertNotOwnerRole({
+      organization,
+      roleIds: roles.map((resolved) => resolved.id),
+      messageKey: 'errors:validation.inviteOwnerRole',
+    });
     // Privilege-escalation guard: the caller must already hold every permission the assigned roles
     // would grant, or a MEMBERSHIP_CREATE holder could mint an Admin membership for a throwaway
     // address and accept it → full organization takeover. Runs BEFORE any row is persisted.
@@ -1297,6 +1324,13 @@ export class MembershipService {
             ownerUserId: organization.owner_user_id,
             mainRoleId: roles[0]?.id,
           });
+          if (membership.user_id !== organization.owner_user_id) {
+            await this.assertNotOwnerRole({
+              organization,
+              roleIds: roles.map((resolved) => resolved.id),
+              messageKey: 'errors:validation.ownerRoleByRoleChange',
+            });
+          }
         }
         // Role ordering: only a caller holding every permission of the member's roles changes them.
         await this.assertCallerHoldsMemberPermissions({
@@ -2089,6 +2123,7 @@ export class MembershipService {
         const transferred = await this.organizationService.transferOrganizationOwnership({
           organization_public_id,
           new_owner_user_id: newOwnerUserId,
+          expected_owner_user_id: currentUserId,
         });
         if (
           !(formerOwnerMembership && ownerRoleId !== undefined && formerOwnerRoleId !== undefined)
@@ -2425,20 +2460,47 @@ export class MembershipService {
 
   /**
    * Lists organization memberships for a GDPR data-export bundle under the requesting user's RLS
-   * context (cross-organization read scoped to the owner).
+   * context (cross-organization read scoped to the owner), each with the person's main role by name.
+   *
+   * @remarks
+   * - **Algorithm:** one user-scoped unit of work: the live memberships (capped at `limit`), then ONE
+   *   read of the person's main roles in those organizations through the organization service's
+   *   SECURITY DEFINER reader (`tenancy.roles` is organization-scoped, so a user-scope join reads no
+   *   role), merged per organization.
+   * - **Failure modes:** none beyond the queries.
+   * - **Side effects:** none — reads.
+   * - **Notes:** the reader answers the person's main role in every membership that has not ended —
+   *   active, invited or suspended — so `role_name` is `null` only when no role is readable. Roles
+   *   held beside the main one are not in the bundle.
    */
   async listOrganizationsForUserDataExport(options: {
     userPublicId: string;
     userInternalId: number;
     limit: number;
-  }) {
+  }): Promise<MembershipOrganizationUserDataExport[]> {
     return withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: options.userPublicId }),
-      callback: (_databaseHandle) =>
-        this.membershipRepository.listOrganizationsForUserDataExport(
+      callback: async (_databaseHandle) => {
+        const rows = await this.membershipRepository.listOrganizationsForUserDataExport(
           options.userInternalId,
           options.limit,
-        ),
+        );
+        // Sequential: both reads share this unit of work's one connection.
+        const mainRoles = await this.organizationService.resolveMainRolesForUser({
+          userPublicId: options.userPublicId,
+          organizationIds: rows.map((row) => row.organization_id),
+        });
+        const roleNameByOrganizationId = new Map(
+          mainRoles.map((role) => [role.organization_id, role.role_name]),
+        );
+        return rows.map((row) => ({
+          name: row.name,
+          slug: row.slug,
+          status: row.status,
+          role_name: roleNameByOrganizationId.get(row.organization_id) ?? null,
+          created_at: row.created_at,
+        }));
+      },
     });
   }
 }

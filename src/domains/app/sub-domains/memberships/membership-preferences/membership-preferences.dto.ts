@@ -3,6 +3,7 @@ import {
   expectedUpdatedAtSchema,
   recordIdSchema,
 } from '@/shared/utils/validation/record-fields.util.js';
+import { trimmedString } from '@/shared/utils/validation/validation.util.js';
 import {
   MEMBERSHIP_PREFERENCE_BRANCH_IDS_MAX,
   MEMBERSHIP_PREFERENCE_PATIENT_FILE_PINS_VALUES,
@@ -16,9 +17,7 @@ import {
 const distinct = (values: readonly unknown[]) => new Set(values).size === values.length;
 
 /** One `recent_picks` entry: `room:field:value` (the dropdowns' "Recent" group). */
-const recentPickSchema = z
-  .string()
-  .trim()
+const recentPickSchema = trimmedString()
   .max(160)
   .regex(/^[^:]+:[^:]+:.+$/, { message: 'errors:validation.recentPickFormat' });
 

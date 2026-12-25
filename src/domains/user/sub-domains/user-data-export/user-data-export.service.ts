@@ -48,7 +48,7 @@ function buildExportS3Key({
 
 function computeArtifactExpiresAt(): Date {
   const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + USER_DATA_EXPORT_ARTIFACT_TTL_DAYS);
+  expiresAt.setUTCDate(expiresAt.getUTCDate() + USER_DATA_EXPORT_ARTIFACT_TTL_DAYS);
   return expiresAt;
 }
 
@@ -643,7 +643,8 @@ export class UserDataExportService {
       organizations: userMemberships.map((membership) => ({
         name: membership.name,
         slug: membership.slug,
-        role: membership.status,
+        role: membership.role_name,
+        status: membership.status,
         joined_at: membership.created_at.toISOString(),
       })),
       sessions: userSessions.map((session) => ({

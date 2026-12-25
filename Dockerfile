@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-ARG NODE_VERSION=24.21.0
+ARG NODE_VERSION=24.23.0
 ARG PNPM_VERSION=12.30.1
 ARG GENERATE_MCP_DOCS=true
 ARG INSTALL_MCP_OPTIONAL=false
@@ -69,7 +69,10 @@ ARG PNPM_VERSION
 ARG INSTALL_MCP_OPTIONAL
 WORKDIR /app
 
-ENV NODE_ENV=production
+# Pin the process time zone to UTC: every stored time is UTC, and no date math may follow the
+# host's zone.
+ENV NODE_ENV=production \
+    TZ=UTC
 
 # Refresh the apk index before upgrading so published security patches actually
 # install: the pinned alpine base ships a stale cached index, so a bare `apk upgrade`

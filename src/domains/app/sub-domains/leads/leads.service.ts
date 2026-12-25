@@ -6,7 +6,7 @@ import type { BaseRecordVisibility } from '@/domains/app/base-record.types.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js';
 import type { ContactsService } from '@/domains/app/sub-domains/contacts/contacts.service.js';
-import { memberReference } from '@/domains/app/app-member-reference.js';
+import { ownerMemberReference } from '@/domains/app/app-member-reference.js';
 import { LEAD_INVOLVED_MEMBERSHIPS_LINK, type LeadsRepository } from './leads.repository.js';
 import { createLeadsRules } from './leads.rules.js';
 import { serializeLead } from './leads.serializer.js';
@@ -49,7 +49,7 @@ export class LeadsService extends BaseRecordService<LeadOutput> {
       serialize: serializeLead,
       references: [
         { field: 'contact_id', table: contacts, label: 'contact' },
-        memberReference('owner_membership_id'),
+        ownerMemberReference('owner_membership_id'),
         { field: 'branch_id', table: branches, label: 'branch' },
       ],
       referenceLists: [

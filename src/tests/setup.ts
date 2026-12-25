@@ -9,8 +9,9 @@ import {
   REDIS_KEY_PREFIX_STEM,
 } from '@/shared/constants/project-identity.constants.js';
 import {
-  LOCAL_TEST_DATABASE_URL,
+  localTestDatabaseUrl,
   pointHarnessAtLocalTestDatabase,
+  pointHarnessAtTestRedisDatabase,
   pointWorkerAtItsOwnDatabase,
   testRedisKeyPrefix,
 } from '@/tests/helpers/local-test-database.js';
@@ -49,6 +50,11 @@ process.env.MAIL_RESERVED_DOMAIN_SKIP_ENABLED = 'false';
 // build clinics with no subscription — pin it OFF with a plain assignment so a machine that switched
 // it on in `.env.local` does not turn their writes into 403s. The suites that cover it switch it on.
 process.env.BILLING_READ_ONLY_ENFORCED = 'false';
+// `API_DOCS_BASE_URL` is optional: a developer's env files set it, CI does not, and every error body's
+// `documentation_url` follows it — so a suite asserting that field passed locally and failed in CI.
+// Pin one value so every run sees the same error body. The unset case is covered by
+// `error-handler.middleware.unit.test.ts`.
+process.env.API_DOCS_BASE_URL = 'https://api-docs.test/errors';
 // Category-B security flags now default to their HARDENED value everywhere; the harness sets the
 // relaxed values explicitly (previously implied by the non-production runtime) so e2e behaves as
 // before: captcha bypass, Referer-fallback origin check, empty webhook allowlist, and unauthenticated
@@ -192,6 +198,10 @@ process.env.REDIS_KEY_PREFIX = testRedisKeyPrefix(REDIS_KEY_PREFIX_STEM);
 // (overload-guard.middleware.unit.test.ts, which sets its own thresholds), and the DB-pool shed
 // condition (OVERLOAD_DB_POOL_SHED_RATIO) stays active.
 process.env.OVERLOAD_MAX_EVENT_LOOP_DELAY_MS = '60000';
+// The same test-runner stalls would log `event_loop.stall` warnings into suites that assert the exact
+// warnings a request logs: the stall log is off here, and its unit suite
+// (event-loop-stall-monitor.unit.test.ts) drives the monitor with its own threshold.
+process.env.EVENT_LOOP_STALL_LOG_MS = '0';
 delete process.env.WEBHOOK_URL_ALLOWLIST;
 // CAPTCHA mirrors CI (`reusable-vitest-postgres-redis.yml` leaves CAPTCHA_PROVIDER unset →
 // schema default `disabled`). A developer `.env.local` that enables Cloudflare Turnstile
@@ -291,9 +301,11 @@ process.env.PORT ??= '3000';
 process.env.HTTP_BIND_HOST = '127.0.0.1';
 // Local fallback — tests run against the same Docker Postgres dev uses (see docker-compose.yml).
 // CI overrides DATABASE_URL to its ephemeral service-container Postgres.
-process.env.DATABASE_URL ??= LOCAL_TEST_DATABASE_URL;
-process.env.DATABASE_MAINTENANCE_URL ??= LOCAL_TEST_DATABASE_URL;
+process.env.DATABASE_URL ??= localTestDatabaseUrl();
+process.env.DATABASE_MAINTENANCE_URL ??= localTestDatabaseUrl();
 process.env.REDIS_URL ??= 'redis://localhost:6379';
+// A lane (TEST_REDIS_DATABASE, tooling/vitest/run-in-lane.ts) runs on its own Redis logical database.
+pointHarnessAtTestRedisDatabase();
 process.env.RUN_REDIS_TESTS ??= '1';
 process.env.SECRETS_ENCRYPTION_KEY ??= 'a'.repeat(64);
 process.env.METRICS_SCRAPE_TOKEN ??= 'test-metrics-bearer-token-min-32-chars';

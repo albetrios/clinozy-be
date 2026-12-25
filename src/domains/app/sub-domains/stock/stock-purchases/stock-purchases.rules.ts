@@ -28,6 +28,7 @@ import { paiseOf, toAmount, toText } from '@/shared/utils/validation/record-fiel
 import type { StockPurchaseItemInput, StockPurchasePaymentInput } from './stock-purchases.dto.js';
 import type { StockPurchasesRepository } from './stock-purchases.repository.js';
 import { stock_purchases } from './stock-purchases.schema.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const itemsRepository = new StockItemsRepository();
 const movementsRepository = new StockItemMovementsRepository();
@@ -206,7 +207,7 @@ async function recordPurchasePaid(options: {
       kind: PAYMENT_KIND.SUPPLIER_BILL,
       direction: PAYMENT_DIRECTION.PAID,
       branch_id: payment.branchId,
-      paid_at: payment.paid_at === undefined ? new Date() : new Date(payment.paid_at),
+      paid_at: payment.paid_at === undefined ? serverDate() : new Date(payment.paid_at),
       reference: payment.reference ?? null,
       payee_name: toText(vendor?.name),
       stock_purchase_id: purchase.id,

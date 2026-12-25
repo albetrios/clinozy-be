@@ -209,17 +209,6 @@ export class AuthMethodRepository {
   }
 
   /**
-   * Atomically revokes an auth method, refusing to revoke the user's LAST login-capable credential.
-   *
-   * @remarks
-   * The "is there another login-capable method?" check and the revoke happen in ONE `UPDATE`
-   * statement (an `EXISTS` sub-select over the user's other active rows), so two concurrent deletes
-   * cannot each read "one other method left" and both succeed — the count-then-act lockout race
-   * (route-audit C1). Returns the revoked row, or `null` when the row is already gone/revoked OR
-   * revoking it would leave the user with zero login-capable methods. Pass the login-capable
-   * `method_type` values so the repository need not depend on the service's policy constant.
-   */
-  /**
    * Takes a transaction-scoped advisory lock serializing concurrent credential mutations for one
    * user. Released automatically at COMMIT/ROLLBACK, so it must be acquired inside the same
    * `withAppDatabaseContext (user scope)` transaction as a subsequent count-then-mutate (e.g. the MFA-delete
@@ -231,6 +220,19 @@ export class AuthMethodRepository {
     );
   }
 
+  /**
+   * Revokes the auth method unless it is the user's last login-capable one.
+   *
+   * @remarks
+   * The "is there another login-capable method?" check and the revoke are one `UPDATE` (an `EXISTS`
+   * sub-select over the user's other active rows). One statement alone does NOT stop two concurrent
+   * deletes: under READ COMMITTED each updates a different row and still sees the other one active,
+   * so both ways would go. The caller must hold {@link acquireCredentialMutationLock} in the same
+   * transaction, which runs the deletes one after the other (route-audit C1). Returns the revoked
+   * row, or `null` when the row is already gone/revoked OR revoking it would leave the user with zero
+   * login-capable methods. Pass the login-capable `method_type` values so the repository need not
+   * depend on the service's policy constant.
+   */
   async revokeUnlessLastLoginCapable(
     id: number,
     userId: number,

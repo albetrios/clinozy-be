@@ -68,10 +68,10 @@ trips while each waiter would otherwise fail slowly at
 `DATABASE_POOL_ACQUIRE_TIMEOUT_MS`. Liveness, readiness and metrics paths bypass
 this guard.
 
-The default pool of 30 therefore admits 300 in-flight units of work: a
+The default pool of 70 therefore admits 700 in-flight units of work: a
 synchronized burst of 240 distinct users queues for a connection (bounded by
 `DATABASE_POOL_ACQUIRE_TIMEOUT_MS`) instead of receiving
-`database_pool_overload` 503s. The previous default of three (90 units) shed part
+`database_pool_overload` 503s. The previous default of three (90 units at the pool of 30 of that time) shed part
 of such a burst even with latency inside the SLO. Lower the ratio to fail fast
 earlier under sustained overload; keep acquisition timeouts and event-loop
 shedding enabled either way.
@@ -82,14 +82,27 @@ connections that open stay, a warning names the rest, and only a database that a
 the boot), so a freshly started process does not pay
 every connection handshake under its first burst.
 
-The structured `request.service_unavailable` log identifies the triggering signal
-as `event_loop_overload`, `database_pool_overload` or `database_pool_wait_overload`
-in its `reason` field. When several cross their thresholds, they take precedence in
+Each shed request logs one structured warning, the error handler's
+`request.service_unavailable`, whose `reason` field names the triggering signal:
+`event_loop_overload`, `database_pool_overload` or `database_pool_wait_overload`
+(any other `reason` there is another cause of a 503). When several cross their thresholds, they take precedence in
 that order. Internal
 reasons remain absent from the HTTP error body. A calm event loop therefore does
 not rule out deliberate database-pressure shedding. Compare checkout pressure,
 transaction duration and PostgreSQL activity before diagnosing the bottleneck;
 the connection gauge named `waiting` is not an application pool queue count.
+
+### Finding the code that stalled the loop
+
+A shed 503 and a `request.complete.slow` line say that the loop stalled, not what
+held it. When a 10-second window's event-loop delay reaches
+`EVENT_LOOP_STALL_LOG_MS` (default 200 ms; 0 disables), the guard logs one
+`event_loop.stall` warning: the window's max and p99 delay, its length, the
+process CPU spent in it (user and system ms — process-wide, never per request),
+the heap in use, and the requests in flight by method and route pattern (count
+and oldest age, the 20 oldest routes). CPU close to the window's length points at
+synchronous code on the named routes; a long delay with little CPU points at a
+garbage-collection pause or blocking I/O.
 
 In the historical single-instance ladder the event-loop valve **never fired**;
 in the oversubscribed cluster it fired ~4,900 times. See
@@ -140,7 +153,7 @@ and concurrent-create paths race their unique indexes (Postgres `23505`):
 | Index the remaining FKs (organization purge scanned `auth.sessions`; user purge scanned `webauthn_credentials`) | **Done** — `migrations/20260923152433_index_uncovered_foreign_keys.sql` |
 | Retire redundant prefix indexes (four on `audit.logs` alone, maintained on every audit write) | **Done** — `migrations/20260923130000_drop_redundant_prefix_indexes.sql` |
 | Keep both true | **Gated** — `src/tests/integration/database/index-hygiene.integration.test.ts` fails on an FK without a usable index, or a B-tree index that leads another |
-| Centralize the per-worker `stalled` listener into `attachDeadLetterAndAlerting` | Proposed — 45 workers each attach identical boilerplate; centralizing makes it structural but changes log-event tags (`*.stalled` → `queue.job.stalled`), so it wants owner review |
+| Centralize the per-worker `stalled` listener into `attachDeadLetterAndAlerting` | Proposed — the 40 registered workers each attach identical boilerplate; centralizing makes it structural but changes log-event tags (`*.stalled` → `queue.job.stalled`), so it wants owner review |
 | Partition `audit.logs` + `webhook_delivery_attempts` by time | Proposed — high-volume append tables; range partitioning keeps retention deletes and recent-window reads cheap at scale (owner decision: ops project) |
 
 See also: [load-testing](../testing/load-testing.md) ·

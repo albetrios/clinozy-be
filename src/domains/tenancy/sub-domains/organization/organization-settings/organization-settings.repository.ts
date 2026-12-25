@@ -4,7 +4,10 @@ import type {
   OrganizationSetupProgressChange,
 } from './organization-settings.types.js';
 import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
-import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import {
+  databaseNowTimestamp,
+  databaseUpdatedAtTimestamp,
+} from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   getContextFreeDatabase,
   getRequestDatabase,
@@ -52,13 +55,6 @@ function distinctWithout(values: readonly string[], without: readonly string[] =
     .filter((value) => !without.includes(value))
     .sort((left, right) => left.localeCompare(right));
 }
-
-/**
- * A setup write's `updated_at`: now, but never before the row's `created_at` — a row another
- * request created after this transaction began would otherwise break `chk_org_settings_updated`
- * (`now()` is the transaction's start).
- */
-const setupUpdatedAt = sql`greatest(now(), ${organization_settings.created_at})`;
 
 /**
  * Drizzle data-access for `tenancy.organization_settings`. The `upsert`
@@ -200,7 +196,7 @@ export class OrganizationSettingsRepository {
             setup_deferred_at: sql`coalesce(${organization_settings.setup_deferred_at}, now())`,
           }),
           ...(hidden !== undefined && { setup_guide_hidden_at: hidden }),
-          updated_at: setupUpdatedAt,
+          updated_at: databaseUpdatedAtTimestamp(organization_settings.created_at),
           updated_by_user_id: change.updated_by_user_id ?? undefined,
         },
       });
@@ -216,7 +212,7 @@ export class OrganizationSettingsRepository {
       .set({
         setup_completed_at: databaseNowTimestamp,
         setup_completed_by_membership_id: membership_id,
-        updated_at: setupUpdatedAt,
+        updated_at: databaseUpdatedAtTimestamp(organization_settings.created_at),
       })
       .where(
         and(
@@ -287,7 +283,7 @@ export class OrganizationSettingsRepository {
           }),
           ...(data.default_locale !== undefined && { default_locale: data.default_locale }),
           ...operatingSettings(data),
-          updated_at: databaseNowTimestamp,
+          updated_at: databaseUpdatedAtTimestamp(organization_settings.created_at),
           updated_by_user_id: data.updated_by_user_id ?? undefined,
         },
       })

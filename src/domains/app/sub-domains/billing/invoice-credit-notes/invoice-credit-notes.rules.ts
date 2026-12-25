@@ -15,6 +15,7 @@ import { ConflictError } from '@/shared/errors/index.js';
 import { paiseOf, toText } from '@/shared/utils/validation/record-fields.util.js';
 import { InvoiceCreditNotesRepository } from './invoice-credit-notes.repository.js';
 import { invoice_credit_notes } from './invoice-credit-notes.schema.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const invoicesRepository = new InvoicesRepository();
 const paymentsRepository = new PaymentsRepository();
@@ -95,7 +96,7 @@ export async function recordCreditNote(options: {
         contact_id: (invoice.contact_id as number | null) ?? null,
         invoice_id: invoice.id,
         invoice_credit_note_id: creditNote.id,
-        paid_at: new Date(),
+        paid_at: serverDate(),
         reference: null,
         note: options.note,
         ...splitsToColumns(options.splits),
@@ -127,7 +128,7 @@ export function createInvoiceCreditNotesRules(): BaseRecordRules {
       await assertCreditNoteRefundable({ invoice, amount: values.amount });
       pendingRefunds.set(context, {
         splits: values.splits as PaymentSplit[],
-        paidAt: values.paid_at === undefined ? new Date() : new Date(toText(values.paid_at)),
+        paidAt: values.paid_at === undefined ? serverDate() : new Date(toText(values.paid_at)),
         reference: (values.reference as string | null | undefined) ?? null,
         note: (values.note as string | null | undefined) ?? null,
         branchId: invoice.branch_id as number,

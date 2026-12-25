@@ -84,7 +84,16 @@ describe('Claude Code permission rules', () => {
   });
 
   it('destructive commands are denied', () => {
-    for (const rule of ['Bash(git push --force *)', 'Bash(git push -f *)', 'Bash(rm -rf *)']) {
+    // A force push is denied wherever the flag (or a `+` refspec) sits, so approving a push once
+    // never approves forcing one.
+    for (const rule of [
+      'Bash(git push --force *)',
+      'Bash(git push -f *)',
+      'Bash(git push * --force*)',
+      'Bash(git push * -f*)',
+      'Bash(git push * +*)',
+      'Bash(rm -rf *)',
+    ]) {
       expect(permissions.deny).toContain(rule);
     }
   });

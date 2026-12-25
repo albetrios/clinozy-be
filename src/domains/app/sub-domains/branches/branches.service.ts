@@ -285,6 +285,12 @@ export class BranchesService {
       const value = input[field];
       return typeof value === 'string' ? [{ field, publicId: value }] : [];
     });
+    // Held until the write commits, so a member who is leaving at this moment is refused below or has
+    // the field cleared by the leave step.
+    await this.branchesRepository.lockDefaultStaff(
+      organizationId,
+      requested.map((entry) => entry.publicId),
+    );
     const resolved = await this.membershipService.resolveMembershipIdsByPublicIds({
       organizationId,
       membershipPublicIds: requested.map((entry) => entry.publicId),

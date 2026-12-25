@@ -21,7 +21,8 @@ import {
   createWorkerNotificationRepository,
 } from '@/domains/notify/sub-domains/notification/notification.repository.js';
 import { dispatchOutboxEmail, recordOutboxEmail } from '@/infrastructure/mail/queues/mail.queue.js';
-import { isMailConfigured } from '@/infrastructure/mail/mail.service.js';
+import { buildMailCategoryTag, isMailConfigured } from '@/infrastructure/mail/mail.service.js';
+import { buildNotificationEmailDedupeKey } from '@/domains/notify/sub-domains/notification/notification-dispatch.service.js';
 import { buildNotificationEmailHtml } from './notification-email-content.js';
 import {
   isNotificationEmailDispatched,
@@ -42,6 +43,8 @@ type NotificationDispatchData = {
   email?: string;
   /** The language the notification was written in — the email's own copy follows it. */
   locale?: string;
+  /** The emitter's once key — names the email's outbox dedupe key. */
+  dedupe_key?: string;
 };
 
 /**
@@ -62,6 +65,9 @@ type NotificationDispatchData = {
  */
 async function dispatchNotificationEmail(options: {
   notificationPublicId: string;
+  userPublicId: string;
+  /** The emitter's once key (`data.dedupe_key`); a row without one is deduplicated by its own id. */
+  dedupeKey: string | undefined;
   type: string;
   email: string | undefined;
   title: string;
@@ -70,8 +76,18 @@ async function dispatchNotificationEmail(options: {
   requestId: string | undefined;
   locale: SupportedLanguage;
 }): Promise<string | null> {
-  const { notificationPublicId, type, email, title, message, actionUrl, requestId, locale } =
-    options;
+  const {
+    notificationPublicId,
+    userPublicId,
+    dedupeKey,
+    type,
+    email,
+    title,
+    message,
+    actionUrl,
+    requestId,
+    locale,
+  } = options;
   if (!(isMailConfigured() && email)) {
     logger.warn({ channel: 'email', notificationPublicId }, 'notification.worker.channel_skipped');
     return null;
@@ -100,7 +116,7 @@ async function dispatchNotificationEmail(options: {
   // same notification (stall → redelivery) converge on ONE outbox row (the second gets
   // back the existing row), closing the duplicate-email window the Redis marker alone left
   // open. The Redis marker below is now just a fast-path to skip the DB insert on retry. Keyed by
-  // the notification's public id: a bigserial restarts after a restore and would collide.
+  // public ids: a bigserial restarts after a restore and would collide.
   const mailOutboxToken = await withMaintenanceDatabaseContext({
     scope: MAINTENANCE_SCOPE.SYSTEM_TABLE_WORKER,
     callback: () =>
@@ -108,8 +124,11 @@ async function dispatchNotificationEmail(options: {
         to: email,
         subject,
         html,
-        tags: [{ name: 'category', value: `notification-${type}` }],
-        dedupeKey: `notification:${notificationPublicId}:email:${email.toLowerCase()}`,
+        tags: [buildMailCategoryTag(`notification-${type}`)],
+        dedupeKey:
+          dedupeKey === undefined
+            ? `notification:${notificationPublicId}:email:${email.toLowerCase()}`
+            : buildNotificationEmailDedupeKey({ type, dedupeKey, userPublicId }),
       }),
   });
 
@@ -156,8 +175,7 @@ async function dispatchNotificationEmail(options: {
  * are the job's return value in Bull Board.
  */
 export type NotificationDispatchJobResult =
-  | { outcome: 'dispatched'; channels: string[] }
-  | { outcome: 'skipped'; reason: 'not_found' };
+  { outcome: 'dispatched'; channels: string[] } | { outcome: 'skipped'; reason: 'not_found' };
 
 /**
  * Hydrate a persisted notification and fan it out across its delivery channels (in-app, email).
@@ -181,6 +199,8 @@ export type NotificationDispatchJobResult =
 export async function processNotificationDispatchJob(options: {
   notificationPublicId: string;
   organizationPublicId: string | null;
+  /** The recipient — names the email's outbox dedupe key with the row's `data.dedupe_key`. */
+  userPublicId: string;
   jobContext: { id?: string; requestId?: string };
   notificationRepository: NotificationRepository;
 }): Promise<NotificationDispatchJobResult> {
@@ -226,6 +246,8 @@ export async function processNotificationDispatchJob(options: {
       case 'email': {
         const emailResult = await dispatchNotificationEmail({
           notificationPublicId,
+          userPublicId: options.userPublicId,
+          dedupeKey: dispatchData.dedupe_key,
           type,
           email,
           title,
@@ -251,8 +273,10 @@ export async function processNotificationDispatchJob(options: {
  * Runs one notification job in the database scope its public ids name, then dispatches it.
  *
  * @remarks
- * - **Algorithm:** pin the scope from the job — the organization's
- *   (`runOrganizationScopedWorkerJob`) or, for a notification without one, the recipient's
+ * - **Algorithm:** pin the scope from the job — the organization's, and the recipient's with it
+ *   (`runOrganizationScopedWorkerJob` with the job's `userPublicId`: the read joins `auth.users`,
+ *   whose rows only their own person may read, so the organization's scope alone finds nothing as
+ *   the application role) or, for a notification without an organization, the recipient's alone
  *   (`runUserScopedWorkerJob`, which the `notifications_owner_select` policy authorises) — and
  *   delegate to {@link processNotificationDispatchJob} with a repository on that handle.
  * - **Failure modes:** as {@link processNotificationDispatchJob}.
@@ -272,12 +296,17 @@ export async function processNotificationJob(options: {
     processNotificationDispatchJob({
       notificationPublicId,
       organizationPublicId,
+      userPublicId,
       jobContext: omitUndefined({ id: options.jobId, requestId }),
       notificationRepository: createWorkerNotificationRepository(databaseHandle),
     });
   return organizationPublicId === null
     ? runUserScopedWorkerJob({ job: { userPublicId }, processor: dispatchInScope })
-    : runOrganizationScopedWorkerJob({ job: { organizationPublicId }, processor: dispatchInScope });
+    : runOrganizationScopedWorkerJob({
+        job: { organizationPublicId },
+        processor: dispatchInScope,
+        userPublicId,
+      });
 }
 
 /**

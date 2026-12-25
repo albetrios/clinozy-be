@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { and, eq, isNull } from 'drizzle-orm';
 import { cleanupDatabase, database } from '@/tests/helpers/test-database.js';
+import { createTestUser } from '@/tests/factories/user.factory.js';
 import { users } from '@/domains/user/user.schema.js';
 import { auth_methods } from '@/domains/auth/sub-domains/auth-method/auth-method.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
@@ -18,9 +19,6 @@ vi.mock('@/domains/auth/shared/complete-first-factor-auth.js', () => ({
   }),
 }));
 
-const organizationSettingsServiceStub = {
-  userHasOrganizationRequiringMfa: vi.fn().mockResolvedValue(false),
-};
 const mfaServiceStub = {
   createMfaSession: vi.fn(),
 };
@@ -50,7 +48,6 @@ describe('completeOAuthUserSession (database transaction boundary)', () => {
         userService,
         authMethodService: failingAuthMethodService as never,
         authSessionService: authSessionServiceStub as never,
-        organizationSettingsService: organizationSettingsServiceStub as never,
         mfaService: mfaServiceStub as never,
         provider: 'google',
         profile: { email, provider_user_id: 'google-rollback-1' },
@@ -76,7 +73,6 @@ describe('completeOAuthUserSession (database transaction boundary)', () => {
       userService,
       authMethodService,
       authSessionService: authSessionServiceStub as never,
-      organizationSettingsService: organizationSettingsServiceStub as never,
       mfaService: mfaServiceStub as never,
       provider: 'github',
       profile: { email, provider_user_id: 'github-signup-1', name: 'Octo Cat' },
@@ -105,5 +101,49 @@ describe('completeOAuthUserSession (database transaction boundary)', () => {
       .from(organizations)
       .where(eq(organizations.owner_user_id, createdUser!.id));
     expect(ownedOrganizations).toEqual([{ type: 'PERSONAL' }]);
+  });
+
+  describe('a provider account already linked to a person', () => {
+    const authMethodService = new AuthMethodService(
+      userService,
+      new AuthMethodRepository(),
+      {} as never,
+      {} as never,
+    );
+
+    function signInWithGoogle(email: string) {
+      return completeOAuthUserSession({
+        userService,
+        authMethodService,
+        authSessionService: authSessionServiceStub as never,
+        mfaService: mfaServiceStub as never,
+        provider: 'google',
+        profile: { email, provider_user_id: 'google-linked-1' },
+        ipAddress: '127.0.0.1',
+      });
+    }
+
+    it('signs the same person in after the email of their Google account changed', async () => {
+      const first = await signInWithGoogle('before-change@example.com');
+
+      const second = await signInWithGoogle('after-change@example.com');
+
+      expect(second.user.public_id).toBe(first.user.public_id);
+      expect(await database.select().from(users)).toHaveLength(1);
+      expect(await database.select().from(auth_methods)).toHaveLength(1);
+    });
+
+    it('never signs them in to another account that holds the new email', async () => {
+      const first = await signInWithGoogle('before-change@example.com');
+      const other = await createTestUser({
+        email: 'after-change@example.com',
+        isEmailVerified: true,
+      });
+
+      const second = await signInWithGoogle('after-change@example.com');
+
+      expect(second.user.public_id).toBe(first.user.public_id);
+      expect(second.user.public_id).not.toBe(other.public_id);
+    });
   });
 });

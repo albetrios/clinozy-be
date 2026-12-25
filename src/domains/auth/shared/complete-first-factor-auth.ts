@@ -7,6 +7,7 @@ import {
   ensurePersonalOrganizationPublicId,
   resolveDefaultActiveOrganizationPublicId,
 } from '@/domains/tenancy/sub-domains/organization/resolve-active-organization.js';
+import { withoutUnmetOrganizationMfa } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-mfa-active-organization.js';
 import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import type { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session/auth-session.service.js';
@@ -32,7 +33,16 @@ export type FirstFactorAuthResult =
  *
  * @remarks
  * Password login, email code, OAuth, and WebAuthn must all call this helper so tenant-required MFA
- * cannot be bypassed by alternate authentication methods.
+ * cannot be bypassed by alternate authentication methods. A person with 2FA gets the 2FA step. A
+ * person WITHOUT 2FA has no second factor to give, so they are signed in (a step they could not
+ * pass locked them out of their own account), and the token leaves out an organization that
+ * requires 2FA ({@link withoutUnmetOrganizationMfa}, the rule refresh applies): that clinic stays
+ * closed (`403 mfa_required`) until they set up 2FA.
+ *
+ * A PASSWORD alone is the exception (`passwordOnlyPolicy`). It also opens the step-up that adds a first
+ * 2FA app, so a stolen one would set up the thief's own app and walk into the clinic. A person of a
+ * clinic that requires 2FA who has none signs in with an emailed code, a provider or a passkey instead
+ * — something a leaked password does not hold; their password sign-in stops at the 2FA step.
  *
  * `ensurePersonalOrganizationOnMiss` (item #5) opts a caller into self-healing: when the user
  * resolves to NO active organization but personal organizations are enabled, provision their personal organization so
@@ -45,31 +55,44 @@ export async function completeFirstFactorAuth(options: {
   user: FirstFactorAuthUser;
   ipAddress: string;
   userAgent?: string | undefined;
-  organizationSettingsService: OrganizationSettingsService;
   mfaService: MfaService;
   authSessionService: AuthSessionService;
+  /** Password sign-in only: asks for the 2FA step when a clinic of the person requires it (see @remarks). */
+  passwordOnlyPolicy?: Pick<OrganizationSettingsService, 'userHasOrganizationRequiringMfa'>;
   /** Non-pinned callers only: provision a personal organization when the user resolves to none (see @remarks). */
   ensurePersonalOrganizationOnMiss?: boolean;
 }): Promise<FirstFactorAuthResult> {
-  const organizationRequiresMfa =
-    await options.organizationSettingsService.userHasOrganizationRequiringMfa(options.user.id);
-  if (options.user.is_mfa_enabled || organizationRequiresMfa) {
+  if (
+    options.user.is_mfa_enabled ||
+    (await options.passwordOnlyPolicy?.userHasOrganizationRequiringMfa(options.user.id))
+  ) {
     const mfaSessionToken = await options.mfaService.createMfaSession(options.user.public_id);
     return { mfa_required: true, mfa_session_token: mfaSessionToken };
   }
 
   // Default active organization for this login: personal (when enabled) else most-recent team,
   // else undefined (team-only mode with no team yet → the frontend redirects to onboarding).
-  let organizationPublicId = await resolveDefaultActiveOrganizationPublicId(options.user.id);
+  // This session has not proved a second factor, so a clinic that requires 2FA stays out of its token.
+  let organizationPublicId = await withoutUnmetOrganizationMfa({
+    userId: options.user.id,
+    organizationPublicId: await resolveDefaultActiveOrganizationPublicId(options.user.id),
+    sessionMfaVerified: false,
+  });
   // Item #5: a personal-organization user who resolves to nothing (a signup-time provisioning miss) would be
   // stranded on the onboarding wizard. Self-heal on the opted-in non-pinned paths so the token
-  // carries their personal organization. Best-effort + idempotent — never fails the login.
+  // carries their personal organization. Best-effort + idempotent — never fails the login. It runs
+  // after the 2FA filter, so a person whose only organization is a 2FA clinic gets their personal
+  // one; filtered again, so a personal organization that itself requires 2FA stays out too.
   if (
     !organizationPublicId &&
     options.ensurePersonalOrganizationOnMiss &&
     env.PERSONAL_ORGANIZATION_ENABLED
   ) {
-    organizationPublicId = await ensurePersonalOrganizationPublicId(options.user);
+    organizationPublicId = await withoutUnmetOrganizationMfa({
+      userId: options.user.id,
+      organizationPublicId: await ensurePersonalOrganizationPublicId(options.user),
+      sessionMfaVerified: false,
+    });
   }
 
   const jsonWebToken = await signAccessToken({

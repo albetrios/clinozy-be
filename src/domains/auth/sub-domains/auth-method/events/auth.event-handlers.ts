@@ -6,10 +6,11 @@ import {
   type MailEnqueueInput,
 } from '@/infrastructure/mail/queues/mail.queue.js';
 import { verificationCodeTemplate } from '@/infrastructure/mail/templates/verification-code.template.js';
-import { isMailConfigured } from '@/infrastructure/mail/mail.service.js';
+import { buildMailCategoryTag, isMailConfigured } from '@/infrastructure/mail/mail.service.js';
 import { env } from '@/shared/config/env.config.js';
 import { DEFAULT_FRONTEND_URL } from '@/shared/constants/index.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { escapeHtml } from '@/shared/utils/text/html-escape.util.js';
 import {
   ACCOUNT_SECURITY_NOTICE,
   AUTH_EVENT,
@@ -60,7 +61,7 @@ async function handleVerificationCodeEmail({
       to: payload.email,
       subject: i18next.t('mail:verificationCodeSubject', { lng: payload.locale }),
       html,
-      tags: [{ name: 'category', value: 'verification-code' }],
+      tags: [buildMailCategoryTag('verification-code')],
     },
     options: requestId !== undefined ? { requestId } : undefined,
   });
@@ -86,10 +87,10 @@ async function handlePasswordResetEmail({
       subject: i18next.t('mail:passwordResetSubject', { lng: payload.locale }),
       html: i18next.t('mail:passwordResetHtml', {
         lng: payload.locale,
-        resetUrl,
+        resetUrl: escapeHtml(resetUrl),
         expiresInMinutes: payload.expires_in_minutes,
       }),
-      tags: [{ name: 'category', value: 'password-reset' }],
+      tags: [buildMailCategoryTag('password-reset')],
     },
     options: requestId !== undefined ? { requestId } : undefined,
   });
@@ -140,7 +141,7 @@ async function handleAccountSecurityNoticeEmail({
       to: payload.email,
       subject: i18next.t(keys.subject, { lng: payload.locale }),
       html,
-      tags: [{ name: 'category', value: 'account-security-notice' }],
+      tags: [buildMailCategoryTag('account-security-notice')],
     },
     options: requestId !== undefined ? { requestId } : undefined,
   });

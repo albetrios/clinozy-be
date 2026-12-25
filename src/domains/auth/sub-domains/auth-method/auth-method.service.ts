@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DEFAULT_LANGUAGE, type SupportedLanguage } from '@/shared/constants/i18n.constants.js';
 import {
   ConflictError,
+  fieldValidationError,
   ForbiddenError,
   NotFoundError,
   UnauthorizedError,
@@ -207,6 +208,13 @@ export class AuthMethodService {
             max: MAX_LINKED_AUTH_METHODS_PER_USER,
           });
         }
+        // One live email-code way per person: every call used to insert another copy.
+        const methods = await this.authMethodRepository.listByUserId(user.id);
+        if (methods.some((method) => method.method_type === parsed.method_type)) {
+          throw new ConflictError('errors:emailCodeAlreadyAdded').withReason(
+            'email_code_already_added',
+          );
+        }
         return this.authMethodRepository.create(
           omitUndefined({
             user_id: user.id,
@@ -237,15 +245,18 @@ export class AuthMethodService {
     await withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: userPublicId }),
       callback: async () => {
+        // The same per-user lock every credential mutation takes: two deletes at once run one after
+        // the other, so the second sees the first one's revoke.
+        await this.authMethodRepository.acquireCredentialMutationLock(user.id);
         const existing = await this.authMethodRepository.findByPublicIdForUser(
           methodPublicId,
           user.id,
         );
         if (!existing) throw new NotFoundError('Auth method');
         const isLoginCapable = LOGIN_CAPABLE_METHOD_TYPES.has(existing.method_type);
-        // Atomic count-aware revoke: the "is another login-capable method still active?" check and
-        // the revoke run in ONE statement, so two concurrent deletes cannot each see "one other left"
-        // and both succeed, zeroing out the user's credentials (route-audit C1 lockout race).
+        // Count-aware revoke: the "is another login-capable method still active?" check and the
+        // revoke run in one statement, under the lock above — without it two concurrent deletes each
+        // see "one other left" and both succeed, leaving the user no way in (route-audit C1).
         const revoked = await this.authMethodRepository.revokeUnlessLastLoginCapable(
           existing.id,
           user.id,
@@ -339,9 +350,9 @@ export class AuthMethodService {
    * other session signed out, the password changed — with a "this wasn't me" line.
    *
    * @remarks
-   * - **Algorithm:** resolves the owner's address, then emits
+   * - **Algorithm:** in the owner's database context, resolves their address, then emits
    *   `AUTH_EVENT.ACCOUNT_SECURITY_NOTICE_REQUESTED`; the auth-method event handler records the
-   *   outbox email in `locale`.
+   *   outbox email in `locale`, in that same context.
    * - **Failure modes:** none surfaced — best-effort: the change has already happened, so a missing
    *   user or a failed enqueue is logged, never thrown.
    * - **Side effects:** a `mail_outbox` row and its post-commit dispatch.
@@ -358,12 +369,19 @@ export class AuthMethodService {
     locale: SupportedLanguage;
   }): Promise<void> {
     try {
-      const user = await this.userService.findUserRecordByPublicId(userPublicId);
-      if (!user) return;
-      await eventBus.emit({
-        type: AUTH_EVENT.ACCOUNT_SECURITY_NOTICE_REQUESTED,
-        payload: { email: user.email, notice, locale } satisfies AccountSecurityNoticePayload,
-        timestamp: new Date(),
+      // The owner's context: the handler records the outbox row in it, so the write never runs on
+      // the context-free request handle.
+      await withAppDatabaseContext({
+        scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId }),
+        callback: async () => {
+          const user = await this.userService.findUserRecordByPublicId(userPublicId);
+          if (!user) return;
+          await eventBus.emit({
+            type: AUTH_EVENT.ACCOUNT_SECURITY_NOTICE_REQUESTED,
+            payload: { email: user.email, notice, locale } satisfies AccountSecurityNoticePayload,
+            timestamp: new Date(),
+          });
+        },
       });
     } catch (error) {
       logger.warn({ error, notice }, 'auth.account_security_notice.failed');
@@ -680,12 +698,20 @@ export class AuthMethodService {
     const parsed = validateChangePassword(body);
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
     if (!user) throw new NotFoundError('User');
-    if (!user.password_hash) throw new UnauthorizedError('errors:passwordAuthNotEnabled');
+    // Never a 401 here: the person is signed in, and the website reads a 401 as "signed out".
+    if (!user.password_hash) {
+      throw new ConflictError('errors:passwordAuthNotEnabled').withReason('password_not_set');
+    }
     const { valid } = await verifyPassword({
       plaintext: parsed.current_password,
       storedHash: user.password_hash,
     });
-    if (!valid) throw new UnauthorizedError('errors:currentPasswordIncorrect');
+    if (!valid) {
+      throw fieldValidationError({
+        field: 'current_password',
+        messageKey: 'errors:currentPasswordIncorrect',
+      }).withReason('current_password_incorrect');
+    }
     // Hash BEFORE the transaction: argon2 is CPU-bound (~100 ms) and must not hold a pooled
     // connection open inside the transaction.
     const passwordHash = await hashPassword(parsed.new_password);
@@ -755,7 +781,7 @@ export class AuthMethodService {
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
     if (!user) throw new NotFoundError('User');
     if (user.is_mfa_enabled) {
-      throw new ForbiddenError('errors:mfaStepUpRequired');
+      throw new ForbiddenError('errors:mfaStepUpRequired').withReason('mfa_step_up_required');
     }
     if (!user.password_hash) throw new UnauthorizedError('errors:passwordAuthNotEnabled');
     const attemptKey = `${PASSWORD_STEP_UP_ATTEMPT_KEY_PREFIX}${user.public_id}`;

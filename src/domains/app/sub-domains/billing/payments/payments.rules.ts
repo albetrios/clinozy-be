@@ -49,6 +49,7 @@ import {
 import { payments } from './payments.schema.js';
 import { findRecordedByMemberships, type PaymentsRepository } from './payments.repository.js';
 import { serializePaymentEdit } from './payments.serializer.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const invoicesRepository = new InvoicesRepository();
 const creditNotesRepository = new InvoiceCreditNotesRepository();
@@ -377,7 +378,7 @@ async function reversePayment(input: BaseRecordActionInput): Promise<BaseRecordR
           ? PAYMENT_DIRECTION.PAID
           : PAYMENT_DIRECTION.RECEIVED,
       branch_id: existing.branch_id as number,
-      paid_at: body.paid_at === undefined ? new Date() : new Date(body.paid_at),
+      paid_at: body.paid_at === undefined ? serverDate() : new Date(body.paid_at),
       amount: existing.amount,
       cash_amount: existing.cash_amount,
       upi_amount: existing.upi_amount,
@@ -489,7 +490,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       values.direction = directionOf(String(values.kind));
       Object.assign(values, splitsToColumns(values.splits as PaymentSplit[]));
       delete values.splits;
-      values.paid_at ??= new Date();
+      values.paid_at ??= serverDate();
       await assertKindFields(values);
       await requireConfirmedUploads({
         fileKeys: values.attachment_keys as string[] | undefined,

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { env } from '@/shared/config/env.config.js';
-import { ConflictError, NotFoundError } from '@/shared/errors/index.js';
+import { ConflictError, ForbiddenError, NotFoundError } from '@/shared/errors/index.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import {
   PRINCIPAL_SCOPE,
@@ -14,7 +14,8 @@ import type { AuthorizationService } from '@/domains/tenancy/sub-domains/permiss
 import type { PermissionRepository } from '@/domains/tenancy/sub-domains/permission/permission.repository.js';
 import {
   assertCallerCanGrantPermissionCodes,
-  assertCallerHoldsMemberPermissionCodes,
+  holdsEveryPermissionCode,
+  resolveCallerHeldPermissionCodes,
 } from '@/domains/tenancy/sub-domains/permission/assert-grantable-permissions.util.js';
 import type {
   OrganizationApiKeyOutput,
@@ -42,6 +43,18 @@ import {
 export interface OrganizationApiKeyActionOptions {
   callerApiKeyScopes?: readonly string[] | undefined;
 }
+
+/** Who acts on the organization's keys — what the role ordering and `can_manage` are read for. */
+interface OrganizationApiKeyCaller {
+  organizationPublicId: string;
+  /** The acting user; `undefined` for an API key. */
+  callerUserPublicId: string | undefined;
+  /** An API key caller's scopes — its held set; `undefined` for a user. */
+  callerApiKeyScopes: readonly string[] | undefined;
+}
+
+/** Answers, per key creator's internal id, whether the caller may change, rotate or revoke the key. */
+type OrganizationApiKeyManageCheck = (createdByUserId: number | null) => Promise<boolean>;
 
 function generateApiKey(): string {
   return `ak_${randomBytes(ORGANIZATION_API_KEY_RAW_SECRET_BYTE_LENGTH).toString('hex')}`;
@@ -85,7 +98,24 @@ export class OrganizationApiKeyService {
     private readonly permissionRepository: PermissionRepository,
   ) {}
 
-  async list({ scope, query }: { scope: OrganizationPrincipalDatabaseScope; query: unknown }) {
+  /**
+   * One page of the organization's live keys, each with `can_manage` for this caller.
+   *
+   * @remarks
+   * - **Algorithm:** inside the organization context — the keyset page, then each key's
+   *   `can_manage` from {@link OrganizationApiKeyService.createManageCheck} (the caller's held set
+   *   and each creator's codes read once per request).
+   * - **Failure modes:** `ValidationError` for a bad query; `NotFoundError('Organization')`.
+   */
+  async list({
+    scope,
+    query,
+    options,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    query: unknown;
+    options?: OrganizationApiKeyActionOptions | undefined;
+  }) {
     const organization_public_id = scope.organizationPublicId;
     const parsed = validateListOrganizationApiKeysQuery(query);
     return withAppDatabaseContext({
@@ -104,22 +134,36 @@ export class OrganizationApiKeyService {
             order: parsed.order,
           }),
         );
-        return {
-          ...result,
-          items: result.items.map((row) =>
-            serializeOrganizationApiKey({ row, organization_public_id }),
-          ),
-        };
+        const canManage = this.createManageCheck({
+          organizationPublicId: organization_public_id,
+          callerUserPublicId: scope.userPublicId,
+          callerApiKeyScopes: options?.callerApiKeyScopes,
+        });
+        const items: OrganizationApiKeyOutput[] = [];
+        // One at a time on the unit's connection; the check reads each creator once.
+        for (const row of result.items) {
+          const can_manage = await canManage(row.created_by_user_id);
+          items.push(serializeOrganizationApiKey({ row, organization_public_id, can_manage }));
+        }
+        return { ...result, items };
       },
     });
   }
 
+  /**
+   * One live key of the organization, with `can_manage` for this caller.
+   *
+   * @remarks
+   * - **Failure modes:** `NotFoundError('Organization' | 'API key')`.
+   */
   async getByPublicId({
     scope,
     api_key_public_id,
+    options,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     api_key_public_id: string;
+    options?: OrganizationApiKeyActionOptions | undefined;
   }): Promise<OrganizationApiKeyOutput> {
     const organization_public_id = scope.organizationPublicId;
     return withAppDatabaseContext({
@@ -130,7 +174,12 @@ export class OrganizationApiKeyService {
         if (!organization) throw new NotFoundError('Organization');
         const row = await this.apiKeyRepository.findByPublicId(api_key_public_id, organization.id);
         if (!row) throw new NotFoundError('API key');
-        return serializeOrganizationApiKey({ row, organization_public_id });
+        const can_manage = await this.createManageCheck({
+          organizationPublicId: organization_public_id,
+          callerUserPublicId: scope.userPublicId,
+          callerApiKeyScopes: options?.callerApiKeyScopes,
+        })(row.created_by_user_id);
+        return serializeOrganizationApiKey({ row, organization_public_id, can_manage });
       },
     });
   }
@@ -184,7 +233,7 @@ export class OrganizationApiKeyService {
           expiresAt = options.expiresAtOverride;
         } else if (parsed.expires_in_days) {
           expiresAt = new Date();
-          expiresAt.setDate(expiresAt.getDate() + parsed.expires_in_days);
+          expiresAt.setUTCDate(expiresAt.getUTCDate() + parsed.expires_in_days);
         } else {
           expiresAt = null;
         }
@@ -197,12 +246,30 @@ export class OrganizationApiKeyService {
           expires_at: expiresAt,
           created_by_user_id: userId,
         });
-        const apiKey = serializeOrganizationApiKey({ row, organization_public_id });
+        // The caller made it, so the caller may manage it.
+        const apiKey = serializeOrganizationApiKey({
+          row,
+          organization_public_id,
+          can_manage: true,
+        });
         return { api_key: apiKey, raw_key: rawKey };
       },
     });
   }
 
+  /**
+   * Renames a key, or turns it off (`REVOKED`) or on (`ACTIVE`).
+   *
+   * @remarks
+   * - **Algorithm:** inside the organization context — the live key read `FOR NO KEY UPDATE`, role
+   *   ordering over its creator ({@link OrganizationApiKeyService.assertCallerOutranksKeyCreator}),
+   *   the grant check when the locked row is off and the change turns it on
+   *   ({@link OrganizationApiKeyService.assertCanReactivate}), then the write.
+   * - **Failure modes:** `NotFoundError('Organization' | 'API key')`; `ForbiddenError` from the role
+   *   ordering or the grant check.
+   * - **Side effects:** holds the key's row lock until commit, so a turn-off, turn-on or rotate of
+   *   the same key at the same time waits and decides on the row this one left.
+   */
   async update({
     scope,
     api_key_public_id,
@@ -224,7 +291,11 @@ export class OrganizationApiKeyService {
         const organization =
           await this.organizationRepository.findByPublicId(organization_public_id);
         if (!organization) throw new NotFoundError('Organization');
-        const row = await this.apiKeyRepository.findByPublicId(api_key_public_id, organization.id);
+        // Locked, so a turn-off that commits first is seen here and the turn-on below is checked.
+        const row = await this.apiKeyRepository.findByPublicIdForUpdate(
+          api_key_public_id,
+          organization.id,
+        );
         if (!row) throw new NotFoundError('API key');
         await this.assertCallerOutranksKeyCreator({
           organizationPublicId: organization_public_id,
@@ -248,7 +319,12 @@ export class OrganizationApiKeyService {
           userId ?? null,
         );
         if (!updated) throw new NotFoundError('API key');
-        return serializeOrganizationApiKey({ row: updated, organization_public_id });
+        // The change passed the role ordering, so the caller may manage it.
+        return serializeOrganizationApiKey({
+          row: updated,
+          organization_public_id,
+          can_manage: true,
+        });
       },
     });
   }
@@ -286,33 +362,67 @@ export class OrganizationApiKeyService {
    * (it no longer authenticates), are not checked. MUST run inside the organization's context.
    *
    * @remarks
-   * - **Failure modes:** `ForbiddenError('errors:cannotManageMemberWithPermissionsNotHeld')`.
+   * - **Algorithm:** {@link OrganizationApiKeyService.createManageCheck} — the same rule that sets
+   *   `can_manage` on every answer, so the website never offers what this refuses.
+   * - **Failure modes:** `ForbiddenError('errors:apiKeyCreatorOutranksCaller')` with reason
+   *   `api_key_creator_outranks_caller`.
    * - **Notes:** the creator's codes are read from the database, never the permission cache; an API
    *   key caller's held set is its scopes.
    */
-  private async assertCallerOutranksKeyCreator(options: {
-    organizationPublicId: string;
-    createdByUserId: number | null;
-    callerUserPublicId: string | undefined;
-    callerApiKeyScopes: readonly string[] | undefined;
-  }): Promise<void> {
-    if (options.createdByUserId === null) return;
-    const creatorUserPublicId = await this.organizationRepository.resolveUserPublicIdByInternalId(
-      options.createdByUserId,
+  private async assertCallerOutranksKeyCreator(
+    options: OrganizationApiKeyCaller & { createdByUserId: number | null },
+  ): Promise<void> {
+    if (await this.createManageCheck(options)(options.createdByUserId)) return;
+    throw new ForbiddenError('errors:apiKeyCreatorOutranksCaller').withReason(
+      'api_key_creator_outranks_caller',
     );
-    if (creatorUserPublicId === null || creatorUserPublicId === options.callerUserPublicId) return;
-    const creatorPermissionCodes =
-      await this.authorizationService.resolveUserOrganizationPermissionsFromDatabase({
-        userPublicId: creatorUserPublicId,
-        organizationPublicId: options.organizationPublicId,
+  }
+
+  /**
+   * The key rule for one caller (B2-11): the caller may change,
+   * rotate or revoke a key when the key has no creator any more, the caller made it, its creator
+   * holds no code, or the caller holds every code its creator holds now. MUST be called inside the
+   * organization's context.
+   *
+   * @remarks
+   * - **Algorithm:** the creator's public id (`resolveUserPublicIdByInternalId` — `null` once the
+   *   user is gone) and codes (`resolveUserOrganizationPermissionsFromDatabase`, never the cache)
+   *   are read once per creator; the caller's held set
+   *   ({@link resolveCallerHeldPermissionCodes}) once, and only when a creator holds a code; the
+   *   answer is {@link holdsEveryPermissionCode}.
+   * - **Failure modes:** database errors surface to the caller.
+   * - **Notes:** call the returned check one key at a time — its reads run on the unit's
+   *   connection.
+   */
+  private createManageCheck(caller: OrganizationApiKeyCaller): OrganizationApiKeyManageCheck {
+    let heldCodes: ReadonlySet<string> | undefined;
+    const answers = new Map<number, boolean>();
+    const decide = async (createdByUserId: number): Promise<boolean> => {
+      const creatorUserPublicId =
+        await this.organizationRepository.resolveUserPublicIdByInternalId(createdByUserId);
+      if (creatorUserPublicId === null || creatorUserPublicId === caller.callerUserPublicId) {
+        return true;
+      }
+      const creatorPermissionCodes =
+        await this.authorizationService.resolveUserOrganizationPermissionsFromDatabase({
+          userPublicId: creatorUserPublicId,
+          organizationPublicId: caller.organizationPublicId,
+        });
+      if (creatorPermissionCodes.length === 0) return true;
+      heldCodes ??= await resolveCallerHeldPermissionCodes({
+        authorizationService: this.authorizationService,
+        ...caller,
       });
-    await assertCallerHoldsMemberPermissionCodes({
-      authorizationService: this.authorizationService,
-      callerUserPublicId: options.callerUserPublicId,
-      callerApiKeyScopes: options.callerApiKeyScopes,
-      organizationPublicId: options.organizationPublicId,
-      memberPermissionCodes: creatorPermissionCodes,
-    });
+      return holdsEveryPermissionCode({ held: heldCodes, required: creatorPermissionCodes });
+    };
+    return async (createdByUserId) => {
+      if (createdByUserId === null) return true;
+      const known = answers.get(createdByUserId);
+      if (known !== undefined) return known;
+      const answer = await decide(createdByUserId);
+      answers.set(createdByUserId, answer);
+      return answer;
+    };
   }
 
   /**
@@ -323,6 +433,8 @@ export class OrganizationApiKeyService {
    *   ({@link OrganizationApiKeyService.assertCallerOutranksKeyCreator}), then the soft delete.
    * - **Failure modes:** `NotFoundError('Organization' | 'API key')`; `ForbiddenError` when the
    *   key's creator holds a code the caller does not (B2-11).
+   * - **Notes:** no `FOR UPDATE` read — nothing here depends on `status` or `expires_at`, and the
+   *   soft delete itself waits on the row and matches a live key only.
    */
   async delete({
     scope,
@@ -393,6 +505,22 @@ export class OrganizationApiKeyService {
     return null;
   }
 
+  /**
+   * Rotates a key: retires it and mints its replacement with the same name, scopes and expiry.
+   *
+   * @remarks
+   * - **Algorithm:** inside the organization context — the live key read `FOR NO KEY UPDATE`, role
+   *   ordering over its creator ({@link OrganizationApiKeyService.assertCallerOutranksKeyCreator}), the
+   *   expiry check, the status check, then the guarded retire and
+   *   {@link OrganizationApiKeyService.create}.
+   * - **Failure modes:** `NotFoundError('Organization' | 'API key')`; `ForbiddenError` when the
+   *   key's creator holds a code the caller does not (B2-11); `ConflictError('errors:apiKeyExpired')`
+   *   reason `api_key_expired` when `expires_at` has passed, and
+   *   `ConflictError('errors:apiKeyRevoked')` reason `api_key_revoked` when the key is turned off —
+   *   nothing is retired, and an expired key answers `api_key_expired` first; a rotate that waited behind another rotate or a revoke finds no key (`NotFoundError`);
+   *   `ConflictError('errors:apiKeyRotationConflict')` is the backstop when the retire matches
+   *   nothing.
+   */
   async rotate({
     scope,
     api_key_public_id,
@@ -409,7 +537,8 @@ export class OrganizationApiKeyService {
         const organization =
           await this.organizationRepository.findByPublicId(organization_public_id);
         if (!organization) throw new NotFoundError('Organization');
-        const existing = await this.apiKeyRepository.findByPublicId(
+        // Locked: the expiry and status checks below hold until the retire.
+        const existing = await this.apiKeyRepository.findByPublicIdForUpdate(
           api_key_public_id,
           organization.id,
         );
@@ -421,17 +550,30 @@ export class OrganizationApiKeyService {
           callerUserPublicId: created_by_user_public_id,
           callerApiKeyScopes: undefined,
         });
-        // Atomic guard against a concurrent-rotation race: softDelete only retires a not-yet-deleted
-        // key (WHERE deleted_at IS NULL) and returns null if another rotate/revoke already won. Only
-        // the rotation that wins the retire mints the single replacement; the loser conflicts rather
-        // than minting a duplicate replacement key.
+        // An expired key is past rotating: its replacement would keep the same past expiry and be
+        // dead on arrival. Refused before the retire, so the key stays listed and can still be
+        // revoked.
+        if (existing.expires_at !== null && existing.expires_at <= new Date()) {
+          throw new ConflictError('errors:apiKeyExpired').withReason('api_key_expired');
+        }
+        // A turned-off key comes back only through `update`, which checks the caller may grant its
+        // scopes; its replacement would be ACTIVE. After the expiry check: turning an expired key on
+        // would not make it rotatable, so "create a new key" is the answer that helps.
+        if (existing.status !== 'ACTIVE') {
+          throw new ConflictError('errors:apiKeyRevoked').withReason('api_key_revoked');
+        }
+        // Only the rotation that retires the key mints the replacement. The row lock above already
+        // makes a second rotate or a revoke wait (it then finds no key: 404); the guard stays so a
+        // retire that matched nothing can never mint a duplicate.
         const retired = await this.apiKeyRepository.softDelete(api_key_public_id, organization.id);
         if (!retired) {
           throw new ConflictError('errors:apiKeyRotationConflict');
         }
         return this.create({
           scope,
-          body: { name: existing.name, scopes: existing.scopes },
+          // An old key may have a scope stored twice; `create` refuses a repeat, so the replacement
+          // takes each stored scope once.
+          body: { name: existing.name, scopes: [...new Set(existing.scopes)] },
           created_by_user_public_id,
           options: { expiresAtOverride: existing.expires_at },
         });

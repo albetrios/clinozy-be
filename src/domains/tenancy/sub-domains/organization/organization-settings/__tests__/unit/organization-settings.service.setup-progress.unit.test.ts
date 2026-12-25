@@ -47,7 +47,7 @@ import type { OrganizationRepository } from '@/domains/tenancy/sub-domains/organ
 import type { OrganizationSettingsRepository } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.repository.js';
 import type { OrganizationSetupProgress } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.types.js';
 
-const organization = { id: 1, public_id: 'org_public_abc', name: 'Test Org' };
+const organization = { id: 1, public_id: 'org_public_abc', name: 'Test Org', owner_user_id: 10 };
 const scope = PRINCIPAL_SCOPE.REQUEST({
   userPublicId: 'user_public',
   organizationPublicId: 'org_public_abc',
@@ -97,7 +97,14 @@ describe('OrganizationSettingsService — the setup progress (feat-clinic-setup)
     markSetupGuideDone: vi.fn().mockResolvedValue(true),
   } as unknown as OrganizationSettingsRepository;
 
-  const service = new OrganizationSettingsService(organizationRepository, settingsRepository);
+  const userService = {
+    requireUserRecordByPublicId: vi.fn().mockResolvedValue({ is_mfa_enabled: true }),
+  };
+  const service = new OrganizationSettingsService(
+    organizationRepository,
+    settingsRepository,
+    userService,
+  );
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -281,7 +288,11 @@ describe('OrganizationSettingsService — the setup progress (feat-clinic-setup)
 
   describe('update — the MFA policy cache', () => {
     it('drops the cached policy after the commit when the security policy changes', async () => {
-      await service.update({ scope, body: { security_policy: { mfa_required: true } } });
+      await service.update({
+        scope,
+        body: { security_policy: { mfa_required: true } },
+        caller: { userPublicId: 'user_public', isMfaVerified: true },
+      });
       expect(settingsRepository.upsert).toHaveBeenCalledWith(
         organization.id,
         expect.objectContaining({ security_policy: { mfa_required: true } }),
@@ -290,7 +301,11 @@ describe('OrganizationSettingsService — the setup progress (feat-clinic-setup)
     });
 
     it('leaves the cached policy alone when the patch carries no security policy', async () => {
-      await service.update({ scope, body: { is_email_notifications_enabled: false } });
+      await service.update({
+        scope,
+        body: { is_email_notifications_enabled: false },
+        caller: { userPublicId: 'user_public', isMfaVerified: false },
+      });
       expect(invalidateOrganizationMfaPolicy).not.toHaveBeenCalled();
     });
   });

@@ -166,6 +166,10 @@ describe('MembershipService — permission cache invalidation', () => {
   });
 
   it('create invalidates user permission cache after membership is created', async () => {
+    // The owner holds another role than the one given (checked before and inside the write).
+    membershipRepository.findByUserAndOrganization
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null);
     await service.create({
       scope: asScope('org_public_abc'),
       body: { email: 'invitee@example.com', role_ids: ['role_public'] },

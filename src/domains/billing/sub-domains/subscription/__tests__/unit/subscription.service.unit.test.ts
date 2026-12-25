@@ -506,6 +506,7 @@ describe('SubscriptionService', () => {
       ).rejects.toMatchObject({
         statusCode: 422,
         message: 'errors:planNotAvailableForBillingCycle',
+        reason: 'plan_not_available_for_billing_cycle',
       });
       expect(stripeMocks.createStripeCustomer).not.toHaveBeenCalled();
       expect(stripeMocks.createStripeSubscription).not.toHaveBeenCalled();
@@ -726,6 +727,49 @@ describe('SubscriptionService', () => {
         priceId: 'price_old',
       },
     });
+  });
+
+  it('changePlan never moves Stripe back after the row committed', async () => {
+    stripeMocks.isStripeConfigured.mockReturnValue(true);
+    vi.mocked(repository.findByPublicId).mockResolvedValue({
+      ...subscriptionRow,
+      provider_subscription_id: 'sub_stripe',
+    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
+      ...plan,
+      stripe_price_monthly_id: 'price_new',
+    } as never);
+    vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValue({
+      ...plan,
+      stripe_price_monthly_id: 'price_old',
+    } as never);
+    const failingAfterCommit = new SubscriptionService(
+      organizationService,
+      planService,
+      repository,
+      paymentProvider,
+      {
+        // 1: the updated event, inside the write; 2: the response, after the commit.
+        countActiveMembers: vi
+          .fn()
+          .mockResolvedValueOnce(1)
+          .mockRejectedValueOnce(new Error('seat count read failed')),
+      } as never,
+    );
+
+    await expect(
+      failingAfterCommit.changePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        body: { plan_id: 'plan_public' },
+      }),
+    ).rejects.toThrow('seat count read failed');
+
+    // One swap to the new price, no swap back: the clinic has the new plan.
+    expect(repository.update).toHaveBeenCalledTimes(1);
+    expect(stripeMocks.updateStripeSubscription).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ options: expect.objectContaining({ priceId: 'price_new' }) }),
+    );
   });
 
   it('create fails closed when Stripe create fails — no local subscription committed', async () => {
@@ -997,6 +1041,35 @@ describe('SubscriptionService', () => {
     });
     expect(stripeMocks.updateStripeSubscription).not.toHaveBeenCalled();
     expect(repository.update).toHaveBeenCalled();
+  });
+
+  describe('changePlan to a paid plan from a free subscription Stripe does not know', () => {
+    const freePlan = { ...plan, price_monthly: '0.00', price_yearly: '0.00' };
+
+    function changeToPaidPlan() {
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(plan as never);
+      vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValue(freePlan as never);
+      return service.changePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        body: { plan_id: 'plan_public' },
+      });
+    }
+
+    it('is refused while a payment provider is configured: nothing would ever charge for it', async () => {
+      stripeMocks.isStripeConfigured.mockReturnValue(true);
+      await expect(changeToPaidPlan()).rejects.toMatchObject({
+        statusCode: 422,
+        message: 'errors:subscriptionRequiredForPaidPlan',
+        reason: 'subscription_required',
+      });
+      expect(repository.update).not.toHaveBeenCalled();
+    });
+
+    it('still works without a payment provider (local development)', async () => {
+      await changeToPaidPlan();
+      expect(repository.update).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('changePlan fails closed when Stripe price update fails — local plan unchanged', async () => {

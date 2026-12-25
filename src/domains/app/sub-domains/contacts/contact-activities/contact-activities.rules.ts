@@ -70,10 +70,14 @@ function channelOf(type: string): string | null {
   return type === CONTACT_ACTIVITY_TYPE.CALL_LOG ? 'call' : null;
 }
 
+/** Every {@link CONTACT_ACTIVITY_PLACEHOLDER} a message may hold, matched in one pass. */
+const PLACEHOLDER_PATTERN = new RegExp(Object.values(CONTACT_ACTIVITY_PLACEHOLDER).join('|'), 'g');
+
 /**
  * Fills a message's placeholders for one contact (M9, D64): `<first>` with the first name,
  * `<interest>` with the label of the open lead's first interest (empty without one) — 400 on
- * `body` when the filled text runs over 1000.
+ * `body` when the filled text runs over 1000. One pass with a replacer function, so a name is sent
+ * as written: `$&` in it is not a replacement pattern and `<interest>` in it is not filled.
  */
 function fillPlaceholders({
   body,
@@ -88,9 +92,11 @@ function fillPlaceholders({
     interest === null
       ? ''
       : (LEAD_INTEREST_LABELS[interest as keyof typeof LEAD_INTEREST_LABELS] ?? interest);
-  const filled = body
-    .replaceAll(CONTACT_ACTIVITY_PLACEHOLDER.FIRST_NAME, toText(contact?.first_name))
-    .replaceAll(CONTACT_ACTIVITY_PLACEHOLDER.INTEREST, interestLabel);
+  const values: Readonly<Record<string, string>> = {
+    [CONTACT_ACTIVITY_PLACEHOLDER.FIRST_NAME]: toText(contact?.first_name),
+    [CONTACT_ACTIVITY_PLACEHOLDER.INTEREST]: interestLabel,
+  };
+  const filled = body.replace(PLACEHOLDER_PATTERN, (placeholder) => values[placeholder] ?? '');
   if (filled.length > CONTACT_ACTIVITY_BODY_MAX) {
     throw fieldValidationError({
       field: 'body',

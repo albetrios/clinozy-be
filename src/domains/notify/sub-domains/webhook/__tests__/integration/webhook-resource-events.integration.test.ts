@@ -147,7 +147,13 @@ describe('Integration: organization resource events reach subscribed webhooks', 
       userId: owner.public_id,
       organizationPublicId: organization.public_id,
     });
-    return { owner, organization, role, webhook, token };
+    // The role an invitation gives: never the owner's own (a 400), so a second one with its codes.
+    const inviteRole = await createRoleWithPermissions({
+      organizationId: organization.id,
+      permissionCodes: [...permissionCodes],
+      createdByUserId: owner.id,
+    });
+    return { owner, organization, role, inviteRole, webhook, token };
   }
 
   async function envelopes(webhookId: number, eventType: string): Promise<Envelope[]> {
@@ -222,14 +228,14 @@ describe('Integration: organization resource events reach subscribed webhooks', 
   });
 
   it('membership.created, .updated and .deleted follow a member through add, suspend and remove', async () => {
-    const { organization, role, webhook, token } = await createSubscribedOrganization();
+    const { organization, role, inviteRole, webhook, token } = await createSubscribedOrganization();
 
     const added = await injectAuthenticated(app, {
       method: 'POST',
       url: testApiPath('/tenancy/organization/memberships'),
       token,
       headers: { 'x-idempotency-key': `membership-${randomUUID()}` },
-      payload: { email: `invitee-${randomUUID()}@example.com`, role_ids: [role.public_id] },
+      payload: { email: `invitee-${randomUUID()}@example.com`, role_ids: [inviteRole.public_id] },
     });
     expect(added.statusCode, added.body).toBe(200);
     const invited = (added.json() as { data: { id: string; status: string } }).data;
@@ -267,13 +273,13 @@ describe('Integration: organization resource events reach subscribed webhooks', 
   });
 
   it('membership.deleted also fires when a pending invitation is revoked', async () => {
-    const { role, webhook, token } = await createSubscribedOrganization();
+    const { inviteRole, webhook, token } = await createSubscribedOrganization();
     const added = await injectAuthenticated(app, {
       method: 'POST',
       url: testApiPath('/tenancy/organization/memberships'),
       token,
       headers: { 'x-idempotency-key': `membership-${randomUUID()}` },
-      payload: { email: `revoked-${randomUUID()}@example.com`, role_ids: [role.public_id] },
+      payload: { email: `revoked-${randomUUID()}@example.com`, role_ids: [inviteRole.public_id] },
     });
     expect(added.statusCode, added.body).toBe(200);
     const invited = (added.json() as { data: { id: string } }).data;

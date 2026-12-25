@@ -33,13 +33,10 @@ import {
 type MatchedPlanForCreate = Awaited<ReturnType<PlanRepository['findByStripePriceId']>>;
 
 /**
- * Resolves the local `billing_cycle` ('monthly' | 'yearly') for a Stripe price
- * id by matching against the plan's `stripe_price_*_id` columns. Falls back to
- * 'monthly' when neither column matches — a defensive default for a Stripe
- * dashboard that has only one of the two price ids populated, so the sec-B9
- * fallback INSERT path still creates a row instead of dropping the event. The
- * upstream `customer.subscription.updated` handler will reconcile any actual
- * billing-cycle drift on the next event.
+ * Resolves the local `billing_cycle` (`MONTHLY` | `YEARLY`, as `chk_subs_cycle` takes it) of a Stripe
+ * price id by matching it against the plan's `stripe_price_*_id` columns; `undefined` when neither
+ * matches. The two insert paths then fall back to `MONTHLY`, so a catalog with only one of the two
+ * price ids filled still creates a row instead of dropping the event; the update sync writes nothing.
  */
 function resolveBillingCycleForStripePrice({
   stripePriceId,
@@ -50,11 +47,10 @@ function resolveBillingCycleForStripePrice({
     stripe_price_monthly_id: string | null;
     stripe_price_yearly_id: string | null;
   };
-}): 'monthly' | 'yearly' {
-  if (stripePriceId !== undefined && plan.stripe_price_yearly_id === stripePriceId) {
-    return 'yearly';
-  }
-  return 'monthly';
+}): 'MONTHLY' | 'YEARLY' | undefined {
+  if (stripePriceId === undefined) return undefined;
+  if (plan.stripe_price_yearly_id === stripePriceId) return 'YEARLY';
+  return plan.stripe_price_monthly_id === stripePriceId ? 'MONTHLY' : undefined;
 }
 
 /** Read current item-level periods, retaining compatibility with older webhook API versions. */
@@ -462,7 +458,7 @@ export class StripeWebhookService {
      */
     const stripePriceId = firstItem?.price?.id;
     let resolvedPlanId: number | undefined;
-    // Track the matched plan so the sec-B9 fallback INSERT path can derive
+    // Track the matched plan so the sync and the sec-B9 fallback INSERT path can derive
     // `billing_cycle` from whether the Stripe price id is the monthly or
     // yearly column on the plan row.
     let matchedPlanForCreate: MatchedPlanForCreate = null;
@@ -511,6 +507,12 @@ export class StripeWebhookService {
         current_period_start: periodStart,
         current_period_end: periodEnd,
         plan_id: resolvedPlanId,
+        // A monthly → yearly move made in the Stripe Dashboard: without it the next plan change would
+        // take the monthly price of a yearly subscription. Not written when no plan price matched.
+        billing_cycle:
+          matchedPlanForCreate === null
+            ? undefined
+            : resolveBillingCycleForStripePrice({ stripePriceId, plan: matchedPlanForCreate }),
         // REQ-4: sync the seat quantity from Stripe so local `subscriptions.seats` (and thus
         // seats_total) stays in lockstep with the provider.
         seats,
@@ -725,14 +727,8 @@ export class StripeWebhookService {
       );
       return false;
     }
-    // audit-#1: `billing.subscriptions.billing_cycle` is constrained to
-    // ('MONTHLY','YEARLY') by `chk_subs_cycle`; the resolver returns lower-case,
-    // so normalise before the INSERT (the prior code inserted 'monthly' and would
-    // have failed the CHECK on the real DB).
-    const billingCycle = resolveBillingCycleForStripePrice({
-      stripePriceId,
-      plan: matchedPlanForCreate,
-    }).toUpperCase();
+    const billingCycle =
+      resolveBillingCycleForStripePrice({ stripePriceId, plan: matchedPlanForCreate }) ?? 'MONTHLY';
     const inserted = await this.subscriptionService.createFromStripeWebhookEvent({
       providerSubscriptionId,
       providerCustomerId:
@@ -929,10 +925,8 @@ export class StripeWebhookService {
       return false;
     }
 
-    const billingCycle = resolveBillingCycleForStripePrice({
-      stripePriceId,
-      plan: matchedPlan,
-    }).toUpperCase();
+    const billingCycle =
+      resolveBillingCycleForStripePrice({ stripePriceId, plan: matchedPlan }) ?? 'MONTHLY';
     const periodStart = new Date(firstItem.current_period_start * 1000);
     const periodEnd = new Date(firstItem.current_period_end * 1000);
     const canceledAt = stripeSubscription.canceled_at

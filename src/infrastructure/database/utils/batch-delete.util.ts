@@ -2,9 +2,8 @@ import { and, asc, eq, gt, inArray, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn, AnyPgTable } from 'drizzle-orm/pg-core';
 import type { PostgresDatabaseHandle } from '@/infrastructure/database/utils/database-handle.types.js';
 import { isPostgresDeleteBlockedByReferences } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import { DEFAULT_BATCH_DELETE_ROW_COUNT } from '@/shared/constants/limits.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-
-const DEFAULT_BATCH_SIZE = 5_000;
 
 /**
  * Most batches one run deletes — 250 000 rows at the default batch size. Every caller runs inside
@@ -88,7 +87,7 @@ export async function deleteInBatchesByCondition(options: {
     table,
     idColumn,
     whereCondition,
-    batchSize = DEFAULT_BATCH_SIZE,
+    batchSize = DEFAULT_BATCH_DELETE_ROW_COUNT,
     maxBatches = BATCH_DELETE_MAX_BATCHES_PER_RUN,
     logContext,
     tableLabel,

@@ -17,17 +17,29 @@ export interface OrganizationApiKeyRow {
   updated_by_user_id: number | null;
 }
 
-/** Public API-key shape returned by the API — never exposes the hash, scopes, or audit fields. */
+/**
+ * Public API-key shape returned by the API — never exposes the hash or the audit fields.
+ *
+ * @remarks `scopes` are the stored permission codes. A key still acts with at most what its creator
+ * holds now (trimmed when it signs in).
+ */
 export interface OrganizationApiKeyOutput {
   id: string;
   organization_id: string;
   name: string;
   key_prefix: string;
+  scopes: string[];
   last_used_at: string | null;
   expires_at: string | null;
   status: string;
   created_at: string;
   updated_at: string;
+  /**
+   * Whether this caller may change, rotate or revoke the key: it made the key, the key's creator is
+   * gone, or it holds every permission the creator holds now — the rule PATCH, rotate and DELETE
+   * enforce (403 `api_key_creator_outranks_caller` otherwise).
+   */
+  can_manage: boolean;
 }
 
 /** Result of `OrganizationApiKeyService.create` / `rotate` — pairs the public output with the one-time raw secret. */

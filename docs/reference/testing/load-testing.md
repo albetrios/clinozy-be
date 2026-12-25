@@ -327,9 +327,9 @@ The same signals are observable live via `GET /readyz` (verbose), `GET /metrics`
 ### 3. Auth onboarding
 
 - **File**: `src/tests/load/k6/scenarios/auth-onboarding.js`
-- **Auth**: Login with email/password, then profile and list organizations
-- **Env**: `DEMO_EMAIL`, `DEMO_PASSWORD` (defaults `demo@example.com` / `DemoPassword123!`, matching `DEMO_PASSWORD=DemoPassword123! pnpm db:seed:full`)
-- **Run**: `pnpm load:auth` (uses demo credentials by default) or `k6 run src/tests/load/k6/scenarios/auth-onboarding.js`
+- **Auth**: Login with email/password — each VU as its own credential-pool user, so failed logins never lock the demo account — then profile and list organizations
+- **Env**: none; the pool comes from `pnpm db:seed:loadtest`
+- **Run**: `pnpm load:auth` or `k6 run src/tests/load/k6/scenarios/auth-onboarding.js`
 
 ### 4. Daily ops
 

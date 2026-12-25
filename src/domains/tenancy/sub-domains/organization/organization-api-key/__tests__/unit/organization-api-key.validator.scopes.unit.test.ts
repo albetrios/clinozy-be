@@ -28,6 +28,64 @@ describe('organization-api-key.validator scope edges', () => {
     ).toThrow(ValidationError);
   });
 
+  it('rejects more than 50 scopes (the cap is on what is sent)', () => {
+    const scopes = Array.from({ length: 51 }, (_, index) => `scope:${index}`);
+    expect(() => validateCreateOrganizationApiKey({ ...baseValidPayload, scopes })).toThrow(
+      ValidationError,
+    );
+  });
+
+  it('accepts exactly 50 scopes', () => {
+    const scopes = Array.from({ length: 50 }, (_, index) => `scope:${index}`);
+    expect(validateCreateOrganizationApiKey({ ...baseValidPayload, scopes }).scopes).toHaveLength(
+      50,
+    );
+  });
+
+  it('rejects a blank scope code', () => {
+    expect(() =>
+      validateCreateOrganizationApiKey({ ...baseValidPayload, scopes: ['   '] }),
+    ).toThrow(ValidationError);
+  });
+
+  it('rejects a scope listed twice with eachCodeOnce on `scopes`', () => {
+    let thrown: unknown;
+    try {
+      validateCreateOrganizationApiKey({
+        ...baseValidPayload,
+        scopes: ['organization:read', 'organization:read', 'organization:read'],
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(ValidationError);
+    // The key, or its English when i18next is up in this worker (the error handler translates it).
+    expect((thrown as ValidationError).errors).toEqual([
+      expect.objectContaining({
+        field: 'scopes',
+        message: expect.stringMatching(/^(errors:validation\.eachCodeOnce|Each code once)$/),
+      }),
+    ]);
+  });
+
+  it('counts a scope that only differs by its surrounding spaces as a repeat (compared after trimming)', () => {
+    expect(() =>
+      validateCreateOrganizationApiKey({
+        ...baseValidPayload,
+        scopes: [' organization:read', 'organization:read'],
+      }),
+    ).toThrow(ValidationError);
+  });
+
+  it('accepts distinct scopes, trimmed', () => {
+    expect(
+      validateCreateOrganizationApiKey({
+        ...baseValidPayload,
+        scopes: ['organization:read', ' api-key:read '],
+      }).scopes,
+    ).toEqual(['organization:read', 'api-key:read']);
+  });
+
   it('rejects unknown root keys (strict)', () => {
     expect(() =>
       validateCreateOrganizationApiKey({ ...baseValidPayload, unknown: 'oops' }),

@@ -19,11 +19,13 @@ import { databaseProjectParallelism } from './worker-databases.js';
  * Run a slice in parallel (CI matrix shards): `vitest run --project unit --shard=1/3`.
  *
  * Domain filtering (CI db-bound shards):
- *   Set `VITEST_DOMAIN_FILTER=tenancy,billing` to narrow the `e2e` and
- *   `integration` projects to a subset of domains. Token `rest` additionally
- *   includes non-domain integration tests (`src/tests/integration/**`).
- *   Used by `.github/workflows/reusable-vitest-postgres-redis.yml` to split the db-bound suite
- *   across multiple runners (tenancy+billing, auth+user, notify+audit+upload+rest).
+ *   Set `VITEST_DOMAIN_FILTER=tenancy,billing` to narrow the `e2e`, `integration` and `unit-db`
+ *   projects to a subset of domains. Token `rest` additionally includes everything outside
+ *   `src/domains/` (`src/tests/integration/**`, `src/infrastructure/**`, …), so all the domains
+ *   plus `rest` are exactly the unfiltered projects — pinned by
+ *   `src/tests/unit/ci/db-shard-balance.policy.unit.test.ts`.
+ *   Used by `.github/workflows/reusable-vitest-postgres-redis.yml`, `pr-ci.yml` and
+ *   `scheduled-rls-parity.yml` to split the db-bound suite across multiple runners.
  *   Empty/unset → run everything (default).
  *
  * Security slicing (CI db-bound shards):
@@ -113,7 +115,20 @@ function buildIntegrationIncludes(): string[] {
   }
   if (filter.includeRest) {
     patterns.push('src/tests/integration/**/*.test.ts');
+    // Non-domain `__tests__/integration/` suites (e.g. src/infrastructure/cache) — without this no
+    // filter selected them, so a domain-filtered run skipped them.
+    patterns.push('src/!(domains)/**/__tests__/integration/**/*.test.ts');
   }
+  return patterns;
+}
+
+const UNIT_DB_SUFFIX = '*.db.unit.test.ts';
+
+function buildUnitDbIncludes(): string[] {
+  const filter = parseDomainFilter();
+  if (!filter) return [`src/**/${UNIT_DB_SUFFIX}`];
+  const patterns = filter.domains.map((domain) => `src/domains/${domain}/**/${UNIT_DB_SUFFIX}`);
+  if (filter.includeRest) patterns.push(`src/!(domains)/**/${UNIT_DB_SUFFIX}`);
   return patterns;
 }
 
@@ -171,6 +186,11 @@ export const vitestProjects = [
       globalSetup: ['./src/tests/global/ensure-openapi-spec.global-setup.ts'],
       // Must match `unit.maxWorkers` — CI runs `--project unit --project global` together.
       maxWorkers: '50%',
+      // Policy scans walk every TypeScript file, and a few suites boot the test app.
+      // Those finish correctly, but they exceed Vitest's 5 s test / 10 s hook defaults
+      // when the machine is busy. Match the unit budget so contention does not fail them.
+      testTimeout: 30_000,
+      hookTimeout: 60_000,
     },
   },
 
@@ -185,7 +205,8 @@ export const vitestProjects = [
     extends: true,
     test: {
       name: 'unit-db',
-      include: ['src/**/*.db.unit.test.ts'],
+      // Honors `VITEST_DOMAIN_FILTER` (see top of file).
+      include: buildUnitDbIncludes(),
       pool: 'forks',
       fileParallelism: false,
       maxWorkers: 1,

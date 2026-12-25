@@ -21,6 +21,15 @@ import {
   type SoftwareWebauthnCredential,
 } from '@/tests/helpers/webauthn-authenticator.helper.js';
 import { webauthn_credentials } from '@/domains/auth/sub-domains/auth-webauthn/webauthn-credential.schema.js';
+import { createTestOrganization } from '@/tests/factories/organization.factory.js';
+import {
+  createMembership,
+  createRoleWithPermissions,
+  seedPermissions,
+} from '@/domains/tenancy/__tests__/factories/permission.factory.js';
+import { TENANCY_PERMISSIONS } from '@/domains/tenancy/tenancy.permissions.js';
+import { organization_settings } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.schema.js';
+import { resolvePersonalOrganizationPublicId } from '@/domains/tenancy/sub-domains/organization/resolve-active-organization.js';
 import type { FastifyInstance } from 'fastify';
 
 /** The browser origin the passkey ceremonies run on — the `ALLOWED_ORIGINS` entry from `src/tests/setup.ts`. */
@@ -134,7 +143,8 @@ describe('Auth e2e: WebAuthn passkey enrolment and sign-in', () => {
       headers: { origin: BROWSER_ORIGIN },
       payload: registration.payload,
     });
-    expect(registrationReplay.statusCode).toBe(401);
+    // 400, never 401: the person adding a passkey is signed in.
+    expect(registrationReplay.statusCode).toBe(400);
 
     const listResponse = await injectAuthenticated(app, {
       method: 'GET',
@@ -294,5 +304,59 @@ describe('Auth e2e: WebAuthn passkey enrolment and sign-in', () => {
     const storedCredentials = await getOperatorDatabase().select().from(webauthn_credentials);
     expect(storedCredentials).toHaveLength(1);
     expect(storedCredentials[0]?.credential_id).toBe(credential.credentialId);
+  });
+
+  // The 2FA step a person without 2FA cannot pass locked them out; a passkey sign-in now lets them
+  // in, with the clinic that requires 2FA left out.
+  it('signs a person without 2FA in by passkey while a clinic of theirs requires 2FA, leaving that clinic out', async () => {
+    await seedPermissions(Object.values(TENANCY_PERMISSIONS));
+    const { user, token, sessionPublicId } = await createSignedInUser(
+      'webauthn-passkey-clinic-two-factor@example.com',
+    );
+    await seedRecentStepUpForTestUser(user.public_id, sessionPublicId);
+    const credential = createSoftwareWebauthnCredential();
+    const registration = await registerPasskey({ token, credential });
+    expect(registration.response.statusCode).toBe(200);
+
+    const owner = await createTestUser({ email: 'webauthn-passkey-clinic-owner@example.com' });
+    const clinic = await createTestOrganization({ ownerUserId: owner.id });
+    await getOperatorDatabase()
+      .insert(organization_settings)
+      .values({
+        organization_id: clinic.id,
+        security_policy: { mfa_required: true },
+        default_locale: 'en',
+      });
+    const role = await createRoleWithPermissions({
+      organizationId: clinic.id,
+      permissionCodes: [TENANCY_PERMISSIONS.MEMBERSHIP_READ],
+    });
+    await createMembership({ userId: user.id, organizationId: clinic.id, roleId: role.id });
+
+    const authenticationOptions = await requestAuthenticationOptions(user.email);
+    const signInResponse = await submitAssertion({
+      challenge_token: authenticationOptions.challenge_token,
+      response: createSoftwareAuthenticationResponse({
+        credential,
+        requestOptions: authenticationOptions.options,
+        origin: BROWSER_ORIGIN,
+        userHandle: registration.userHandle,
+      }),
+    });
+
+    expect(signInResponse.statusCode, signInResponse.body).toBe(200);
+    const body = signInResponse.json() as {
+      data: { mfa_required?: boolean; access_token?: string };
+    };
+    expect(body.data.mfa_required).toBeUndefined();
+    expect(body.data.access_token).toEqual(expect.any(String));
+    const claims = JSON.parse(
+      Buffer.from(String(body.data.access_token).split('.')[1]!, 'base64url').toString('utf8'),
+    ) as { org?: string };
+    expect(claims.org).not.toBe(clinic.public_id);
+    // The passkey sign-in self-heals the personal organization and signs into it.
+    expect(claims.org).toBe(
+      await resolvePersonalOrganizationPublicId({ ownerUserInternalId: user.id }),
+    );
   });
 });

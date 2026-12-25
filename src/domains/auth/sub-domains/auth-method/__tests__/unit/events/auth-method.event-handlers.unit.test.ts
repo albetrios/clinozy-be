@@ -15,7 +15,8 @@ vi.mock('@/infrastructure/mail/queues/mail.queue.js', () => ({
   dispatchOutboxEmail: (...arguments_: unknown[]) => dispatchOutboxEmailMock(...arguments_),
 }));
 
-vi.mock('@/infrastructure/mail/mail.service.js', () => ({
+vi.mock('@/infrastructure/mail/mail.service.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   isMailConfigured: vi.fn(() => true),
 }));
 
@@ -83,6 +84,24 @@ describe('auth event handlers', () => {
       }),
     );
     expect(dispatchOutboxEmailMock).toHaveBeenCalledOnce();
+  });
+
+  it('escapes the reset link in the email, since the locale string is HTML', async () => {
+    await emitAndFlushOnCommit({
+      type: AUTH_EVENT.PASSWORD_RESET_REQUESTED,
+      payload: {
+        email: 'user@example.com',
+        reset_token: 'token"><script>alert(1)</script>&x=1',
+        expires_in_minutes: 60,
+      },
+      timestamp: new Date(),
+    });
+
+    const html = String(recordOutboxEmailMock.mock.calls[0]?.[0]?.html);
+    expect(html).toContain(
+      '/auth/password/reset?token=token&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;&amp;x=1">',
+    );
+    expect(html).not.toContain('<script>');
   });
 
   it.each([

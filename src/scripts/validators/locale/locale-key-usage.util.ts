@@ -103,3 +103,79 @@ export function findUndefinedKeyReferences(): UndefinedKeyReference[] {
 
   return violations;
 }
+
+/** A 404 resource noun that has no `errors:resources.<noun>` in a locale. */
+export type UntranslatedNotFoundResource = {
+  file: string;
+  line: number;
+  resource: string;
+  locale: string;
+};
+
+/**
+ * Where runtime code writes the English noun a `NotFoundError` names, which the error handler
+ * translates through `errors:resources.<noun>`: the literal argument, and a `*_RESOURCE` constant
+ * passed in its place. A `messageKey`-shaped value (`errors:…`) is not a noun and is skipped.
+ */
+const NOT_FOUND_RESOURCE_PATTERNS: readonly RegExp[] = [
+  /new NotFoundError\(\s*'([^']+)'/g,
+  /\bconst [A-Z_]+_RESOURCE = '([^']+)'/g,
+];
+
+/**
+ * The clinic records' 404 nouns: `BaseRecordService` throws `NotFoundError(descriptor.label)` (the
+ * first `label` of the `super(…)` call) and `NotFoundError(parent.label)`. The `label` of a
+ * reference (`{ field: 'patient_id', label: 'patient' }`) names a field in a 400, not a 404 noun.
+ */
+const RECORD_LABEL_PATTERNS: readonly RegExp[] = [
+  /\bsuper\(\w+, \{[\s\S]*?\blabel: '([^']+)'/g,
+  /\bparent: \{[^}]*\blabel: '([^']+)'/g,
+];
+
+/** The record services, whose labels {@link RECORD_LABEL_PATTERNS} read. */
+const RECORD_SERVICE_PATH_PATTERN = /^src\/domains\/app\/.*\.service\.ts$/;
+
+/** The resource nouns each locale translates, read from its `errors.json` `resources`. */
+function loadResourceNounsByLocale(): Map<string, Set<string>> {
+  const locales = readdirSync(LOCALES_ROOT, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+  return new Map(
+    locales.map((locale) => {
+      const errors = JSON.parse(
+        readFileSync(join(LOCALES_ROOT, locale, 'errors.json'), 'utf-8'),
+      ) as { resources?: Record<string, unknown> };
+      return [locale, new Set(Object.keys(errors.resources ?? {}))] as const;
+    }),
+  );
+}
+
+/**
+ * Scans runtime `src/**` TypeScript for the nouns a `NotFoundError` names — literal, `*_RESOURCE`
+ * constant, or a clinic record's `label` — and returns each one missing from a locale's
+ * `errors.json` `resources` (an untranslated noun read as "resources.Patient not found"). Every
+ * locale folder under `src/shared/locales/` is checked.
+ */
+export function findUntranslatedNotFoundResources(): UntranslatedNotFoundResource[] {
+  const nounsByLocale = loadResourceNounsByLocale();
+  const violations: UntranslatedNotFoundResource[] = [];
+  for (const absolutePath of collectTypeScriptFiles({ directory: SRC_ROOT })) {
+    const relativePath = relative(process.cwd(), absolutePath);
+    if (isExcluded(relativePath)) continue;
+    const patterns = RECORD_SERVICE_PATH_PATTERN.test(relativePath)
+      ? [...NOT_FOUND_RESOURCE_PATTERNS, ...RECORD_LABEL_PATTERNS]
+      : NOT_FOUND_RESOURCE_PATTERNS;
+    const source = readFileSync(absolutePath, 'utf-8');
+    for (const match of patterns.flatMap((pattern) => [...source.matchAll(pattern)])) {
+      const resource = match[1] ?? '';
+      if (resource.includes(':')) continue;
+      const line = source.slice(0, match.index).split('\n').length;
+      for (const [locale, nouns] of nounsByLocale) {
+        if (!nouns.has(resource)) {
+          violations.push({ file: relativePath, line, resource, locale });
+        }
+      }
+    }
+  }
+  return violations;
+}

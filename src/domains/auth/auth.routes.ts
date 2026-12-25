@@ -58,7 +58,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     schema: {
       summary: 'Login with email and password',
       description:
-        'Authenticates a user with email and password credentials. Returns access and refresh tokens on success. If MFA is enabled, returns a challenge requiring a second factor.',
+        'Authenticates a user with email and password credentials. Returns access and refresh tokens on success. If MFA is enabled, or an organization of the user requires it, returns a challenge requiring a second factor; a user without MFA then signs in with an emailed code, a provider or a passkey.',
       tags: ['Auth'],
       body: LoginDto,
     },
@@ -108,7 +108,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'List available OAuth providers',
         description:
-          'Returns a list of configured OAuth providers (e.g. Google, GitHub) available for login.',
+          'Returns the OAuth providers a person can sign in with here (Google, GitHub) — only those whose credentials are configured; starting another one is a 404.',
         tags: ['OAuth'],
       },
     },
@@ -176,7 +176,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Complete MFA during login',
         description:
-          'Completes the login flow for an MFA-enabled account. Requires the short-lived mfa_session_token issued by POST /auth/login after password verification, plus a valid TOTP or recovery code. Returns access and refresh tokens and sets the session cookie on success.',
+          'Completes the login flow for an MFA-enabled account. Requires the short-lived mfa_session_token issued by POST /auth/login after password verification, plus a valid TOTP or recovery code. Returns access and refresh tokens and sets the session cookie on success. A wrong code is a 401 with reason `mfa_code_wrong`; too many wrong TOTP codes answer 429 `mfa_locked` with `Retry-After` — a recovery code still works then.',
         tags: ['MFA'],
         body: MfaLoginVerifyDto,
       },
@@ -266,7 +266,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Change current password',
         description:
-          "Changes the authenticated user's password. Requires the current password for verification.",
+          "Changes the authenticated user's password. Requires the current password for verification: a wrong one is a 400 on `current_password` with reason `current_password_incorrect`, and an account without a password is refused with 409 `password_not_set`.",
         tags: ['Password'],
         body: ChangePasswordDto,
       },
@@ -313,7 +313,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Confirm MFA enrollment (phase 2 of 2)',
         description:
-          'Verifies a 6-digit TOTP code against the secret staged by `POST /auth/me/mfa/enroll`. On success the auth method is persisted, recovery codes are generated and hashed, and is_mfa_enabled is flipped. The current session is marked as having proved a second factor (organizations requiring MFA admit it after the next switch or refresh). The plaintext recovery codes are returned EXACTLY ONCE in this response.',
+          'Verifies a 6-digit TOTP code against the secret staged by `POST /auth/me/mfa/enroll`. On success the auth method is persisted, recovery codes are generated and hashed, and is_mfa_enabled is flipped. The current session is marked as having proved a second factor (organizations requiring MFA admit it after the next switch or refresh). The plaintext recovery codes are returned EXACTLY ONCE in this response. A wrong or already used code is a 400 on `code` with reason `mfa_code_wrong`, and an expired or missing enrollment a 400 with reason `mfa_enroll_expired` — in both cases start again with `POST /auth/me/mfa/enroll` (each staged secret takes one try).',
         tags: ['MFA'],
         body: MfaEnrollConfirmDto,
       },
@@ -345,7 +345,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Complete passkey registration',
         description:
-          'Verifies the attestation response from a WebAuthn registration ceremony and persists the credential. Requires recent step-up authentication.',
+          'Verifies the attestation response from a WebAuthn registration ceremony and persists the credential. Requires recent step-up authentication. A spent, expired or mismatched challenge is a 400 on `challenge_token` — request new options.',
         tags: ['WebAuthn'],
         body: webauthnRegisterVerifyDto,
       },
@@ -406,7 +406,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Remove MFA method',
         description:
-          'Deletes an enrolled MFA method. Cannot remove the last MFA method if MFA is required by organization policy.',
+          "Deletes an enrolled MFA method. Cannot remove the last MFA method if MFA is required by organization policy. A method that is gone, unknown or not the caller's is a 404.",
         tags: ['MFA'],
         params: mfaMethodIdParamsDto,
       },
@@ -452,7 +452,9 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/me/context',
     {
       onRequest: [app.authenticate],
-      ...STRICT_AUTHED_RATE_LIMIT,
+      // A read every open tab repeats once a minute, not a credential write: the strict cap of 10
+      // would lock out a person with several windows, page loads included.
+      ...MODERATE_AUTHED_RATE_LIMIT,
       schema: {
         summary: 'Get my session context',
         description:
@@ -485,7 +487,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Add auth method',
         description:
-          "Links a new authentication method (e.g. OAuth provider) to the authenticated user's account.",
+          "Adds the email-code sign-in way to the authenticated user's account (`method_type` `EMAIL_CODE`, the only type this route accepts — OAuth is linked by the provider callback). A person holds one email-code way: a second one is refused with 409 `email_code_already_added`.",
         tags: ['Auth Method'],
         body: CreateAuthMethodDto,
       },
@@ -517,7 +519,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'List my active sessions',
         description:
-          'Returns all active sessions for the authenticated user, including the source IP and parsed device/browser info.',
+          "Returns the authenticated user's live sessions — only those a refresh would still accept: not signed out, used within the idle limit (AUTH_SESSION_IDLE_TIMEOUT_SECONDS) and inside the absolute lifetime (AUTH_SESSION_ABSOLUTE_TIMEOUT_SECONDS, expires_at). Each with the source IP and parsed device/browser info.",
         tags: ['Session'],
       },
     },

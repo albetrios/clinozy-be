@@ -3,7 +3,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Redis } from 'ioredis';
 import { redisConnection } from '@/infrastructure/cache/redis.client.js';
-import { captureMessage } from '@/infrastructure/observability/sentry/sentry.js';
+import {
+  addSentryBreadcrumb,
+  captureMessage,
+} from '@/infrastructure/observability/sentry/sentry.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   FIFTEEN_SECONDS_MS,
@@ -30,10 +33,7 @@ const DEFAULT_STATE: CircuitStateData = {
 };
 
 type CircuitMutateCommand =
-  | 'record_success'
-  | 'record_failure'
-  | 'attempt_half_open'
-  | 'force_open';
+  'record_success' | 'record_failure' | 'attempt_half_open' | 'force_open';
 
 interface CircuitBreakerOptions {
   name: string;
@@ -44,6 +44,12 @@ interface CircuitBreakerOptions {
 }
 
 const CIRCUIT_KEY_PREFIX = 'circuit:';
+
+/**
+ * The most often one circuit reports a local fallback — the first at once, then once per interval
+ * with the count since.
+ */
+const CIRCUIT_FALLBACK_REPORT_INTERVAL_MS = MILLISECONDS_PER_MINUTE;
 
 const circuitMutateLua = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), 'lua', 'circuit-mutate.lua'),
@@ -123,6 +129,31 @@ export class CircuitBreaker {
 
   /** In-memory fallback when Redis get/set fails (e.g. connection error). */
   private localState: CircuitStateData = { ...DEFAULT_STATE };
+
+  /**
+   * Per Redis failure kind (the state read, the state write): when this circuit last reported it
+   * and how many happened since — folded into the next report (no flood while Redis is down).
+   */
+  private readonly redisFailureReports = new Map<
+    'read' | 'write',
+    { lastReportAtMs: number; unreportedCount: number }
+  >();
+
+  /**
+   * Counts one Redis failure of `kind`; returns how many to report now (this one included) — the
+   * first at once, then at most once per {@link CIRCUIT_FALLBACK_REPORT_INTERVAL_MS} — or `null`.
+   */
+  private takeRedisFailureReport(kind: 'read' | 'write'): number | null {
+    const nowMs = Date.now();
+    const report = this.redisFailureReports.get(kind) ?? { lastReportAtMs: 0, unreportedCount: 0 };
+    report.unreportedCount += 1;
+    this.redisFailureReports.set(kind, report);
+    if (nowMs - report.lastReportAtMs < CIRCUIT_FALLBACK_REPORT_INTERVAL_MS) return null;
+    const count = report.unreportedCount;
+    report.lastReportAtMs = nowMs;
+    report.unreportedCount = 0;
+    return count;
+  }
 
   constructor(options: CircuitBreakerOptions) {
     this.name = options.name;
@@ -204,7 +235,13 @@ export class CircuitBreaker {
       if (!raw) return null;
       return this.syncLocalFromRedis(raw);
     } catch (error) {
-      logger.warn({ error, circuit: this.name }, 'circuit-breaker.redis.get.failed');
+      const failureCount = this.takeRedisFailureReport('read');
+      if (failureCount !== null) {
+        logger.warn(
+          { error, circuit: this.name, failureCount },
+          'circuit-breaker.redis.get.failed',
+        );
+      }
       return null;
     }
   }
@@ -212,23 +249,42 @@ export class CircuitBreaker {
   private reportMutateMetrics({
     latencyMs,
     fallbackLocal,
+    error,
+    command,
   }: {
     latencyMs: number;
     fallbackLocal: boolean;
+    error?: unknown;
+    command?: CircuitMutateCommand;
   }): void {
-    logger.info(
-      { circuit: this.name, latencyMs, fallbackLocal },
-      fallbackLocal ? 'circuit.mutate.fallback_local_count' : 'circuit.mutate.latency_ms',
-    );
-    if (fallbackLocal) {
-      captureMessage({
-        message: `Circuit breaker "${this.name}" fell back to local state`,
-        options: {
-          level: 'warning',
-          extra: { circuit: this.name, latencyMs, metric: 'circuit.mutate.fallback_local_count' },
-        },
-      });
+    if (!fallbackLocal) {
+      logger.info({ circuit: this.name, latencyMs, fallbackLocal }, 'circuit.mutate.latency_ms');
+      return;
     }
+    // While Redis is down every call falls back: report the first, then at most once a minute
+    // per circuit with how many fell back since — never one Sentry event per call.
+    const fallbackCount = this.takeRedisFailureReport('write');
+    if (fallbackCount === null) return;
+    logger.warn(
+      { error, circuit: this.name, command, fallbackCount },
+      'circuit-breaker.redis.unavailable.fallback_local',
+    );
+    logger.info(
+      { circuit: this.name, latencyMs, fallbackLocal, fallbackCount },
+      'circuit.mutate.fallback_local_count',
+    );
+    captureMessage({
+      message: `Circuit breaker "${this.name}" fell back to local state`,
+      options: {
+        level: 'warning',
+        extra: {
+          circuit: this.name,
+          latencyMs,
+          fallbackCount,
+          metric: 'circuit.mutate.fallback_local_count',
+        },
+      },
+    });
   }
 
   /**
@@ -255,12 +311,13 @@ export class CircuitBreaker {
       this.reportMutateMetrics({ latencyMs: Date.now() - startedAt, fallbackLocal: false });
       return next;
     } catch (error) {
-      logger.warn(
-        { error, circuit: this.name, command },
-        'circuit-breaker.redis.unavailable.fallback_local',
-      );
       const next = this.applyLocalMutation(command);
-      this.reportMutateMetrics({ latencyMs: Date.now() - startedAt, fallbackLocal: true });
+      this.reportMutateMetrics({
+        latencyMs: Date.now() - startedAt,
+        fallbackLocal: true,
+        error,
+        command,
+      });
       return next;
     }
   }
@@ -282,8 +339,21 @@ export class CircuitBreaker {
     level: 'warning' | 'info';
     extra?: Record<string, unknown> | undefined;
   }): void {
+    const message = `Circuit breaker "${this.name}" state: ${state}`;
+    // Only OPEN is an alert. HALF_OPEN and CLOSED are the recovery trail: as Sentry messages they
+    // became issues of their own on every probe, so they ride as
+    // breadcrumbs on the next captured event instead; the logger line above each call keeps them.
+    if (level === 'info') {
+      addSentryBreadcrumb({
+        category: 'circuit-breaker',
+        message,
+        level,
+        data: { circuit: this.name, state, ...extra },
+      });
+      return;
+    }
     captureMessage({
-      message: `Circuit breaker "${this.name}" state: ${state}`,
+      message,
       options: {
         level,
         extra: { circuit: this.name, state, ...extra },

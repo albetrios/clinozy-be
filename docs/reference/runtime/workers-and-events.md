@@ -89,7 +89,7 @@ Producers fail fast while Redis is unreachable or full (`noeviction` rejects wri
 | Notification | row written, then deleted when its dispatch fails | not recovered — dropped by design |
 | Data export | `auth.user_data_exports` row, left `pending` | `reclaim-pending-user-data-exports` — a repeatable job on the export queue itself, every 5 min, re-enqueues exports still `pending` after 5 min; the job id is the export's public id |
 
-An enqueue failure never marks an outbox row failed: it leaves the row for its sweep.
+An enqueue failure never marks an outbox row failed: it leaves the row for its sweep. Every producer and every job name not itself scheduled is listed with its recovery — a sweep the scheduler registers, or why it is not recovered — in `src/tests/global/enqueue-recovery.global.test.ts`.
 
 ### Prometheus metrics (BullMQ)
 
@@ -98,6 +98,7 @@ When **`METRICS_ENABLED=true`**, workers export BullMQ telemetry to the shared P
 | Metric                                                | Source                                                                                                         |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `bullmq_queue_{waiting,active,delayed,failed}{queue}` | `refreshBullMQQueueGauges()` — called from `refreshMetricsBeforeScrape()` before `GET /metrics`                |
+| `bullmq_queue_oldest_waiting_seconds{queue}` | the same refresh — age of the oldest waiting job, one read-only Lua call per queue; a failed read drops the series |
 | `bullmq_job_duration_seconds{queue,job_name}`         | `attachBullMQJobMetrics()` on worker `completed` — attached to every worker by `bootstrap.ts`, with the dead-letter hook and the heartbeat |
 | `bullmq_provider_outage_parked_jobs_total{queue,provider,reason}` | `createProviderPausableWorker` — each job parked by a provider outage or throttle ([Provider outage pause](#provider-outage-pause)) |
 
@@ -158,7 +159,7 @@ minutes until the provider is back; then everything that waited is processed.
   limiter. Every pausable worker declares `PROVIDER_OUTAGE_PAUSABLE_LIMITER` (a million jobs a
   second — never reached). Without it the pause held only the replica that set it, and only for
   BullMQ's 30-second `maximumRateLimitDelay`.
-- **Throttle ≠ outage:** a provider saying "slow down" (Resend 429 `rate_limit_exceeded`) is not
+- **Throttle ≠ outage:** a provider saying "slow down" (a Resend 429 other than a spent quota) is not
   an outage. It does not count against the circuit; the processor reports it with the provider's
   `Retry-After` (`ProviderOutageError.retryAfterMs`) and the queue pauses only that long. A pause
   only ever extends — a one-second throttle never cuts a five-minute outage pause short. Resend's
@@ -215,7 +216,7 @@ HTTP requests set `app.current_organization_public_id` per unit of work: the aut
 
 | Context wrapper                                                             | GUC / purpose                                                            |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `withAppDatabaseContext` (organization job scope) / `runOrganizationScopedWorkerJob` | `app.current_organization_public_id` — tenant mutations and reads               |
+| `withAppDatabaseContext` (organization job scope) / `runOrganizationScopedWorkerJob` | `app.current_organization_public_id` — tenant mutations and reads; given the job's `userPublicId` also `app.current_user_public_id`, so a job about one person can read that person's own rows (the notification dispatch reads the recipient's `auth.users` row) |
 | `MAINTENANCE_SCOPE.GLOBAL_RETENTION_CLEANUP` / `runGlobalRetentionWorkerJob` | `app.global_retention_cleanup` — cross-tenant tombstone retention       |
 | `withAppDatabaseContext` (user job scope) / `runUserScopedWorkerJob`  | `app.current_user_public_id` — GDPR export                                      |
 | `MAINTENANCE_SCOPE.SESSION_RETENTION_CLEANUP`                               | `app.session_retention_cleanup` — session cleanup worker                 |
@@ -287,10 +288,11 @@ Operational sizing per family is documented in [resource-limits.md → Worker Po
 
 - A failure is **final** when retries are exhausted (`job.attemptsMade >= (job.opts.attempts ?? 1)`) or the job threw BullMQ `UnrecoverableError` (a job that can never succeed — a missing row, an unreadable secret). `attachDeadLetterAndAlerting` then records it in `audit.dead_letter_jobs` (with its `replay_depth`) and mirrors it to **`<source-queue-name>-dlq`** with a snake_case snapshot (`original_queue`, `original_job_id`, `original_data_summary`, `failed_reason`, `replay_depth`, …). `failed_reason` / `error_stack` are redacted first: a database failure is stored as `Database query failed (SQLSTATE …, constraint …, table …)` — never Drizzle's `Failed query: … params: …` or the driver's row `detail` (C-1). BullMQ's own `failedReason` on the failed job hash is the thrown message as-is.
 - Transient failures: `queue.job.retry` at **warn**. Final failures: `queue.job.final_failure`, one Sentry event per failure (fingerprint `worker_final_failure` + queue + job name). An error that declares `expectedFinalFailure: true` (a customer webhook endpoint that never accepted the delivery) is recorded the same way but logged `queue.job.final_failure_expected` at **warn** with no Sentry event. Do not call `captureException` from per-job `failed` handlers (duplicates across retries).
-- The `dlq-auto-retry` sweeper replays each ledger row of a replayable queue (`webhook-delivery`, `notification`; mail and Stripe webhook rows carry their own retry) once, after the cooldown, through the source queue's own producer, one level deeper in its lineage (`dlqReplayAttempt`); a lineage stops at `DLQ_AUTO_RETRY_MAX_COUNT`. See [dlq-runbook.md](../../process/dlq-runbook.md).
+- The `dlq-auto-retry` sweeper replays each ledger row of a replayable queue (`webhook-delivery`, `notification`; mail and Stripe webhook rows carry their own retry) once, after the cooldown, through the source queue's own producer, one level deeper in its lineage (`dlqReplayAttempt`); a lineage stops at `DLQ_AUTO_RETRY_MAX_COUNT`. Before it, the same tick emails `GLOBAL_ADMIN_EMAILS` one digest of the ledger rows not yet alerted (`admin_alerted_at`). See [dlq-runbook.md](../../process/dlq-runbook.md).
 - Workers return `{ worker, queueName, close }` (`WorkerHandle` in `bootstrap.ts`).
 - Bull Board lists each `-dlq` next to its source queue when enabled.
 - **Mirror bounds:** no worker consumes a `-dlq` mirror, so its snapshots stay `waiting` and BullMQ's `removeOnComplete` / `removeOnFail` never fire for them. A mirror holds at most `DEAD_LETTER_MIRROR_MAX_JOBS` (1,000) snapshots — past that a final failure is still recorded in `audit.dead_letter_jobs` and alerted, only not mirrored (`queue.dead_letter.mirror_full`) — and `trimDeadLetterQueueMirrors` removes snapshots older than 30 days on every DLQ-depth tick (`queue.dead_letter.trimmed`). A failure storm cannot fill the Redis every queue runs on.
+- **Self-clearing scheduled runs:** on the DLQ-depth tick, before the depth sample, `removeRecoveredScheduledDeadLetters` removes a scheduled run's snapshot (original job id `repeat:<scheduler>:<ms>`) once a later run of the same schedule has completed (`queue.dead_letter.recovered`), so an outage's backlog of sweep and retention runs clears itself, and its `queue.dlq.depth.high` alert with it, once the cause is fixed. One-off jobs (an email, a webhook delivery, a notification) are never removed this way, and the ledger keeps every failure.
 - On shutdown: close workers, then `closeDeadLetterQueues()`, then Redis (`src/worker.ts`).
 - **Poison messages** (payload that fails `*.job.schema.ts` validation) never burn the retry budget: each worker entry point validates `job.data` via `parseJobDataOrDeadLetter` (`src/infrastructure/queue/dlq/poison-job.util.ts`), which records the dead-letter (Postgres + Redis mirror) and throws BullMQ `UnrecoverableError`, marked `markDeadLetterRecorded`, so remaining attempts are skipped. `attachDeadLetterAndAlerting` alerts on it without a second record. The producer-side `parseBullMQJobData` still throws a plain error — enqueue is not a retry path.
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { SUPPORTED_LANGUAGES } from '@/shared/constants/i18n.constants.js';
 import { moneySchema } from '@/shared/utils/validation/record-fields.util.js';
+import { storableString } from '@/shared/utils/validation/validation.util.js';
 
 /**
  * Prototype-pollution-prone keys rejected from the `security_policy` JSONB record (route-audit
@@ -22,7 +23,9 @@ export const PROTO_POLLUTION_KEYS = new Set(['__proto__', 'constructor', 'protot
  * locales the API actually translates (`en`, `es`); `security_policy` is a
  * bounded free-form record persisted as JSONB — max 50 keys, keys ≤ 100 chars
  * (and never `__proto__`/`constructor`/`prototype`), scalar values only
- * (string ≤ 500, number, boolean, null).
+ * (string ≤ 500, number, boolean, null); no key or string value may hold a NUL (U+0000).
+ * `mfa_required`, when sent, must be a boolean: sign-in enforces only `mfa_required === true`, so a
+ * `"true"` or `1` would read as on and enforce nothing.
  */
 export const updateOrganizationSettingsDto = z
   .object({
@@ -36,8 +39,8 @@ export const updateOrganizationSettingsDto = z
     deleted_record_purge_days: z.number().int().min(1).max(90).optional(),
     security_policy: z
       .record(
-        z.string().min(1).max(100),
-        z.union([z.string().max(500), z.number(), z.boolean(), z.null()]),
+        storableString().min(1).max(100),
+        z.union([storableString().max(500), z.number(), z.boolean(), z.null()]),
       )
       .refine((record) => Object.keys(record).length <= 50, {
         message: 'errors:validation.securityPolicyTooManyKeys',
@@ -45,6 +48,11 @@ export const updateOrganizationSettingsDto = z
       .refine((record) => !Object.keys(record).some((key) => PROTO_POLLUTION_KEYS.has(key)), {
         message: 'errors:validation.reservedSecurityPolicyKey',
       })
+      .refine(
+        (record) =>
+          !Object.hasOwn(record, 'mfa_required') || typeof record.mfa_required === 'boolean',
+        { message: 'errors:validation.mfaRequiredNotBoolean' },
+      )
       .optional(),
   })
   .strict();

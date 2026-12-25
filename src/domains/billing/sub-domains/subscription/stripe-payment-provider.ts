@@ -76,6 +76,13 @@ function buildStripeCustomerEmail(organizationPublicId: string): string {
   return `billing+${organizationPublicId}@${fromAddress.slice(atIndex + 1)}`;
 }
 
+/** Whether Stripe answered a request from its idempotency cache (`Idempotent-Replayed: true`). */
+function wasIdempotentReplay(response: unknown): boolean {
+  const headers = (response as { lastResponse?: { headers?: Record<string, string | undefined> } })
+    ?.lastResponse?.headers;
+  return headers?.['idempotent-replayed'] === 'true';
+}
+
 /**
  * Stripe implementation of {@link PaymentProvider}.
  *
@@ -241,13 +248,24 @@ export class StripePaymentProvider implements PaymentProvider {
   }): Promise<void> {
     if (!isStripeConfigured()) return;
     try {
-      await updateStripeSubscription({
+      const updated = await updateStripeSubscription({
         subscriptionId: providerSubscriptionId,
         options: omitUndefined({
           priceId: providerPriceId,
           idempotencyKey,
         }),
       });
+      if (wasIdempotentReplay(updated)) {
+        // Stripe answered this key's first response without applying the swap again. A failed local
+        // write may have moved the subscription back since (compensatePlanChange), so the replay
+        // proves nothing about the price Stripe bills now: set it once more, under no replayed key,
+        // before the caller writes the row.
+        logger.warn({ providerSubscriptionId }, 'stripe.subscription.change_plan.replay_reapplied');
+        await updateStripeSubscription({
+          subscriptionId: providerSubscriptionId,
+          options: { priceId: providerPriceId },
+        });
+      }
     } catch (error) {
       logger.error({ error }, 'stripe.subscription.change_plan.failed');
       throw toPaymentProviderFailure(error);

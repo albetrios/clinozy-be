@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { UnrecoverableError } from 'bullmq';
-import { sendEmail } from '@/infrastructure/mail/mail.service.js';
+import { type MailTag, sendEmail } from '@/infrastructure/mail/mail.service.js';
 import { ResendApiError } from '@/infrastructure/mail/resend-api.error.js';
 import { MAIL_QUEUE_MAX_ATTEMPTS } from '@/infrastructure/mail/queues/mail.queue.js';
 import {
@@ -111,7 +111,7 @@ export type ProcessMailOutboxJobResult =
  *   and no retry fixes it (it used to stay `sending` and loop through the sweeper forever);
  *   a Resend outage (`ProviderOutageError` — the circuit is open, or this failure left it open or
  *   half-open) is never terminal, even on the last attempt: the claim is released and the worker
- *   pauses the queue until Resend is back; so is a Resend throttle (429 `rate_limit_exceeded`),
+ *   pauses the queue until Resend is back; so is a Resend throttle (any 429 but a spent quota),
  *   which pauses it for Resend's `Retry-After`; a Resend per-email rejection fails the row and
  *   completes as `rejected`. With `MAIL_RESERVED_DOMAIN_SKIP_ENABLED` (local and development only)
  *   recipients on a reserved domain are dropped before the send, and a row left with none is
@@ -248,7 +248,7 @@ async function processMailOutboxJobInner({
         html: outboxRow.html,
         text: outboxRow.text_body ?? undefined,
         replyTo: outboxRow.reply_to ?? undefined,
-        tags: (outboxRow.tags as { name: string; value: string }[] | null) ?? undefined,
+        tags: (outboxRow.tags as MailTag[] | null) ?? undefined,
         idempotencyKey: buildMailOutboxIdempotencyKey(outboxRow.resend_idempotency_token),
         requestId,
       }),

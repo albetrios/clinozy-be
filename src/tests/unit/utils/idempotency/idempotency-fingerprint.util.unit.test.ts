@@ -149,7 +149,44 @@ describe('responseBodyContainsSecretFields', () => {
     }
   });
 
-  it('sec-C/M #12: catches sensitive fields via the isSensitiveKey backstop (beyond the named allowlist)', () => {
+  it('keeps an answer whose secret-named field holds null, so its create is replayed', () => {
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({ data: { id: 'pim_1', file_url: null, thumbnail_url: null } }),
+      ),
+    ).toBe(false);
+    expect(
+      responseBodyContainsSecretFields(JSON.stringify({ data: { access_token: null, id: 'x' } })),
+    ).toBe(false);
+    // A secret-named object, even an empty one, still counts as a value.
+    expect(responseBodyContainsSecretFields(JSON.stringify({ data: { refresh_token: {} } }))).toBe(
+      true,
+    );
+  });
+
+  // The logs hide personal data, but it is not a secret: a branch, contact or supplier always
+  // answers an `email` key, and a repeated key must replay that answer, not run the write again.
+  it('keeps an answer that carries personal data only: email, phone, names, notes', () => {
+    const contact = {
+      id: 'con_p3k8w2m9x4r7n1v5a1b2c',
+      email: 'riya@example.com',
+      phone: '+919812345678',
+      first_name: 'Riya',
+      notes: 'Prefers mornings',
+      is_email_verified: true,
+    };
+    expect(responseBodyContainsSecretFields(JSON.stringify({ data: contact }))).toBe(false);
+    expect(
+      responseBodyContainsSecretFields(JSON.stringify({ data: { ...contact, email: null } })),
+    ).toBe(false);
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({ data: { ...contact, access_token: 'leak' } }),
+      ),
+    ).toBe(true);
+  });
+
+  it('sec-C/M #12: catches secret fields via the isSecretKey backstop (beyond the named allowlist)', () => {
     // Fields NOT in IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES but caught by the substring matcher.
     expect(responseBodyContainsSecretFields(JSON.stringify({ data: { client_secret: 's' } }))).toBe(
       true,

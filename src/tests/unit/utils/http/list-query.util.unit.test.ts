@@ -42,6 +42,10 @@ describe('list-query.util', () => {
     it('parses q/sort/order; order is optional (defaulted to asc in resolveKeysetSort, not the schema)', () => {
       // No `.default` on order so OpenAPI emits it as an optional query param (a defaulted param
       // serializes as `required`, a breaking contract change).
+      // A search term of invisible characters only, or with a NUL, is refused like an empty one.
+      for (const q of ['', '\u200b\u200b', 'an\u0000n']) {
+        expect(schema.safeParse({ q }).success).toBe(false);
+      }
       const parsed = schema.parse({ q: 'ann', sort: 'name' });
       expect(parsed).toMatchObject({ q: 'ann', sort: 'name' });
       expect('order' in parsed).toBe(false);

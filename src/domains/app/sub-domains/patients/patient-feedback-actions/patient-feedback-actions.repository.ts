@@ -17,8 +17,7 @@ export interface PatientFeedbackActionRow {
 
 /** The parent an action belongs to — one check-in or one review (TR12). */
 export type PatientFeedbackActionParent =
-  | { patient_check_in_id: number }
-  | { patient_review_id: number };
+  { patient_check_in_id: number } | { patient_review_id: number };
 
 /**
  * Persistence for `app.patient_feedback_actions` (launch ROUTE #134, routes-final 7.K) — append-only:

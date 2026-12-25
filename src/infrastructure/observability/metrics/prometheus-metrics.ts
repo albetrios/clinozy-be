@@ -20,6 +20,7 @@ let bullmqQueueWaiting: Gauge<'queue'> | null = null;
 let bullmqQueueActive: Gauge<'queue'> | null = null;
 let bullmqQueueDelayed: Gauge<'queue'> | null = null;
 let bullmqQueueFailed: Gauge<'queue'> | null = null;
+let bullmqQueueOldestWaitingSeconds: Gauge<'queue'> | null = null;
 let bullmqJobDurationSeconds: Histogram<'queue' | 'job_name'> | null = null;
 let postgresPoolMaxConnections: Gauge<'pool'> | null = null;
 let postgresPoolMetricsAvailable: Gauge | null = null;
@@ -65,6 +66,13 @@ function registerQueueMetrics(registry: Registry): void {
   bullmqQueueFailed = new Gauge({
     name: 'bullmq_queue_failed',
     help: 'BullMQ jobs in failed state',
+    labelNames: ['queue'],
+    registers: [registry],
+  });
+
+  bullmqQueueOldestWaitingSeconds = new Gauge({
+    name: 'bullmq_queue_oldest_waiting_seconds',
+    help: 'Age in seconds of the oldest job waiting in a queue (waiting or prioritized, from when it was added or became due), read on each metrics refresh; 0 when none waits. A failed read drops the queue series until the next good read',
     labelNames: ['queue'],
     registers: [registry],
   });
@@ -220,6 +228,9 @@ function bindMetricHandlesFromRegistry(registry: Registry): void {
   bullmqQueueActive = registry.getSingleMetric('bullmq_queue_active') as Gauge<'queue'>;
   bullmqQueueDelayed = registry.getSingleMetric('bullmq_queue_delayed') as Gauge<'queue'>;
   bullmqQueueFailed = registry.getSingleMetric('bullmq_queue_failed') as Gauge<'queue'>;
+  bullmqQueueOldestWaitingSeconds = registry.getSingleMetric(
+    'bullmq_queue_oldest_waiting_seconds',
+  ) as Gauge<'queue'>;
   bullmqJobDurationSeconds = registry.getSingleMetric('bullmq_job_duration_seconds') as Histogram<
     'queue' | 'job_name'
   >;
@@ -329,6 +340,40 @@ export function setBullMQQueueCounts({
   bullmqQueueActive.set(label, counts.active);
   bullmqQueueDelayed.set(label, counts.delayed);
   bullmqQueueFailed.set(label, counts.failed);
+}
+
+/**
+ * Sets `bullmq_queue_oldest_waiting_seconds{queue}`: the age of the queue's oldest waiting job, 0
+ * when none waits. No-op when metrics are disabled.
+ *
+ * @remarks
+ * Notes: the refresh calls it only after a successful read; a failed read drops the series instead
+ * ({@link clearBullMQQueueOldestWaitingSeconds}).
+ */
+export function setBullMQQueueOldestWaitingSeconds({
+  queueName,
+  seconds,
+}: {
+  queueName: string;
+  seconds: number;
+}): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  bullmqQueueOldestWaitingSeconds?.set({ queue: queueName }, seconds);
+}
+
+/**
+ * Drops `bullmq_queue_oldest_waiting_seconds{queue}` for one queue — the refresh's answer to a
+ * failed age read. No-op when metrics are disabled.
+ *
+ * @remarks
+ * Notes: a missing series reads as "no data" (an absent() alert can catch a queue that stays
+ * unread), never as the last age — a stale value would hold an alert open or keep one quiet.
+ */
+export function clearBullMQQueueOldestWaitingSeconds({ queueName }: { queueName: string }): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  bullmqQueueOldestWaitingSeconds?.remove({ queue: queueName });
 }
 
 /**

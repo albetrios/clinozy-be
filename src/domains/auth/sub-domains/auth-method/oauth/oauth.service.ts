@@ -1,10 +1,10 @@
 import type { Redis } from 'ioredis';
-import { NotImplementedError } from '@/shared/errors/index.js';
+import { NotFoundError } from '@/shared/errors/index.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
 import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session/auth-session.service.js';
-import { SUPPORTED_OAUTH_PROVIDERS } from './oauth.types.js';
+import { type OAuthProvider, SUPPORTED_OAUTH_PROVIDERS } from './oauth.types.js';
 import {
   assertOAuthProviderSupported,
   consumeOAuthState,
@@ -14,17 +14,24 @@ import { derivePkceCodeChallengeS256 } from './oauth-pkce.js';
 import {
   buildGoogleOAuthRedirectUrl,
   exchangeGoogleOAuthCode,
+  isGoogleOAuthConfigured,
 } from './providers/google-oauth.provider.js';
 import {
   buildGitHubOAuthRedirectUrl,
   exchangeGitHubOAuthCode,
+  isGitHubOAuthConfigured,
 } from './providers/github-oauth.provider.js';
-import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import type { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import { completeOAuthUserSession } from './oauth-user-session.js';
 import type { FirstFactorAuthResult } from '@/domains/auth/shared/complete-first-factor-auth.js';
 
 export type { OAuthProvider } from './oauth.types.js';
+
+/** Whether a provider's client id and secret are both set, per provider. */
+const OAUTH_PROVIDER_CONFIGURED: Readonly<Record<OAuthProvider, () => boolean>> = {
+  google: isGoogleOAuthConfigured,
+  github: isGitHubOAuthConfigured,
+};
 
 /**
  * Coordinates the OAuth authorize-and-callback dance for supported providers.
@@ -38,7 +45,7 @@ export type { OAuthProvider } from './oauth.types.js';
  *   PKCE `code_verifier` at token exchange, then delegates to
  *   {@link completeOAuthUserSession} to find-or-create the user, link the auth
  *   method, and issue an access token + session.
- * - **Failure modes:** unsupported providers throw `NotImplementedError`;
+ * - **Failure modes:** an unsupported or unconfigured provider is a `NotFoundError`;
  *   missing/mismatched `state`, a missing/mismatched browser nonce, or a tampered
  *   payload throw `UnauthorizedError`; provider code exchange surfaces
  *   network/parse errors to the caller.
@@ -55,34 +62,32 @@ export class OAuthService {
     private readonly authMethodService: AuthMethodService,
     private readonly authSessionService: AuthSessionService,
     private readonly redis: Redis,
-    private readonly organizationSettingsService: OrganizationSettingsService,
     private readonly mfaService: MfaService,
   ) {}
 
+  /** The providers a person can sign in with here: only those whose credentials are set. */
   listProviders(): { providers: string[] } {
-    return { providers: [...SUPPORTED_OAUTH_PROVIDERS] };
+    return {
+      providers: SUPPORTED_OAUTH_PROVIDERS.filter((provider) =>
+        OAUTH_PROVIDER_CONFIGURED[provider](),
+      ),
+    };
   }
 
   async getRedirectUrl(provider: string): Promise<{ redirect_url: string; nonce: string }> {
     const normalizedProvider = assertOAuthProviderSupported(provider);
+    if (!OAUTH_PROVIDER_CONFIGURED[normalizedProvider]()) throw new NotFoundError('OAuth provider');
     const { state, codeVerifier, nonce } = await createOAuthState({
       redis: this.redis,
       provider: normalizedProvider,
     });
     const codeChallenge = derivePkceCodeChallengeS256(codeVerifier);
 
-    if (normalizedProvider === 'google') {
-      return { redirect_url: buildGoogleOAuthRedirectUrl({ state, codeChallenge }), nonce };
-    }
-    if (normalizedProvider === 'github') {
-      return { redirect_url: buildGitHubOAuthRedirectUrl({ state, codeChallenge }), nonce };
-    }
-
-    throw new NotImplementedError(
-      'errors:oauthProviderNotConfigured',
-      { provider: normalizedProvider },
-      `OAuth provider "${normalizedProvider}" is not configured.`,
-    );
+    const redirectUrl =
+      normalizedProvider === 'google'
+        ? buildGoogleOAuthRedirectUrl({ state, codeChallenge })
+        : buildGitHubOAuthRedirectUrl({ state, codeChallenge });
+    return { redirect_url: redirectUrl, nonce };
   }
 
   async handleCallback(options: {
@@ -115,7 +120,6 @@ export class OAuthService {
       userService: this.userService,
       authMethodService: this.authMethodService,
       authSessionService: this.authSessionService,
-      organizationSettingsService: this.organizationSettingsService,
       mfaService: this.mfaService,
       provider: normalizedProvider,
       profile,

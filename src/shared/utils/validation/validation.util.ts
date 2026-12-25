@@ -1,20 +1,62 @@
 import { z } from 'zod';
 import { SLUG_REGEX } from '@/shared/constants/index.js';
+import { isBlankText } from '@/shared/utils/text/blank-text.util.js';
+import { hasNulCharacter } from '@/shared/utils/text/storable-text.util.js';
+
+/** The field message of a request text that carries a NUL (U+0000). */
+const NUL_CHARACTER_MESSAGE_KEY = 'errors:validation.nulCharacter';
 
 /**
- * String schema that trims leading and trailing whitespace.
- * Use for request/query string fields so "  value  " becomes "value".
- * Declared as ZodString so callers can chain .max() / .min(); runtime returns compatible schema.
+ * A request string Postgres can store as sent: a NUL (U+0000) anywhere is a field-level `400`
+ * (`errors:validation.nulCharacter`); nothing is trimmed. For text kept exactly as typed — a URL,
+ * a WebAuthn field, a treatment parameter — and the base of {@link trimmedString}.
+ *
+ * @remarks
+ * - **Why:** Postgres refuses NUL in `text` (SQLSTATE `22021`) and `jsonb` (`22P05`); without this
+ *   the insert failed and the request answered a `500`.
+ * - **Notes:** a ZodString, so callers chain `.min()` / `.max()` / `.regex()` as on `z.string()`.
  */
-export function trimmedString(): z.ZodString {
-  return z.string().trim() as unknown as z.ZodString;
+export function storableString(): z.ZodString {
+  return z.string().refine((value) => !hasNulCharacter(value), {
+    message: NUL_CHARACTER_MESSAGE_KEY,
+  });
 }
 
 /**
- * Trimmed string with length bounds. Use .min(1) to reject whitespace-only input.
+ * Any JSON value Postgres can store — no NUL (U+0000) in any string of it, object keys included, at
+ * any depth: for a free-form value a service checks later or a record kept as
+ * `jsonb` (a saved view's filters).
+ */
+export function storableJsonValue(): z.ZodUnknown {
+  return z.unknown().refine((value) => !hasNulCharacter(value), {
+    message: NUL_CHARACTER_MESSAGE_KEY,
+  });
+}
+
+/** `value` trimmed at both ends, or `''` when it shows nothing ({@link isBlankText}). */
+function trimmedOrEmpty(value: string): string {
+  return isBlankText(value) ? '' : value.trim();
+}
+
+/**
+ * A {@link storableString} trimmed at both ends, so `"  value  "` becomes `"value"`; a value made
+ * only of whitespace and invisible characters (three U+200B, a lone U+FEFF) becomes `''`, so a
+ * chained `.min(1)` refuses it.
+ *
+ * @remarks
+ * - **Notes:** only a value that shows nothing is emptied — real text keeps every invisible character
+ *   inside it (the joiner of a 👩‍💻 emoji). A NUL is refused, never stripped.
+ */
+export function trimmedString(): z.ZodString {
+  return storableString().overwrite(trimmedOrEmpty);
+}
+
+/**
+ * A {@link trimmedString} of `min`–`max` characters; `min: 1` refuses a blank value (whitespace and
+ * invisible characters only).
  */
 export function trimmedStringMinMax({ min, max }: { min: number; max: number }): z.ZodString {
-  return z.string().trim().min(min).max(max) as unknown as z.ZodString;
+  return trimmedString().min(min).max(max);
 }
 
 const GMAIL_DOMAINS = ['gmail.com', 'googlemail.com'] as const;
@@ -55,6 +97,38 @@ export function trimmedSlug(): z.ZodType<string> {
     .min(1)
     .max(100)
     .regex(SLUG_REGEX, 'Slug must be lowercase alphanumeric and hyphens only');
+}
+
+/** `text` without its leading hyphens — a linear scan, no backtracking regex. */
+function withoutLeadingHyphens(text: string): string {
+  let start = 0;
+  while (start < text.length && text[start] === '-') start += 1;
+  return text.slice(start);
+}
+
+/** `text` without its trailing hyphens — a linear scan, no backtracking regex. */
+function withoutTrailingHyphens(text: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '-') end -= 1;
+  return text.slice(0, end);
+}
+
+/**
+ * Makes a kebab slug matching SLUG_REGEX from free text: `"Café Ölberg & Co."` → `cafe-olberg-co`.
+ *
+ * @remarks
+ * Accents are folded (NFKD, combining marks dropped), letters lowercased, every run of other
+ * characters becomes one hyphen, and leading/trailing hyphens go; the result is cut to `maxLength`
+ * without leaving a trailing hyphen. Text with no Latin letter or digit gives `''` — the caller
+ * supplies its own fallback.
+ */
+export function slugFromText({ text, maxLength }: { text: string; maxLength: number }): string {
+  const hyphenated = text
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-');
+  return withoutTrailingHyphens(withoutLeadingHyphens(hyphenated).slice(0, maxLength));
 }
 
 /** Escapes SQL LIKE wildcards (`%`, `_`, `\`) in user-provided search terms. */

@@ -49,6 +49,7 @@ import type {
 } from './base-record.types.js';
 import { BASE_RECORD_EXPORT_ROW_LIMIT } from './base-record.types.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 /**
  * The base service every `app.*` record extends: list, get, create, update, soft-delete with a reason,
@@ -485,7 +486,7 @@ export class BaseRecordService<Output> {
         const statusColumn = transition.statusColumn ?? 'status';
         assertTransitionAllowed({ action, transition, status: existing[statusColumn] });
         const values: Record<string, unknown> = { ...(transition.set ?? {}), ...extra };
-        for (const column of transition.stamp ?? []) values[column] = new Date();
+        for (const column of transition.stamp ?? []) values[column] = serverDate();
         await this.resolveReferences({ organizationId, values });
         const context = this.writeContext({ scope, organizationId, userId, visibility });
         await this.descriptor.prepareTransition?.(action, values, existing, context);
@@ -1265,6 +1266,7 @@ export class BaseRecordService<Output> {
         table: reference.table,
         organizationId,
         publicIds: [value],
+        forShare: reference.isOwner,
       });
       const id = ids.get(value);
       if (id === undefined) throw referenceNotFound({ reference, publicIds: [value] });

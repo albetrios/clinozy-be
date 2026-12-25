@@ -5,7 +5,14 @@ import {
   decryptFieldSecret,
   encryptFieldSecret,
 } from '@/shared/utils/security/field-secret-encryption.util.js';
-import { ForbiddenError, UnauthorizedError } from '@/shared/errors/index.js';
+import {
+  fieldValidationError,
+  ForbiddenError,
+  NotFoundError,
+  RateLimitedError,
+  UnauthorizedError,
+  type ValidationError,
+} from '@/shared/errors/index.js';
 import {
   assertEmailVerifiedForCredentialEnrollment,
   assertUserAccountActive,
@@ -48,9 +55,10 @@ import {
 } from './auth-mfa-recovery-code.repository.js';
 import { generateMfaRecoveryCodes } from './auth-mfa-recovery-code.util.js';
 import { sessionExpiresAtFromNow } from '@/domains/auth/sub-domains/auth-session/session-lifetime.js';
-import { findRecentStepUpFactor } from '@/shared/utils/auth/recent-step-up.util.js';
-import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
-import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
+import {
+  isProvisionalFactor,
+  provisionalFieldsForEnrollment,
+} from '@/domains/auth/shared/provisional-factor.util.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
@@ -58,6 +66,23 @@ import {
 
 const ERROR_KEY_MFA_USER_NOT_FOUND = 'errors:mfaUserNotFound';
 const ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE = 'errors:mfaInvalidOrExpiredCode';
+
+/** `error.reason` of a wrong 2FA code, at the sign-in step and at the signed-in enroll confirm. */
+const MFA_CODE_WRONG_REASON = 'mfa_code_wrong';
+
+/**
+ * `400` on the `code` field with `reason` — the signed-in enroll confirm's refusal. Never a `401`:
+ * the website reads one as "signed out", refreshes the token and sends the spent code again.
+ */
+function mfaEnrollCodeError({
+  messageKey,
+  reason,
+}: {
+  messageKey: string;
+  reason: 'mfa_code_wrong' | 'mfa_enroll_expired';
+}): ValidationError {
+  return fieldValidationError({ field: 'code', messageKey }).withReason(reason);
+}
 
 /** Redis key prefix marking a TOTP code consumed by a user (by public id), used to reject replay within its validity window. */
 const MFA_TOTP_CONSUMED_KEY_PREFIX = 'mfa:totp:consumed:';
@@ -72,25 +97,6 @@ const MFA_VERIFICATION_FAILURE_KEY_PREFIX = 'mfa:verify:fail:';
  * every step-up (and the other way round).
  */
 type MfaVerificationFlow = 'login' | 'step_up';
-
-/**
- * Whether a second factor is still provisional for a step-up on `sessionPublicId` (A-1): it was
- * enrolled under an email-code window and its `provisional_until` has not passed, or this is the
- * session that enrolled it.
- */
-function isProvisionalFactor({
-  factor,
-  sessionPublicId,
-  now = new Date(),
-}: {
-  factor: { provisional_until: Date | null; enrolled_on_session_public_id: string | null };
-  sessionPublicId: string | undefined;
-  now?: Date;
-}): boolean {
-  if (factor.provisional_until === null) return false;
-  if (factor.provisional_until > now) return true;
-  return sessionPublicId === undefined || factor.enrolled_on_session_public_id === sessionPublicId;
-}
 
 function mfaVerificationFailureKey(options: {
   userPublicId: string;
@@ -200,13 +206,16 @@ export class MfaService {
         token: parsed.totp_code,
         epochTolerance: MFA_TOTP_TOLERANCE_STEPS * TOTP_STEP_SECONDS,
       });
+      const codeWrongError = () =>
+        new UnauthorizedError('errors:mfaCodeWrong').withReason(MFA_CODE_WRONG_REASON);
       if (!result.valid) {
         // The attempt was already counted in consumeMfaVerificationAttempt above (route-audit-#4).
-        throw new UnauthorizedError(ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE);
+        throw codeWrongError();
       }
       await this.rejectReplayedTotpCode({
         userPublicId: user.public_id,
         totpCode: parsed.totp_code,
+        refusal: codeWrongError,
       });
       await withAppDatabaseContext({
         scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: user.public_id }),
@@ -229,7 +238,9 @@ export class MfaService {
         // reaudit-#3: a wrong recovery code does NOT increment the TOTP lockout counter,
         // so recovery attempts can never lock the user out of TOTP (or vice versa). Recovery
         // codes are bounded by the route rate limit + their own high entropy + single use.
-        throw new UnauthorizedError('errors:mfaInvalidOrExpiredRecoveryCode');
+        throw new UnauthorizedError('errors:mfaInvalidOrExpiredRecoveryCode').withReason(
+          MFA_CODE_WRONG_REASON,
+        );
       }
       verified = true;
       factor = 'recovery_code';
@@ -251,20 +262,23 @@ export class MfaService {
    * Marks a freshly-verified TOTP code as consumed in Redis and rejects it if it
    * was already used. `SET NX` makes the check-and-set atomic so two concurrent
    * requests carrying the same valid code cannot both succeed; a replay surfaces
-   * as the generic invalid-code error to avoid leaking that the code was valid.
+   * as the caller's wrong-code refusal (`refusal`, the generic `401` invalid-code error by default)
+   * to avoid leaking that the code was valid — the signed-in enroll confirm passes its `400`.
    */
   private async rejectReplayedTotpCode({
     userPublicId,
     totpCode,
+    refusal = () => new UnauthorizedError(ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE),
   }: {
     userPublicId: string;
     totpCode: string;
+    refusal?: () => Error;
   }): Promise<void> {
     const codeHash = createHash('sha256').update(totpCode).digest('hex');
     const key = `${MFA_TOTP_CONSUMED_KEY_PREFIX}${userPublicId}:${codeHash}`;
     const stored = await this.redis.set(key, '1', 'EX', MFA_TOTP_CODE_REPLAY_TTL_SECONDS, 'NX');
     if (stored === null) {
-      throw new UnauthorizedError(ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE);
+      throw refusal();
     }
   }
 
@@ -281,8 +295,11 @@ export class MfaService {
    * than the budget in one window. Now the `INCR` happens atomically UP FRONT and its returned
    * value gates the attempt, so concurrent requests get distinct counts and everything past the
    * budget is rejected. A successful verification clears the counter (see
-   * {@link clearMfaVerificationFailures}), so legitimate retries never lock out. The response
-   * stays the generic invalid-code error so the lockout is not an oracle; the lockout is logged.
+   * {@link clearMfaVerificationFailures}), so legitimate retries never lock out. Over the
+   * budget the sign-in step answers `429 mfa_locked` with `Retry-After` — before, it was the wrong-code
+   * error, so a person kept typing right codes that could not work; the first factor is already
+   * proved there, so it tells a stranger nothing. The step-up keeps the generic invalid-code `401`.
+   * The lockout is logged.
    */
   private async consumeMfaVerificationAttempt({
     userPublicId,
@@ -301,7 +318,22 @@ export class MfaService {
     });
     if (count > MAX_MFA_VERIFICATION_ATTEMPTS) {
       logger.warn({ userPublicId, flow }, 'auth.mfa.verification_locked_out');
+      if (flow === 'login') {
+        throw new RateLimitedError('errors:mfaLocked')
+          .withReason('mfa_locked')
+          .withRetryAfter(await this.remainingLockSeconds(key));
+      }
       throw new UnauthorizedError(ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE);
+    }
+  }
+
+  /** Seconds the lock counter at `key` has left; the full lock time when Redis cannot say. */
+  private async remainingLockSeconds(key: string): Promise<number> {
+    try {
+      const ttl = await this.redis.ttl(key);
+      return ttl > 0 ? ttl : MFA_VERIFICATION_LOCKOUT_TTL_SECONDS;
+    } catch {
+      return MFA_VERIFICATION_LOCKOUT_TTL_SECONDS;
     }
   }
 
@@ -371,7 +403,8 @@ export class MfaService {
    *
    * @remarks A-1 — `factor` is the step-up factor the verification earns on `sessionPublicId`:
    * `mfa`, or the weak `provisional_mfa` while the TOTP factor is provisional (enrolled under an
-   * email-code window: until its `provisional_until`, and always on the session that enrolled it).
+   * email-code or not-settled window: until its `provisional_until`, and always on the session that
+   * enrolled it — {@link isProvisionalFactor}).
    */
   async verify({
     userPublicId,
@@ -483,14 +516,18 @@ export class MfaService {
    * and on success persists the auth_methods row, generates {@link MFA_RECOVERY_CODE_COUNT}
    * recovery codes, hashes them via SHA-256 and bulk-inserts the hashes, then flips
    * `is_mfa_enabled`. Returns the plaintext recovery codes EXACTLY ONCE — the server
-   * never holds them again.
+   * never holds them again. The new app is provisional (not settled for
+   * `PROVISIONAL_FACTOR_PERIOD_SECONDS`, and always on this session) when this session's step-up
+   * window is `email_code` or `provisional_mfa`, or unreadable (A-1).
    *
-   * Failure modes:
-   * - Stage key expired or missing → `errors:mfaEnrollExpired` (user must restart INIT)
-   * - Code does not verify → `errors:mfaInvalidOrExpiredCode` (stage was already
-   *   GETDEL'd; user must restart INIT, which is acceptable because the secret is
-   *   one-time-use and a wrong-code attempt is most often a fat-fingered transcription
-   *   that warrants regenerating to be safe)
+   * Failure modes — each a `400` naming the `code` field, never a `401`: the person is signed in, and
+   * the website reads a 401 as "signed out":
+   * - Stage key expired or missing → `errors:mfaEnrollExpired`, reason `mfa_enroll_expired` (user
+   *   must restart INIT)
+   * - Code does not verify, or was already spent (replay) → `errors:mfaInvalidOrExpiredCode`,
+   *   reason `mfa_code_wrong` (stage was already GETDEL'd; user must restart INIT, which is
+   *   acceptable because the secret is one-time-use and a wrong-code attempt is most often a
+   *   fat-fingered transcription that warrants regenerating to be safe)
    */
   async enrollConfirm({
     userPublicId,
@@ -504,9 +541,12 @@ export class MfaService {
     const parsed = validateMfaEnrollConfirm(body);
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
     if (!user) throw new UnauthorizedError(ERROR_KEY_MFA_USER_NOT_FOUND);
-    // A-1: an enrollment authorized by an email-code step-up window (all that brief mailbox access
-    // opens on a passwordless account) yields a provisional factor.
-    const provisionalFields = await this.provisionalFieldsForEnrollment({
+    // A-1: an enrollment authorized by an email-code window (all that brief mailbox access opens on a
+    // passwordless account), by a not-settled app's window (`provisional_mfa`), or by no readable
+    // window (fail closed) yields a provisional factor; only `password` or `mfa` settles it at once.
+    // A token without a session is refused (403) before the staged secret is spent.
+    const provisionalFields = await provisionalFieldsForEnrollment({
+      redis: this.redis,
       userPublicId: user.public_id,
       sessionPublicId,
     });
@@ -516,9 +556,17 @@ export class MfaService {
     // concurrent confirm requests from both seeing the same staged secret.
     const encryptedStagedSecret = await this.redis.getdel(stageKey);
     if (!encryptedStagedSecret) {
-      throw new UnauthorizedError('errors:mfaEnrollExpired');
+      throw mfaEnrollCodeError({
+        messageKey: 'errors:mfaEnrollExpired',
+        reason: 'mfa_enroll_expired',
+      });
     }
 
+    const codeWrongError = () =>
+      mfaEnrollCodeError({
+        messageKey: ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE,
+        reason: MFA_CODE_WRONG_REASON,
+      });
     const secret = decryptFieldSecret(encryptedStagedSecret);
     const result = await verify({
       secret,
@@ -526,12 +574,16 @@ export class MfaService {
       epochTolerance: MFA_TOTP_TOLERANCE_STEPS * TOTP_STEP_SECONDS,
     });
     if (!result.valid) {
-      throw new UnauthorizedError(ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE);
+      throw codeWrongError();
     }
 
     // Mark the code consumed so it can't double as both an enroll-verify and an
     // immediate step-up verify within the replay window.
-    await this.rejectReplayedTotpCode({ userPublicId: user.public_id, totpCode: parsed.code });
+    await this.rejectReplayedTotpCode({
+      userPublicId: user.public_id,
+      totpCode: parsed.code,
+      refusal: codeWrongError,
+    });
 
     const plaintextRecoveryCodes = generateMfaRecoveryCodes(MFA_RECOVERY_CODE_COUNT);
     const recoveryCodeHashes = plaintextRecoveryCodes.map(hashMfaRecoveryCode);
@@ -594,31 +646,6 @@ export class MfaService {
   }
 
   /**
-   * The provisional-factor columns for a factor enrolled now on `sessionPublicId` (A-1): set when the
-   * session's step-up window was opened by an email code, empty otherwise.
-   */
-  private async provisionalFieldsForEnrollment({
-    userPublicId,
-    sessionPublicId,
-  }: {
-    userPublicId: string;
-    sessionPublicId: string | undefined;
-  }): Promise<{ provisional_until?: Date; enrolled_on_session_public_id?: string }> {
-    const stepUpFactor = await findRecentStepUpFactor({
-      redis: this.redis,
-      userPublicId,
-      sessionPublicId,
-    });
-    if (stepUpFactor !== 'email_code' || !sessionPublicId) return {};
-    return {
-      provisional_until: new Date(
-        Date.now() + PROVISIONAL_FACTOR_PERIOD_SECONDS * MILLISECONDS_PER_SECOND,
-      ),
-      enrolled_on_session_public_id: sessionPublicId,
-    };
-  }
-
-  /**
    * Delete (revoke) an MFA method for the current user.
    *
    * @remarks
@@ -629,7 +656,10 @@ export class MfaService {
    * password-only authentication in direct contradiction of organization policy. The check
    * pre-computes the remaining-count by listing first, so the revoke does NOT execute
    * when the policy would be violated. Non-last deletions and users in MFA-non-required
-   * organizations are unaffected.
+   * organizations are unaffected. A method that is gone (removed already, unknown, or another
+   * person's — the same answer, no existence leak) is `404`; an id naming a sign-in way that is not
+   * a 2FA method is `400` on `mfa_method_id`. Never `401`: the person is signed in, and the website
+   * reads a 401 as "signed out".
    */
   async deleteMfa({
     userPublicId,
@@ -653,9 +683,12 @@ export class MfaService {
           methodPublicId: mfaMethodPublicId,
           userId: user.id,
         });
-        if (!found) throw new UnauthorizedError('errors:mfaMethodNotFound');
+        if (!found) throw new NotFoundError('Two-factor method');
         if (found.method_type !== 'MFA_TOTP') {
-          throw new UnauthorizedError('errors:mfaNotTotpMethod');
+          throw fieldValidationError({
+            field: 'mfa_method_id',
+            messageKey: 'errors:mfaNotTotpMethod',
+          });
         }
         // Pre-check: would this revoke leave zero MFA methods? If yes AND any of the user's
         // organizations requires MFA, refuse BEFORE executing the revoke (sec-A4).
@@ -676,7 +709,51 @@ export class MfaService {
         // The nested withAppDatabaseContext (user scope) call reuses the already-pinned handle.
         if (remaining.length === 0) {
           await this.userService.updateMfaEnabled({ public_id: user.public_id, enabled: false });
+          // With no factor left, no session of theirs may keep passing as 2FA-verified (refresh and
+          // switch mint `amr` from this mark) — same transaction.
+          await this.authSessionService.clearSessionsMfaVerified({
+            id: user.id,
+            public_id: user.public_id,
+          });
         }
+      },
+    });
+  }
+
+  /**
+   * Marks the session as having proved a second factor — after a passed step-up or a confirmed
+   * enrollment — but only while the person still holds 2FA. Returns whether the session was marked.
+   *
+   * @remarks
+   * - **Algorithm:** one user-scoped unit: the credential-mutation lock {@link deleteMfa} takes,
+   *   then the count of the person's 2FA methods, then the mark only when one remains.
+   * - **Failure modes:** an unknown person is `401` (`errors:mfaUserNotFound`); a database error
+   *   propagates.
+   * - **Side effects:** writes `auth.sessions.mfa_verified_at` of that one live session.
+   * - **Notes:** without the lock, tab A's step-up could pass, tab B remove the last 2FA method and
+   *   clear every mark, and tab A then mark the session anyway — the next refresh would mint
+   *   `amr: ['mfa']` for a person with no 2FA. Under the lock the mark either lands first (and the
+   *   removal clears it) or finds no method and is skipped.
+   */
+  async markSessionSecondFactorProved({
+    userPublicId,
+    sessionPublicId,
+  }: {
+    userPublicId: string;
+    sessionPublicId: string;
+  }): Promise<boolean> {
+    const user = await this.userService.requireUserRecordByPublicId(userPublicId);
+    if (!user) throw new UnauthorizedError(ERROR_KEY_MFA_USER_NOT_FOUND);
+    return withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: user.public_id }),
+      callback: async () => {
+        await this.authMethodService.acquireCredentialMutationLock(user.id);
+        const methods = await this.authMethodService.listMfaMethodsByUserId(user.id);
+        if (methods.length === 0) return false;
+        return this.authSessionService.markSessionMfaVerified({
+          sessionPublicId,
+          owner: { id: user.id, public_id: user.public_id },
+        });
       },
     });
   }

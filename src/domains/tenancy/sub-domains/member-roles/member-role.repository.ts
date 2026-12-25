@@ -4,7 +4,10 @@ import {
   cursorTimestampSelection,
 } from '@/shared/utils/http/pagination.util.js';
 import { getTableColumns, and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
-import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import {
+  databaseNowTimestamp,
+  databaseUpdatedAtTimestamp,
+} from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { roles } from '@/domains/tenancy/sub-domains/member-roles/member-role.schema.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
@@ -280,7 +283,7 @@ export class MemberRoleRepository {
       .update(roles)
       .set({
         ...data,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(roles.created_at),
         updated_by_user_id: updated_by_user_id ?? undefined,
       })
       .where(
@@ -319,7 +322,7 @@ export class MemberRoleRepository {
       .update(roles)
       .set({
         deleted_at: databaseNowTimestamp,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(roles.created_at),
         delete_reason: removal.delete_reason,
         delete_note: removal.delete_note,
         ...(removal.updated_by_user_id === null
@@ -378,7 +381,7 @@ export class MemberRoleRepository {
         deleted_at: null,
         delete_reason: null,
         delete_note: null,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(roles.created_at),
         ...(updated_by_user_id === null ? {} : { updated_by_user_id }),
       })
       .where(

@@ -16,6 +16,7 @@ export interface SubscriptionPublicState {
   current_period_start: Date;
   current_period_end: Date;
   plan_id: number;
+  billing_cycle: string;
 }
 
 /** Repository-level input for {@link SubscriptionRepository.create} — already-resolved numeric IDs. */

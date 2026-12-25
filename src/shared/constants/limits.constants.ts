@@ -45,5 +45,13 @@ export const DEFAULT_TRANSIENT_RETRY_ATTEMPTS = 3;
 /** Maximum inbound request body size (bytes) accepted by Fastify (1 MiB). */
 export const DEFAULT_BODY_LIMIT_BYTES = 1_048_576;
 
+/**
+ * Longest path parameter (characters) the router matches — Fastify's `maxParamLength`, the router's
+ * own default made explicit. A longer one is the router error `FST_ERR_MAX_PARAM_LENGTH`, which the
+ * error handler answers 404 `not_found` (no id is that long); a route's own parameter check still
+ * refuses what is shorter.
+ */
+export const MAX_PATH_PARAMETER_LENGTH = 100;
+
 /** Bytes per mebibyte (1024 * 1024) — RSS / threshold byte math. */
 export const BYTES_PER_MEGABYTE = 1024 * 1024;

@@ -37,9 +37,10 @@ jobs:
     timeout-minutes: 25
     # The four suites ran one after another in one job and outgrew its 45-minute budget (run
     # 39008877908, 17 Oct: unit-db 4.9 min, e2e 4.8, integration 24.4, security cut off after
-    # 10.6), so they run as parallel jobs: unit-db; security as the PR DB lanes slice it
-    # (`VITEST_SECURITY_SLICE`: the permission route matrix, then the rest); and e2e +
-    # integration in the PR application-role lane's four domain groups (`VITEST_DOMAIN_FILTER`).
+    # 10.6), so they run as parallel jobs: unit-db in the PR DB lanes' two domain groups
+    # (`VITEST_DOMAIN_FILTER`); security as those lanes slice it (`VITEST_SECURITY_SLICE`: the
+    # permission route matrix, then the rest); and e2e + integration in the PR application-role
+    # lane's four domain groups.
     # The groups cover every domain plus `rest` exactly once — pinned by
     # src/tests/unit/ci/db-shard-balance.policy.unit.test.ts. Each job migrates and provisions
     # its own database; the canary is red if any job is.
@@ -47,8 +48,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - group: unit-db
+          - group: unit-db-auth-tenancy-billing
             suite: unit-db
+            domains: auth,tenancy,billing
+          - group: unit-db-user-notify-upload-audit-app-rest
+            suite: unit-db
+            domains: user,notify,upload,audit,app,rest
           - group: security-permission-matrix
             suite: security
             security_slice: matrix
@@ -121,7 +126,7 @@ jobs:
       # Vitest's results cache, as in the PR vitest lanes: each file's last duration and
       # result, so a run starts the slowest and the last-failed files first. It holds no
       # transforms — each job transforms its files cold, the way every CI lane does. One key
-      # per group, so the seven jobs do not race to save one entry.
+      # per group, so the eight jobs do not race to save one entry.
       - name: Cache Vitest (restore the newest main-branch copy)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
         with:
@@ -158,6 +163,8 @@ jobs:
 
       - name: unit-db (RLS-subject maintenance pool + operator fixtures)
         if: matrix.suite == 'unit-db'
+        env:
+          VITEST_DOMAIN_FILTER: ${{ matrix.domains }}
         run: pnpm vitest run --project unit-db
 
       - name: e2e

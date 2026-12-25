@@ -46,7 +46,7 @@ The same context is reused if a worker is already running inside one (no nested 
 - New tenant-scoped repository: scope every query by `organization_id`; a list builds its page with `finishKeysetPage`. Any RLS-eligible table also needs an RLS policy in its migration.
 - New tenant-scoped service method: wrap database I/O in `withAppDatabaseContext({ scope, callback })` — the scope is attached by the auth middleware, narrowed at the controller (`requireOrganizationScope(request)`), and relayed through the service. **Network I/O (Stripe, S3, Resend) MUST stay outside** the wrapper to avoid holding a pool checkout across remote round trips — enforced by `pnpm test:global` (`rls-context-network-isolation.global.test.ts`).
 - New worker job: use `runOrganizationScopedWorkerJob`; never call `getRequestDatabase()` from a `*.worker.ts` / `*.processor.ts` (enforced by global tests).
-- Outside a context, `getRequestDatabase()` counts the access (`database_unscoped_query_total`; the first sighting of each call site is also logged and raised to Sentry as a `database.query.unscoped` warning) — a FORCE RLS query with no GUC silently returns zero rows. A query that **cannot** depend on a context — a `SECURITY DEFINER` resolver (`<schema>.resolve_*`) or the `tenancy.permissions` catalog read — uses `getContextFreeDatabase()` instead, so a non-zero counter always means a real missing context. Confined per call site by `context-free-database-usage.policy.unit.test.ts`.
+- Outside a context, `getRequestDatabase()` counts the access (`database_unscoped_query_total`; the first sighting of each call site is also logged and raised to Sentry as a `database.query.unscoped` warning) — a FORCE RLS query with no GUC silently returns zero rows. A query that **cannot** depend on a context — a `SECURITY DEFINER` resolver (`<schema>.resolve_*`), the `tenancy.permissions` catalog read, or the `billing.plans` catalog reads — uses `getContextFreeDatabase()` instead, so a non-zero counter always means a real missing context. Confined per call site by `context-free-database-usage.policy.unit.test.ts`.
 - New tenant-scoped endpoint: the active organization comes from the `org` JWT claim (no `{organization_id}` path segment); narrow `request.principalScope` with `requireOrganizationScope(request)` at the controller and pass it into `withAppDatabaseContext`.
 
 ## audit-emission
@@ -324,6 +324,33 @@ sequenceDiagram
 **When it is not a Redis cache at all.** This pattern is for data that is scope-keyed and changes at runtime. Global data that can only change at deploy or seed time — the public plan catalog, the permission catalog — takes a module-level TTL memo instead ([migration-version.ts](src/infrastructure/database/migration/migration-version.ts) is the template), with no key, no invalidation and no metric. Name those `<thing>-memo.ts`, never `<thing>.cache.ts`, so this contract is not applied to something that does not need it. The comparison table and the three things a memo still owes are in the reference doc.
 
 Full write-up, including when *not* to cache: [docs/reference/runtime/read-caching.md](docs/reference/runtime/read-caching.md).
+
+## server-clock
+
+### Purpose
+
+Give every process one clock — Postgres's — so a host clock that drifts or jumps cannot change a decision, and the API and every worker agree on when a hold, a snooze or a lease ends. A Railway machine's clock was measured gaining about 1.3 s a day from each deploy.
+
+### Where it lives
+
+- Clock: [`shared/utils/infrastructure/server-clock.util.ts`](shared/utils/infrastructure/server-clock.util.ts) (`serverNow`, `serverDate`, `anchorServerClock`)
+- Watch: [`infrastructure/queue/worker-runtime/worker-clock-watch.ts`](infrastructure/queue/worker-runtime/worker-clock-watch.ts) (`measurePostgresClock`, `checkWorkerClock`, `startWorkerClockWatch`), started in [`infrastructure/queue/bootstrap.ts`](infrastructure/queue/bootstrap.ts) for every worker process and in [`server.ts`](server.ts) for the API
+- Rule: [`docs/reference/runtime/queue-and-worker-rules.md`](../docs/reference/runtime/queue-and-worker-rules.md) › Time
+
+### Implementation
+
+- Every minute the watch reads `clock_timestamp()` three times and keeps the sample with the shortest round trip (Cristian's algorithm, the client step of NTP); the server time is taken as the reply plus half that round trip.
+- The sample anchors Postgres's time to the process's monotonic clock (`performance.now()`); `serverNow()` is the anchor plus monotonic time since. The monotonic clock never jumps, and the anchor is refreshed every minute, so the error stays within half a round trip plus a minute of oscillator drift (milliseconds).
+- A failed read keeps the last anchor. Before the first anchor `serverNow()` is `Date.now()`, so a test's fake timers still steer it.
+- A machine clock more than 2 s off logs `worker.clock.skew` at most once an hour; it changes no decision.
+- Postgres is one server for all three logins (no read replicas), so every process anchors to the same clock. Redis's clock is never read; BullMQ delays are relative.
+
+### How to apply
+
+- Read time with `serverNow()` / `serverDate()` in `src/domains/app`, `src/infrastructure/queue` and `src/infrastructure/mail` — never `Date.now()` / `new Date()` (`server-clock.global.test.ts` fails on a new one). Durations may use `performance.now()`.
+- A new long-running process that compares times with another process starts the watch (`startWorkerClockWatch`) and closes it on shutdown.
+- A condition that only compares stored times is best kept in SQL (`now()`), where no clock of ours is involved.
+- Never answer drift with a scheduled redeploy.
 
 ## import-paths
 

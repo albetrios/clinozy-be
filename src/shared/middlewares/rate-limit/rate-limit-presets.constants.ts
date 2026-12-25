@@ -213,7 +213,10 @@ export const STRICT_AUTHED_RATE_LIMIT = {
   },
 } as const;
 
-/** Moderate cap for authenticated operations that send email or mint URLs (30 req / 60s). */
+/**
+ * Moderate cap for authenticated operations that send email or mint URLs, and for the session
+ * context every open tab polls (30 req / 60s).
+ */
 export const MODERATE_AUTHED_RATE_LIMIT = {
   config: {
     rateLimit: {

@@ -67,6 +67,9 @@
     "deny": [
       "Bash(git push --force *)",
       "Bash(git push -f *)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)",
       "Bash(rm -rf *)",
       "mcp__github__delete_file"
     ]

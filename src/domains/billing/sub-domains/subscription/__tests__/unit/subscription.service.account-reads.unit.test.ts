@@ -207,9 +207,13 @@ describe('SubscriptionService.createPaymentMethodSetup — fail-closed write', (
   it('refuses with 422 when the organization has no provider customer (nothing to attach a card to)', async () => {
     const { service } = buildService({ activeSubscription: null });
 
-    await expect(service.createPaymentMethodSetup({ scope })).rejects.toBeInstanceOf(
-      UnprocessableEntityError,
-    );
+    const attempt = service.createPaymentMethodSetup({ scope });
+    await expect(attempt).rejects.toBeInstanceOf(UnprocessableEntityError);
+    // Not "terminal subscription": the clinic has no billing account yet.
+    await expect(attempt).rejects.toMatchObject({
+      message: 'errors:billingAccountMissing',
+      reason: 'billing_account_missing',
+    });
     expect(stripeMocks.createStripeSetupIntent).not.toHaveBeenCalled();
   });
 

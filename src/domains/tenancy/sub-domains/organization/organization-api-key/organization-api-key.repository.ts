@@ -3,7 +3,10 @@ import {
   cursorTimestampSelection,
 } from '@/shared/utils/http/pagination.util.js';
 import { getTableColumns, and, eq, isNull, sql } from 'drizzle-orm';
-import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import {
+  databaseNowTimestamp,
+  databaseUpdatedAtTimestamp,
+} from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   getContextFreeDatabase,
   getRequestDatabase,
@@ -150,6 +153,39 @@ export class OrganizationApiKeyRepository {
     return (rows[0] ?? null) as OrganizationApiKeyRow | null;
   }
 
+  /**
+   * Like {@link findByPublicId} but takes a `FOR NO KEY UPDATE` row lock, so a change that depends on
+   * the key's `status` or `expires_at` decides on the row as it stands.
+   *
+   * @remarks
+   * - **Algorithm:** the same read plus `.for('no key update')`, which does not wait for the
+   *   audit drain (its rows of the key's calls share-lock the key); must run inside the
+   *   organization transaction opened by `withAppDatabaseContext`.
+   * - **Failure modes:** none beyond Postgres errors; `null` when the key is absent or deleted,
+   *   also when the unit it waited behind deleted it.
+   * - **Side effects:** a row lock held until the surrounding transaction commits.
+   * - **Notes:** take it before {@link acquireCreationQuotaLock}, as rotate does (key row, then
+   *   quota lock); create takes the quota lock alone, so the two never wait on each other in a ring.
+   */
+  async findByPublicIdForUpdate(
+    public_id: string,
+    organization_id: number,
+  ): Promise<OrganizationApiKeyRow | null> {
+    const rows = await getRequestDatabase()
+      .select()
+      .from(api_keys)
+      .where(
+        and(
+          eq(api_keys.public_id, public_id),
+          eq(api_keys.organization_id, organization_id),
+          isNull(api_keys.deleted_at),
+        ),
+      )
+      .limit(1)
+      .for('no key update');
+    return (rows[0] ?? null) as OrganizationApiKeyRow | null;
+  }
+
   async create(data: {
     organization_id: number;
     name: string;
@@ -193,7 +229,7 @@ export class OrganizationApiKeyRepository {
       .update(api_keys)
       .set({
         ...data,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(api_keys.created_at),
         updated_by_user_id: updated_by_user_id ?? undefined,
       })
       .where(
@@ -218,7 +254,11 @@ export class OrganizationApiKeyRepository {
   ): Promise<number> {
     const rows = await getRequestDatabase()
       .update(api_keys)
-      .set({ deleted_at: databaseNowTimestamp, updated_at: databaseNowTimestamp })
+      .set({
+        status: 'REVOKED',
+        deleted_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(api_keys.created_at),
+      })
       .where(
         and(
           eq(api_keys.organization_id, organization_id),
@@ -236,7 +276,11 @@ export class OrganizationApiKeyRepository {
   ): Promise<OrganizationApiKeyRow | null> {
     const rows = await getRequestDatabase()
       .update(api_keys)
-      .set({ deleted_at: databaseNowTimestamp, updated_at: databaseNowTimestamp })
+      .set({
+        status: 'REVOKED',
+        deleted_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(api_keys.created_at),
+      })
       .where(
         and(
           eq(api_keys.public_id, public_id),
@@ -294,7 +338,10 @@ export class OrganizationApiKeyRepository {
     // amplification.
     await getRequestDatabase()
       .update(api_keys)
-      .set({ last_used_at: sql`now()`, updated_at: databaseNowTimestamp })
+      .set({
+        last_used_at: sql`now()`,
+        updated_at: databaseUpdatedAtTimestamp(api_keys.created_at),
+      })
       .where(
         and(
           eq(api_keys.organization_id, organization_id),

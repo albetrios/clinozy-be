@@ -23,7 +23,8 @@ export function notificationRoutes(service: NotificationService): FastifyPluginA
       {
         schema: {
           summary: 'List my notifications',
-          description: 'Returns a paginated list of notifications for the authenticated user.',
+          description:
+            'Returns a paginated list of notifications for the authenticated user in the open organization (the signed `org` claim), plus their notifications that belong to no organization. Notifications of another organization are never listed.',
           tags: ['Notification'],
           querystring: listNotificationsQueryDto,
         },
@@ -37,7 +38,8 @@ export function notificationRoutes(service: NotificationService): FastifyPluginA
         onRequest: [app.authenticate],
         schema: {
           summary: 'Get unread notification count',
-          description: 'Returns the count of unread notifications for the authenticated user.',
+          description:
+            'Returns the count of unread notifications for the authenticated user in the open organization (the signed `org` claim), plus their unread notifications that belong to no organization.',
           tags: ['Notification'],
         },
       },
@@ -81,7 +83,7 @@ export function notificationRoutes(service: NotificationService): FastifyPluginA
         schema: {
           summary: 'Mark all notifications as read',
           description:
-            'Marks all unread notifications as read for the authenticated user and returns `{ updated_count }` only (not the full row set).',
+            'Marks all unread notifications as read for the authenticated user in the open organization (the signed `org` claim), plus their notifications that belong to no organization, and returns `{ updated_count }` only (not the full row set). Notifications of another organization are left unread.',
           tags: ['Notification'],
         },
       },

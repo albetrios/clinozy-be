@@ -352,6 +352,46 @@ describe('AuthMethodService', () => {
     expect(authMethodRepository.create).not.toHaveBeenCalled();
   });
 
+  describe('the email-code way — one per person', () => {
+    const oauthRow = { id: 6, public_id: 'testpublicmid000000e', user_id: 1, method_type: 'OAUTH' };
+    const emailCodeRow = {
+      id: 4,
+      public_id: 'testpublicmid000000c',
+      user_id: 1,
+      method_type: 'EMAIL_CODE',
+    };
+
+    it('a second add answers 409 email_code_already_added, checked under the lock, inserting nothing', async () => {
+      vi.mocked(authMethodRepository.listByUserId).mockResolvedValueOnce([
+        oauthRow,
+        emailCodeRow,
+      ] as never);
+
+      await expect(
+        service.create({ userPublicId: 'user_public', body: { method_type: 'EMAIL_CODE' } }),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        reason: 'email_code_already_added',
+        messageKey: 'errors:emailCodeAlreadyAdded',
+      });
+
+      expect(
+        vi.mocked(authMethodRepository.acquireCredentialMutationLock).mock.invocationCallOrder[0],
+      ).toBeLessThan(vi.mocked(authMethodRepository.listByUserId).mock.invocationCallOrder[0]!);
+      expect(authMethodRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('a person without a live email-code row adds one', async () => {
+      vi.mocked(authMethodRepository.listByUserId).mockResolvedValueOnce([oauthRow] as never);
+
+      await service.create({ userPublicId: 'user_public', body: { method_type: 'EMAIL_CODE' } });
+
+      expect(authMethodRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ user_id: user.id, method_type: 'EMAIL_CODE' }),
+      );
+    });
+  });
+
   it('rejects manual OAUTH linking (account-takeover guard)', async () => {
     await expect(
       service.create({ userPublicId: 'user_public', body: { method_type: 'OAUTH' } }),
@@ -504,7 +544,7 @@ describe('AuthMethodService', () => {
           new_password: 'NewPassword123!',
         },
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject({ statusCode: 409, reason: 'password_not_set' });
   });
 
   it('forgotPassword rejects disposable email', async () => {
@@ -559,7 +599,11 @@ describe('AuthMethodService', () => {
           new_password: 'NewPassword123!',
         },
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      reason: 'current_password_incorrect',
+      errors: [{ field: 'current_password' }],
+    });
   });
 
   it('delete throws NotFoundError when user record is missing', async () => {

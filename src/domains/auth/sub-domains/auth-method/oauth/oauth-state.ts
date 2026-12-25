@@ -9,6 +9,11 @@ export { OAUTH_STATE_TTL_SECONDS };
 /** Redis key prefix for stored OAuth `state` tokens (CSRF defence on the authorize round-trip). */
 export const OAUTH_STATE_KEY_PREFIX = 'oauth:state:';
 
+/** The refusal of a state that is missing, spent, expired, forged or not this browser's. */
+function oauthStateExpiredError(): UnauthorizedError {
+  return new UnauthorizedError('errors:oauthInvalidState').withReason('oauth_expired');
+}
+
 /** Lower-cases the provider slug (`Google` → `google`) so storage/comparison is case-insensitive. */
 export function normalizeOAuthProvider(provider: string): string {
   return provider.toLowerCase();
@@ -18,8 +23,7 @@ export function normalizeOAuthProvider(provider: string): string {
  * Normalises the provider slug and ensures it belongs to
  * {@link SUPPORTED_OAUTH_PROVIDERS}; otherwise throws `NotFoundError` (404) —
  * an unknown provider name is a missing resource, not an unimplemented
- * feature. The 501 `NotImplementedError` is reserved for providers that are
- * in the supported list but lack a configured implementation.
+ * feature. A supported provider without credentials is a 404 too, at the start of the flow.
  */
 export function assertOAuthProviderSupported(provider: string): OAuthProvider {
   const normalizedProvider = normalizeOAuthProvider(provider);
@@ -131,28 +135,28 @@ export async function consumeOAuthState({
   nonce: string | undefined;
 }): Promise<ConsumeOAuthStateResult> {
   if (!state || state.length === 0) {
-    throw new UnauthorizedError('errors:oauthInvalidState');
+    throw oauthStateExpiredError();
   }
 
   const storedPayloadRaw = await redis.getdel(`${OAUTH_STATE_KEY_PREFIX}${state}`);
   if (!storedPayloadRaw) {
-    throw new UnauthorizedError('errors:oauthInvalidState');
+    throw oauthStateExpiredError();
   }
 
   let payload: OAuthStatePayload;
   try {
     payload = JSON.parse(storedPayloadRaw) as OAuthStatePayload;
   } catch {
-    throw new UnauthorizedError('errors:oauthInvalidState');
+    throw oauthStateExpiredError();
   }
 
   const normalizedProvider = normalizeOAuthProvider(provider);
   if (payload.provider !== normalizedProvider) {
-    throw new UnauthorizedError('errors:oauthInvalidState');
+    throw oauthStateExpiredError();
   }
 
   if (!nonce || nonce.length === 0 || hashOAuthNonce(nonce) !== payload.nonce_hash) {
-    throw new UnauthorizedError('errors:oauthInvalidState');
+    throw oauthStateExpiredError();
   }
 
   return {

@@ -6,6 +6,7 @@ import {
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { mail_outbox } from '@/infrastructure/mail/mail-outbox.schema.js';
 import type { MailEnqueueInput } from '@/infrastructure/mail/queues/mail.queue.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 /**
  * Outcome of {@link tryClaimPendingMailOutbox}: `claimed` when this caller owns the
@@ -15,11 +16,7 @@ import type { MailEnqueueInput } from '@/infrastructure/mail/queues/mail.queue.j
  * deleted/expired.
  */
 export type MailOutboxClaimResult =
-  | 'claimed'
-  | 'in_flight'
-  | 'already_sent'
-  | 'failed'
-  | 'not_found';
+  'claimed' | 'in_flight' | 'already_sent' | 'failed' | 'not_found';
 
 function mailOutboxDatabase() {
   if (isWorkerRuntime()) {
@@ -98,7 +95,7 @@ export async function tryClaimPendingMailOutbox(
 ): Promise<MailOutboxClaimResult> {
   const claimedRows = await mailOutboxDatabase()
     .update(mail_outbox)
-    .set({ status: 'sending', updated_at: new Date() })
+    .set({ status: 'sending', updated_at: serverDate() })
     .where(
       and(
         eq(mail_outbox.resend_idempotency_token, mailOutboxToken),
@@ -146,7 +143,7 @@ export async function reclaimStaleSendingMailOutboxTokens(
   const staleIds = staleRows.map((row) => row.id);
   const reclaimedRows = await mailOutboxDatabase()
     .update(mail_outbox)
-    .set({ status: 'pending', updated_at: new Date() })
+    .set({ status: 'pending', updated_at: serverDate() })
     .where(
       and(
         eq(mail_outbox.status, 'sending'),
@@ -209,8 +206,8 @@ export async function markMailOutboxSent(
     .set({
       status: 'sent',
       resend_message_id: resendMessageId,
-      sent_at: new Date(),
-      updated_at: new Date(),
+      sent_at: serverDate(),
+      updated_at: serverDate(),
       // sec-r5-crypto-1: scrub the rendered email body after a successful
       // send. Email-code / invitation / password-reset / email-verification
       // templates embed the live single-use token directly in the HTML; if
@@ -236,7 +233,7 @@ export async function markMailOutboxFailed(mailOutboxToken: string): Promise<voi
     .update(mail_outbox)
     .set({
       status: 'failed',
-      updated_at: new Date(),
+      updated_at: serverDate(),
       // audit-#10: scrub the secret-bearing rendered body on TERMINAL failure too — not only on
       // success. A `failed` row still embedded the live single-use token (password-reset /
       // email-code / invitation / email-verification); previously only `markMailOutboxSent`
@@ -255,7 +252,7 @@ export async function markMailOutboxFailed(mailOutboxToken: string): Promise<voi
 export async function releaseMailOutboxClaim(mailOutboxToken: string): Promise<void> {
   await mailOutboxDatabase()
     .update(mail_outbox)
-    .set({ status: 'pending', updated_at: new Date() })
+    .set({ status: 'pending', updated_at: serverDate() })
     .where(
       and(
         eq(mail_outbox.resend_idempotency_token, mailOutboxToken),

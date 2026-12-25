@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNull, lte } from 'drizzle-orm';
 import { database } from '@/infrastructure/database/connection.js';
 import { dead_letter_jobs } from '@/infrastructure/queue/dlq/dead-letter.schema.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 /**
  * Values inserted into `audit.dead_letter_jobs` for one terminal job failure. Mirrors
@@ -20,6 +21,8 @@ export interface DeadLetterJobInsert {
   failed_at: Date;
   /** How many dead-letter replays led to this failure (0 = the original job). */
   replay_depth: number;
+  /** Set for a failure nobody here can act on: stamped as alerted, the admins' digest leaves it out. */
+  admin_alerted_at: Date | null;
 }
 
 /**
@@ -52,6 +55,7 @@ export async function insertDeadLetterJob(record: DeadLetterJobInsert): Promise<
     max_attempts: record.max_attempts,
     failed_at: record.failed_at,
     replay_depth: record.replay_depth,
+    admin_alerted_at: record.admin_alerted_at,
   });
 }
 
@@ -130,6 +134,71 @@ export async function findDeadLetterJobsForAutoRetry(input: {
 export async function markDeadLetterJobAutoRetryResolved(id: number): Promise<void> {
   await database
     .update(dead_letter_jobs)
-    .set({ auto_retry_resolved_at: new Date() })
+    .set({ auto_retry_resolved_at: serverDate() })
     .where(and(eq(dead_letter_jobs.id, id), isNull(dead_letter_jobs.auto_retry_resolved_at)));
+}
+
+/** One `audit.dead_letter_jobs` row as the admins' dead-letter digest lists it. */
+export type DeadLetterJobAdminAlertRow = {
+  id: number;
+  source_queue: string;
+  job_id: string | null;
+  job_name: string;
+  failed_reason: string;
+  attempts_made: number;
+  max_attempts: number;
+  failed_at: Date;
+  replay_depth: number;
+};
+
+/**
+ * Lists the ledger rows the admins have not been told about yet: no `admin_alerted_at`, not
+ * handled by the auto-retry sweeper.
+ *
+ * @remarks
+ * - **Algorithm:** `admin_alerted_at IS NULL AND auto_retry_resolved_at IS NULL`, oldest failure
+ *   first, capped by `limit` (the rest wait for the next tick).
+ * - **Failure modes:** propagates Postgres errors to the caller.
+ * - **Side effects:** read-only.
+ * - **Notes:** the base connection, as {@link findDeadLetterJobsForAutoRetry}; the caller runs it
+ *   inside the system-table maintenance context. `error_stack` and `payload_summary` are never
+ *   read — the email carries neither.
+ */
+export async function findDeadLetterJobsForAdminAlert(input: {
+  limit: number;
+}): Promise<DeadLetterJobAdminAlertRow[]> {
+  if (input.limit <= 0) return [];
+  return database
+    .select({
+      id: dead_letter_jobs.id,
+      source_queue: dead_letter_jobs.source_queue,
+      job_id: dead_letter_jobs.job_id,
+      job_name: dead_letter_jobs.job_name,
+      failed_reason: dead_letter_jobs.failed_reason,
+      attempts_made: dead_letter_jobs.attempts_made,
+      max_attempts: dead_letter_jobs.max_attempts,
+      failed_at: dead_letter_jobs.failed_at,
+      replay_depth: dead_letter_jobs.replay_depth,
+    })
+    .from(dead_letter_jobs)
+    .where(
+      and(
+        isNull(dead_letter_jobs.admin_alerted_at),
+        isNull(dead_letter_jobs.auto_retry_resolved_at),
+      ),
+    )
+    .orderBy(asc(dead_letter_jobs.failed_at), asc(dead_letter_jobs.id))
+    .limit(input.limit);
+}
+
+/**
+ * Stamps `admin_alerted_at` on the ledger rows the admins' digest just carried, so the next tick
+ * never sends them again. Idempotent (only stamps a NULL marker).
+ */
+export async function markDeadLetterJobsAdminAlerted(ids: readonly number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await database
+    .update(dead_letter_jobs)
+    .set({ admin_alerted_at: serverDate() })
+    .where(and(inArray(dead_letter_jobs.id, [...ids]), isNull(dead_letter_jobs.admin_alerted_at)));
 }

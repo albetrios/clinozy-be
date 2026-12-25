@@ -8,6 +8,7 @@ export interface CreateNotificationOptions {
   type?: string;
   title?: string;
   message?: string;
+  data?: Record<string, unknown>;
 }
 
 /**
@@ -24,6 +25,7 @@ export async function createTestNotification(options: CreateNotificationOptions)
       type: options.type ?? 'system',
       title: options.title ?? 'Test notification',
       message: options.message ?? 'Test notification message',
+      ...(options.data === undefined ? {} : { data: options.data }),
     })
     .returning();
   return notification!;

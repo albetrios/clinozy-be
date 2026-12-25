@@ -15,6 +15,7 @@ import {
   stripe_webhook_events,
   type StripeWebhookProcessingStatus,
 } from './stripe-webhook.schema.js';
+import { serverDate, serverNow } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 /** Max characters persisted for a Stripe webhook failure reason (bounds ledger storage). */
 const FAILURE_REASON_MAX_LENGTH = 2000;
@@ -45,21 +46,14 @@ function reclaimableStatusCondition(stuckProcessingBefore: Date) {
  * event and the caller must back off.
  */
 export type StripeWebhookEventClaimResult =
-  | 'claimed'
-  | 'processed_duplicate'
-  | 'reclaimed'
-  | 'abandoned'
-  | 'still_processing_within_lease';
+  'claimed' | 'processed_duplicate' | 'reclaimed' | 'abandoned' | 'still_processing_within_lease';
 
 /**
  * What the HTTP ingress found for an event: it wrote the ledger row (`recorded`), the row was
  * already there and still to be processed (`already_recorded`), or it is terminal.
  */
 export type StripeWebhookIngressResult =
-  | 'recorded'
-  | 'already_recorded'
-  | 'processed_duplicate'
-  | 'abandoned';
+  'recorded' | 'already_recorded' | 'processed_duplicate' | 'abandoned';
 
 function stripeWebhookLedgerDatabase() {
   if (isWorkerRuntime()) {
@@ -212,7 +206,7 @@ export class StripeWebhookEventRepository {
    */
   async tryReclaimEvent(stripe_event_id: string): Promise<boolean> {
     const stuckProcessingBefore = new Date(
-      Date.now() - STRIPE_WEBHOOK_STUCK_PROCESSING_LEASE_MINUTES * MILLISECONDS_PER_MINUTE,
+      serverNow() - STRIPE_WEBHOOK_STUCK_PROCESSING_LEASE_MINUTES * MILLISECONDS_PER_MINUTE,
     );
 
     const rows = await stripeWebhookLedgerDatabase()
@@ -253,7 +247,7 @@ export class StripeWebhookEventRepository {
       .update(stripe_webhook_events)
       .set({
         processing_status: 'processed' satisfies StripeWebhookProcessingStatus,
-        processed_at: new Date(),
+        processed_at: serverDate(),
         updated_at: sql`NOW()`,
       })
       .where(eq(stripe_webhook_events.stripe_event_id, stripe_event_id))
@@ -294,7 +288,7 @@ export class StripeWebhookEventRepository {
 
   async findReclaimableStripeEventIds(limit: number): Promise<string[]> {
     const stuckProcessingBefore = new Date(
-      Date.now() - STRIPE_WEBHOOK_STUCK_PROCESSING_LEASE_MINUTES * MILLISECONDS_PER_MINUTE,
+      serverNow() - STRIPE_WEBHOOK_STUCK_PROCESSING_LEASE_MINUTES * MILLISECONDS_PER_MINUTE,
     );
 
     const rows = await stripeWebhookLedgerDatabase()
@@ -328,7 +322,7 @@ export class StripeWebhookEventRepository {
     limit: number,
   ): Promise<{ stripe_event_id: string; failure_reason: string | null }[]> {
     const stuckProcessingBefore = new Date(
-      Date.now() - STRIPE_WEBHOOK_STUCK_PROCESSING_LEASE_MINUTES * MILLISECONDS_PER_MINUTE,
+      serverNow() - STRIPE_WEBHOOK_STUCK_PROCESSING_LEASE_MINUTES * MILLISECONDS_PER_MINUTE,
     );
     const exhaustedRows = stripeWebhookLedgerDatabase()
       .select({ stripe_event_id: stripe_webhook_events.stripe_event_id })
@@ -344,7 +338,7 @@ export class StripeWebhookEventRepository {
       .update(stripe_webhook_events)
       .set({
         processing_status: 'abandoned' satisfies StripeWebhookProcessingStatus,
-        processed_at: new Date(),
+        processed_at: serverDate(),
         updated_at: sql`NOW()`,
       })
       .where(inArray(stripe_webhook_events.stripe_event_id, exhaustedRows))
@@ -363,7 +357,7 @@ export class StripeWebhookEventRepository {
       .update(stripe_webhook_events)
       .set({
         processing_status: 'abandoned' satisfies StripeWebhookProcessingStatus,
-        processed_at: new Date(),
+        processed_at: serverDate(),
         failure_reason: truncateFailureReason(failure_reason),
         updated_at: sql`NOW()`,
       })
@@ -471,7 +465,7 @@ export class StripeWebhookEventRepository {
       .update(stripe_webhook_events)
       .set({
         processing_status: 'failed' satisfies StripeWebhookProcessingStatus,
-        processed_at: new Date(),
+        processed_at: serverDate(),
         failure_reason: truncateFailureReason(failure_reason),
         updated_at: sql`NOW()`,
       })

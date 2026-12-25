@@ -20,8 +20,9 @@ import {
  * - **Failure modes:** unknown / soft-deleted user → {@link NotFoundError}; invalid body →
  *   {@link ValidationError} from the validator; channel values violating the schema CHECK
  *   constraint surface as a Postgres error.
- * - **Side effects:** writes to `auth.user_notification_preferences`. No event emission today —
- *   downstream notification dispatch reads the latest rows directly.
+ * - **Side effects:** writes to `auth.user_notification_preferences`. No event emission —
+ *   the notification dispatch reads the recipients' rows before each send
+ *   (`auth.resolve_notification_choices_by_user_ids`).
  * - **Notes:** replace-all semantics intentionally deletes preferences not present in the request,
  *   so partial updates require sending the full set.
  */

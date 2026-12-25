@@ -110,10 +110,12 @@ clinozy-be's MFA is **factor-list based** (TOTP), enrolled with a proof-of-posse
 2. Show the `provisioning_uri` as a QR; the user adds it to their authenticator.
 3. `POST /auth/me/mfa/enroll/confirm` — body `{ "code": "123456" }`. → `{ recovery_codes[], mfa_method_id }`.
    **Recovery codes are returned exactly once.** Only now is MFA enabled.
+   A refused code is a `400`, never a `401`: `mfa_code_wrong` (each staged secret takes one try) or
+   `mfa_enroll_expired` — restart at step 1 with a new QR.
 
 Status / list: `GET /auth/me/mfa` → `[{ id, method_type, last_used_at, created_at }]` (empty when none).
 **Derive `enabled = factors.length > 0`** client-side; there is no separate `{ enabled }` field.
-Other steps: `POST /auth/me/mfa/verify` (step-up), `DELETE /auth/me/mfa/:mfa_method_id` (remove a factor).
+Other steps: `POST /auth/me/mfa/verify` (step-up), `DELETE /auth/me/mfa/:mfa_method_id` (remove a factor; `404` when it is already gone).
 
 ### Sessions — now enriched (backend updated)
 

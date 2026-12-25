@@ -13,7 +13,8 @@ vi.mock('@/infrastructure/mail/queues/mail.queue.js', () => ({
   dispatchOutboxEmail: (...arguments_: unknown[]) => dispatchOutboxEmailMock(...arguments_),
 }));
 
-vi.mock('@/infrastructure/mail/mail.service.js', () => ({
+vi.mock('@/infrastructure/mail/mail.service.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   isMailConfigured: () => true,
 }));
 
@@ -64,6 +65,33 @@ describe('tenancy membership-invitation event handlers', () => {
     );
     expect(dispatchOutboxEmailMock).toHaveBeenCalledOnce();
     expect(dispatchOutboxEmailMock).toHaveBeenCalledWith({ mailOutboxToken: 99 });
+  });
+
+  it.each([
+    [
+      'a line break and control characters',
+      'Acme\r\nBcc: victim@example.com\u0007',
+      'Acme Bcc: victim@example.com',
+    ],
+    ['a very long name', 'o'.repeat(255), `${'o'.repeat(79)}…`],
+    ['a joined emoji at the cut', '👩‍⚕️'.repeat(100), `${'👩‍⚕️'.repeat(79)}…`],
+  ])('keeps the subject short and on one line for %s', async (_label, name, subjectName) => {
+    await emitAndFlushOnCommit({
+      type: MEMBERSHIP_INVITATION_EVENT.CREATED,
+      payload: {
+        email: 'invitee@example.com',
+        organization_name: name,
+        inviter_name: 'usr_inviter',
+        token: 'secret-token',
+        invitation_public_id: 'inv_01test',
+        expires_in_days: 7,
+      },
+      timestamp: new Date(),
+    });
+
+    expect(recordOutboxEmailMock).toHaveBeenCalledWith(
+      expect.objectContaining({ subject: `You've been invited to join ${subjectName}` }),
+    );
   });
 
   it('links the invitation to the frontend accept page, not the API route', async () => {

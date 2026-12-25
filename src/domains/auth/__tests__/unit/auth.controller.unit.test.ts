@@ -154,6 +154,7 @@ describe('createAuthController', () => {
     }),
     listMfaMethods: vi.fn().mockResolvedValue([]),
     deleteMfa: vi.fn().mockResolvedValue(undefined),
+    markSessionSecondFactorProved: vi.fn().mockResolvedValue(true),
   };
 
   const authSessionService = {
@@ -280,7 +281,9 @@ describe('createAuthController', () => {
     expect(mfaService.verifyLoginMfa).toHaveBeenCalled();
     expect(deleteReply.code).toHaveBeenCalledWith(204);
     // MFA step-up and enrollment prove a second factor on the current session.
-    expect(authSessionService.markSessionMfaVerified).toHaveBeenCalled();
+    // The mark goes through the MFA service (under the credential lock), never straight to the session.
+    expect(mfaService.markSessionSecondFactorProved).toHaveBeenCalledTimes(2);
+    expect(authSessionService.markSessionMfaVerified).not.toHaveBeenCalled();
   });
 
   it('verifyMfaLogin returns session_id and sets session cookie', async () => {

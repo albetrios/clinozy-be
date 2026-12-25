@@ -3,7 +3,8 @@ import type { Redis } from 'ioredis';
 import {
   recordRecentStepUp,
   hasRecentStepUp,
-  hasRecentStrongStepUp,
+  findRecentStepUpFactor,
+  isStrongStepUpFactor,
 } from '@/shared/utils/auth/recent-step-up.util.js';
 
 /**
@@ -38,43 +39,66 @@ describe('recent-step-up util — factor gating', () => {
       await expect(
         hasRecentStepUp({ redis: mockRedis, userPublicId: 'u', sessionPublicId: 's' }),
       ).resolves.toBe(true);
-      await expect(
-        hasRecentStrongStepUp({ redis: mockRedis, userPublicId: 'u', sessionPublicId: 's' }),
-      ).resolves.toBe(true);
+      expect(
+        isStrongStepUpFactor(
+          await findRecentStepUpFactor({
+            redis: mockRedis,
+            userPublicId: 'u',
+            sessionPublicId: 's',
+          }),
+        ),
+      ).toBe(true);
     },
   );
 
-  it('an email_code step-up satisfies the normal (enroll) gate but NOT the strong gate', async () => {
-    await recordRecentStepUp({
-      redis: mockRedis,
-      userPublicId: 'u',
-      sessionPublicId: 's',
-      factor: 'email_code',
-    });
-    await expect(
-      hasRecentStepUp({ redis: mockRedis, userPublicId: 'u', sessionPublicId: 's' }),
-    ).resolves.toBe(true);
-    await expect(
-      hasRecentStrongStepUp({ redis: mockRedis, userPublicId: 'u', sessionPublicId: 's' }),
-    ).resolves.toBe(false);
-  });
+  it.each(['email_code', 'provisional_mfa'] as const)(
+    'a %s step-up satisfies the normal (enroll) gate but NOT the strong gate',
+    async (factor) => {
+      await recordRecentStepUp({
+        redis: mockRedis,
+        userPublicId: 'u',
+        sessionPublicId: 's',
+        factor,
+      });
+      await expect(
+        hasRecentStepUp({ redis: mockRedis, userPublicId: 'u', sessionPublicId: 's' }),
+      ).resolves.toBe(true);
+      expect(
+        isStrongStepUpFactor(
+          await findRecentStepUpFactor({
+            redis: mockRedis,
+            userPublicId: 'u',
+            sessionPublicId: 's',
+          }),
+        ),
+      ).toBe(false);
+    },
+  );
 
-  it('hasRecentStrongStepUp fails closed with no session id', async () => {
+  it('the strong gate fails closed with no session id', async () => {
     await recordRecentStepUp({
       redis: mockRedis,
       userPublicId: 'u',
       sessionPublicId: 's',
       factor: 'password',
     });
-    await expect(
-      hasRecentStrongStepUp({ redis: mockRedis, userPublicId: 'u', sessionPublicId: undefined }),
-    ).resolves.toBe(false);
+    expect(
+      isStrongStepUpFactor(
+        await findRecentStepUpFactor({
+          redis: mockRedis,
+          userPublicId: 'u',
+          sessionPublicId: undefined,
+        }),
+      ),
+    ).toBe(false);
   });
 
   it('fails the strong gate closed on a stored value that is not a strong factor', async () => {
     store.set('step-up:u:s', 'not-a-factor');
-    await expect(
-      hasRecentStrongStepUp({ redis: mockRedis, userPublicId: 'u', sessionPublicId: 's' }),
-    ).resolves.toBe(false);
+    expect(
+      isStrongStepUpFactor(
+        await findRecentStepUpFactor({ redis: mockRedis, userPublicId: 'u', sessionPublicId: 's' }),
+      ),
+    ).toBe(false);
   });
 });

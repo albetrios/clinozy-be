@@ -34,6 +34,9 @@ vi.mock('@/shared/config/env.config.js', async (importOriginal) => {
       OVERLOAD_DB_POOL_SHED_RATIO: 0.9,
       OVERLOAD_MAX_EVENT_LOOP_DELAY_MS: 250,
       OVERLOAD_DB_ACQUIRE_WAIT_SHED_MS: 2_000,
+      // The stall log has its own suite (overload-guard-in-flight.middleware.unit.test.ts); off here
+      // so the exact-warning assertions below never see an `event_loop.stall` line.
+      EVENT_LOOP_STALL_LOG_MS: 0,
     },
   };
 });

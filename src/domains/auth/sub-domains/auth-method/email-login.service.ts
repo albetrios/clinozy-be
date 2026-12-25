@@ -27,7 +27,6 @@ import type { EmailSendCodeResult } from '@/domains/auth/auth.types.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { UserAuthRecord } from '@/domains/user/user.types.js';
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
-import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session/auth-session.service.js';
 import type { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import type { VerificationTokenRepository } from './verification-token/verification-token.repository.js';
@@ -122,7 +121,6 @@ export class EmailLoginService {
   constructor(
     private readonly userService: UserService,
     private readonly verificationTokenRepository: VerificationTokenRepository,
-    private readonly organizationSettingsService: OrganizationSettingsService,
     private readonly mfaService: MfaService,
     private readonly authSessionService: AuthSessionService,
     private readonly authMethodService: AuthMethodService,
@@ -459,7 +457,9 @@ export class EmailLoginService {
                 methodType: AUTH_METHOD_TYPE.EMAIL_CODE,
               })
             ) {
-              throw new ForbiddenError('errors:loginMethodTurnedOff');
+              throw new ForbiddenError('errors:loginMethodTurnedOff').withReason(
+                'login_method_turned_off',
+              );
             }
             // Completing the code proves the user controls this email, so mark it verified (parity with
             // OAuth, and the natural completion of email-code auto-signup).
@@ -478,7 +478,6 @@ export class EmailLoginService {
               },
               ipAddress,
               userAgent,
-              organizationSettingsService: this.organizationSettingsService,
               mfaService: this.mfaService,
               authSessionService: this.authSessionService,
             });
@@ -532,18 +531,20 @@ export class EmailLoginService {
    * - **Failure modes:** `NotFoundError('User')`; `ForbiddenError('errors:mfaStepUpRequired')` for an
    *   MFA account; `ForbiddenError('errors:passwordStepUpRequired')` for a password account;
    *   `UnauthorizedError('errors:invalidOrExpiredVerificationCode')` for a wrong/expired/spent code.
-   * - **Side effects:** consumes + invalidates verification tokens. Mints NO session (unlike
-   *   {@link EmailLoginService.login}). The window this authorizes is `email_code`-tagged, so it can
+   * - **Side effects:** consumes + invalidates verification tokens in one transaction. Mints NO
+   *   session (unlike {@link EmailLoginService.login}). The window this authorizes is `email_code`-tagged, so it can
    *   enroll a first factor but never satisfy the strong gate on destructive mutations.
    */
   async verifyCodeForStepUp(options: { userPublicId: string; code: string }): Promise<void> {
     const user = await this.userService.requireUserRecordByPublicId(options.userPublicId);
     if (!user) throw new NotFoundError('User');
     if (user.is_mfa_enabled) {
-      throw new ForbiddenError('errors:mfaStepUpRequired');
+      throw new ForbiddenError('errors:mfaStepUpRequired').withReason('mfa_step_up_required');
     }
     if (user.password_hash) {
-      throw new ForbiddenError('errors:passwordStepUpRequired');
+      throw new ForbiddenError('errors:passwordStepUpRequired').withReason(
+        'password_step_up_required',
+      );
     }
     // Parity with `login` (sec-review): bound online code-guessing with the same per-user attempt cap
     // (checked AFTER the MFA/password guards so a legitimate wrong-method rejection is not counted as
@@ -558,17 +559,33 @@ export class EmailLoginService {
     if (attempts > VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS) {
       throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
     }
-    const record = await this.verificationTokenRepository.consumeOtpForUser(
-      user.id,
-      EMAIL_CODE_TOKEN_TYPE,
-      hashVerificationCode({
-        tokenType: EMAIL_CODE_TOKEN_TYPE,
-        userId: user.id,
-        code: options.code,
-      }),
-    );
-    if (!record) throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
-    await this.verificationTokenRepository.invalidateAllForUser(user.id, EMAIL_CODE_TOKEN_TYPE);
+    // Consume the code and invalidate the person's other live codes in ONE pinned transaction, as the
+    // sign-in does: a failure between the two would leave the other codes live, and outside a
+    // database context both statements would run on the context-free request handle.
+    const isRedeemed = await withTransaction({
+      callback: (transaction) =>
+        runWithPinnedDatabaseHandle({
+          databaseHandle: transaction as RequestScopedPostgresDatabase,
+          callback: async () => {
+            const record = await this.verificationTokenRepository.consumeOtpForUser(
+              user.id,
+              EMAIL_CODE_TOKEN_TYPE,
+              hashVerificationCode({
+                tokenType: EMAIL_CODE_TOKEN_TYPE,
+                userId: user.id,
+                code: options.code,
+              }),
+            );
+            if (!record) return false;
+            await this.verificationTokenRepository.invalidateAllForUser(
+              user.id,
+              EMAIL_CODE_TOKEN_TYPE,
+            );
+            return true;
+          },
+        }),
+    });
+    if (!isRedeemed) throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
     // Clear the step-up attempt counter so a later legitimate step-up is not pre-throttled.
     await this.clearVerifyAttemptCounter({ userPublicId: user.public_id, flows: ['step_up'] });
   }

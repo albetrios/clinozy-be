@@ -20,6 +20,7 @@ import { patient_reviews } from '@/domains/app/sub-domains/patients/patient-revi
 import { invoices } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
 import { pending_credits } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.schema.js';
 import { medical_reps } from '@/domains/app/sub-domains/medical/medical-reps/medical-reps.schema.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { task_rule_settings } from './task-rule-settings/task-rule-settings.schema.js';
 import {
   TASK_KIND,
@@ -421,7 +422,7 @@ export class TasksRepository extends BaseRecordRepository {
       .set({
         owner_membership_id: null,
         owner_role: fallbackRole,
-        updated_at: sql`greatest(${tasks.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
       } as never)
       .where(
         and(

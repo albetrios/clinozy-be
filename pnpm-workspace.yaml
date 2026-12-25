@@ -32,6 +32,12 @@ overrides:
   # with a cap, down) without anyone choosing that. An entry no longer needed is removed — check
   # by deleting it and re-resolving (`pnpm install --lockfile-only`), then `pnpm deps:audit`.
   #
+  # hono <4.13.26 — GHSA-fchq-xxfc-3c5m (low, the AWS Lambda adapters put the Host header into the
+  # request URL unchecked) and the moderate fixes of 4.13.16. Production tree: @modelcontextprotocol/sdk.
+  'hono@<4.13.26': '^4.13.26'
+  # cross-spawn >=7.0.0 <7.1.1 — GHSA-ghv9-86vm-4v8m (critical) and two high advisories (command and
+  # argument injection on Windows). Production tree: argon2 > cross-env and @modelcontextprotocol/sdk.
+  'cross-spawn@>=7.0.0 <7.1.1': '^7.1.1'
   # js-yaml <4.3.2 — CVE-2026-59870 (high, !!omap quadratic CPU, fixed 4.3.1) and the
   # maxTotalMergeKeys CPU advisory (high, fixed 4.3.2). openapi-to-postmanv2 pins 4.3.0.
   'js-yaml@<4.3.2': '^4.3.2'
@@ -43,6 +49,10 @@ overrides:
   # express 5.2.1 (@modelcontextprotocol/sdk, the production tree) declares ^6.14.0 and resolved
   # 6.16.0; typed-rest-client (@stryker-mutator/core) pins 6.15.1.
   'qs@<6.16.1': '^6.16.1'
+  # semver >=7.0.0 <7.8.6 — GHSA-rfgr-cjwv-66j6 (moderate, ReDoS in range parsing). Production
+  # tree: fastify and node-abi (@sentry/profiling-node) resolved 7.8.5; @scalar/cli and
+  # postman-collection pin older 7.x in the dev tree. All lifted onto the patched 7.x.
+  'semver@>=7.0.0 <7.8.6': '^7.8.6'
   # @faker-js/faker <=10.4.0 — GHSA-qxc2-j82w-r537 (high, `helpers.fake` template injection).
   # postman-collection pins 5.5.3 and no 5.x fix exists, so the jump is confined to it.
   'postman-collection>@faker-js/faker': '^10.6.0'
@@ -67,27 +77,45 @@ overrides:
   'markdown-it@<15.0.3': '^15.0.3'
   # yaml 1.10.2 — stack overflow on deeply nested collections (moderate), fixed in 1.10.3.
   yaml@1.10.2: 1.10.3
-  # @hono/node-server <2.1.3 (moderate, fixed 2.1.3). Dev tree only: the @scalar/cli servers
-  # resolved 2.1.1; the same major.
-  '@hono/node-server@<2.1.3': '^2.1.3'
+  # @hono/node-server <2.1.6 (moderate, fixed 2.1.6). @modelcontextprotocol/sdk (production) and the
+  # @scalar/cli servers (dev); the same major.
+  '@hono/node-server@<2.1.6': '^2.1.6'
   # esbuild <=0.24.2 — GHSA-67mh-4wv8-2f99 (moderate). @esbuild-kit/core-utils (via
   # drizzle-kit) pins ~0.18.20; confined to it, on the 0.25 line drizzle-kit itself declares.
   '@esbuild-kit/core-utils>esbuild': '^0.25.12'
-  # glob >=9.0.0 <=14.0.1 — GHSA-3g3m-2fjr-6pw4 (moderate, a walk keeps traversing after its
-  # AbortSignal fires). The production tree: @fastify/static (via @bull-board/fastify) and
+  # glob >=9.0.0 <=14.0.5 — GHSA-3g3m-2fjr-6pw4 (moderate, a walk keeps traversing after its
+  # AbortSignal fires, fixed 14.0.2), GHSA-c6wh-w8c3-cv3g and GHSA-qxr8-q827-836c (moderate, `ignore`
+  # patterns, fixed 14.0.6). The production tree: @fastify/static (via @bull-board/fastify) and
   # @sentry/bundler-plugins (via @sentry/node) declare glob 13 and no 13.x fix exists, so the
   # jump is confined to those two. glob 14 brings minimatch 11, which clears minimatch <11.0.1 —
   # GHSA-g3hv-75wg-m249 (moderate, globparts amplification DoS) — on the same paths.
-  '@fastify/static>glob': '^14.0.2'
-  '@sentry/bundler-plugins>glob': '^14.0.2'
+  '@fastify/static>glob': '^14.0.6'
+  '@sentry/bundler-plugins>glob': '^14.0.6'
   # minimatch >=7.0.0 <11.0.1 — GHSA-g3hv-75wg-m249 (moderate, globparts amplification DoS). Dev
   # tree only: @stryker-mutator/core pins ~10.2.4 and no 10.x fix exists, so the jump is confined to
   # it; it imports only `minimatch` and `Minimatch`, both kept in 11. (@stoplight/spectral-core's
-  # minimatch 3 is outside the vulnerable range.)
-  '@stryker-mutator/core>minimatch': '^11.0.1'
-  # semver >=7.0.0 <7.8.6 — GHSA-rfgr-cjwv-66j6 (moderate, fixed 7.8.6). The production tree:
-  # bullmq 6.5.0 pins 7.8.5 exactly; the same major.
-  'semver@>=7.0.0 <7.8.6': '^7.8.6'
+  # minimatch 3 is outside the vulnerable range.) Raised to 11.0.10 for GHSA-cf2h-pxjq-68xw (high),
+  # GHSA-c859-jr93-m5j4 / GHSA-hqmv-qgp3-jx75 (moderate) and GHSA-3924-r96c-gp9w (low) on the 11.0 line.
+  '@stryker-mutator/core>minimatch': '^11.0.10'
+  # tar <8.0.2 — 23 advisories on the 7 line (symlink and PAX-header extraction escapes, DoS;
+  # among them GHSA-mhqm-9wj8-w7r4, GHSA-7c32-79xj-j3jp, GHSA-ph3c-p786-j4rp), fixed only in 8.0.2.
+  # Dev tree only: @quobix/vacuum (via @scalar/cli) declares ^7.5.22, and uses tar only in its
+  # postinstall binary download, which `allowBuilds` above denies — so the jump is confined to it
+  # and never runs.
+  '@quobix/vacuum>tar': '^8.0.2'
+  # vite >=8.3.0 <8.3.7 — GHSA-p4f5-76q4-ffq7 (critical, a network-exposed dev server runs remote
+  # code). Dev tree only: vitest.
+  'vite@>=8.3.0 <8.3.7': '^8.4.2'
+  # parse5 <8.1.1 — GHSA-wp8c-jm64-5g84 (high, denial of service through low-surrogate pairing).
+  # Dev tree only; the production jsdom (isomorphic-dompurify) already resolves the fix.
+  'parse5@<8.1.1': '^8.1.1'
+  # es-toolkit <1.53.1 — GHSA-mc5p-3gj7-h877 (high). Dev tree only: @commitlint.
+  'es-toolkit@<1.53.1': '^1.53.1'
+  # glob <=14.0.5 — GHSA-c6wh-w8c3-cv3g. Dev tree only: @stoplight/spectral-ruleset-bundler (via
+  # @scalar/cli) pins @rollup/plugin-commonjs ~22.0.2, which needs glob 7 (no fix on that line).
+  # plugin-commonjs 28+ walks with fdir instead of glob and still accepts rollup ^2.68, so the major
+  # jump is confined to the bundler.
+  '@stoplight/spectral-ruleset-bundler>@rollup/plugin-commonjs': '^29.1.0'
 
 # Vitest 5 joins suite + test names with " > "; @stryker-mutator/vitest-runner 10.0.0 joins its test ids
 # with spaces, so no test matched and every mutant ran zero tests. Drop once the runner ships the fix

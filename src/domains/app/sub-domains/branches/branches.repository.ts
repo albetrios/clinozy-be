@@ -15,9 +15,11 @@ import { getRequestDatabase } from '@/infrastructure/database/contexts/database-
 import { DEFAULT_REPOSITORY_LIST_LIMIT } from '@/shared/constants/limits.constants.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import { resolveRecordIds } from '@/domains/app/base-record.repository.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import { branch_members } from '@/domains/app/sub-domains/branches/branch-members/branch-members.schema.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import type { BranchCreateData, BranchUpdateData } from './branches.types.js';
 
 /** A raw `app.branches` row. */
@@ -64,6 +66,22 @@ const branchSummaryColumns = {
  * scopes it to the active organization; the `organization_id` filters repeat that boundary in SQL.
  */
 export class BranchesRepository {
+  /**
+   * Keeps the live members `FOR SHARE` until the transaction ends, so a member's leave step and a
+   * branch that names them as default staff always wait for each other. Side effect: the row locks.
+   */
+  async lockDefaultStaff(
+    organizationId: number,
+    membershipPublicIds: readonly string[],
+  ): Promise<void> {
+    await resolveRecordIds({
+      table: memberships,
+      organizationId,
+      publicIds: membershipPublicIds,
+      forShare: true,
+    });
+  }
+
   /** Branch rows with the default staff resolved to membership public ids (joins only). */
   private selectRecords() {
     return getRequestDatabase()
@@ -225,7 +243,7 @@ export class BranchesRepository {
         default_pharmacist_membership_id: clearedWhenGone(
           branches.default_pharmacist_membership_id,
         ),
-        updated_at: sql`greatest(${branches.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(branches.created_at),
       })
       .where(
         and(
@@ -266,7 +284,7 @@ export class BranchesRepository {
         default_pharmacist_membership_id: clearedWhenNamed(
           branches.default_pharmacist_membership_id,
         ),
-        updated_at: sql`greatest(${branches.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(branches.created_at),
       })
       .where(
         and(
@@ -285,7 +303,7 @@ export class BranchesRepository {
       .update(branches)
       .set({
         ...data,
-        updated_at: sql`greatest(${branches.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(branches.created_at),
         updated_by_user_id,
       })
       .where(eq(branches.id, id))

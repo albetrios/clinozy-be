@@ -261,6 +261,17 @@ const SERVER_VARS = {
         'Overload-guard shed threshold: p99 event-loop delay (ms) above which requests get a 503.',
     },
   }),
+  // Diagnosis, not protection: a stall shorter than the shed threshold already costs every request in
+  // flight its length, and the shed 503s alone never say which code held the loop. 200 sits above the
+  // tens of ms of normal load and below the 250 ms shed default, so a stall is named before it sheds.
+  EVENT_LOOP_STALL_LOG_MS: envVar({
+    schema: z.coerce.number().int().min(0).max(60_000).default(200),
+    meta: {
+      allowed: 'integer 0–60000 (ms; 0 disables)',
+      description:
+        'Event-loop delay (ms, the max over a 10-second window) at which the API logs one event_loop.stall warning naming the routes in flight, with CPU and heap use.',
+    },
+  }),
   // DB-pool exhaustion shows as awaiting-promise time (the loop stays idle), so the event-loop valve
   // never trips on it; shedding at pool saturation bounds that tail. The gauge counts units of work
   // still waiting for a connection too, so a ratio above 1 lets a bounded queue form first: 10 sheds at
@@ -335,6 +346,34 @@ const BILLING_POLICY_VARS = {
       allowed: 'true | false (or 1 | 0)',
       description:
         'Read-only mode for unpaid clinics: a TEAM organization without a paid plan may not write under /api/v1/app/ once its grace ends (14 days after creation, or BILLING_DUNNING_GRACE_DAYS after a lapsed subscription period). Off, every clinic reports plan_access active.',
+    },
+  }),
+} satisfies Record<string, EnvVarSpec>;
+
+/**
+ * The Vitest harness's lane settings: they let several checkouts on one machine run database tests at
+ * the same time (`pnpm test:lane`, tooling/vitest/run-in-lane.ts). Read by the harness only
+ * (`src/tests/helpers/local-test-database.ts`), never by runtime code; both stay unset everywhere
+ * but on a test command line.
+ */
+const TEST_HARNESS_VARS = {
+  TEST_DATABASE_NAME_SUFFIX: envVar({
+    schema: z
+      .string()
+      .regex(/^[a-z0-9_]{1,32}$/)
+      .optional(),
+    meta: {
+      allowed: '1–32 lower-case letters, digits or underscores (e.g. `lane_b`); unset by default',
+      description:
+        "Test harness only: isolates this checkout's test run to a lane — the test databases become `<project>_test_<suffix>` and `<project>_test_<suffix>_worker_<n>`, the wipe guard accepts only those, the database-suite lock follows them, and the Redis test namespace (and with it the BullMQ prefix) becomes `<stem>:<suffix>:worker-<n>:test:`. Unset, the unsuffixed names.",
+    },
+  }),
+  TEST_REDIS_DATABASE: envVar({
+    schema: z.coerce.number().int().min(0).max(15).optional(),
+    meta: {
+      allowed: 'integer 0–15; unset by default',
+      description:
+        "Test harness only: the Redis logical database the harness points `REDIS_URL` at, so a lane keeps its keys out of the dev stack's database 0. Unset, the database of `REDIS_URL` itself.",
     },
   }),
 } satisfies Record<string, EnvVarSpec>;
@@ -795,6 +834,8 @@ const envSchemaBase = z.object({
   BILLING_DUNNING_GRACE_DAYS: z.coerce.number().int().min(0).max(120).default(14),
   // Read-only mode for unpaid clinics — the BILLING_POLICY_VARS registry.
   ...toSchemaShape(BILLING_POLICY_VARS),
+  // Test harness lanes — the TEST_HARNESS_VARS registry (database suffix and Redis database).
+  ...toSchemaShape(TEST_HARNESS_VARS),
 
   /**
    * Category-B. Removes a patient photo's location (its EXIF GPS block and XMP) from the stored
@@ -1084,8 +1125,8 @@ const envSchemaBase = z.object({
     .optional()
     .default('true')
     .transform((value) => value !== 'false' && value !== '0'),
-  /** Interpret cron patterns in this IANA timezone; omit for server default. */
-  SCHEDULER_TIMEZONE: z.string().min(1).optional(),
+  /** Interpret cron patterns in this IANA time zone; defaults to UTC so a schedule never follows the host's zone. */
+  SCHEDULER_TIMEZONE: z.string().min(1).default('UTC'),
   AUDIT_RETENTION_CRON: z.string().min(1).optional(),
   NOTIFICATION_RETENTION_CRON: z.string().min(1).optional(),
   AUTH_SESSION_CLEANUP_CRON: z.string().min(1).optional(),
@@ -2186,6 +2227,7 @@ export const ENV_VAR_REGISTRY: Readonly<Record<string, EnvVarSpec>> = {
   ...SERVER_VARS,
   ...EXTERNAL_SERVICE_VARS,
   ...BILLING_POLICY_VARS,
+  ...TEST_HARNESS_VARS,
 };
 
 /** Ordered list of env var names from the schema (for .env.example sync and scripts). */

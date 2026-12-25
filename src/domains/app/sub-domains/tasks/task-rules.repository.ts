@@ -21,6 +21,7 @@ import {
   ORGANIZATION_SETTINGS_DEFAULT_REMINDER_HOUR,
   ORGANIZATION_SETTINGS_DEFAULT_RETARGET_AFTER_DAYS,
 } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.constants.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { task_rule_settings } from './task-rule-settings/task-rule-settings.schema.js';
 import {
   TASK_DONE_BY_CLINOZY,
@@ -194,7 +195,7 @@ export class TaskRulesRepository {
         status: TASK_STATUS.OPEN,
         snoozed_until: null,
         snooze_label: null,
-        updated_at: sql`greatest(now(), ${tasks.created_at})`,
+        updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
       } as never)
       .where(
         and(
@@ -362,7 +363,7 @@ export class TaskRulesRepository {
         .update(leads)
         .set({
           status: 'contacted',
-          updated_at: sql`greatest(now(), ${leads.created_at})`,
+          updated_at: databaseUpdatedAtTimestamp(leads.created_at),
         } as never)
         .where(
           and(
@@ -499,7 +500,7 @@ function closedByClinozy(options: { isHandled: boolean }): never {
     resolved_by_membership_id: null,
     snoozed_until: null,
     snooze_label: null,
-    updated_at: sql`greatest(now(), ${tasks.created_at})`,
+    updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
   } as never;
 }
 

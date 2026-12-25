@@ -2,7 +2,12 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ForbiddenError } from '@/shared/errors/index.js';
 import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import { requireAuth } from '@/shared/utils/http/request.util.js';
-import { hasRecentStepUp, hasRecentStrongStepUp } from '@/shared/utils/auth/recent-step-up.util.js';
+import {
+  findRecentStepUpFactor,
+  hasRecentStepUp,
+  isStrongStepUpFactor,
+  type StepUpFactor,
+} from '@/shared/utils/auth/recent-step-up.util.js';
 
 /**
  * PreHandler that requires the caller to have completed step-up authentication (e.g. MFA verify)
@@ -24,7 +29,7 @@ export async function requireRecentStepUpPreHandler(
     sessionPublicId: auth.sessionPublicId,
   });
   if (!steppedUp) {
-    throw new ForbiddenError('errors:recentStepUpRequired');
+    throw new ForbiddenError('errors:recentStepUpRequired').withReason('recent_step_up_required');
   }
 }
 
@@ -36,7 +41,7 @@ export async function requireRecentStepUpPreHandler(
  * @remarks
  * - **Algorithm:** a body without `field` (or with it `undefined`) passes; otherwise a user must
  *   hold a recent step-up on this session. An API key can never step up, so it is refused.
- * - **Failure modes:** `ForbiddenError('errors:recentStepUpRequired')`.
+ * - **Failure modes:** `ForbiddenError('errors:recentStepUpRequired')`, reason `recent_step_up_required`.
  * - **Notes:** runs as a preHandler, so the body is already parsed and validated.
  */
 export function requireRecentStepUpWhenBodyHas(
@@ -45,7 +50,7 @@ export function requireRecentStepUpWhenBodyHas(
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     if (!bodyCarries({ request, field })) return;
     if (request.auth?.kind !== 'user') {
-      throw new ForbiddenError('errors:recentStepUpRequired');
+      throw new ForbiddenError('errors:recentStepUpRequired').withReason('recent_step_up_required');
     }
     await requireRecentStepUpPreHandler(request, reply);
   };
@@ -59,7 +64,8 @@ export function requireRecentStepUpWhenBodyHas(
  * @remarks
  * - **Algorithm:** a body without `field` (or with it `undefined`) passes; otherwise a user must
  *   hold a recent password or MFA step-up on this session. An API key can never step up.
- * - **Failure modes:** `ForbiddenError('errors:strongStepUpRequired')`.
+ * - **Failure modes:** `ForbiddenError('errors:strongStepUpRequired')`, reason `strong_step_up_required`
+ *   or `second_factor_not_settled` (see {@link requireStrongRecentStepUpPreHandler}).
  */
 export function requireStrongRecentStepUpWhenBodyHas(
   field: string,
@@ -67,7 +73,7 @@ export function requireStrongRecentStepUpWhenBodyHas(
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     if (!bodyCarries({ request, field })) return;
     if (request.auth?.kind !== 'user') {
-      throw new ForbiddenError('errors:strongStepUpRequired');
+      throw strongStepUpRefusal(undefined);
     }
     await requireStrongRecentStepUpPreHandler(request, reply);
   };
@@ -90,19 +96,31 @@ function bodyCarries({ request, field }: { request: FastifyRequest; field: strin
  * passwordless account enrolling its first factor) opens a window that can ENROLL but must not
  * REVOKE/DELETE. Enroll routes use the weaker gate; destructive routes use this one, so a stolen
  * session + inbox on a passwordless account cannot revoke the victim's sessions or credentials.
- * Fails closed when `sessionPublicId` is absent on `request.auth`.
+ * Fails closed when `sessionPublicId` is absent on `request.auth`. The refusal carries a stable
+ * reason: `second_factor_not_settled` after a `provisional_mfa` window, else `strong_step_up_required`.
  */
 export async function requireStrongRecentStepUpPreHandler(
   request: FastifyRequest,
   _reply: FastifyReply,
 ): Promise<void> {
   const auth = requireAuth(request);
-  const steppedUp = await hasRecentStrongStepUp({
+  const factor = await findRecentStepUpFactor({
     redis: redisConnection,
     userPublicId: auth.userId,
     sessionPublicId: auth.sessionPublicId,
   });
-  if (!steppedUp) {
-    throw new ForbiddenError('errors:strongStepUpRequired');
+  if (!isStrongStepUpFactor(factor)) {
+    throw strongStepUpRefusal(factor);
   }
+}
+
+/**
+ * The strong gate's refusal: 403 `errors:strongStepUpRequired`, reason `second_factor_not_settled`
+ * when the session's window was opened by a 2FA app that is still provisional (typing its code
+ * again cannot help until it settles), else `strong_step_up_required`.
+ */
+function strongStepUpRefusal(factor: StepUpFactor | undefined): ForbiddenError {
+  return new ForbiddenError('errors:strongStepUpRequired').withReason(
+    factor === 'provisional_mfa' ? 'second_factor_not_settled' : 'strong_step_up_required',
+  );
 }

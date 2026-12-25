@@ -443,6 +443,7 @@ describe('Patients — integration (routes-final §7)', () => {
       `/app/patients/exports?q=${lastName}`,
     );
     flow.expectValue('why', '.error.detail | test("step-up")', 'true');
+    flow.expectValue('the reason', '.error.reason', 'strong_step_up_required');
     await asSteppedUp('owner');
     await flow.expect(200, 'export', 'GET', `/app/patients/exports?q=${lastName}`);
     flow.as('owner');

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { selectionTable } from '@tooling/vitest/affected.js';
+import { ITERATION_BRANCH_TYPES, ITERATION_TYPES } from '@tooling/iterations/iteration.util.js';
 import {
   BRANCH_TYPES,
   branchNameProblem,
@@ -131,14 +132,41 @@ describe('the pre-push steps', () => {
     expect(shouldRunSonarScan(['docs/README.md'])).toBe(false);
   });
 
-  it('holds working branches to <type>/<description>, allowing the trunk and claude/*', () => {
+  it('holds working branches to <type>/<description>, allowing the trunk', () => {
     expect(branchNameProblem({ branch: 'chore/agent-ci-all-waves', trunk: 'main' })).toBe('');
-    expect(branchNameProblem({ branch: 'claude/session-x', trunk: 'main' })).toBe('');
+    expect(branchNameProblem({ branch: 'fix/x', trunk: 'main' })).toBe('');
     expect(branchNameProblem({ branch: 'main', trunk: 'main' })).toBe('');
     expect(branchNameProblem({ branch: 'HEAD', trunk: 'main' })).toBe('');
     expect(branchNameProblem({ branch: 'my-branch', trunk: 'main' })).toContain(
       `Allowed types: ${BRANCH_TYPES.join('|')}`,
     );
+  });
+
+  it('refuses agent session branches (claude/*, codex/*) with the rename message', () => {
+    for (const branch of ['claude/x', 'codex/x']) {
+      const problem = branchNameProblem({ branch, trunk: 'main' });
+      expect(problem, branch).toContain(
+        'Agent session branches (claude/*, codex/*) are not pushed',
+      );
+      expect(problem, branch).toContain('git branch -m <type>/<short-description>');
+    }
+    expect(branchNameProblem({ branch: 'my-branch', trunk: 'main' })).not.toContain('claude/*');
+  });
+
+  it('accepts the branch every iteration type is built on (iterations/CLAUDE.md step 1)', () => {
+    expect(ITERATION_BRANCH_TYPES).toEqual({
+      launch: 'feat',
+      feat: 'feat',
+      change: 'feat',
+      fix: 'fix',
+    });
+    for (const type of ITERATION_TYPES) {
+      const branch = `${ITERATION_BRANCH_TYPES[type]}/email-design`;
+      expect(branchNameProblem({ branch, trunk: 'main' }), type).toBe('');
+    }
+    // The iteration type itself is not a branch type: the pre-push check refuses it.
+    expect(branchNameProblem({ branch: 'change/email-design', trunk: 'main' })).not.toBe('');
+    expect(branchNameProblem({ branch: 'launch/email-design', trunk: 'main' })).not.toBe('');
   });
 
   it('summarizes the always-run tests in the preview', () => {

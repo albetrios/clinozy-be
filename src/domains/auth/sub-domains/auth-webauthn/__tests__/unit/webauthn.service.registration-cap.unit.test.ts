@@ -90,7 +90,6 @@ describe('WebauthnService.verifyRegistration — per-user passkey cap', () => {
     {} as never,
     {} as never,
     {} as never,
-    {} as never,
   );
 
   const body = { challenge_token: 'tok', response: {} };

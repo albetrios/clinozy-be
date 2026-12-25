@@ -49,7 +49,7 @@ Malware Protection for S3 (downloads gated on a clean tag). Details: `docs/deplo
 This domain implements the contracts documented in [src/PATTERNS.md](src/PATTERNS.md):
 
 - `idempotency` — the presign + confirm endpoints accept `X-Idempotency-Key` so retries don't issue duplicate presigns or re-confirm a row.
-- `soft-delete` — upload rows tombstone with `deleted_at`; after the retention window a retention worker deletes the S3 object, and the row only once its object is gone.
+- `soft-delete` — upload rows tombstone with `deleted_at`; after the retention window a retention worker deletes the S3 objects (pending and final key), and the row only once they are gone.
 - `audit-emission` — confirm and delete record audit rows so file lifecycle is forensically traceable.
 
 ## Cross-domain flows
@@ -103,5 +103,8 @@ The upload domain is consumed by other domains rather than driving any flow itse
 - **Confirm during an S3 outage** (timeout, throttling, open circuit) → error response; the row stays `pending`, so the client retries confirm — a storage failure is never a verdict on the upload.
 - **Pending object written again between verify and publish** (a second PUT through the still-valid presigned URL) → the ETag-pinned copy is refused: 409 `upload_changed_during_confirm`, the row stays `pending`, and confirming again verifies the new bytes. The pending sweep leaves such a row for its next pass.
 - **Confirm of a row that doesn't belong to the caller** → 404 (we deliberately don't reveal existence).
+- **Confirm sent twice** (a double click, a retry tens of milliseconds later) → both answer 200 with the same body and the row ends `uploaded`: confirm settles the row under a `SELECT … FOR UPDATE` lock taken after its storage calls, and a row another confirm already moved answers OK — it is never marked `failed`.
+- **Delete while a confirm runs** → delete takes the same row lock, answers 204 and removes the object at every key the row may hold (pending and final); the confirm then finds the row gone, deletes the final copy it published and answers 404. No object outlives the row.
+- **Delete of a file a picture shows** → under the same row lock, an organization upload whose key is its organization's `logo_url` (asked through `OrganizationService.isLogoFileKey`) or a personal upload whose key is its owner's `avatar_url` (`UserService.isAvatarFileKey`) answers 409 `upload_in_use`, the detail naming the clinic logo or the profile photo; the row and the object stay, and the reference is never cleared — change or remove the logo or profile photo first. Only the owner can show an upload (the logo and avatar attaches take a confirmed upload of that organization or person, under its own key prefix), so each check reads one row its own scope sees. The logo and avatar attaches re-read the upload `FOR SHARE` in the transaction that writes the key (`assertKeyConfirmedForOwner({ lockForShare: true })`), so a delete at the same moment either waits and then answers 409, or ran first and the attach finds the upload gone (400 `uploadNotConfirmed`) — a picture can never point at a deleted upload.
 - **Presign TTL exceeded** → S3 rejects the upload with a SignatureDoesNotMatch / ExpiredToken response; client must request a fresh presign.
 - **Delete after S3 outage** → DB row tombstones; the retention worker retries the S3 object delete on each pass and keeps the row until it succeeds.

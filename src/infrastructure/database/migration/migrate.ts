@@ -1,5 +1,6 @@
 import '@/shared/config/load-env-files.js';
 import pg from 'pg';
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { resolve } from 'node:path';
 import { readdir, readFile } from 'node:fs/promises';
 import { describeMigrationConnectionError } from '@/infrastructure/database/migration/migration-error-hint.js';
@@ -8,6 +9,7 @@ import {
   applyMigrationTimeouts,
   retryOnMigrationLockTimeout,
 } from '@/infrastructure/database/migration/migration-lock-timeout.js';
+import { CONNECT_ATTEMPT_TIMEOUT_MS } from '@/infrastructure/database/pool/pool.constants.js';
 import {
   isNeonPoolerConnection,
   resolveDatabaseSsl,
@@ -57,6 +59,9 @@ try {
   );
 }
 
+// The migrator opens its own client, so it sets the per-address connect time the app pools use.
+setDefaultAutoSelectFamilyAttemptTimeout(CONNECT_ATTEMPT_TIMEOUT_MS);
+
 /**
  * One connection, so every statement runs on the backend that holds the migration advisory lock.
  * `connectionTimeoutMillis`: fail fast when the host is unreachable — a wrong/internal host, a
@@ -75,6 +80,9 @@ const client = new pg.Client({
   connectionTimeoutMillis: 15_000,
 });
 client.on('error', (error) => logger.error({ error }, 'Migration connection error'));
+// What a file reports with RAISE NOTICE (a data fix's row counts) reaches the deploy log: `pg` drops a
+// notice nobody listens for.
+client.on('notice', (notice) => logger.info({ notice: notice.message }, 'Migration notice'));
 
 /**
  * Postgres 17+ is required project-wide (docker-compose, CI services,

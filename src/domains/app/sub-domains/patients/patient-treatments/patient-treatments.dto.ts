@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { listSearchSortSchema } from '@/shared/utils/http/list-query.util.js';
-import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
+import { storableString, trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 import {
   calendarDateSchema,
   expectedUpdatedAtSchema,
@@ -41,7 +41,7 @@ const treatmentFields = {
   parameters: z
     .record(
       trimmedStringMinMax({ min: 1, max: 40 }),
-      z.string().max(PATIENT_TREATMENT_PARAMETER_VALUE_MAX),
+      storableString().max(PATIENT_TREATMENT_PARAMETER_VALUE_MAX),
     )
     .refine((value) => Object.keys(value).length <= PARAMETERS_MAX, {
       message: 'errors:validation.upToParameters',

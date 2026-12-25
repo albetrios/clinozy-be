@@ -47,7 +47,9 @@ describe('MfaService.deleteMfa — organization MFA policy guard (sec-A4)', () =
     acquireCredentialMutationLock: vi.fn().mockResolvedValue(undefined),
   } as unknown as AuthMethodService;
 
-  const authSessionService = {} as AuthSessionService;
+  const authSessionService = {
+    clearSessionsMfaVerified: vi.fn().mockResolvedValue(0),
+  } as unknown as AuthSessionService;
   const redis = {} as Redis;
 
   const organizationSettingsService = {

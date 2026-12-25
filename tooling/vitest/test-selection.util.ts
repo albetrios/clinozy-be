@@ -28,8 +28,11 @@
  * every test that imports nothing from the repository (a scanner) and every test no single
  * source change would select ({@link findUnreachableTests}). The escalation list
  * runs everything: dependencies, Vitest config, the test harness, the auth and audit domains,
- * shared, core, infrastructure and migrations — a change there reaches nearly every test by
- * design. Tenancy and user are judged by the import graph like any other domain: measured on
+ * shared (but `src/shared/constants/`, judged by its importers), core and infrastructure — a change
+ * there reaches nearly every test by design. A migration is judged by the tables it changes
+ * ({@link mapMigrations}): the schema files that declare them count as changed, plus the tests that
+ * read the migrations or name those tables; a shared object, a dollar-quoted body, a core-domain or
+ * undeclared table runs everything. Tenancy and user are judged by the import graph like any other domain: measured on
  * 21 Oct 2026, a tenancy service change reaches 232 of the 747 unit files, a user one 122. A unit-level selection (`unitLevel`, pre-push's unit project) narrows
  * a migration to the tests that read migrations ({@link UNIT_LEVEL_NARROWED_GLOBS}): only a database
  * test sees a migration through the schema. It fails closed: a path outside the known roots, a deleted
@@ -37,6 +40,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, matchesGlob, posix } from 'node:path';
+import { mapMigrations } from '@tooling/vitest/migration-selection.util.js';
 import { vitestProjects } from '@tooling/vitest/projects.js';
 
 /** `all` runs every test, `selected` the files in `projects`, `none` no test at all. */
@@ -53,7 +57,12 @@ export interface TestSelection {
   why: Record<string, string[]>;
 }
 
-/** Paths that run everything — a change there reaches nearly every test. */
+/**
+ * Paths that run everything — a change there reaches nearly every test. `src/shared/` is listed by
+ * folder: every folder but `constants/`, which is imported like domain code, so the import graph
+ * reaches each reader. One constants file stays: the harness reads `project-identity.constants.ts`
+ * (`src/tests/setup.ts`), and the import walk stops at the harness.
+ */
 export const ESCALATION_GLOBS = [
   'package.json',
   'pnpm-lock.yaml',
@@ -70,10 +79,16 @@ export const ESCALATION_GLOBS = [
   'src/tests/fixtures/**',
   'src/domains/auth/**',
   'src/domains/audit/**',
-  'src/shared/**',
+  'src/shared/*',
+  'src/shared/config/**',
+  'src/shared/constants/project-identity.constants.ts',
+  'src/shared/errors/**',
+  'src/shared/locales/**',
+  'src/shared/middlewares/**',
+  'src/shared/types/**',
+  'src/shared/utils/**',
   'src/core/**',
   'src/infrastructure/**',
-  'migrations/**',
   'src/*.ts',
   'src/domains/*.ts',
 ];
@@ -652,6 +667,83 @@ function selectMigrationReaders(options: {
   }
 }
 
+/**
+ * Selects every test whose source names a table a changed migration changes (the bare table name
+ * as a word) — the query-plan and clean-up tests that list tables by name.
+ */
+function selectTableNamers(options: {
+  tests: string[];
+  tables: string[];
+  source: (test: string) => string;
+  select: (test: string, reason: string) => void;
+}): void {
+  for (const table of options.tables) {
+    const name = table.split('.')[1] ?? table;
+    for (const test of options.tests) {
+      if (containsWord({ text: options.source(test), word: name })) {
+        options.select(test, `names table ${table}`);
+      }
+    }
+  }
+}
+
+/** Whether `word` occurs in `text` as a whole word (no letter, digit or `_` either side) — no regex built from data. */
+function containsWord(options: { text: string; word: string }): boolean {
+  const { text, word } = options;
+  const isWordCharacter = (character: string | undefined) =>
+    character !== undefined && /[A-Za-z0-9_]/.test(character);
+  for (let index = text.indexOf(word); index !== -1; index = text.indexOf(word, index + 1)) {
+    if (!(isWordCharacter(text[index - 1]) || isWordCharacter(text[index + word.length]))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The changed migrations a full selection judges by their tables ({@link mapMigrations}), and the
+ * files left to judge: every other change plus the schema files that declare those tables — or
+ * everything, with the reason, when a migration belongs to no single domain.
+ */
+function mapDomainMigrations(options: {
+  changedFiles: string[];
+  narrowed: string[];
+  repositoryRoot: string;
+}):
+  | { kind: 'all'; reason: string }
+  | {
+      kind: 'mapped';
+      domainMigrations: string[];
+      judged: string[];
+      tables: string[];
+      reasons: string[];
+    } {
+  const { changedFiles, narrowed, repositoryRoot } = options;
+  const domainMigrations = changedFiles.filter(
+    (file) => file.startsWith('migrations/') && !narrowed.includes(file),
+  );
+  if (domainMigrations.length === 0) {
+    const judged = changedFiles.filter((file) => !narrowed.includes(file));
+    return { kind: 'mapped', domainMigrations, judged, tables: [], reasons: [] };
+  }
+  const mapping = mapMigrations({ migrations: domainMigrations, repositoryRoot });
+  if (mapping.kind === 'all') return mapping;
+  const { schemaFiles, tables } = mapping;
+  const others = changedFiles.filter(
+    (file) => !(narrowed.includes(file) || domainMigrations.includes(file)),
+  );
+  return {
+    kind: 'mapped',
+    domainMigrations,
+    judged: [...new Set([...others, ...schemaFiles])],
+    tables,
+    reasons:
+      tables.length === 0
+        ? []
+        : [`migrations by domain: ${tables.join(', ')} → ${schemaFiles.join(', ')}`],
+  };
+}
+
 /** A changed test: itself, and each test-source policy the repository has ({@link TEST_SOURCE_POLICIES}). */
 function selectChangedTest(options: {
   changed: string;
@@ -695,7 +787,9 @@ function selectTestsOrThrow(options: {
   }
 
   const migrations = narrowedMigrations({ changedFiles, unitLevel: options.unitLevel === true });
-  const judged = changedFiles.filter((file) => !migrations.includes(file));
+  const mapping = mapDomainMigrations({ changedFiles, narrowed: migrations, repositoryRoot });
+  if (mapping.kind === 'all') return all(mapping.reason);
+  const { domainMigrations, judged } = mapping;
   for (const file of judged) {
     if (isTestFile(file)) continue;
     if (matchesAny({ path: file, globs: ESCALATION_GLOBS })) {
@@ -728,7 +822,13 @@ function selectTestsOrThrow(options: {
 
   selectMigrationReaders({
     tests: graph.tests,
-    migrations,
+    migrations: [...migrations, ...domainMigrations],
+    source: (test) => testText(test).source,
+    select,
+  });
+  selectTableNamers({
+    tests: graph.tests,
+    tables: mapping.tables,
     source: (test) => testText(test).source,
     select,
   });
@@ -825,7 +925,10 @@ function selectTestsOrThrow(options: {
   const counts = Object.entries(projects).map(([project, tests]) => `${project} ${tests.length}`);
   return {
     mode: 'selected',
-    reasons: [`${why.size} of ${graph.tests.length} test files: ${counts.join(', ')}`],
+    reasons: [
+      `${why.size} of ${graph.tests.length} test files: ${counts.join(', ')}`,
+      ...mapping.reasons,
+    ],
     projects,
     why: Object.fromEntries([...why].map(([test, reasons]) => [test, [...reasons]])),
   };

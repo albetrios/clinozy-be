@@ -52,6 +52,7 @@ import type { OrganizationService } from '@/domains/tenancy/sub-domains/organiza
 import { assertTeamOrganization } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import {
   type PlanService,
+  isPaidPlan,
   supportsPlanBillingCycle,
 } from '@/domains/billing/sub-domains/plan/plan.service.js';
 import type { PaymentProvider } from './payment-provider.port.js';
@@ -147,6 +148,13 @@ export function buildStripeIdempotencyKey({
   return clientKey === undefined ? undefined : `${operation}:${organizationPublicId}:${clientKey}`;
 }
 
+/** The 422 for a plan with no price for the billing cycle — none offered, or none at Stripe. */
+function planNotAvailableForBillingCycleError(): UnprocessableEntityError {
+  return new UnprocessableEntityError('errors:planNotAvailableForBillingCycle').withReason(
+    'plan_not_available_for_billing_cycle',
+  );
+}
+
 // audit H2: a Stripe-backed subscription must NOT change to a plan that has no
 // Stripe price id for its billing cycle. The Stripe price update in changePlan is
 // gated on `providerPriceId`, but the local `plan_id` write is unconditional — so
@@ -163,7 +171,35 @@ function assertProviderPriceForStripeBackedPlanChange({
   providerPriceId: string | null | undefined;
 }): void {
   if (providerSubscriptionId && !providerPriceId) {
-    throw new UnprocessableEntityError('errors:planNotAvailableForBillingCycle');
+    throw planNotAvailableForBillingCycleError();
+  }
+}
+
+/**
+ * With a payment provider configured, a subscription it does not know (made while the provider was
+ * off: a seed, a support script) cannot move from a free plan to a paid one — nothing would ever
+ * charge for it. The clinic subscribes to the paid plan instead.
+ */
+function assertPaidPlanIsSubscribedTo({
+  isProviderConfigured,
+  providerSubscriptionId,
+  previousPlan,
+  plan,
+}: {
+  isProviderConfigured: boolean;
+  providerSubscriptionId: string | null;
+  previousPlan: Parameters<typeof isPaidPlan>[0]['plan'];
+  plan: Parameters<typeof isPaidPlan>[0]['plan'];
+}): void {
+  if (
+    isProviderConfigured &&
+    !providerSubscriptionId &&
+    !isPaidPlan({ plan: previousPlan }) &&
+    isPaidPlan({ plan })
+  ) {
+    throw new UnprocessableEntityError('errors:subscriptionRequiredForPaidPlan').withReason(
+      'subscription_required',
+    );
   }
 }
 
@@ -182,7 +218,8 @@ function subscriptionPublicStateChanged({
     time(before.canceled_at) !== time(after.canceled_at) ||
     time(before.current_period_start) !== time(after.current_period_start) ||
     time(before.current_period_end) !== time(after.current_period_end) ||
-    before.plan_id !== after.plan_id
+    before.plan_id !== after.plan_id ||
+    before.billing_cycle !== after.billing_cycle
   );
 }
 
@@ -856,7 +893,7 @@ export class SubscriptionService {
           }
           const plan = await this.planService.requireActivePlanByPublicId(parsed.plan_id);
           if (!supportsPlanBillingCycle({ plan, billingCycle: parsed.billing_cycle })) {
-            throw new UnprocessableEntityError('errors:planNotAvailableForBillingCycle');
+            throw planNotAvailableForBillingCycleError();
           }
           const createdByUserInternalId =
             await this.organizationService.resolveUserInternalIdByPublicId(
@@ -871,7 +908,7 @@ export class SubscriptionService {
         this.paymentProvider.isConfigured() &&
         !this.paymentProvider.getProviderPriceId({ plan, billingCycle: parsed.billing_cycle })
       ) {
-        throw new UnprocessableEntityError('errors:planNotAvailableForBillingCycle');
+        throw planNotAvailableForBillingCycleError();
       }
 
       const now = new Date();
@@ -1156,7 +1193,7 @@ export class SubscriptionService {
                   billingCycle: subscription.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly',
                 })
               ) {
-                throw new UnprocessableEntityError('errors:planNotAvailableForBillingCycle');
+                throw planNotAvailableForBillingCycleError();
               }
               // sec-new-B1: terminal subscriptions cannot have their plan changed
               if (TERMINAL_STATUSES.has(subscription.status)) {
@@ -1167,6 +1204,13 @@ export class SubscriptionService {
               );
               return { organization, plan, subscription, previousPlan };
             },
+          });
+
+          assertPaidPlanIsSubscribedTo({
+            isProviderConfigured: this.paymentProvider.isConfigured(),
+            providerSubscriptionId: subscription.provider_subscription_id,
+            previousPlan,
+            plan,
           });
 
           const providerPriceId = this.paymentProvider.getProviderPriceId({
@@ -1199,8 +1243,9 @@ export class SubscriptionService {
             });
             providerPlanUpdated = true;
           }
+          let updated: Awaited<ReturnType<SubscriptionRepository['update']>>;
           try {
-            const updated = await withAppDatabaseContext({
+            updated = await withAppDatabaseContext({
               scope,
               callback: async () => {
                 const row = await this.repository.update(subscription_public_id, organization.id, {
@@ -1223,23 +1268,6 @@ export class SubscriptionService {
               },
             });
             if (!updated) throw new NotFoundError('Subscription');
-            // F2: the plan change is now committed, so the new ceiling is in effect. Auto-suspend the
-            // most-recently-joined non-owner members down to the new allowance (best-effort; never rolls
-            // back the committed plan change). Runs before the Stripe quantity sync so it reconciles to the
-            // post-suspension headcount.
-            await this.suspendExcessMembersForDowngrade({
-              organizationPublicId: organization_public_id,
-              newPlan: plan,
-            });
-            // REQ-4: a plan change can change the seat allowance and proration, so reconcile the
-            // Stripe subscription quantity to the current member count out-of-band (never inline —
-            // a Stripe outage must not fail the plan change). No-op for local-only subscriptions.
-            this.enqueueSeatQuantitySync({ organization_public_id, idempotencyKey });
-            const [decorated] = await this.decorateWithSeatCounts({
-              organization_public_id,
-              rows: [updated],
-            });
-            return decorated!;
           } catch (error) {
             if (providerPlanUpdated && subscription.provider_subscription_id) {
               const previousProviderPriceId = this.paymentProvider.getProviderPriceId({
@@ -1255,6 +1283,24 @@ export class SubscriptionService {
             }
             throw error;
           }
+          // Outside the try: a failure from here on must never move Stripe back, the row is committed.
+          // F2: the plan change is now committed, so the new ceiling is in effect. Auto-suspend the
+          // most-recently-joined non-owner members down to the new allowance (best-effort; never rolls
+          // back the committed plan change). Runs before the Stripe quantity sync so it reconciles to the
+          // post-suspension headcount.
+          await this.suspendExcessMembersForDowngrade({
+            organizationPublicId: organization_public_id,
+            newPlan: plan,
+          });
+          // REQ-4: a plan change can change the seat allowance and proration, so reconcile the
+          // Stripe subscription quantity to the current member count out-of-band (never inline —
+          // a Stripe outage must not fail the plan change). No-op for local-only subscriptions.
+          this.enqueueSeatQuantitySync({ organization_public_id, idempotencyKey });
+          const [decorated] = await this.decorateWithSeatCounts({
+            organization_public_id,
+            rows: [updated],
+          });
+          return decorated!;
         },
       });
     } catch (error) {
@@ -1590,7 +1636,9 @@ export class SubscriptionService {
     const organization_public_id = scope.organizationPublicId;
     const customerId = await this.resolveStripeCustomerId(scope);
     if (!customerId) {
-      throw new UnprocessableEntityError('errors:subscriptionNotMutable');
+      throw new UnprocessableEntityError('errors:billingAccountMissing').withReason(
+        'billing_account_missing',
+      );
     }
     if (!isStripeConfigured()) {
       return { client_secret: null as string | null };

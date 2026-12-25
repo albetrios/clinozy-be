@@ -1,4 +1,15 @@
-import { getTableColumns, and, count, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import {
+  getTableColumns,
+  and,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { finishKeysetPage } from '@/shared/utils/http/list-query.util.js';
 import { countWithCap } from '@/infrastructure/database/utils/capped-count.util.js';
 import { NOTIFICATION_MARK_ALL_READ_BATCH_SIZE } from '@/shared/constants/notification.constants.js';
@@ -11,12 +22,35 @@ import {
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { notifications } from '@/domains/notify/sub-domains/notification/notification.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { organization_notification_policies } from '@/domains/tenancy/sub-domains/organization/organization-notification-policy/organization-notification-policy.schema.js';
 import { users } from '@/domains/user/user.schema.js';
 import {
   buildDescendingCreatedAtIdCursorCondition,
   cursorTimestampSelection,
   parseListCursor,
 } from '@/shared/utils/http/pagination.util.js';
+
+/**
+ * The bell's organization condition: the rows of the organization the request has open, plus the
+ * person's rows that belong to no organization.
+ *
+ * @remarks
+ * `notifications_owner_select` lets a person read their own rows in EVERY organization, so a read
+ * keyed by the user alone would mix the notices of all their clinics. The open organization is
+ * resolved from its public id inside the same statement. With none open (`null`) only the rows
+ * with no organization match; an unknown or soft-deleted one resolves to nothing, so it fails closed
+ * to those rows too.
+ */
+function openOrganizationCondition(organizationPublicId: string | null): SQL | undefined {
+  if (organizationPublicId === null) return isNull(notifications.organization_id);
+  return or(
+    isNull(notifications.organization_id),
+    eq(
+      notifications.organization_id,
+      sql`(SELECT ${organizations.id} FROM ${organizations} WHERE ${organizations.public_id} = ${organizationPublicId} AND ${organizations.deleted_at} IS NULL)`,
+    ),
+  );
+}
 
 /** Keyset-pagination input for {@link NotificationRepository.findByUser}. */
 export interface NotificationListPagination {
@@ -43,6 +77,46 @@ export interface CreateNotificationInput {
   data?: Record<string, unknown>;
   action_url?: string;
   action_label?: string;
+}
+
+/** One recipient as the dispatch needs them: internal id, public id and the address emails go to. */
+export interface NotificationRecipientRow {
+  id: number;
+  publicId: string;
+  email: string | null;
+}
+
+/** One stored notification choice of a recipient (`auth.user_notification_preferences`). */
+export interface NotificationChoiceRow {
+  user_id: number;
+  notification_type: string;
+  channel: string;
+  is_enabled: boolean;
+}
+
+/**
+ * One organization rule for a notification type and channel
+ * (`tenancy.organization_notification_policies`), as the dispatch reads it: the rule's default,
+ * whether it is mandatory, and whether its mute is live now (`muted_until` in the future).
+ */
+export interface OrganizationNotificationRuleRow {
+  channel: string;
+  default_enabled: boolean;
+  is_mandatory: boolean;
+  is_muted: boolean;
+}
+
+/** The rows of a raw `execute` (postgres-js answers an array, node-postgres `{ rows }`). */
+function executedRows<T>(result: unknown): T[] {
+  return (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as T[];
+}
+
+/** `ARRAY[...]` contents of bound values for a SECURITY DEFINER resolver's array parameter. */
+function sqlValueList(values: readonly (number | string)[]): SQL {
+  return sql.join(
+    values.map((value) => sql`${value}`),
+    sql`, `,
+  );
 }
 
 /**
@@ -124,18 +198,27 @@ export class NotificationRepository {
     return rows[0] ?? null;
   }
 
-  async findByUser(user_id: number, pagination: NotificationListPagination) {
+  /**
+   * The person's notices of the open organization plus their notices with none, newest first
+   * (keyset). `organization_public_id` is the request's open organization (`null`: none open).
+   */
+  async findByUser(
+    user_id: number,
+    pagination: NotificationListPagination,
+    organization_public_id: string | null,
+  ) {
     const { after, limit } = pagination;
     const includeTotal = pagination.include_total === true;
-    const filterConditions: SQL[] = [eq(notifications.user_id, user_id)];
-    const countWhere = and(...filterConditions);
+    const countWhere = and(
+      eq(notifications.user_id, user_id),
+      openOrganizationCondition(organization_public_id),
+    );
     const cursorCondition = buildDescendingCreatedAtIdCursorCondition({
       createdAtColumn: notifications.created_at,
       idColumn: notifications.id,
       cursor: parseListCursor(after),
     });
-    const where =
-      cursorCondition !== undefined ? and(...filterConditions, cursorCondition) : countWhere;
+    const where = and(countWhere, cursorCondition);
 
     // Fetch one extra row so has_more is accurate without depending on count(*).
     const rowsPromise = this.db()
@@ -192,8 +275,8 @@ export class NotificationRepository {
   }
 
   /**
-   * Marks every unread notification for a user as read, returning the number of
-   * rows actually flipped.
+   * Marks every unread notification of a user in the open organization (and their ones with no
+   * organization) as read, returning the number of rows actually flipped.
    *
    * @remarks
    * - **Algorithm:** loops `UPDATE ... WHERE id IN (SELECT id ... WHERE
@@ -208,9 +291,13 @@ export class NotificationRepository {
    * - **Notes:** sec-D10 — the count is summed from each statement's `RETURNING`,
    *   never a separate pre-count, so the caller-visible total can never drift
    *   from the DB effect even as notifications arrive concurrently; a row that
-   *   arrives mid-loop is simply "after" the mark-all.
+   *   arrives mid-loop is simply "after" the mark-all. Another organization's rows are never
+   *   touched.
    */
-  async markAllReadForUser(user_id: number): Promise<number> {
+  async markAllReadForUser(
+    user_id: number,
+    organization_public_id: string | null,
+  ): Promise<number> {
     let totalMarked = 0;
     for (;;) {
       const database = this.db();
@@ -223,7 +310,13 @@ export class NotificationRepository {
             database
               .select({ id: notifications.id })
               .from(notifications)
-              .where(and(eq(notifications.user_id, user_id), eq(notifications.is_read, false)))
+              .where(
+                and(
+                  eq(notifications.user_id, user_id),
+                  eq(notifications.is_read, false),
+                  openOrganizationCondition(organization_public_id),
+                ),
+              )
               .limit(NOTIFICATION_MARK_ALL_READ_BATCH_SIZE),
           ),
         )
@@ -235,34 +328,87 @@ export class NotificationRepository {
   }
 
   /**
-   * Batch-resolves recipient internal ids to public ids, for keying their per-user caches.
-   *
-   * @remarks
-   * Goes through the `auth.resolve_user_public_ids_by_ids` SECURITY DEFINER function rather than
-   * joining `auth.users`: that table is FORCE RLS and self-scoped, so a join from the
-   * organization-scoped context this runs in matches zero rows. Same resolver the audit
-   * serializer uses for the same reason. Empty input answers without a round trip.
+   * The recipients' public ids and email addresses, by internal id, through the SECURITY DEFINER
+   * `auth.resolve_user_summaries_by_ids` — `auth.users` is owner-only under RLS and the dispatch
+   * runs in the organization's context. A missing id is left out.
    */
-  async resolveUserPublicIdsByInternalIds(userInternalIds: readonly number[]): Promise<string[]> {
+  async resolveRecipientsForDispatch(
+    userInternalIds: readonly number[],
+  ): Promise<NotificationRecipientRow[]> {
     if (userInternalIds.length === 0) return [];
-    const userIdValues = sql.join(
-      userInternalIds.map((userInternalId) => sql`${userInternalId}`),
-      sql`, `,
-    );
     const result = await this.db().execute(
-      sql`SELECT public_id FROM auth.resolve_user_public_ids_by_ids(ARRAY[${userIdValues}]::bigint[])`,
+      sql`SELECT id, public_id, email FROM auth.resolve_user_summaries_by_ids(ARRAY[${sqlValueList(userInternalIds)}]::bigint[])`,
     );
-    const rows = (
-      Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])
-    ) as { public_id: string }[];
-    return rows.map((row) => row.public_id);
+    return executedRows<{ id: number | string; public_id: string; email: string | null }>(
+      result,
+    ).map((row) => ({ id: Number(row.id), publicId: row.public_id, email: row.email }));
   }
 
-  async countUnreadForUser(user_id: number): Promise<number> {
+  /**
+   * Every stored choice of these recipients for these types — ONE query per notification, through
+   * the SECURITY DEFINER `auth.resolve_notification_choices_by_user_ids` (the preferences are
+   * owner-only under RLS). A missing row means the person never chose.
+   */
+  async listNotificationChoices({
+    userInternalIds,
+    types,
+  }: {
+    userInternalIds: readonly number[];
+    types: readonly string[];
+  }): Promise<NotificationChoiceRow[]> {
+    if (userInternalIds.length === 0 || types.length === 0) return [];
+    const result = await this.db().execute(
+      sql`SELECT user_id, notification_type, channel, is_enabled FROM auth.resolve_notification_choices_by_user_ids(ARRAY[${sqlValueList(userInternalIds)}]::bigint[], ARRAY[${sqlValueList(types)}]::text[])`,
+    );
+    return executedRows<Omit<NotificationChoiceRow, 'user_id'> & { user_id: number | string }>(
+      result,
+    ).map((row) => ({ ...row, user_id: Number(row.user_id) }));
+  }
+
+  /**
+   * The organization's live rules for this type, one row per channel (soft-deleted rows left out) —
+   * read in the organization's own RLS context, in ONE query per notification. `is_muted` is
+   * computed here (`muted_until > now()`), so an expired mute reads as no mute.
+   */
+  async listOrganizationNotificationRules({
+    organization_id,
+    type,
+  }: {
+    organization_id: number;
+    type: string;
+  }): Promise<OrganizationNotificationRuleRow[]> {
+    return this.db()
+      .select({
+        channel: organization_notification_policies.channel,
+        default_enabled: organization_notification_policies.default_enabled,
+        is_mandatory: organization_notification_policies.is_mandatory,
+        is_muted: sql<boolean>`coalesce(${organization_notification_policies.muted_until} > now(), false)`,
+      })
+      .from(organization_notification_policies)
+      .where(
+        and(
+          eq(organization_notification_policies.organization_id, organization_id),
+          eq(organization_notification_policies.notification_type, type),
+          isNull(organization_notification_policies.deleted_at),
+        ),
+      );
+  }
+
+  /** The person's unread notices of the open organization plus their unread ones with none. */
+  async countUnreadForUser(
+    user_id: number,
+    organization_public_id: string | null,
+  ): Promise<number> {
     const result = await this.db()
       .select({ count: count() })
       .from(notifications)
-      .where(and(eq(notifications.user_id, user_id), eq(notifications.is_read, false)));
+      .where(
+        and(
+          eq(notifications.user_id, user_id),
+          eq(notifications.is_read, false),
+          openOrganizationCondition(organization_public_id),
+        ),
+      );
     return result[0]?.count ?? 0;
   }
 

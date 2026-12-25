@@ -506,13 +506,7 @@ export const DEMO_ALLERGIES = ['Sulfa drugs', 'Penicillin', 'Lidocaine (mild)'] 
 
 /** A brand on the medical store's packs (`app.manufacturers`). */
 export type DemoManufacturerKey =
-  | 'sunPharma'
-  | 'fixderma'
-  | 'galderma'
-  | 'johnson'
-  | 'drReddys'
-  | 'cipla'
-  | 'glenmark';
+  'sunPharma' | 'fixderma' | 'galderma' | 'johnson' | 'drReddys' | 'cipla' | 'glenmark';
 
 /** A manufacturer as the store keeps it — upper case, with its chip colour. */
 export interface DemoManufacturer {
