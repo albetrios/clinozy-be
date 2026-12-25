@@ -2,6 +2,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { BaseRecordRepository } from '@/domains/app/base-record.repository.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { PATIENT_TREATMENT_STATUS } from './patient-treatments.constants.js';
 import { patient_treatments } from './patient-treatments.schema.js';
 
@@ -66,7 +67,7 @@ export class PatientTreatmentsRepository extends BaseRecordRepository {
       .set({
         patient_offering_id: options.patientOfferingId,
         session_number: options.sessionNumber,
-        updated_at: sql`greatest(${patient_treatments.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(patient_treatments.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(

@@ -54,8 +54,9 @@ function assertWebhookHostAllowed(hostname: string): void {
     return normalizedHost === entry;
   });
   if (!allowed) {
-    throw new ValidationError('errors:webhookUrlNotAllowed', undefined, undefined, [
-      { field: 'url', messageKey: 'errors:webhookUrlNotAllowed' },
+    // Its own message: the private-network one is for localhost and private addresses.
+    throw new ValidationError('errors:webhookUrlNotOnAllowlist', undefined, undefined, [
+      { field: 'url', messageKey: 'errors:webhookUrlNotOnAllowlist' },
     ]);
   }
 }
@@ -275,13 +276,16 @@ async function pinnedNodeFetch({
 /**
  * Resolves webhook DNS once, validates SSRF rules + optional hostname allowlist, and returns a pinned target.
  * Outbound delivery must use this (or {@link createPinnedWebhookFetch}) so DNS rebinding cannot redirect fetches.
+ * The allow list is checked before the DNS lookup: a host off the list is refused without one.
  */
 export async function resolveAndPinWebhookUrl(
   webhookUrl: string,
 ): Promise<PinnedWebhookResolution> {
-  const addresses = await assertWebhookUrlSafe(webhookUrl);
+  const addresses = await assertWebhookUrlSafe({
+    url: webhookUrl,
+    assertHostAllowed: assertWebhookHostAllowed,
+  });
   const parsed = new URL(webhookUrl);
-  assertWebhookHostAllowed(parsed.hostname);
   return {
     parsed,
     pinnedAddress: pickPinnedAddress(addresses),

@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { finishKeysetPage } from '@/shared/utils/http/list-query.util.js';
-import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import {
+  databaseNowTimestamp,
+  databaseUpdatedAtTimestamp,
+} from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   getTableColumns,
   and,
@@ -138,7 +141,7 @@ export class UserRepository {
       .set({
         password_hash: passwordHash,
         last_password_change_at: new Date(),
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(users.created_at),
       })
       .where(and(eq(users.public_id, publicId), isNull(users.deleted_at)))
       .returning();
@@ -163,7 +166,7 @@ export class UserRepository {
       .set({
         password_hash: null,
         last_password_change_at: new Date(),
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(users.created_at),
       })
       .where(and(eq(users.public_id, publicId), isNull(users.deleted_at)))
       .returning();
@@ -175,7 +178,7 @@ export class UserRepository {
       .update(users)
       .set({
         is_email_verified: true,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(users.created_at),
       })
       .where(and(eq(users.public_id, publicId), isNull(users.deleted_at)))
       .returning();
@@ -192,7 +195,7 @@ export class UserRepository {
       .update(users)
       .set({
         onboarding_completed_at: databaseNowTimestamp,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(users.created_at),
       })
       .where(
         and(
@@ -213,7 +216,7 @@ export class UserRepository {
       .update(users)
       .set({
         ...data,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(users.created_at),
       })
       .where(and(eq(users.public_id, public_id), isNull(users.deleted_at)))
       .returning();
@@ -324,7 +327,7 @@ export class UserRepository {
   async suspend(public_id: string) {
     const rows = await getRequestDatabase()
       .update(users)
-      .set({ status: 'SUSPENDED', updated_at: databaseNowTimestamp })
+      .set({ status: 'SUSPENDED', updated_at: databaseUpdatedAtTimestamp(users.created_at) })
       .where(and(eq(users.public_id, public_id), isNull(users.deleted_at)))
       .returning();
     return rows[0] ?? null;
@@ -333,7 +336,7 @@ export class UserRepository {
   async unsuspend(public_id: string) {
     const rows = await getRequestDatabase()
       .update(users)
-      .set({ status: 'ACTIVE', updated_at: databaseNowTimestamp })
+      .set({ status: 'ACTIVE', updated_at: databaseUpdatedAtTimestamp(users.created_at) })
       .where(and(eq(users.public_id, public_id), isNull(users.deleted_at)))
       .returning();
     return rows[0] ?? null;
@@ -342,7 +345,10 @@ export class UserRepository {
   async markDeletionStarted(public_id: string) {
     const rows = await getRequestDatabase()
       .update(users)
-      .set({ deletion_started_at: databaseNowTimestamp, updated_at: databaseNowTimestamp })
+      .set({
+        deletion_started_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(users.created_at),
+      })
       .where(and(eq(users.public_id, public_id), isNull(users.deleted_at)))
       .returning();
     return rows[0] ?? null;
@@ -351,7 +357,10 @@ export class UserRepository {
   async softDelete(public_id: string) {
     const rows = await getRequestDatabase()
       .update(users)
-      .set({ deleted_at: databaseNowTimestamp, updated_at: databaseNowTimestamp })
+      .set({
+        deleted_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(users.created_at),
+      })
       .where(
         and(
           eq(users.public_id, public_id),
@@ -373,7 +382,7 @@ export class UserRepository {
       .update(users)
       .set({
         last_active_organization_id: organizationId,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(users.created_at),
       })
       .where(
         and(
@@ -396,7 +405,7 @@ export class UserRepository {
       .set({
         failed_login_count: failedLoginCount,
         account_locked_until: accountLockedUntil,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(users.created_at),
       })
       .where(and(eq(users.public_id, publicId), isNull(users.deleted_at)))
       .returning();
@@ -425,7 +434,7 @@ export class UserRepository {
           THEN now() + make_interval(mins => ${options.lockoutMinutes})
           ELSE ${users.account_locked_until}
         END`,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(users.created_at),
       })
       .where(and(eq(users.public_id, publicId), isNull(users.deleted_at)))
       .returning();
@@ -435,7 +444,7 @@ export class UserRepository {
   async updateMfaEnabled(publicId: string, enabled: boolean) {
     const rows = await getRequestDatabase()
       .update(users)
-      .set({ is_mfa_enabled: enabled, updated_at: databaseNowTimestamp })
+      .set({ is_mfa_enabled: enabled, updated_at: databaseUpdatedAtTimestamp(users.created_at) })
       .where(and(eq(users.public_id, publicId), isNull(users.deleted_at)))
       .returning();
     return rows[0] ?? null;

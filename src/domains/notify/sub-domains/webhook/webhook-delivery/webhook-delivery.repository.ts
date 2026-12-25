@@ -12,6 +12,7 @@ import {
   webhooks,
 } from '@/domains/notify/sub-domains/webhook/webhook.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 
 /**
  * Worker-side projection joining `webhook_delivery_attempts` with its parent webhook — carries
@@ -143,7 +144,7 @@ export async function disableWebhookAfterEndpointGone(
 ): Promise<void> {
   await resolveDatabase(databaseHandle)
     .update(webhooks)
-    .set({ is_enabled: false, updated_at: new Date() })
+    .set({ is_enabled: false, updated_at: databaseUpdatedAtTimestamp(webhooks.created_at) })
     .where(eq(webhooks.id, webhook_id));
 }
 

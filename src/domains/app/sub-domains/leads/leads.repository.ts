@@ -20,6 +20,7 @@ import type {
   ContactAgeRange,
   ContactLinkedSearch,
 } from '@/domains/app/sub-domains/contacts/contacts.validator.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   LEAD_INVOLVED_MEMBERSHIPS_MAX,
   LEAD_OPEN_STATUS_VALUES,
@@ -366,7 +367,7 @@ export class LeadsRepository extends BaseRecordRepository {
       .set({
         owner_membership_id: options.membershipId,
         held_until: options.heldUntil,
-        updated_at: sql`greatest(now(), ${leads.created_at})`,
+        updated_at: databaseUpdatedAtTimestamp(leads.created_at),
         updated_by_user_id: options.userId,
       })
       .where(
@@ -388,7 +389,7 @@ export class LeadsRepository extends BaseRecordRepository {
   async markContacted(contactId: number): Promise<void> {
     await getRequestDatabase()
       .update(leads)
-      .set({ status: 'contacted', updated_at: sql`greatest(now(), ${leads.created_at})` })
+      .set({ status: 'contacted', updated_at: databaseUpdatedAtTimestamp(leads.created_at) })
       .where(
         and(eq(leads.contact_id, contactId), eq(leads.status, 'new'), isNull(leads.deleted_at)),
       );
@@ -404,7 +405,7 @@ export class LeadsRepository extends BaseRecordRepository {
       .set({
         status: LEAD_STATUS.CLINIC_VISITED,
         closed_at: sql`now()`,
-        updated_at: sql`greatest(now(), ${leads.created_at})`,
+        updated_at: databaseUpdatedAtTimestamp(leads.created_at),
         updated_by_user_id: options.userId,
       })
       .where(and(eq(leads.contact_id, options.contactId), isNull(leads.deleted_at), isOpenStatus))
@@ -433,7 +434,7 @@ export class LeadsRepository extends BaseRecordRepository {
       .set({
         status: LEAD_STATUS.CLINIC_VISITED,
         closed_at: sql`now()`,
-        updated_at: sql`greatest(now(), ${leads.created_at})`,
+        updated_at: databaseUpdatedAtTimestamp(leads.created_at),
         updated_by_user_id: options.userId,
       })
       .where(
@@ -475,7 +476,7 @@ export class LeadsRepository extends BaseRecordRepository {
       .set({
         status: sql`case when ${booked} then ${LEAD_STATUS.APPOINTMENT_SCHEDULED} else ${LEAD_STATUS.FOLLOW_UP} end`,
         follow_up_at: sql`case when ${booked} then ${leads.follow_up_at} else now() end`,
-        updated_at: sql`greatest(now(), ${leads.created_at})`,
+        updated_at: databaseUpdatedAtTimestamp(leads.created_at),
         updated_by_user_id: options.userId,
       })
       .where(

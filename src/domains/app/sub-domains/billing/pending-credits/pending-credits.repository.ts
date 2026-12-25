@@ -9,6 +9,7 @@ import { contactSearchSql } from '@/domains/app/sub-domains/billing/payments/pay
 import { INVOICE_TYPE } from '@/domains/app/sub-domains/billing/invoices/invoices.constants.js';
 import { invoices } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
 import { medical_sale_returns } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { PENDING_CREDIT_STATUS } from './pending-credits.constants.js';
 import { pending_credits } from './pending-credits.schema.js';
 
@@ -81,7 +82,7 @@ export class PendingCreditsRepository extends BaseRecordRepository {
       .set({
         settled_amount: moved,
         status: sql`case when ${moved} < ${pending_credits.amount} then ${PENDING_CREDIT_STATUS.OPEN} else ${options.settledStatus} end`,
-        updated_at: sql`greatest(${pending_credits.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(pending_credits.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(

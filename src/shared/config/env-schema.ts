@@ -1114,8 +1114,8 @@ const envSchemaBase = z.object({
     .optional()
     .default('true')
     .transform((value) => value !== 'false' && value !== '0'),
-  /** Interpret cron patterns in this IANA timezone; omit for server default. */
-  SCHEDULER_TIMEZONE: z.string().min(1).optional(),
+  /** Interpret cron patterns in this IANA time zone; defaults to UTC so a schedule never follows the host's zone. */
+  SCHEDULER_TIMEZONE: z.string().min(1).default('UTC'),
   AUDIT_RETENTION_CRON: z.string().min(1).optional(),
   NOTIFICATION_RETENTION_CRON: z.string().min(1).optional(),
   AUTH_SESSION_CLEANUP_CRON: z.string().min(1).optional(),

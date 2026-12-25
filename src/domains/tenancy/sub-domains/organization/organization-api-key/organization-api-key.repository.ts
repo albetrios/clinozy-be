@@ -3,7 +3,10 @@ import {
   cursorTimestampSelection,
 } from '@/shared/utils/http/pagination.util.js';
 import { getTableColumns, and, eq, isNull, sql } from 'drizzle-orm';
-import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import {
+  databaseNowTimestamp,
+  databaseUpdatedAtTimestamp,
+} from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   getContextFreeDatabase,
   getRequestDatabase,
@@ -193,7 +196,7 @@ export class OrganizationApiKeyRepository {
       .update(api_keys)
       .set({
         ...data,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(api_keys.created_at),
         updated_by_user_id: updated_by_user_id ?? undefined,
       })
       .where(
@@ -218,7 +221,10 @@ export class OrganizationApiKeyRepository {
   ): Promise<number> {
     const rows = await getRequestDatabase()
       .update(api_keys)
-      .set({ deleted_at: databaseNowTimestamp, updated_at: databaseNowTimestamp })
+      .set({
+        deleted_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(api_keys.created_at),
+      })
       .where(
         and(
           eq(api_keys.organization_id, organization_id),
@@ -236,7 +242,10 @@ export class OrganizationApiKeyRepository {
   ): Promise<OrganizationApiKeyRow | null> {
     const rows = await getRequestDatabase()
       .update(api_keys)
-      .set({ deleted_at: databaseNowTimestamp, updated_at: databaseNowTimestamp })
+      .set({
+        deleted_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(api_keys.created_at),
+      })
       .where(
         and(
           eq(api_keys.public_id, public_id),
@@ -294,7 +303,10 @@ export class OrganizationApiKeyRepository {
     // amplification.
     await getRequestDatabase()
       .update(api_keys)
-      .set({ last_used_at: sql`now()`, updated_at: databaseNowTimestamp })
+      .set({
+        last_used_at: sql`now()`,
+        updated_at: databaseUpdatedAtTimestamp(api_keys.created_at),
+      })
       .where(
         and(
           eq(api_keys.organization_id, organization_id),

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
+import i18next from 'i18next';
 import type { FastifyInstance } from 'fastify';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
@@ -158,6 +159,49 @@ describe('Stripe webhook — replay defence', () => {
 
     expect(first.statusCode, first.body).toBe(200);
     expect(replay.statusCode, replay.body).toBe(200);
+    const rows = await getOperatorDatabase()
+      .select()
+      .from(stripe_webhook_events)
+      .where(eq(stripe_webhook_events.stripe_event_id, stripeEventId));
+    expect(rows).toHaveLength(1);
+  });
+
+  it('refuses an unsigned body before parsing it', async () => {
+    // Not JSON: had the parser seen it first, the answer would be the malformed-JSON 400.
+    const response = await injectRoute(app, {
+      method: 'POST',
+      url: testApiPath('/billing/webhook'),
+      headers: { 'content-type': 'application/json', 'accept-language': 'en' },
+      payload: Buffer.from('{"not json'),
+    });
+
+    expect(response.statusCode, response.body).toBe(400);
+    expect((response.json() as { error: { detail: string } }).error.detail).toBe(
+      i18next.t('errors:missingStripeSignature', { lng: 'en' }),
+    );
+  });
+
+  it('answers 400, never 500, for a signed body that is not JSON', async () => {
+    const rawPayload = '{"not json';
+    const signature = buildStripeWebhookTestSignatureHeader({
+      rawPayload,
+      webhookSigningSecret: env.STRIPE_WEBHOOK_SECRET as string,
+    });
+
+    expect((await postWebhook(rawPayload, signature)).statusCode).toBe(400);
+  });
+
+  it('verifies a delivery sent to a percent-encoded form of the path', async () => {
+    // The router decodes `%77` to `w`; the raw body must be kept by the matched route, not the URL.
+    const { stripeEventId, rawPayload, signature } = await buildSignedWebhookFixture();
+    const response = await injectRoute(app, {
+      method: 'POST',
+      url: testApiPath('/billing/%77ebhook'),
+      headers: { 'stripe-signature': signature, 'content-type': 'application/json' },
+      payload: Buffer.from(rawPayload),
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
     const rows = await getOperatorDatabase()
       .select()
       .from(stripe_webhook_events)

@@ -16,7 +16,10 @@ import {
 } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { finishKeysetPage } from '@/shared/utils/http/list-query.util.js';
-import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import {
+  databaseNowTimestamp,
+  databaseUpdatedAtTimestamp,
+} from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   getContextFreeDatabase,
   getRequestDatabase,
@@ -497,7 +500,7 @@ export class OrganizationRepository {
       .update(organizations)
       .set({
         ...data,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(organizations.created_at),
         updated_by_user_id: updated_by_user_id ?? undefined,
       })
       .where(and(eq(organizations.public_id, public_id), isNull(organizations.deleted_at)))
@@ -510,7 +513,7 @@ export class OrganizationRepository {
       .update(organizations)
       .set({
         owner_user_id,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(organizations.created_at),
       })
       .where(
         and(
@@ -580,7 +583,7 @@ export class OrganizationRepository {
       .update(organizations)
       .set({
         stripe_customer_id,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(organizations.created_at),
       })
       .where(and(eq(organizations.id, organization_id), isNull(organizations.deleted_at)))
       .returning();
@@ -604,7 +607,10 @@ export class OrganizationRepository {
   async markDeletionStarted(public_id: string): Promise<Organization | null> {
     const rows = await getRequestDatabase()
       .update(organizations)
-      .set({ deletion_started_at: databaseNowTimestamp, updated_at: databaseNowTimestamp })
+      .set({
+        deletion_started_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(organizations.created_at),
+      })
       .where(and(eq(organizations.public_id, public_id), isNull(organizations.deleted_at)))
       .returning();
     return (rows[0] ?? null) as Organization | null;
@@ -613,7 +619,10 @@ export class OrganizationRepository {
   async softDelete(public_id: string): Promise<Organization | null> {
     const rows = await getRequestDatabase()
       .update(organizations)
-      .set({ deleted_at: databaseNowTimestamp, updated_at: databaseNowTimestamp })
+      .set({
+        deleted_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(organizations.created_at),
+      })
       .where(
         and(
           eq(organizations.public_id, public_id),

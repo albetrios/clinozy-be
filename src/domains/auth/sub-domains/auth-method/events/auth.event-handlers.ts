@@ -10,6 +10,7 @@ import { isMailConfigured } from '@/infrastructure/mail/mail.service.js';
 import { env } from '@/shared/config/env.config.js';
 import { DEFAULT_FRONTEND_URL } from '@/shared/constants/index.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { escapeHtml } from '@/shared/utils/text/html-escape.util.js';
 import {
   ACCOUNT_SECURITY_NOTICE,
   AUTH_EVENT,
@@ -86,7 +87,7 @@ async function handlePasswordResetEmail({
       subject: i18next.t('mail:passwordResetSubject', { lng: payload.locale }),
       html: i18next.t('mail:passwordResetHtml', {
         lng: payload.locale,
-        resetUrl,
+        resetUrl: escapeHtml(resetUrl),
         expiresInMinutes: payload.expires_in_minutes,
       }),
       tags: [{ name: 'category', value: 'password-reset' }],

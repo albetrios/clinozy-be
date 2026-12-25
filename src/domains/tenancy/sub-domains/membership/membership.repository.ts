@@ -12,7 +12,10 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import {
+  databaseNowTimestamp,
+  databaseUpdatedAtTimestamp,
+} from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   getContextFreeDatabase,
   getRequestDatabase,
@@ -523,7 +526,10 @@ export class MembershipRepository {
     if (candidates.length === 0) return [];
     return getRequestDatabase()
       .update(memberships)
-      .set({ status: MEMBERSHIP_STATUS.SUSPENDED, updated_at: new Date() })
+      .set({
+        status: MEMBERSHIP_STATUS.SUSPENDED,
+        updated_at: databaseUpdatedAtTimestamp(memberships.created_at),
+      })
       .where(
         inArray(
           memberships.id,
@@ -679,7 +685,7 @@ export class MembershipRepository {
       updated_by_user_id?: number;
     } = omitUndefined({
       ...data.profile,
-      updated_at: databaseNowTimestamp,
+      updated_at: databaseUpdatedAtTimestamp(memberships.created_at),
       updated_by_user_id: updated_by_user_id ?? undefined,
     });
     if (data.status) payload.status = data.status;
@@ -716,7 +722,7 @@ export class MembershipRepository {
       .set({
         status: MEMBERSHIP_STATUS.ACTIVE,
         joined_at: new Date(),
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(memberships.created_at),
       })
       .where(
         and(
@@ -745,7 +751,7 @@ export class MembershipRepository {
       .update(memberships)
       .set({
         deleted_at: databaseNowTimestamp,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(memberships.created_at),
         ...(removal ?? {}),
       })
       .where(
@@ -816,7 +822,7 @@ export class MembershipRepository {
       .update(memberships)
       .set({
         display_name: options.displayName,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(memberships.created_at),
         ...(options.updatedByUserId === null
           ? {}
           : { updated_by_user_id: options.updatedByUserId }),
@@ -876,7 +882,7 @@ export class MembershipRepository {
         deleted_at: null,
         delete_reason: null,
         delete_note: null,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(memberships.created_at),
         updated_by_user_id: options.invitedByUserId,
       })
       .where(
@@ -906,7 +912,7 @@ export class MembershipRepository {
         deleted_at: null,
         delete_reason: null,
         delete_note: null,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(memberships.created_at),
         ...(updated_by_user_id === null ? {} : { updated_by_user_id }),
       })
       .where(

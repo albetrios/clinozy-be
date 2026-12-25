@@ -1,6 +1,7 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { task_rule_settings } from './task-rule-settings.schema.js';
 
 /** One saved rule row. */
@@ -49,7 +50,7 @@ export class TaskRuleSettingsRepository {
         target: [task_rule_settings.organization_id, task_rule_settings.rule_key],
         set: {
           ...sent,
-          updated_at: sql`greatest(${task_rule_settings.created_at}, now())`,
+          updated_at: databaseUpdatedAtTimestamp(task_rule_settings.created_at),
           updated_by_user_id: options.userId,
         },
       });

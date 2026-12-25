@@ -31,8 +31,32 @@ describe('toInstant', () => {
 });
 
 describe('toCsv cells', () => {
-  it('joins lists with | (objects as JSON) and defuses formulas', () => {
-    const csv = toCsv([{ tags: ['a', { b: 1 }], note: '=SUM(A1)', empty: null }]);
-    expect(csv.split('\r\n')[1]).toBe('"a|{""b"":1}",\'=SUM(A1),');
+  const cells = (row: Record<string, unknown>) => toCsv([row]).split('\r\n')[1];
+
+  it('joins lists with | (objects as JSON, quoted as any item that holds a quote) and defuses formulas', () => {
+    expect(cells({ tags: ['a', { b: 1 }], note: '=SUM(A1)', empty: null })).toBe(
+      '"a|""{""""b"""":1}""",\'=SUM(A1),',
+    );
+  });
+
+  it('keeps a list item that holds | or a quote whole: in quotes, its own doubled', () => {
+    // The cell a spreadsheet shows: one more|"red|blue"|green.
+    expect(cells({ tags: ['one more', 'red|blue', 'green'] })).toBe(
+      '"one more|""red|blue""|green"',
+    );
+    expect(cells({ tags: ['vip', 'morning'] })).toBe('vip|morning');
+    expect(cells({ tags: ['=1+1', 'vip'] })).toBe("'=1+1|vip");
+  });
+
+  it('writes a phone number as is but still defuses a formula that starts with +', () => {
+    expect(
+      cells({ phone: '+919812345678', plain: '9812345678', sum: '+1+cmd', short: '+123' }),
+    ).toBe("+919812345678,9812345678,'+1+cmd,'+123");
+  });
+
+  it('writes a plain negative amount as is but still defuses a formula that starts with -', () => {
+    expect(cells({ balance: -12.5, offset: '-3', sum: '-1+cmd', reference: '-A1' })).toBe(
+      "-12.5,-3,'-1+cmd,'-A1",
+    );
   });
 });

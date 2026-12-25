@@ -1,4 +1,4 @@
-import { and, count, eq, getTableColumns, sql } from 'drizzle-orm';
+import { and, count, eq, getTableColumns } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
   RESOURCE_QUOTA_LOCK_NAMESPACE,
@@ -13,6 +13,7 @@ import {
 import { cursorTimestampSelection } from '@/shared/utils/http/pagination.util.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { membership_saved_views } from './membership-saved-views.schema.js';
 import type {
   MembershipSavedViewListQuery,
@@ -175,7 +176,7 @@ export class MembershipSavedViewsRepository {
       .update(membership_saved_views)
       .set({
         ...options.fields,
-        updated_at: sql`greatest(${membership_saved_views.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(membership_saved_views.created_at),
         updated_by_user_id: options.user_id,
       })
       .where(eq(membership_saved_views.id, options.id))

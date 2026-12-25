@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, isNull, lt, lte, notInArray, or, sql } fro
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
-import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type RequestScopedPostgresDatabase,
@@ -395,7 +395,7 @@ export class SubscriptionRepository {
       .update(subscriptions)
       .set({
         ...data,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(subscriptions.created_at),
       })
       .where(
         and(
@@ -553,7 +553,7 @@ export class SubscriptionRepository {
         last_stripe_event_created_at: reconciliation
           ? sql`GREATEST(${subscriptions.last_stripe_event_created_at}, ${stripe_event_created_at.toISOString()}::timestamptz)`
           : stripe_event_created_at,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(subscriptions.created_at),
       })
       .where(
         and(
@@ -590,7 +590,7 @@ export class SubscriptionRepository {
         status: 'CANCELED',
         canceled_at: new Date(),
         last_stripe_event_created_at: stripe_event_created_at,
-        updated_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(subscriptions.created_at),
       })
       .where(
         and(

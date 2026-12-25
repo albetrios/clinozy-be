@@ -9,6 +9,7 @@ import {
 } from '@/domains/app/base-record.repository.js';
 import { manufacturers } from '@/domains/app/sub-domains/medical/manufacturers/manufacturers.schema.js';
 import { suppliers } from '@/domains/app/sub-domains/medical/suppliers/suppliers.schema.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { MEDICINE_QUANTITY_MAX, MEDICINE_STOCK_LEVEL } from './medicines.constants.js';
 import { medicine_batches, medicine_supplier_prices, medicines } from './medicines.schema.js';
 
@@ -269,7 +270,7 @@ export class MedicinesRepository extends BaseRecordRepository {
       .update(medicine_batches)
       .set({
         ...options.values,
-        updated_at: sql`greatest(${medicine_batches.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(medicine_batches.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(eq(medicine_batches.id, options.id));
@@ -290,7 +291,7 @@ export class MedicinesRepository extends BaseRecordRepository {
       .update(medicine_batches)
       .set({
         quantity: moved,
-        updated_at: sql`greatest(${medicine_batches.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(medicine_batches.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(
@@ -308,7 +309,7 @@ export class MedicinesRepository extends BaseRecordRepository {
       .update(medicines)
       .set({
         quantity: total,
-        updated_at: sql`greatest(${medicines.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(medicines.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(and(eq(medicines.id, medicineId), sql`${total} >= 0`))
@@ -412,7 +413,7 @@ export class MedicinesRepository extends BaseRecordRepository {
         target: [medicine_supplier_prices.medicine_id, medicine_supplier_prices.supplier_id],
         set: {
           rate: options.rate,
-          updated_at: sql`greatest(${medicine_supplier_prices.created_at}, now())`,
+          updated_at: databaseUpdatedAtTimestamp(medicine_supplier_prices.created_at),
         },
       });
   }
@@ -448,7 +449,7 @@ export class MedicinesRepository extends BaseRecordRepository {
       .update(medicines)
       .set({
         near_expiry_discount_percent: options.percent === null ? null : String(options.percent),
-        updated_at: sql`greatest(${medicines.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(medicines.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(

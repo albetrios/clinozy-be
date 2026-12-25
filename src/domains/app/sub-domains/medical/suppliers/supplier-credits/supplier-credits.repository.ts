@@ -6,6 +6,7 @@ import {
   medicines,
 } from '@/domains/app/sub-domains/medical/medicines/medicines.schema.js';
 import { suppliers } from '@/domains/app/sub-domains/medical/suppliers/suppliers.schema.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { SUPPLIER_CREDIT_STATUS } from './supplier-credits.constants.js';
 import { supplier_credits } from './supplier-credits.schema.js';
 
@@ -83,7 +84,7 @@ export class SupplierCreditsRepository extends BaseRecordRepository {
       .update(supplier_credits)
       .set({
         applied_amount: '0.00',
-        updated_at: sql`greatest(${supplier_credits.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(supplier_credits.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(
@@ -105,7 +106,7 @@ export class SupplierCreditsRepository extends BaseRecordRepository {
       .update(supplier_credits)
       .set({
         applied_amount: applied,
-        updated_at: sql`greatest(${supplier_credits.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(supplier_credits.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(

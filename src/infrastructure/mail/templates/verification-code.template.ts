@@ -18,7 +18,7 @@ export interface VerificationCodeTemplateData {
  * {@link escapeHtml} as defence-in-depth in case the code source ever changes. The code is displayed
  * for the user to type into the login form — it is delivered as a one-time code (never a clickable
  * link), and its guess-resistance comes from the large keyspace + short TTL + single-use consume +
- * per-user attempt cap.
+ * per-user attempt cap. The preheader never holds the code: a locked phone shows it in the preview.
  */
 export function verificationCodeTemplate(data: VerificationCodeTemplateData): string {
   const locale = data.locale ?? DEFAULT_LANGUAGE;
@@ -31,10 +31,7 @@ export function verificationCodeTemplate(data: VerificationCodeTemplateData): st
     preheader: translateMailText({
       key: 'verificationCodePreheader',
       locale,
-      values: {
-        code: data.code,
-        expiresInMinutes,
-      },
+      values: { expiresInMinutes },
     }),
     body: `
       <h1>${translateMailText({ key: 'verificationCodeHeading', locale })}</h1>

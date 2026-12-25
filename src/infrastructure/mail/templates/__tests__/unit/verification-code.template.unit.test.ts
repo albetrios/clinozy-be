@@ -15,6 +15,13 @@ describe('verificationCodeTemplate', () => {
     expect(html).toContain('15 minutes');
   });
 
+  it.each(['en', 'es'] as const)('shows the code once, never in the preheader (%s)', (locale) => {
+    const html = verificationCodeTemplate({ code: 'AB2CD3', expiresInMinutes: 15, locale });
+
+    expect(html.split('AB2CD3')).toHaveLength(2);
+    expect(html.indexOf('AB2CD3')).toBeGreaterThan(html.indexOf('<h1>'));
+  });
+
   it('HTML-escapes the code value as defence-in-depth', () => {
     const html = verificationCodeTemplate({ code: '<b>42</b>', expiresInMinutes: 15 });
 
