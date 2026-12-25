@@ -117,7 +117,7 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'Create organization',
           description:
-            'Creates a new organization. The authenticated user becomes the owner automatically.',
+            'Creates a new organization. The authenticated user becomes the owner automatically. `slug` is optional: without one it is made from the name (`acme`, or `acme-x7k2p9` when taken; `clinic-x7k2p9` for a name without a Latin letter). A chosen slug that is taken answers 409 `organization_slug_exists`.',
           tags: ['Organization'],
           body: createOrganizationDto,
         },

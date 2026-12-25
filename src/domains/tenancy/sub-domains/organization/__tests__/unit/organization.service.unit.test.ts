@@ -463,6 +463,63 @@ describe('OrganizationService', () => {
     ).rejects.toBeInstanceOf(ConflictError);
   });
 
+  describe('create without a slug', () => {
+    function slugTakenError() {
+      return Object.assign(new Error('duplicate key value violates unique constraint'), {
+        code: '23505',
+        constraint: 'idx_organizations_slug',
+      });
+    }
+
+    async function slugsTriedFor(name: string) {
+      await service.create({ body: { name }, owner_user_public_id: 'owner_public' });
+      return provisionOrganizationWithOwnerMock.mock.calls.map(
+        ([input]) => (input as { slug: string }).slug,
+      );
+    }
+
+    it('makes one from the name, and a suffixed one when that is taken', async () => {
+      provisionOrganizationWithOwnerMock.mockRejectedValueOnce(slugTakenError());
+      const slugs = await slugsTriedFor('Skin Café Adajan');
+      expect(slugs).toEqual([
+        'skin-cafe-adajan',
+        expect.stringMatching(/^skin-cafe-adajan-[a-z0-9]{6}$/),
+      ]);
+      // Another person's clinic is invisible to this read, so the unique index decides.
+      expect(repository.findBySlug).not.toHaveBeenCalled();
+    });
+
+    it.each(['સ્કિન ક્લિનિક', 'スキンクリニック', 'عيادة الجلد', '🌸', '24 / 7'])(
+      'starts with clinic- and a suffix for a name without a Latin letter: %s',
+      async (name) => {
+        expect(await slugsTriedFor(name)).toEqual([expect.stringMatching(/^clinic-[a-z0-9]{6}$/)]);
+      },
+    );
+
+    it('keeps a very long name inside the column with its suffix', async () => {
+      provisionOrganizationWithOwnerMock.mockRejectedValueOnce(slugTakenError());
+      const slugs = await slugsTriedFor('a'.repeat(255));
+      expect(slugs[1]).toHaveLength(100);
+    });
+
+    it('answers 409 after four taken slugs, and never retries another conflict', async () => {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        provisionOrganizationWithOwnerMock.mockRejectedValueOnce(slugTakenError());
+      }
+      await expect(slugsTriedFor('Acme')).rejects.toMatchObject({
+        reason: 'organization_slug_exists',
+      });
+      expect(provisionOrganizationWithOwnerMock).toHaveBeenCalledTimes(4);
+
+      provisionOrganizationWithOwnerMock.mockClear();
+      provisionOrganizationWithOwnerMock.mockRejectedValueOnce(
+        Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'another_index' }),
+      );
+      await expect(slugsTriedFor('Acme')).rejects.toBeInstanceOf(ConflictError);
+      expect(provisionOrganizationWithOwnerMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('TEN-02/R12: create takes the owned-organization quota advisory lock before counting', async () => {
     await service.create({
       body: { name: 'Locked Co', slug: 'locked-co' },

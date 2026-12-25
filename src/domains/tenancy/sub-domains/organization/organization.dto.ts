@@ -40,11 +40,14 @@ export const notificationPolicyIdParamsDto = z
   })
   .strict();
 
-/** Zod schema for the `POST /api/v1/organizations` request body (name + URL-friendly slug). */
+/**
+ * Zod schema for the `POST /api/v1/tenancy/organizations` request body: the name and, optionally, the
+ * URL-friendly slug (made from the name when absent).
+ */
 export const createOrganizationDto = z
   .object({
     name: trimmedStringMinMax({ min: 1, max: 255 }),
-    slug: trimmedSlug(),
+    slug: trimmedSlug().optional(),
   })
   .strict();
 
