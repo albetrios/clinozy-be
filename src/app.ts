@@ -7,6 +7,7 @@ import { registerEventHandlers } from '@/core/events/register-event-handlers.js'
 import { registerRoutes } from '@/routes.js';
 import { buildFastifyServerOptions } from '@/shared/utils/http/fastify-server.util.js';
 import { isStripeWebhookRawBodyRoute } from '@/domains/billing/sub-domains/stripe-webhook/stripe-webhook-raw-body.registry.js';
+import { replyWithFrameworkError } from '@/shared/middlewares/core/error-handler.middleware.js';
 import { API_SERVER_NAME } from '@/shared/constants/project-identity.constants.js';
 
 const API_SERVER_VERSION = '1.0.0';
@@ -81,7 +82,12 @@ export type BuildAppOptions = {
  * `app.inject()` without binding a port.
  */
 export async function buildApp(options?: BuildAppOptions) {
-  const app = Fastify(buildFastifyServerOptions());
+  const app = Fastify({
+    ...buildFastifyServerOptions(),
+    // The router's own errors (a too-long path parameter, a bad URL) answer the standard error body
+    // with the request id, not Fastify's raw `FST_ERR_*` body.
+    frameworkErrors: (error, request, reply) => replyWithFrameworkError({ error, request, reply }),
+  });
 
   if (options?.captureRegisteredRoutes) {
     const captures = options.captureRegisteredRoutes;
