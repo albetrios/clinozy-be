@@ -145,6 +145,7 @@ A webhook URL is recorded as its origin only — the path and query can carry th
 | `queue.job.update_data` | `queue` | Bull Board: one job's data edited |
 | `queue.unknown` | `queue` | Bull Board: an unrecognised mutating request (method and URL in `metadata`) |
 | `queue.dlq.replayed` | `bullmq_dead_letter_job` | A dead-lettered job replayed by an operator (`pnpm tool:dlq-replay`) |
+| `queue.dlq.discarded` | `bullmq_dead_letter_job` | A dead-lettered job's Redis snapshot removed by an operator (`pnpm tool:dlq-replay -- --discard`); the Postgres ledger row stays |
 | `queue.dlq.auto_retried` | `bullmq_dead_letter_job` | A dead-lettered job retried by the DLQ sweeper — system actor (see [Actors](#actors)) |
 
 ## Row shape

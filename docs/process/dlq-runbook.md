@@ -23,10 +23,15 @@ When a BullMQ job fails for good — it used its last attempt, or it threw `Unre
 
 | Command | Purpose |
 | ------- | ------- |
-| `pnpm tool:dlq-replay -- --list` | List jobs in all **replayable** DLQs (`webhook-delivery`, `notification`) |
+| `pnpm tool:dlq-replay -- --list` | List jobs in **every** worker queue's DLQ — the set the `queue.dlq.depth.high` alert counts |
 | `pnpm tool:dlq-replay -- --list notification-dlq` | List jobs in one DLQ |
 | `pnpm tool:dlq-replay -- --replay notification-dlq --job-id <id> --actor-user-public-id <usr> [--dry-run]` | Re-enqueue one job through its source queue (its attempts and retention apply; writes a `queue.dlq.replayed` audit row) and remove it from the DLQ |
 | `pnpm tool:dlq-replay -- --replay-all webhook-delivery-dlq --actor-user-public-id <usr> --limit 10 [--dry-run]` | Replay up to N jobs |
+| `pnpm tool:dlq-replay -- --discard <queue-dlq> --older-than <ISO date> --actor-user-public-id <usr> [--limit 1000] [--dry-run]` | Remove the Redis snapshots dead-lettered before the date from **any** worker queue's DLQ (one `queue.dlq.discarded` audit row each). The Postgres dead-letter ledger keeps the record |
+
+Replay takes only the replayable DLQs (`webhook-delivery`, `notification`). Every other DLQ is a record: its queue's own sweep or ledger redoes the work.
+
+A scheduled run's snapshot (job id `repeat:<scheduler>:<ms>`: the sweep and retention queues) **clears itself**: within one DLQ-depth tick (15 minutes) of a later run of the same schedule completing, the worker removes it (`queue.dead_letter.recovered`) and the depth alert drops with it. Nothing to do once the cause is fixed. `--discard` is for what does not clear itself: a one-off job's record, or a schedule that has not succeeded since (fix it first) — dry run first.
 
 Always run `--dry-run` first in production.
 
@@ -47,7 +52,7 @@ The full list of source queues (work + retention/cleanup + observability) is in 
 2. Identify `failed_reason` and `original_queue` on the DLQ job.
 3. Fix code, config, or downstream service.
 4. `pnpm tool:dlq-replay -- --list <queue-dlq>` — note job ids.
-5. `pnpm tool:dlq-replay -- --replay <queue-dlq> --job-id <id> --actor-user-public-id <usr> --dry-run` then without `--dry-run`.
+5. `pnpm tool:dlq-replay -- --replay <queue-dlq> --job-id <id> --actor-user-public-id <usr> --dry-run` then without `--dry-run`. For a DLQ with no replay path, check the work was redone, then `--discard <queue-dlq> --older-than <the fix time> --actor-user-public-id <usr> --dry-run`, then without `--dry-run`.
 6. Watch source queue depth and worker logs; confirm DLQ count drops.
 7. For Stripe billing events, cross-check `billing.stripe_webhook_events` processing status.
 
