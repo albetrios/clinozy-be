@@ -1,7 +1,8 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   membership_preference_branches,
   membership_preferences,
@@ -53,7 +54,7 @@ export class MembershipPreferencesRepository {
         target: membership_preferences.membership_id,
         set: {
           ...options.fields,
-          updated_at: sql`greatest(${membership_preferences.created_at}, now())`,
+          updated_at: databaseUpdatedAtTimestamp(membership_preferences.created_at),
           updated_by_user_id: options.user_id,
         },
       })

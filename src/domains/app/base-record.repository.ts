@@ -33,6 +33,7 @@ import {
 } from '@/shared/utils/http/pagination.util.js';
 import { generatePublicId, type PublicIdEntity } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 
 /**
  * A row of an app record table: the standard columns every `app.*` record carries (internal and
@@ -956,7 +957,7 @@ export class BaseRecordRepository {
       .set({
         ...options.values,
         // The database clock, as every other write here (updated_at >= created_at holds).
-        updated_at: sql`greatest(${this.column('created_at')}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(this.column('created_at')),
         updated_by_user_id: options.userId,
       })
       .where(
@@ -1110,7 +1111,7 @@ export class BaseRecordRepository {
       .update(this.config.table)
       .set({
         ...values,
-        updated_at: sql`greatest(${this.column('created_at')}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(this.column('created_at')),
         updated_by_user_id,
       } as never)
       .where(
@@ -1147,7 +1148,7 @@ export class BaseRecordRepository {
       .update(this.config.table)
       .set({
         [options.column]: moved,
-        updated_at: sql`greatest(${this.column('created_at')}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(this.column('created_at')),
         updated_by_user_id: options.userId,
       } as never)
       .where(
@@ -1175,7 +1176,7 @@ export class BaseRecordRepository {
       .set({
         ...removal,
         deleted_at: sql`now()`,
-        updated_at: sql`greatest(${this.column('created_at')}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(this.column('created_at')),
         updated_by_user_id,
       } as never)
       .where(and(eq(this.column('id'), id), isNull(this.column('deleted_at'))))
@@ -1191,7 +1192,7 @@ export class BaseRecordRepository {
         deleted_at: null,
         delete_reason: null,
         delete_note: null,
-        updated_at: sql`greatest(${this.column('created_at')}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(this.column('created_at')),
         updated_by_user_id,
       } as never)
       .where(and(eq(this.column('id'), id), isNotNull(this.column('deleted_at'))))

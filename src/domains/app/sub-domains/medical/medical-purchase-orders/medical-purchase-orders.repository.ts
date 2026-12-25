@@ -4,6 +4,7 @@ import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { BaseRecordRepository } from '@/domains/app/base-record.repository.js';
 import { medicines } from '@/domains/app/sub-domains/medical/medicines/medicines.schema.js';
 import { suppliers } from '@/domains/app/sub-domains/medical/suppliers/suppliers.schema.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { MEDICAL_PURCHASE_ORDER_STAGE } from './medical-purchase-orders.constants.js';
 import {
   medical_purchase_order_items,
@@ -254,7 +255,7 @@ export class MedicalPurchaseOrdersRepository extends BaseRecordRepository {
         batch_number: options.batchNumber,
         expiry_month: options.expiryMonth,
         medicine_batch_id: options.medicineBatchId,
-        updated_at: sql`greatest(${medical_purchase_order_items.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(medical_purchase_order_items.created_at),
       })
       .where(eq(medical_purchase_order_items.id, options.id));
   }
@@ -297,7 +298,7 @@ export class MedicalPurchaseOrdersRepository extends BaseRecordRepository {
       .update(medical_purchase_orders)
       .set({
         credited_amount: credited,
-        updated_at: sql`greatest(${medical_purchase_orders.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(medical_purchase_orders.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(
@@ -323,7 +324,7 @@ export class MedicalPurchaseOrdersRepository extends BaseRecordRepository {
       .update(medical_purchase_orders)
       .set({
         credited_amount: '0.00',
-        updated_at: sql`greatest(${medical_purchase_orders.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(medical_purchase_orders.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(

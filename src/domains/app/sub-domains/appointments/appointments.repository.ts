@@ -16,6 +16,7 @@ import {
 import type { ContactLinkedSearch } from '@/domains/app/sub-domains/contacts/contacts.validator.js';
 import { buildContainsLikePattern } from '@/shared/utils/http/list-query.util.js';
 import { toHourMinute } from '@/shared/utils/validation/record-fields.util.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   APPOINTMENT_SLOT_HOLDING_STATUS_VALUES,
   APPOINTMENT_STATUS,
@@ -101,7 +102,7 @@ export class AppointmentsRepository extends BaseRecordRepository {
         delivery_status: CONTACT_ACTIVITY_DELIVERY_STATUS.FAILED,
         failure_reason: CONTACT_ACTIVITY_REMINDER_STOPPED_REASON,
         failed_at: sql`now()`,
-        updated_at: sql`greatest(now(), ${contact_activities.created_at})`,
+        updated_at: databaseUpdatedAtTimestamp(contact_activities.created_at),
       } as never)
       .where(
         and(

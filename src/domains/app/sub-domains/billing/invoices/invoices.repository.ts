@@ -20,6 +20,7 @@ import {
   offers,
 } from '@/domains/app/sub-domains/offerings/offers/offers.schema.js';
 import { contactSearchSql } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import type { InvoiceOfferCandidate } from './invoices.pricing.js';
 import { invoice_items, invoice_members, invoices } from './invoices.schema.js';
 
@@ -265,7 +266,7 @@ export class InvoicesRepository extends BaseRecordRepository {
       .update(invoice_items)
       .set({
         ...options.values,
-        updated_at: sql`greatest(${invoice_items.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(invoice_items.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(eq(invoice_items.id, options.id));
@@ -308,7 +309,7 @@ export class InvoicesRepository extends BaseRecordRepository {
         deleted_at: options.deleted ? sql`now()` : null,
         delete_reason: options.deleted?.reason ?? null,
         delete_note: options.deleted?.note ?? null,
-        updated_at: sql`greatest(${patient_offerings.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(patient_offerings.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(and(ofInvoice, options.deleted ? isNull(patient_offerings.deleted_at) : sql`true`));
@@ -406,7 +407,7 @@ export class InvoicesRepository extends BaseRecordRepository {
       .update(patient_offerings)
       .set({
         patient_id: options.patientId,
-        updated_at: sql`greatest(${patient_offerings.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(patient_offerings.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(

@@ -26,6 +26,7 @@ import { MEDICAL_PURCHASE_ORDER_STAGE } from '@/domains/app/sub-domains/medical/
 import { medical_purchase_orders } from '@/domains/app/sub-domains/medical/medical-purchase-orders/medical-purchase-orders.schema.js';
 import { medical_sale_returns } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
 import { INVOICE_TYPE } from '@/domains/app/sub-domains/billing/invoices/invoices.constants.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   PAYMENT_EXPENSE_CATEGORY,
   PAYMENT_MODE,
@@ -283,7 +284,7 @@ export class PaymentsRepository extends BaseRecordRepository {
       .set({
         paid_amount: paid,
         refunded_amount: refunded,
-        updated_at: sql`greatest(${invoices.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(invoices.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(
@@ -317,7 +318,7 @@ export class PaymentsRepository extends BaseRecordRepository {
         .update(medical_purchase_orders)
         .set({
           paid_amount: moved,
-          updated_at: sql`greatest(${medical_purchase_orders.created_at}, now())`,
+          updated_at: databaseUpdatedAtTimestamp(medical_purchase_orders.created_at),
           updated_by_user_id: options.userId,
         } as never)
         .where(
@@ -337,7 +338,7 @@ export class PaymentsRepository extends BaseRecordRepository {
       .update(stock_purchases)
       .set({
         paid_amount: moved,
-        updated_at: sql`greatest(${stock_purchases.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(stock_purchases.created_at),
         updated_by_user_id: options.userId,
       } as never)
       .where(

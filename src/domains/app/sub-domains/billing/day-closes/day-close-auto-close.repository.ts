@@ -25,6 +25,7 @@ import {
   DAY_CLOSE_AUTO_CLOSE_SWEEP_BATCH,
 } from './workers/day-close-auto-close.constants.js';
 import { paiseOf, rupees } from '@/shared/utils/validation/record-fields.util.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 
 /** A branch-day the worker closes: its open day close, or none yet (money moved, nobody opened it). */
 export interface DayToAutoClose {
@@ -185,7 +186,7 @@ export class DayCloseAutoCloseRepository {
         difference_reason: null,
         close_kind: DAY_CLOSE_KIND.AUTO,
         closed_at: sql`now()`,
-        updated_at: sql`greatest(${day_closes.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(day_closes.created_at),
       } as never)
       .where(
         and(eq(day_closes.id, options.dayCloseId), eq(day_closes.status, DAY_CLOSE_STATUS.OPEN)),

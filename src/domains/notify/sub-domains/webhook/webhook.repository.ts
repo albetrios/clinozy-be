@@ -1,6 +1,9 @@
 import { getTableColumns, and, asc, count, eq, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { finishKeysetPage } from '@/shared/utils/http/list-query.util.js';
-import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import {
+  databaseNowTimestamp,
+  databaseUpdatedAtTimestamp,
+} from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { DEFAULT_REPOSITORY_LIST_LIMIT } from '@/shared/constants/query-limits.constants.js';
 import { webhooks } from '@/domains/notify/sub-domains/webhook/webhook.schema.js';
@@ -17,17 +20,6 @@ import {
   cursorTimestampSelection,
   parseListCursor,
 } from '@/shared/utils/http/pagination.util.js';
-
-/**
- * `updated_at` value for webhook mutations: `greatest(created_at, now())` rather than bare `now()`.
- *
- * Postgres `now()` is the TRANSACTION start time. Under heavy parallel test load a mutation's
- * transaction can begin before a webhook row that was created in a later-started transaction which
- * committed first, making `now() < created_at` and violating the `chk_webhooks_updated`
- * (`updated_at >= created_at`) CHECK on soft-delete/update. `greatest` keeps the invariant — and
- * "updated_at never precedes created_at" — true regardless of transaction-start timing.
- */
-const webhookUpdatedAtTimestamp: SQL = sql`greatest(${webhooks.created_at}, now())`;
 
 /** Drizzle row type inferred from the `notify.webhooks` table. */
 export type WebhookRow = typeof webhooks.$inferSelect;
@@ -246,7 +238,7 @@ export class WebhookRepository {
               // original DB-clock value; a bare JS `new Date()` here could be < created_at under
               // host/DB clock skew and violate chk_webhooks_updated. Reuses the same expression as
               // update()/softDelete().
-              updated_at: webhookUpdatedAtTimestamp,
+              updated_at: databaseUpdatedAtTimestamp(webhooks.created_at),
               updated_by_user_id: data.created_by_user_id ?? undefined,
             },
           })
@@ -271,7 +263,7 @@ export class WebhookRepository {
     const baseSet: Record<string, unknown> = {
       ...data,
       events: data.events as Record<string, unknown> | undefined,
-      updated_at: webhookUpdatedAtTimestamp,
+      updated_at: databaseUpdatedAtTimestamp(webhooks.created_at),
       updated_by_user_id: updated_by_user_id ?? undefined,
     };
     if (rotatingSecret) {
@@ -308,7 +300,10 @@ export class WebhookRepository {
   async softDelete(public_id: string, organization_id: number) {
     const rows = await getRequestDatabase()
       .update(webhooks)
-      .set({ deleted_at: databaseNowTimestamp, updated_at: webhookUpdatedAtTimestamp })
+      .set({
+        deleted_at: databaseNowTimestamp,
+        updated_at: databaseUpdatedAtTimestamp(webhooks.created_at),
+      })
       .where(
         and(
           eq(webhooks.public_id, public_id),

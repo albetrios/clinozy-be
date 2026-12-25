@@ -18,6 +18,7 @@ import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructur
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import { branch_members } from '@/domains/app/sub-domains/branches/branch-members/branch-members.schema.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import type { BranchCreateData, BranchUpdateData } from './branches.types.js';
 
 /** A raw `app.branches` row. */
@@ -225,7 +226,7 @@ export class BranchesRepository {
         default_pharmacist_membership_id: clearedWhenGone(
           branches.default_pharmacist_membership_id,
         ),
-        updated_at: sql`greatest(${branches.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(branches.created_at),
       })
       .where(
         and(
@@ -266,7 +267,7 @@ export class BranchesRepository {
         default_pharmacist_membership_id: clearedWhenNamed(
           branches.default_pharmacist_membership_id,
         ),
-        updated_at: sql`greatest(${branches.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(branches.created_at),
       })
       .where(
         and(
@@ -285,7 +286,7 @@ export class BranchesRepository {
       .update(branches)
       .set({
         ...data,
-        updated_at: sql`greatest(${branches.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(branches.created_at),
         updated_by_user_id,
       })
       .where(eq(branches.id, id))

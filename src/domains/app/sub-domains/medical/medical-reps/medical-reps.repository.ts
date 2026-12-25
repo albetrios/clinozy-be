@@ -7,6 +7,7 @@ import {
   organizationTodaySql,
 } from '@/domains/app/base-record.repository.js';
 import { manufacturers } from '@/domains/app/sub-domains/medical/manufacturers/manufacturers.schema.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { medical_rep_visits } from './medical-rep-visits/medical-rep-visits.schema.js';
 import { medical_rep_manufacturers, medical_reps } from './medical-reps.schema.js';
 
@@ -72,7 +73,7 @@ export class MedicalRepsRepository extends BaseRecordRepository {
       .update(medical_reps)
       .set({
         next_visit_on: options.nextVisitOn,
-        updated_at: sql`greatest(${medical_reps.created_at}, now())`,
+        updated_at: databaseUpdatedAtTimestamp(medical_reps.created_at),
         updated_by_user_id: options.userId,
       })
       .where(eq(medical_reps.id, options.id));
