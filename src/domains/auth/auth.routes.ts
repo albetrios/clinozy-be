@@ -485,7 +485,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Add auth method',
         description:
-          "Links a new authentication method (e.g. OAuth provider) to the authenticated user's account.",
+          "Adds the email-code sign-in way to the authenticated user's account (`method_type` `EMAIL_CODE`, the only type this route accepts — OAuth is linked by the provider callback). A person holds one email-code way: a second one is refused with 409 `email_code_already_added`.",
         tags: ['Auth Method'],
         body: CreateAuthMethodDto,
       },

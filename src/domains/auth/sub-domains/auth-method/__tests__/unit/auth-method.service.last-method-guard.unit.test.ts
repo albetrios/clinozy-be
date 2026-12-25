@@ -31,9 +31,10 @@ const METHOD_PUB_A = 'testmethodpuba123456'; // being deleted
  * Regression for sec-A5 (Medium): `DELETE /me/auth-methods/:publicId` must refuse to revoke the
  * user's last login-capable credential (PASSWORD/OAUTH/EMAIL_CODE), or the user is locked out.
  *
- * route-audit C1: the "is another login-capable method active?" check and the revoke now run in ONE
- * statement (`revokeUnlessLastLoginCapable` — an `EXISTS` over the user's other active rows), so two
- * concurrent deletes cannot each read "one other left" and both succeed. A zero-row result for a
+ * route-audit C1: the "is another login-capable method active?" check and the revoke run in one
+ * statement (`revokeUnlessLastLoginCapable` — an `EXISTS` over the user's other active rows) under
+ * the per-user credential lock, so two concurrent deletes run one after the other and cannot each
+ * read "one other left" (the race itself: `auth-method.integration.test.ts`). A zero-row result for a
  * login-capable method surfaces as `ForbiddenError('cannotRemoveLastAuthMethod')`.
  */
 describe('AuthMethodService.delete — last-method guard (sec-A5 / route-audit C1 atomic)', () => {
@@ -43,6 +44,7 @@ describe('AuthMethodService.delete — last-method guard (sec-A5 / route-audit C
   } as unknown as UserService;
 
   const authMethodRepository = {
+    acquireCredentialMutationLock: vi.fn().mockResolvedValue(undefined),
     findByPublicIdForUser: vi.fn(),
     revokeUnlessLastLoginCapable: vi.fn(),
   } as unknown as AuthMethodRepository;
@@ -103,6 +105,13 @@ describe('AuthMethodService.delete — last-method guard (sec-A5 / route-audit C
       42,
       user.id,
       expect.arrayContaining(['PASSWORD', 'OAUTH', 'EMAIL_CODE']),
+    );
+    // The credential lock is taken before the target is read.
+    expect(authMethodRepository.acquireCredentialMutationLock).toHaveBeenCalledWith(user.id);
+    expect(
+      vi.mocked(authMethodRepository.acquireCredentialMutationLock).mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      vi.mocked(authMethodRepository.findByPublicIdForUser).mock.invocationCallOrder[0]!,
     );
     // PASSWORD revocation also clears the stale hash.
     expect(userService.clearPasswordHash).toHaveBeenCalledWith('user_pub');

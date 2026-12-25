@@ -529,8 +529,8 @@ export class EmailLoginService {
    * - **Failure modes:** `NotFoundError('User')`; `ForbiddenError('errors:mfaStepUpRequired')` for an
    *   MFA account; `ForbiddenError('errors:passwordStepUpRequired')` for a password account;
    *   `UnauthorizedError('errors:invalidOrExpiredVerificationCode')` for a wrong/expired/spent code.
-   * - **Side effects:** consumes + invalidates verification tokens. Mints NO session (unlike
-   *   {@link EmailLoginService.login}). The window this authorizes is `email_code`-tagged, so it can
+   * - **Side effects:** consumes + invalidates verification tokens in one transaction. Mints NO
+   *   session (unlike {@link EmailLoginService.login}). The window this authorizes is `email_code`-tagged, so it can
    *   enroll a first factor but never satisfy the strong gate on destructive mutations.
    */
   async verifyCodeForStepUp(options: { userPublicId: string; code: string }): Promise<void> {
@@ -555,17 +555,33 @@ export class EmailLoginService {
     if (attempts > VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS) {
       throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
     }
-    const record = await this.verificationTokenRepository.consumeOtpForUser(
-      user.id,
-      EMAIL_CODE_TOKEN_TYPE,
-      hashVerificationCode({
-        tokenType: EMAIL_CODE_TOKEN_TYPE,
-        userId: user.id,
-        code: options.code,
-      }),
-    );
-    if (!record) throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
-    await this.verificationTokenRepository.invalidateAllForUser(user.id, EMAIL_CODE_TOKEN_TYPE);
+    // Consume the code and invalidate the person's other live codes in ONE pinned transaction, as the
+    // sign-in does: a failure between the two would leave the other codes live, and outside a
+    // database context both statements would run on the context-free request handle.
+    const isRedeemed = await withTransaction({
+      callback: (transaction) =>
+        runWithPinnedDatabaseHandle({
+          databaseHandle: transaction as RequestScopedPostgresDatabase,
+          callback: async () => {
+            const record = await this.verificationTokenRepository.consumeOtpForUser(
+              user.id,
+              EMAIL_CODE_TOKEN_TYPE,
+              hashVerificationCode({
+                tokenType: EMAIL_CODE_TOKEN_TYPE,
+                userId: user.id,
+                code: options.code,
+              }),
+            );
+            if (!record) return false;
+            await this.verificationTokenRepository.invalidateAllForUser(
+              user.id,
+              EMAIL_CODE_TOKEN_TYPE,
+            );
+            return true;
+          },
+        }),
+    });
+    if (!isRedeemed) throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
     // Clear the step-up attempt counter so a later legitimate step-up is not pre-throttled.
     await this.clearVerifyAttemptCounter({ userPublicId: user.public_id, flows: ['step_up'] });
   }

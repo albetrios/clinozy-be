@@ -355,6 +355,7 @@
   "uploadFileSizeExceeded": "El tamaño del archivo {{fileSize}} supera el máximo de {{maxSize}} bytes para el propósito \"{{purpose}}\"",
   "uploadPendingQuotaExceeded": "Demasiadas cargas pendientes ({{pending}} de {{limit}}). Confirma o espera a que el sweeper las reconcilie antes de solicitar otra URL de carga.",
   "uploadNotPending": "La carga no está pendiente de confirmación",
+  "emailCodeAlreadyAdded": "Ya tienes el acceso con código por correo.",
   "uploadInUseAsOrganizationLogo": "Este archivo es el logotipo de la clínica, así que no se puede eliminar. Cambia o quita el logotipo primero.",
   "uploadInUseAsProfilePhoto": "Este archivo es una foto de perfil, así que no se puede eliminar. Cambia o quita la foto de perfil primero.",
   "uploadChangedDuringConfirm": "El archivo subido cambió mientras se confirmaba. Vuelve a confirmar la subida.",

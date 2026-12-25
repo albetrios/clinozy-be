@@ -1,4 +1,4 @@
-import { and, eq, isNull, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
   RESOURCE_QUOTA_LOCK_NAMESPACE,
@@ -28,6 +28,7 @@ export class WebauthnCredentialRepository {
       .select()
       .from(webauthn_credentials)
       .where(and(eq(webauthn_credentials.user_id, userId), isNull(webauthn_credentials.revoked_at)))
+      .orderBy(desc(webauthn_credentials.created_at), desc(webauthn_credentials.id))
       .limit(DEFAULT_REPOSITORY_LIST_LIMIT + 1);
     return capListWithWarning({
       rows,
