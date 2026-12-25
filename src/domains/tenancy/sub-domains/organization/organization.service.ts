@@ -302,6 +302,14 @@ export class OrganizationService {
   }
 
   /**
+   * Holds the organization's row for a change of its owner: call it before reading who the owner is.
+   * A second change waits, then reads the new owner and is refused as theirs to make.
+   */
+  async lockOrganizationForOwnerChange(public_id: string): Promise<void> {
+    await this.repository.lockByPublicId(public_id);
+  }
+
+  /**
    * Resolves the organization row for the active-organization public id, throwing `NotFoundError` when it
    * does not exist. Renamed from `requireOrganizationMembershipByPublicId` (audit-#T2).
    *

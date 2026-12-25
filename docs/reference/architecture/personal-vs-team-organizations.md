@@ -135,10 +135,13 @@ not listed operates on the active organization regardless of type.
 | `POST /tenancy/organization/roles`                          | **422**                             | 200 team · **422** personal | 200                       |
 | `POST /tenancy/organization/transfer-ownership`             | **422**                             | 200 team · **422** personal | 200                       |
 | `POST /billing/payment-methods/setup`                       | **422**                             | 200 team · **422** personal | 200                       |
+| `DELETE /billing/payment-methods/{payment_method_id}` | **422** | 204 team · **422** personal | 204 |
+| `POST /billing/payment-methods/{payment_method_id}/default` | **422** | 200 team · **422** personal | 200 |
 | `POST /billing/subscriptions`                               | **422**                             | 200 team · **422** personal | 200                       |
 | `POST /billing/subscriptions/{subscription_id}/change-plan` | **422**                             | 200 team · **422** personal | 200                       |
 | `POST /billing/subscriptions/{subscription_id}/cancel`      | **422**                             | 200 team · **422** personal | 200                       |
 | `POST /billing/subscriptions/{subscription_id}/resume`      | **422**                             | 200 team · **422** personal | 200                       |
+| `POST /billing/subscriptions/{subscription_id}/retry-payment` | **422** | 200 team · **422** personal | 200 |
 | `GET /app/onboarding-setup`                                 | **404**                             | 200 team · **404** personal | 200                       |
 | `PATCH /app/onboarding-setup`                               | **422**                             | 200 team · **422** personal | 200                       |
 | `POST /app/onboarding-setup/complete`                       | **422**                             | 200 team · **422** personal | 200                       |
@@ -147,7 +150,7 @@ The 422s come from the organization-type guard: `personalOrganizationNoMembers`
 (invitations / memberships), `personalOrganizationNoRoles` (roles),
 `personalOrganizationImmutable` (delete / transfer-ownership),
 `personalOrganizationNoBilling` (payment-method setup and subscription create / change-plan /
-cancel / resume — a personal organization cannot manage billing), and
+cancel / resume / retry-payment — a personal organization cannot manage billing), and
 `personalOrganizationNoSetup` (clinic setup change / complete). The two 404s are not the guard:
 `GET /app/onboarding-setup` answers a personal workspace 404 with reason
 `team_organization_required` (a read is never a 422), and a personal workspace has no removed

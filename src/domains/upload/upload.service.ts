@@ -152,7 +152,8 @@ function organizationThumbnailPurpose(options: {
  *   `PENDING` → `UPLOADED` (idempotent for already-confirmed rows, a concurrent
  *   confirm's included) or `FAILED` on mismatch — under a row lock taken only
  *   for that move. {@link UploadService.deleteUpload} takes the same row lock to
- *   refuse an upload the clinic logo or a profile photo shows (409 `upload_in_use`)
+ *   refuse an upload the clinic logo, a profile photo or a clinic record shows (409
+ *   `upload_in_use`)
  *   and otherwise soft-delete the row, then deletes every key its bytes may live
  *   at (best-effort; tombstone retention retries).
  * - **Failure modes:** quota exceeded → `ValidationError`; missing organization
@@ -1205,13 +1206,13 @@ export class UploadService {
    * - **Algorithm:** load the upload under the scope that can see it; in one short unit of work,
    *   lock the row ({@link UploadRepository.findByIdForUpdate} — the lock a confirm takes to move
    *   it, so a confirm in flight either moves it first or finds it gone), refuse it while a picture
-   *   shows it ({@link assertUploadNotInUse}) and tombstone it. After the
+   *   or a clinic record shows it ({@link assertUploadNotInUse}) and tombstone it. After the
    *   commit, outside any database context, delete every key its bytes may live at, read from the
    *   tombstoned row ({@link resolveUploadObjectKeys}: a confirmed upload's final key; the pending
    *   key and the final key of any other — a racing confirm may have published the final copy).
    * - **Failure modes:** `404` for an unknown, deleted (also meanwhile), another user's or another
-   *   organization's upload. `409 upload_in_use` while the upload is the clinic logo or a profile
-   *   photo — nothing is deleted. A failed object delete is logged and
+   *   organization's upload. `409 upload_in_use` while the upload is the clinic logo, a profile
+   *   photo or a file of a clinic record — nothing is deleted. A failed object delete is logged and
    *   left to tombstone retention, which removes the same keys and deletes the row only once they
    *   are gone.
    * - **Side effects:** `deleted_at` on the row; object DELETEs.
@@ -1247,9 +1248,11 @@ export class UploadService {
   }
 
   /**
-   * Refuses to delete an upload a picture shows: 409 `upload_in_use` while its key is the clinic
-   * logo or a profile photo. It refuses rather than clears the reference: a member who may not
-   * remove the logo must not remove it this way either.
+   * Refuses to delete an upload something shows: 409 `upload_in_use` while its key is the clinic
+   * logo, a profile photo or a file of the clinic record it is bound to (a patient photo, report or
+   * review, a contact activity, a payment — also a deleted one that can be restored). It refuses
+   * rather than clears the reference: a member who may not remove the logo, or change that record,
+   * must not remove its file this way either. A file taken off its record can be deleted.
    *
    * Runs inside the delete's unit of work, under its row lock and its scope. Only the upload's own
    * owner can show it — the logo attach takes only a confirmed upload of that organization under
@@ -1264,6 +1267,9 @@ export class UploadService {
   }): Promise<void> {
     const { lockedRow, ownerPublicId } = options;
     if (lockedRow.organization_id !== null) {
+      if (await this.repository.isShownByBoundRecord(lockedRow)) {
+        throw new ConflictError('errors:uploadInUseByRecord').withReason('upload_in_use');
+      }
       const isLogo = await this.organizationService.isLogoFileKey({
         organizationInternalId: lockedRow.organization_id,
         fileKey: lockedRow.file_key,

@@ -89,6 +89,9 @@ through a resolver that sees deleted organizations.
 | `billing.subscription.change_plan` | `subscription` | Plan changed (`metadata.plan_public_id` is the new plan) |
 | `billing.subscription.cancel` | `subscription` | Cancellation requested |
 | `billing.subscription.resume` | `subscription` | Cancellation withdrawn |
+| `billing.subscription.retry_payment` | `subscription` | A past-due subscription's latest invoice charged again (`metadata.invoice_id` — Stripe's `in_…` id; `outcome` — `paid`, `failed` or `requires_action`) |
+| `billing.payment_method.delete` | `payment_method` | A card removed from the organization's Stripe customer (WARNING; `metadata.card_brand`, `card_last_digits` — never more of the card) |
+| `billing.payment_method.set_default` | `payment_method` | A card made the default for the customer and the live subscription (WARNING; `metadata.card_brand`, `card_last_digits`) |
 
 ### Notify
 

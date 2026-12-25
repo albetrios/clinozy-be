@@ -36,6 +36,9 @@ describe('subscription routes rate-limit policy (route-#2)', () => {
     ['post', '/subscriptions/:subscription_id/change-plan'],
     ['post', '/subscriptions/:subscription_id/cancel'],
     ['post', '/subscriptions/:subscription_id/resume'],
+    ['post', '/subscriptions/:subscription_id/retry-payment'],
+    ['delete', '/payment-methods/:payment_method_id'],
+    ['post', '/payment-methods/:payment_method_id/default'],
   ];
 
   for (const [method, url] of MUTATIONS) {

@@ -95,6 +95,9 @@ describe('Stripe webhook ingestion contract (`constructStripeWebhookEvent` + Str
       updateSubscriptionPrice: async () => {},
       updateSubscriptionQuantity: async () => {},
       compensateFailedCreate: async () => {},
+      detachPaymentMethod: async () => {},
+      setDefaultPaymentMethod: async () => {},
+      retryLatestInvoicePayment: async () => null,
       compensatePlanChange: async () => {},
     },
   );

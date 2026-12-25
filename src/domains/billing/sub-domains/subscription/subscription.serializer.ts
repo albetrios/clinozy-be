@@ -1,4 +1,10 @@
-import type { PlanAccess, PlanAccessOutput } from './subscription.types.js';
+import type {
+  PaymentRetryOutcome,
+  PaymentRetryOutput,
+  PlanAccess,
+  PlanAccessOutput,
+} from './subscription.types.js';
+import { PAYMENT_RETRY_FAILURE_MESSAGE_KEY } from './subscription-payment-retry.util.js';
 
 /**
  * Subscription row fields exposed to API consumers. Mirrors the live Drizzle row but with
@@ -101,5 +107,33 @@ export function serializePlanAccess(access: PlanAccess): PlanAccessOutput {
   return {
     state: access.state,
     grace_ends_at: toIsoString(access.graceEndsAt),
+  };
+}
+
+/**
+ * Serializes a payment retry's outcome: `status`, the
+ * provider's `invoice_id`, `next_action_url` (the hosted invoice page when `requires_action`, else
+ * `null`) and, only when `failed`, `failure_message` — the failure reason's translation key rendered
+ * by `translate` (the request's language), never the provider's own text.
+ */
+export function serializePaymentRetry({
+  outcome,
+  translate,
+}: {
+  outcome: PaymentRetryOutcome;
+  translate: (messageKey: string) => string;
+}): PaymentRetryOutput {
+  if (outcome.status === 'failed') {
+    return {
+      status: outcome.status,
+      invoice_id: outcome.invoiceId,
+      next_action_url: null,
+      failure_message: translate(PAYMENT_RETRY_FAILURE_MESSAGE_KEY[outcome.failureReason]),
+    };
+  }
+  return {
+    status: outcome.status,
+    invoice_id: outcome.invoiceId,
+    next_action_url: outcome.status === 'requires_action' ? outcome.nextActionUrl : null,
   };
 }

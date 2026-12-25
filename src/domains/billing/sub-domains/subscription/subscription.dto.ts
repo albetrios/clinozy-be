@@ -1,13 +1,32 @@
 import { z } from 'zod';
 import { PAGINATION } from '@/shared/constants/pagination.constants.js';
 import { trimmedString, trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
+import { PAYMENT_METHOD_ID_PATTERN } from './subscription.constants.js';
 
-/** Zod schema for the `:subscription_id` path param (get/update/change-plan/cancel/resume). */
+/** Zod schema for the `:subscription_id` path param (get/update/change-plan/cancel/resume/retry-payment). */
 export const subscriptionIdParamsDto = z
   .object({
     subscription_id: trimmedStringMinMax({ min: 1, max: 28 }),
   })
   .strict();
+
+/**
+ * Zod schema for the `:payment_method_id` path param of routes 105 and 106:
+ * Stripe's `pm_…` card id, checked by shape here — a malformed one is a `400` naming the field.
+ */
+export const paymentMethodIdParamsDto = z
+  .object({
+    payment_method_id: z
+      .string()
+      .regex(PAYMENT_METHOD_ID_PATTERN, 'errors:validation.invalidPaymentMethodId'),
+  })
+  .strict();
+
+/**
+ * Body of the billing actions that take none — `POST /billing/payment-methods/:payment_method_id/default`
+ * and `POST /billing/subscriptions/:subscription_id/retry-payment`: absent, `null` or `{}`; any field is a `400`.
+ */
+export const emptyBillingActionBodyDto = z.object({}).strict().nullish();
 
 /** Zod schema for `POST /api/v1/billing/subscriptions` request body. */
 export const CreateSubscriptionDto = z

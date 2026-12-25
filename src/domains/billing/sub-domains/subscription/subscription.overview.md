@@ -53,6 +53,22 @@ stateDiagram-v2
 - **One query** (`SubscriptionRepository.findPlanAccessSubject`): the organization LEFT JOIN its subscriptions LEFT JOIN the plan, live row first then newest, `LIMIT 1`, under the organization's own context — inside `GET /auth/me/context` it shares that call's transaction. No cache: the read is indexed and a write already costs more.
 - **Nothing is stored and nobody is suspended**: paying (an ACTIVE paid row) lifts read-only on the next request. Billing, auth, user, tenancy and upload never check it.
 
+## Cards
+
+- **Cards live only in Stripe** — no table. `GET /billing/payment-methods` lists the customer's cards with `is_default`; `DELETE /billing/payment-methods/{payment_method_id}` detaches one; `POST …/{payment_method_id}/default` (`X-Idempotency-Key`) sets the customer's `invoice_settings.default_payment_method` and the live Stripe subscription's `default_payment_method`, then answers the cards.
+- **`{payment_method_id}` is Stripe's `pm_…` id** — a non-entity path parameter, shape-checked by `paymentMethodIdParamsDto` (`PAYMENT_METHOD_ID_PATTERN`; a malformed id is a `400`) and ownership-checked against the organization's customer (`retrieveStripePaymentMethod`: no customer, no such card and another customer's card all answer the same `404`).
+- **The card a paid plan is charged to stays**: with a Stripe subscription in `CARD_REQUIRED_SUBSCRIPTION_STATUSES` (`ACTIVE`, `PAST_DUE`, `UNPAID`, `TRIALING`), removing the only card or the default one is `409 default_card_in_use` — Stripe does not move the default to another card, so the next renewal would have nothing to charge. The two card changes run one at a time per organization (a Redis lock).
+- **The default is the subscription's card, else the customer's** — Stripe's own order (`retrieveStripeDefaultPaymentMethodId`). The card that pays the first invoice becomes the subscription's default (`save_default_payment_method: on_subscription` on create; Stripe leaves it off unless asked).
+- Team organizations only (`422` on a personal one); audit `billing.payment_method.delete` / `.set_default` (WARNING, brand and last four digits only).
+
+## Payment retry
+
+- **The route**: `POST /billing/subscriptions/{subscription_id}/retry-payment` — no body, `X-Idempotency-Key` required, `subscription:manage`, team only (`422` on a personal organization, before the lookup).
+- **Allowed while `PAST_DUE` or `UNPAID`** (`PAYMENT_RETRY_SUBSCRIPTION_STATUSES`); any other status is `409 subscription_not_past_due`.
+- **Which invoice**: the Stripe subscription's `latest_invoice` — two Stripe calls outside any database context (`retrieveStripeSubscriptionLatestInvoice`, then `payStripeInvoice` with no `payment_method`, so Stripe charges the default card), the client key forwarded as `invoice-pay:<organization>:<key>`. `open` or `uncollectible` is paid; `paid` answers `paid` with nothing charged; none, `draft` or `void`, or no Stripe subscription at all, is `409 no_open_invoice`.
+- **Outcomes, not errors**: `{ status, invoice_id, next_action_url, failure_message? }` — `paid`; `failed` when the card is refused or none is on file (then nothing is charged), with a translated `failure_message` (`errors:paymentRetryFailed.*` — Stripe's own text never reaches the client); `requires_action` when the card holder must authenticate (3-D Secure), with `next_action_url` = Stripe's hosted invoice page. The 3-D Secure answer follows Stripe's documentation; it is not yet confirmed against a live 3-D Secure test card.
+- **Nothing is written locally**: Stripe's next `customer.subscription.updated` moves the status to `ACTIVE` through the webhook. Audit `billing.subscription.retry_payment` (`invoice_id`, `outcome`). The same key replays the first answer, so a new try after `failed` needs a new key.
+
 ## Events
 
 - Emits: none — subscription state transitions are persisted directly from Stripe webhook events; no in-process domain events are published.

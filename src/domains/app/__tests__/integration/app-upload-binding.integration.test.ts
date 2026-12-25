@@ -38,7 +38,7 @@ describe('Upload binding — integration (C-2, G2-5)', () => {
     await operatorQuery`
       INSERT INTO upload.uploads (public_id, user_id, organization_id, file_name, file_key, mime_type,
         file_size, bucket, status, uploaded_at)
-      VALUES (${`upl_${S}${name.replace(/\W/g, '')}`.slice(0, 28)}, ${fixture.members.owner.userId},
+      VALUES (${generatePublicId('upload')}, ${fixture.members.owner.userId},
         ${fixture.organization.id}, ${name}, ${key}, ${mimeType}, 1024, 'local', 'UPLOADED', now())
     `;
     return key;
@@ -216,6 +216,72 @@ describe('Upload binding — integration (C-2, G2-5)', () => {
     const payment = flow.last('.data.id');
     expect(await boundTo(slip)).toBe(`payment:${payment}`);
     await flow.expect(400, 'the slip on another receipt', 'POST', '/app/payments', receipt);
+  });
+
+  /** The public id of the upload holding `key`, and whether it is deleted. */
+  async function uploadOf(key: string): Promise<{ id: string; deleted: boolean }> {
+    const [row] = await operatorQuery<{ id: string; deleted: boolean }[]>`
+      SELECT public_id AS id, deleted_at IS NOT NULL AS deleted FROM upload.uploads WHERE file_key = ${key}
+    `;
+    if (!row) throw new Error(`no upload holds ${key}`);
+    return row;
+  }
+
+  it('a file its record shows cannot be deleted as an upload; one taken off the record can', async () => {
+    const key = await confirmedUpload('guarded.pdf');
+    const dropped = await confirmedUpload('dropped.pdf');
+    const loose = await confirmedUpload('loose.pdf');
+    const scan = await report('Guarded', [key, dropped]);
+    const remove = async (status: number, label: string, fileKey: string) =>
+      flow.expect(status, label, 'DELETE', `/uploads/${(await uploadOf(fileKey)).id}`);
+
+    await remove(409, 'the report shows it', key);
+    flow.expectValue('the refusal is typed', '.error.reason', 'upload_in_use');
+    expect((await uploadOf(key)).deleted).toBe(false);
+
+    await flow.expect(
+      200,
+      'one file comes off',
+      'PATCH',
+      `/app/patients/${patient}/reports/${scan}`,
+      {
+        file_keys: [key],
+      },
+    );
+    await remove(204, 'no record shows it now', dropped);
+    expect((await uploadOf(dropped)).deleted).toBe(true);
+    await remove(204, 'never attached', loose);
+
+    await flow.expect(
+      204,
+      'the report is deleted',
+      'DELETE',
+      `/app/patients/${patient}/reports/${scan}?reason=mistake`,
+    );
+    await remove(409, 'a deleted report can be restored, so its file stays', key);
+  });
+
+  it('a payment slip cannot be deleted as an upload', async () => {
+    const slip = await confirmedUpload('kept-slip.pdf');
+    await flow.expect(200, 'a contact to pay', 'POST', '/app/contacts', {
+      first_name: 'Slip',
+      last_name: `k${S}`,
+      phones: [{ phone: `+916${S.slice(-7)}43`, is_primary: true }],
+    });
+    await flow.expect(200, 'a receipt with its slip', 'POST', '/app/payments', {
+      kind: 'receipt',
+      branch_id: vesu,
+      contact_id: flow.last('.data.id'),
+      splits: [{ mode: 'cash', amount: 100 }],
+      attachment_keys: [slip],
+    });
+    await flow.expect(
+      409,
+      'the payment shows it',
+      'DELETE',
+      `/uploads/${(await uploadOf(slip)).id}`,
+    );
+    expect((await uploadOf(slip)).deleted).toBe(false);
   });
 
   it('G2-5: a purged review’s file is tombstoned; a kept review’s file is not', async () => {

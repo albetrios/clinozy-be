@@ -53,12 +53,20 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-resource: organization by-slug',
 
   // ── model: organization — cross-organization writes (cross-organization-mutation.security.test.ts) ────
+  // Another clinic's Stripe card answers 404 and nothing is detached or set —
+  // subscription-payment-method.integration.test.ts.
+  'DELETE /api/v1/billing/payment-methods/:payment_method_id':
+    'subscription-payment-method: another organization card (cross-organization, no mutation)',
+  'POST /api/v1/billing/payment-methods/:payment_method_id/default':
+    'subscription-payment-method: another organization card (cross-organization, no mutation)',
   'POST /api/v1/billing/subscriptions/:subscription_id/cancel':
     'cross-organization-mutation: subscription cancel',
   'POST /api/v1/billing/subscriptions/:subscription_id/change-plan':
     'cross-organization-mutation: subscription change-plan',
   'POST /api/v1/billing/subscriptions/:subscription_id/resume':
     'cross-organization-mutation: subscription resume',
+  'POST /api/v1/billing/subscriptions/:subscription_id/retry-payment':
+    'cross-organization-mutation: subscription retry-payment',
   'PATCH /api/v1/notify/webhooks/:webhook_id': 'cross-organization-mutation: webhook PATCH',
   'POST /api/v1/notify/webhooks/:webhook_id/test': 'cross-organization-mutation: webhook test',
   'PATCH /api/v1/tenancy/organization/api-keys/:api_key_id':

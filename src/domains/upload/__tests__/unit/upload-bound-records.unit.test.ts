@@ -12,4 +12,21 @@ describe('UPLOAD_BOUND_RECORD_TABLES', () => {
       Object.values(UPLOAD_RECORD_RESOURCE).sort(),
     );
   });
+
+  // The delete guard reads this column; another one would let a record's file be deleted.
+  it('names the column the record keeps its files in', () => {
+    const columns = Object.fromEntries(
+      Object.entries(UPLOAD_BOUND_RECORD_TABLES).map(([resource, { fileKeys }]) => [
+        resource,
+        [fileKeys.column.name, fileKeys.isList],
+      ]),
+    );
+    expect(columns).toEqual({
+      [UPLOAD_RECORD_RESOURCE.PATIENT_REVIEW]: ['file_keys', true],
+      [UPLOAD_RECORD_RESOURCE.PATIENT_REPORT]: ['file_keys', true],
+      [UPLOAD_RECORD_RESOURCE.PATIENT_IMAGE]: ['file_key', false],
+      [UPLOAD_RECORD_RESOURCE.CONTACT_ACTIVITY]: ['attachment_keys', true],
+      [UPLOAD_RECORD_RESOURCE.PAYMENT]: ['attachment_keys', true],
+    });
+  });
 });

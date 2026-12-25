@@ -1,3 +1,4 @@
+import type { PaymentRetryOutcome } from './subscription.types.js';
 import type { OrganizationBillingContext } from '@/domains/tenancy/sub-domains/organization/organization.types.js';
 import type { PlanRecord } from '@/domains/billing/sub-domains/plan/plan.service.js';
 
@@ -74,6 +75,39 @@ export interface PaymentProvider {
     quantity: number;
     idempotencyKey?: string | undefined;
   }): Promise<void>;
+
+  /**
+   * Removes a card from the organization's customer. The
+   * caller has already checked that the card is the customer's.
+   */
+  detachPaymentMethod(options: {
+    paymentMethodId: string;
+    idempotencyKey?: string | undefined;
+  }): Promise<void>;
+
+  /**
+   * Makes a card the customer's default and, given one, the live subscription's;
+   * repeating it for the card already the default is harmless.
+   */
+  setDefaultPaymentMethod(options: {
+    providerCustomerId: string;
+    providerSubscriptionId: string | null;
+    paymentMethodId: string;
+    idempotencyKey?: string | undefined;
+  }): Promise<void>;
+
+  /**
+   * Charges the subscription's latest invoice again with its default payment method — the payment
+   * retry. An already-paid invoice answers
+   * `paid` with nothing charged; a refused card or no card on file answers `failed` with its reason,
+   * and a payment that needs the card holder's confirmation `requires_action` with the provider's hosted
+   * invoice page. `null` when there is no invoice to pay (none, a draft or a void one) or the provider
+   * is not configured. A provider outage or a record it no longer has throws.
+   */
+  retryLatestInvoicePayment(options: {
+    providerSubscriptionId: string;
+    idempotencyKey?: string | undefined;
+  }): Promise<PaymentRetryOutcome | null>;
 
   compensateFailedCreate(providerSubscriptionId: string): Promise<void>;
 

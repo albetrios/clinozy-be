@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Clinozy Backend
-  Total routes: 451
+  Total routes: 454
 ================================================================================
 
 Legend:
@@ -380,12 +380,14 @@ Legend:
 
 ================================================================================
   DOMAIN: BILLING (/api/v1/billing)
-  Routes: 13
+  Routes: 16
 ================================================================================
 
   — Sub Domains —
   GET    /api/v1/billing/invoices                                 200  -    both  PERM: subscription:read
   GET    /api/v1/billing/payment-methods                          200  -    both  PERM: subscription:read
+  DELETE /api/v1/billing/payment-methods/:payment_method_id       204  -    team  PERM: subscription:manage
+  POST   /api/v1/billing/payment-methods/:payment_method_id/default  200  req  team  PERM: subscription:manage
   POST   /api/v1/billing/payment-methods/setup                    200  req  team  PERM: subscription:manage
   GET    /api/v1/billing/plans                                    200  -    both  PUBLIC
   GET    /api/v1/billing/plans/:plan_id                           200  -    both  PUBLIC
@@ -396,6 +398,7 @@ Legend:
   POST   /api/v1/billing/subscriptions/:subscription_id/change-plan  200  req  team  PERM: subscription:manage
   GET    /api/v1/billing/subscriptions/:subscription_id/payment-setup  200  -    both  PERM: subscription:read
   POST   /api/v1/billing/subscriptions/:subscription_id/resume    200  req  team  PERM: subscription:manage
+  POST   /api/v1/billing/subscriptions/:subscription_id/retry-payment  200  req  team  PERM: subscription:manage
   POST   /api/v1/billing/webhook                                  200  -    both  PUBLIC
 
 ================================================================================
@@ -542,16 +545,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 451
+  Total routes    : 454
   Public          : 16
   Authenticated   : 54
   Role-guarded    : 9
-  Perm-guarded    : 367
+  Perm-guarded    : 370
   Token-guarded   : 5
-  Team-only (O)   : 13
+  Team-only (O)   : 16
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (130) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (132) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -669,11 +672,13 @@ Legend:
     POST /api/v1/app/tasks/:task_id/resolve
     POST /api/v1/app/tasks/:task_id/restore
     POST /api/v1/app/tasks/:task_id/snooze
+    POST /api/v1/billing/payment-methods/:payment_method_id/default
     POST /api/v1/billing/payment-methods/setup
     POST /api/v1/billing/subscriptions
     POST /api/v1/billing/subscriptions/:subscription_id/cancel
     POST /api/v1/billing/subscriptions/:subscription_id/change-plan
     POST /api/v1/billing/subscriptions/:subscription_id/resume
+    POST /api/v1/billing/subscriptions/:subscription_id/retry-payment
     POST /api/v1/notify/webhooks
     POST /api/v1/tenancy/membership-invitations/:membership_invitation_id/accept
     POST /api/v1/tenancy/membership-invitations/:membership_invitation_id/decline

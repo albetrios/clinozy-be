@@ -259,6 +259,7 @@ import { putMemberRolePermissionsDto } from '@/domains/tenancy/sub-domains/membe
 import {
   CreateSubscriptionDto,
   ChangePlanDto,
+  emptyBillingActionBodyDto,
 } from '@/domains/billing/sub-domains/subscription/subscription.dto.js';
 
 // ─── Upload ────────────────────────────────────────────────────────────
@@ -347,6 +348,8 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   // ── Billing: Subscriptions ──
   'POST /api/v1/billing/subscriptions': CreateSubscriptionDto,
   'POST /api/v1/billing/subscriptions/{subscription_id}/change-plan': ChangePlanDto,
+  'POST /api/v1/billing/subscriptions/{subscription_id}/retry-payment': emptyBillingActionBodyDto,
+  'POST /api/v1/billing/payment-methods/{payment_method_id}/default': emptyBillingActionBodyDto,
 
   // ── Webhooks ──
   'POST /api/v1/notify/webhooks': CreateWebhookDto,

@@ -32,7 +32,7 @@ const stripeMocks = vi.hoisted(() => ({
   createStripeSetupIntent: vi.fn().mockResolvedValue('seti_secret_123'),
   listStripeInvoices: vi.fn(),
   listStripePaymentMethods: vi.fn().mockResolvedValue([]),
-  retrieveStripeCustomerDefaultPaymentMethodId: vi.fn().mockResolvedValue(null),
+  retrieveStripeDefaultPaymentMethodId: vi.fn().mockResolvedValue(null),
   retrieveStripeSubscriptionPaymentClientSecret: vi.fn().mockResolvedValue('pi_secret_456'),
 }));
 vi.mock('@/infrastructure/payment/stripe.client.js', () => stripeMocks);
@@ -92,7 +92,7 @@ beforeEach(() => {
   stripeMocks.isStripeConfigured.mockReturnValue(false);
   stripeMocks.createStripeSetupIntent.mockResolvedValue('seti_secret_123');
   stripeMocks.listStripePaymentMethods.mockResolvedValue([]);
-  stripeMocks.retrieveStripeCustomerDefaultPaymentMethodId.mockResolvedValue(null);
+  stripeMocks.retrieveStripeDefaultPaymentMethodId.mockResolvedValue(null);
   stripeMocks.retrieveStripeSubscriptionPaymentClientSecret.mockResolvedValue('pi_secret_456');
 });
 
@@ -188,7 +188,7 @@ describe('SubscriptionService.listPaymentMethods — fail-open read', () => {
         card: { brand: 'amex', last4: '0005', exp_month: 2, exp_year: 2031 },
       },
     ]);
-    stripeMocks.retrieveStripeCustomerDefaultPaymentMethodId.mockResolvedValue('pm_b');
+    stripeMocks.retrieveStripeDefaultPaymentMethodId.mockResolvedValue('pm_b');
     const { service } = buildService({});
 
     const methods = (await service.listPaymentMethods(scope)) as Array<{

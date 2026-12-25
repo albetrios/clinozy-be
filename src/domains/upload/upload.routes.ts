@@ -66,7 +66,7 @@ export const uploadRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Delete upload',
         description:
-          'Soft-deletes the upload record and removes the object from storage when possible. A file the clinic logo or a profile photo shows is refused with 409 `upload_in_use` (the detail names which) and nothing is deleted — change or remove the logo or profile photo first.',
+          'Soft-deletes the upload record and removes the object from storage when possible. A file the clinic logo, a profile photo or a clinic record (a patient photo, report or review, a contact activity, a payment) shows is refused with 409 `upload_in_use` (the detail names which) and nothing is deleted — change or remove the logo or profile photo, or take the file off the record, first.',
         tags: ['Upload'],
         params: uploadPublicIdParamDto,
       },

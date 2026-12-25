@@ -174,6 +174,18 @@ export class OrganizationRepository {
     return (rows[0] ?? null) as Organization | null;
   }
 
+  /**
+   * Locks the organization's row until the transaction ends, so changes of its owner run one after
+   * the other. `FOR NO KEY UPDATE`: it does not hold up writes that only reference the organization.
+   */
+  async lockByPublicId(public_id: string): Promise<void> {
+    await getRequestDatabase()
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(and(eq(organizations.public_id, public_id), isNull(organizations.deleted_at)))
+      .for('no key update');
+  }
+
   async findBySlug(slug: string): Promise<Organization | null> {
     const rows = await getRequestDatabase()
       .select()

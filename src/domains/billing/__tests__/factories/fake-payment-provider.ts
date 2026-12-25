@@ -4,6 +4,7 @@ import type {
   PaymentProviderCreateResult,
 } from '@/domains/billing/sub-domains/subscription/payment-provider.port.js';
 import type { PlanRecord } from '@/domains/billing/sub-domains/plan/plan.service.js';
+import type { PaymentRetryOutcome } from '@/domains/billing/sub-domains/subscription/subscription.types.js';
 
 /** One call the subscription service made to the payment provider, as the test reads it back. */
 export type PaymentProviderCall =
@@ -14,6 +15,7 @@ export type PaymentProviderCall =
       quantity: number | undefined;
     }
   | { method: 'updateSubscriptionPrice'; providerSubscriptionId: string; providerPriceId: string }
+  | { method: 'retryLatestInvoicePayment'; providerSubscriptionId: string }
   | { method: 'updateSubscriptionQuantity'; providerSubscriptionId: string; quantity: number }
   | {
       method:
@@ -23,11 +25,21 @@ export type PaymentProviderCall =
         | 'compensateFailedCreate';
       providerSubscriptionId: string;
     }
+  | { method: 'detachPaymentMethod'; paymentMethodId: string }
+  | {
+      method: 'setDefaultPaymentMethod';
+      providerCustomerId: string;
+      providerSubscriptionId: string | null;
+      paymentMethodId: string;
+    }
   | {
       method: 'compensatePlanChange';
       providerSubscriptionId: string;
       previousProviderPriceId: string;
     };
+
+/** The invoice {@link FakePaymentProvider.retryLatestInvoicePayment} answers paid. */
+export const FAKE_RETRY_INVOICE_ID = 'in_fakeRetryInvoice';
 
 /** Every call made to any {@link FakePaymentProvider} since the last {@link resetPaymentProviderCalls}. */
 export const paymentProviderCalls: PaymentProviderCall[] = [];
@@ -138,6 +150,40 @@ export class FakePaymentProvider implements PaymentProvider {
       providerSubscriptionId,
       quantity,
     });
+  }
+
+  async detachPaymentMethod({ paymentMethodId }: { paymentMethodId: string }): Promise<void> {
+    paymentProviderCalls.push({ method: 'detachPaymentMethod', paymentMethodId });
+  }
+
+  async setDefaultPaymentMethod({
+    providerCustomerId,
+    providerSubscriptionId,
+    paymentMethodId,
+  }: {
+    providerCustomerId: string;
+    providerSubscriptionId: string | null;
+    paymentMethodId: string;
+  }): Promise<void> {
+    paymentProviderCalls.push({
+      method: 'setDefaultPaymentMethod',
+      providerCustomerId,
+      providerSubscriptionId,
+      paymentMethodId,
+    });
+  }
+
+  /**
+   * The payment retry: the latest invoice
+   * ({@link FAKE_RETRY_INVOICE_ID}) is paid at once.
+   */
+  async retryLatestInvoicePayment({
+    providerSubscriptionId,
+  }: {
+    providerSubscriptionId: string;
+  }): Promise<PaymentRetryOutcome> {
+    paymentProviderCalls.push({ method: 'retryLatestInvoicePayment', providerSubscriptionId });
+    return { status: 'paid', invoiceId: FAKE_RETRY_INVOICE_ID };
   }
 
   async compensateFailedCreate(providerSubscriptionId: string): Promise<void> {

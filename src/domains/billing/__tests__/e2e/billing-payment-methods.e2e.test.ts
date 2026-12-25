@@ -59,7 +59,7 @@ vi.mock('@/infrastructure/payment/stripe.client.js', async (importOriginal) => {
         },
       },
     ]),
-    retrieveStripeCustomerDefaultPaymentMethodId: vi.fn(async () => 'pm_billing_e2e'),
+    retrieveStripeDefaultPaymentMethodId: vi.fn(async () => 'pm_billing_e2e'),
     createStripeSetupIntent: vi.fn(async () => 'seti_test_client_secret_0123456789'),
     retrieveStripeSubscriptionPaymentClientSecret: vi.fn(async () => 'pi_test_client_secret'),
   };

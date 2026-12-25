@@ -17,7 +17,12 @@ import {
 } from '@/infrastructure/cache/redis-lock.util.js';
 import { addMonths } from './subscription-period.util.js';
 import { INACTIVE_SUBSCRIPTION_STATUSES } from './subscription.repository.js';
-import { ACTIVE_PLAN_ACCESS, PLAN_ACCESS_STATE } from './subscription.constants.js';
+import {
+  ACTIVE_PLAN_ACCESS,
+  CARD_REQUIRED_SUBSCRIPTION_STATUSES,
+  PAYMENT_RETRY_SUBSCRIPTION_STATUSES,
+  PLAN_ACCESS_STATE,
+} from './subscription.constants.js';
 import {
   UNPAID_ENTITLEMENT_STATUSES,
   requiresFreeSeatCeiling,
@@ -30,6 +35,11 @@ import {
  * mid-create; a crashed holder auto-releases at this TTL.
  */
 const SUBSCRIPTION_CREATE_LOCK_TTL_SECONDS = 20;
+/**
+ * Lock TTL (seconds) of a card change: the ownership read, the checks and the change are up to three
+ * Stripe round trips, each bounded by `STRIPE_HTTP_TIMEOUT_MS` (30 s by default).
+ */
+const PAYMENT_METHOD_CHANGE_LOCK_TTL_SECONDS = 120;
 /** Max time (ms) a concurrent create waits for the in-flight one to finish before returning a retryable 409. */
 const SUBSCRIPTION_CREATE_LOCK_WAIT_MS = 10_000;
 
@@ -58,6 +68,7 @@ import {
 import type { PaymentProvider } from './payment-provider.port.js';
 import type { SubscriptionRepository } from './subscription.repository.js';
 import type {
+  PaymentRetryOutcome,
   PlanAccess,
   StripeSubscriptionOrderingState,
   SubscriptionPublicState,
@@ -75,7 +86,8 @@ import {
   isStripeConfigured,
   listStripeInvoices,
   listStripePaymentMethods,
-  retrieveStripeCustomerDefaultPaymentMethodId,
+  retrieveStripeDefaultPaymentMethodId,
+  retrieveStripePaymentMethod,
 } from '@/infrastructure/payment/stripe.client.js';
 
 /**
@@ -221,6 +233,11 @@ function subscriptionPublicStateChanged({
     before.plan_id !== after.plan_id ||
     before.billing_cycle !== after.billing_cycle
   );
+}
+
+/** The `409 no_open_invoice` of a payment retry with no invoice to pay. */
+function noOpenInvoiceError(): ConflictError {
+  return new ConflictError('errors:noOpenInvoice').withReason('no_open_invoice');
 }
 
 /**
@@ -1555,6 +1572,68 @@ export class SubscriptionService {
   }
 
   /**
+   * Retries a past-due subscription's failed payment — the latest invoice charged again with the
+   * default card.
+   *
+   * @remarks
+   * - **Algorithm:** inside the organization's context, reject a personal organization (422, before
+   *   the lookup, as resume does), find the subscription (404) and require `PAST_DUE` or `UNPAID`
+   *   (`PAYMENT_RETRY_SUBSCRIPTION_STATUSES`, else `409 subscription_not_past_due`); then, outside any
+   *   database context, the payment provider reads the Stripe subscription's latest invoice and pays
+   *   it, the client's `X-Idempotency-Key` forwarded as `invoice-pay:<organization>:<key>`.
+   * - **Failure modes:** no Stripe subscription, or no invoice to pay (none, draft or void) →
+   *   `409 no_open_invoice`; a record Stripe no longer has → `409 payment_provider_resource_missing`;
+   *   Stripe down → `503`. A refused card, no card on file and a 3-D Secure request are outcomes
+   *   (`failed`, `requires_action`), not errors.
+   * - **Side effects:** a Stripe charge. Nothing is written locally: Stripe's next
+   *   `customer.subscription.updated` moves the status through the webhook. The controller audits it.
+   * - **Notes:** returns the subscription row too, for the controller's audit event.
+   */
+  async retryPayment({
+    scope,
+    subscription_public_id,
+    idempotencyKey,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    subscription_public_id: string;
+    idempotencyKey?: string | undefined;
+  }) {
+    const organization_public_id = scope.organizationPublicId;
+    const subscription = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization =
+          await this.organizationService.requireOrganizationByPublicId(organization_public_id);
+        // Personal organizations cannot manage billing — reject before the subscription
+        // lookup so a personal organization gets 422 (capability unavailable), not 404.
+        assertTeamOrganization({ organization, capability: 'BILLING' });
+        const row = await this.repository.findByPublicId(subscription_public_id, organization.id);
+        if (!row) throw new NotFoundError('Subscription');
+        if (!PAYMENT_RETRY_SUBSCRIPTION_STATUSES.has(row.status)) {
+          throw new ConflictError('errors:subscriptionNotPastDue').withReason(
+            'subscription_not_past_due',
+          );
+        }
+        return row;
+      },
+    });
+
+    if (!subscription.provider_subscription_id) throw noOpenInvoiceError();
+    // Stripe network calls — outside any database context.
+    const outcome: PaymentRetryOutcome | null =
+      await this.paymentProvider.retryLatestInvoicePayment({
+        providerSubscriptionId: subscription.provider_subscription_id,
+        idempotencyKey: buildStripeIdempotencyKey({
+          operation: 'invoice-pay',
+          organizationPublicId: organization_public_id,
+          clientKey: idempotencyKey,
+        }),
+      });
+    if (!outcome) throw noOpenInvoiceError();
+    return { subscription, outcome };
+  }
+
+  /**
    * Lists Stripe invoices for the organization's billing customer, one cursor page at a time.
    *
    * @remarks
@@ -1606,16 +1685,20 @@ export class SubscriptionService {
   }
 
   /**
-   * Lists card payment methods on the organization's Stripe customer.
+   * Lists card payment methods on the organization's Stripe customer; `is_default` marks the one the
+   * next renewal charges ({@link retrieveStripeDefaultPaymentMethodId}).
    */
   async listPaymentMethods(scope: OrganizationPrincipalDatabaseScope) {
-    const customerId = await this.resolveStripeCustomerId(scope);
+    const { customerId, subscription } = await this.resolveBillingCustomer(scope);
     if (!(customerId && isStripeConfigured())) {
       return [];
     }
     const [methods, defaultId] = await Promise.all([
       listStripePaymentMethods({ customerId }),
-      retrieveStripeCustomerDefaultPaymentMethodId({ customerId }),
+      retrieveStripeDefaultPaymentMethodId({
+        customerId,
+        subscriptionId: subscription?.provider_subscription_id ?? null,
+      }),
     ]);
     return BillingAccountSerializer.paymentMethods({
       rows: methods,
@@ -1658,10 +1741,166 @@ export class SubscriptionService {
     return { client_secret };
   }
 
+  /**
+   * Removes a card from the organization's Stripe customer.
+   *
+   * @remarks
+   * - **Algorithm:** reads the organization's live subscription row (team-only), closes that unit of
+   *   work, then checks with Stripe that the card is the customer's; while a paid plan is on
+   *   ({@link CARD_REQUIRED_SUBSCRIPTION_STATUSES} with a Stripe subscription) it refuses the last
+   *   card and the one the plan is charged to — its removal would leave the next renewal with
+   *   nothing to charge, whatever other cards are on file; then detaches it through the
+   *   payment-provider port. Runs one at a time per organization, with the change of the default
+   *   ({@link SubscriptionService.withCardLock}), so two removals cannot both pass the check.
+   * - **Failure modes:** `422` on a personal organization; `404` when there is no customer, Stripe has
+   *   no such card or it is another customer's (no existence leak); `409 default_card_in_use`; `409`
+   *   `resourceBusy` while another card change runs; `503` when Stripe is down or its circuit is open.
+   * - **Side effects:** one Stripe detach. No database write.
+   * - **Notes:** answers the removed card's public shape so the controller can audit brand and last 4.
+   */
+  async deletePaymentMethod({
+    scope,
+    payment_method_id,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    payment_method_id: string;
+  }) {
+    return this.withCardLock({
+      scope,
+      change: async () => {
+        const { context, card } = await this.requireOrganizationCard({ scope, payment_method_id });
+        const subscription = context.subscription;
+        if (
+          subscription?.provider_subscription_id &&
+          CARD_REQUIRED_SUBSCRIPTION_STATUSES.has(subscription.status)
+        ) {
+          const [cards, defaultId] = await Promise.all([
+            listStripePaymentMethods({ customerId: context.customerId }),
+            retrieveStripeDefaultPaymentMethodId({
+              customerId: context.customerId,
+              subscriptionId: subscription.provider_subscription_id,
+            }),
+          ]);
+          const isLast = !cards.some((other) => other.id !== payment_method_id);
+          if (isLast || defaultId === payment_method_id) {
+            throw new ConflictError('errors:defaultCardInUse').withReason('default_card_in_use');
+          }
+        }
+        await this.paymentProvider.detachPaymentMethod({ paymentMethodId: payment_method_id });
+        return BillingAccountSerializer.paymentMethod({ row: card, is_default: false });
+      },
+    });
+  }
+
+  /**
+   * Makes a card the default — the customer's and the live subscription's — and answers the card list.
+   *
+   * @remarks
+   * - **Algorithm:** the ownership check of {@link SubscriptionService.deletePaymentMethod}, then one
+   *   provider call that sets the customer's `invoice_settings.default_payment_method` and, when the
+   *   row has a Stripe subscription, its `default_payment_method`; then lists the cards with this one
+   *   marked default.
+   * - **Failure modes:** `422` on a personal organization; `404` as for the delete; `409`
+   *   `resourceBusy` while another card change runs; `503` when Stripe is down or its circuit is open.
+   * - **Side effects:** one or two Stripe updates, the client's `X-Idempotency-Key` forwarded as
+   *   Stripe's idempotency key (per organization). Repeating it for the default card is harmless.
+   */
+  async setDefaultPaymentMethod({
+    scope,
+    payment_method_id,
+    idempotencyKey,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    payment_method_id: string;
+    idempotencyKey?: string | undefined;
+  }) {
+    return this.withCardLock({
+      scope,
+      change: async () => {
+        const { context, card } = await this.requireOrganizationCard({ scope, payment_method_id });
+        await this.paymentProvider.setDefaultPaymentMethod({
+          providerCustomerId: context.customerId,
+          providerSubscriptionId: context.subscription?.provider_subscription_id ?? null,
+          paymentMethodId: payment_method_id,
+          idempotencyKey: buildStripeIdempotencyKey({
+            operation: 'pm-default',
+            organizationPublicId: scope.organizationPublicId,
+            clientKey: idempotencyKey,
+          }),
+        });
+        const cards = await listStripePaymentMethods({ customerId: context.customerId });
+        return {
+          card: BillingAccountSerializer.paymentMethod({ row: card, is_default: true }),
+          payment_methods: BillingAccountSerializer.paymentMethods({
+            rows: cards,
+            default_payment_method_id: payment_method_id,
+          }),
+        };
+      },
+    });
+  }
+
+  /**
+   * Runs a card change alone for the organization: the check that a paid plan keeps a card to charge
+   * and the change itself are several Stripe calls, so two at once could each pass on the other's card.
+   */
+  private async withCardLock<T>({
+    scope,
+    change,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    change: () => Promise<T>;
+  }): Promise<T> {
+    try {
+      return await withRedisLock({
+        options: {
+          key: `billing:payment-methods:${scope.organizationPublicId}`,
+          ttlSeconds: PAYMENT_METHOD_CHANGE_LOCK_TTL_SECONDS,
+          waitTimeoutMs: SUBSCRIPTION_CREATE_LOCK_WAIT_MS,
+        },
+        fn: change,
+      });
+    } catch (error) {
+      if (error instanceof RedisLockUnavailableError) {
+        throw new ConflictError('errors:resourceBusy');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The card routes' ownership check: the organization's customer and live subscription,
+   * and the card when it is that customer's — else `404`, the same answer for no customer, no such
+   * card and another customer's card.
+   */
+  private async requireOrganizationCard({
+    scope,
+    payment_method_id,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    payment_method_id: string;
+  }) {
+    const context = await this.resolveBillingCustomer(scope);
+    const customerId = context.customerId;
+    if (!(customerId && isStripeConfigured())) throw new NotFoundError('Payment method');
+    const card = await retrieveStripePaymentMethod({ paymentMethodId: payment_method_id });
+    const cardCustomerId = typeof card?.customer === 'string' ? card.customer : card?.customer?.id;
+    if (!card || cardCustomerId !== customerId) throw new NotFoundError('Payment method');
+    return { context: { customerId, subscription: context.subscription }, card };
+  }
+
   /** Resolves the Stripe customer id from the org's active subscription row. */
   private async resolveStripeCustomerId(
     scope: OrganizationPrincipalDatabaseScope,
   ): Promise<string | null> {
+    return (await this.resolveBillingCustomer(scope)).customerId;
+  }
+
+  /**
+   * The organization's live subscription row and its Stripe customer id, read in one unit of work
+   * (team-only — `422` on a personal organization).
+   */
+  private async resolveBillingCustomer(scope: OrganizationPrincipalDatabaseScope) {
     const organization_public_id = scope.organizationPublicId;
     return withAppDatabaseContext({
       scope,
@@ -1670,7 +1909,15 @@ export class SubscriptionService {
           await this.organizationService.requireOrganizationByPublicId(organization_public_id);
         assertTeamOrganization({ organization, capability: 'BILLING' });
         const subscription = await this.repository.findActiveByOrganization(organization.id);
-        return subscription?.provider_customer_id ?? null;
+        return {
+          customerId: subscription?.provider_customer_id ?? null,
+          subscription: subscription
+            ? {
+                status: subscription.status,
+                provider_subscription_id: subscription.provider_subscription_id,
+              }
+            : null,
+        };
       },
     });
   }
