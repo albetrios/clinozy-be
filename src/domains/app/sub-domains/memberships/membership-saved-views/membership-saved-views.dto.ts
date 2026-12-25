@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { listSearchSortSchema } from '@/shared/utils/http/list-query.util.js';
-import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
+import {
+  storableJsonValue,
+  storableString,
+  trimmedStringMinMax,
+} from '@/shared/utils/validation/validation.util.js';
 import {
   expectedUpdatedAtSchema,
   recordIdSchema,
@@ -15,8 +19,8 @@ export const membershipSavedViewIdParamsDto = z
   })
   .strict();
 
-/** A view's filters: an object of the list's query parameters (checked against the list in the service). */
-const filtersSchema = z.record(z.string(), z.unknown());
+/** A view's filters: an object of the list's query parameters (checked against the list in the service); no NUL at any depth. */
+const filtersSchema = z.record(storableString(), storableJsonValue());
 
 /** The columns a view hides. */
 const hiddenColumnsSchema = z

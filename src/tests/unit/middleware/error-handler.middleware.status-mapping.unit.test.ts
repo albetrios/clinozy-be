@@ -337,6 +337,8 @@ describe('error-handler.middleware status + body mapping', () => {
     });
 
     it.each([
+      ['22021', 400, 'invalid_field', 'errors:databaseUnstorableCharacter'],
+      ['22P05', 400, 'invalid_field', 'errors:databaseUnstorableCharacter'],
       ['23503', 409, 'conflict', 'errors:databaseReferenceConflict'],
       ['23514', 422, 'unprocessable_entity', 'errors:databaseCheckViolation'],
       ['22003', 422, 'unprocessable_entity', 'errors:databaseNumericOutOfRange'],

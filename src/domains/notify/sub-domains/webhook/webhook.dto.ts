@@ -34,17 +34,14 @@ export const listWebhookDeliveryAttemptsQueryDto = cursorPaginationSchema
  * Shared HTTPS-only URL validator — trims input, requires a valid URL up to 2 KB, and rejects any
  * scheme other than `https://`. Reused by the create and update webhook DTOs.
  */
-const httpsUrl = z
-  .string()
-  .trim()
-  .pipe(
-    z
-      .url()
-      .max(2048)
-      .refine((url) => url.startsWith('https://'), {
-        message: 'errors:validation.webhookUrlMustUseHttps',
-      }),
-  );
+const httpsUrl = trimmedString().pipe(
+  z
+    .url()
+    .max(2048)
+    .refine((url) => url.startsWith('https://'), {
+      message: 'errors:validation.webhookUrlMustUseHttps',
+    }),
+);
 
 /**
  * sec-UP finding #8: webhook secrets MUST be ≥16 chars when provided. The prior

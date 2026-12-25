@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 
 /** POST /users/me/data-export — no request body; export is triggered for the authenticated user. */
 export const exportUserDataBodyDto = z.object({}).strict();
@@ -8,7 +9,7 @@ export type ExportUserDataBodyInput = z.infer<typeof exportUserDataBodyDto>;
 
 /** GET /users/me/data-export/:data_export_id */
 export const dataExportIdParamDto = z.object({
-  data_export_id: z.string().min(1).max(28),
+  data_export_id: trimmedStringMinMax({ min: 1, max: 28 }),
 });
 
 /** Inferred path-param type from {@link dataExportIdParamDto} (carries the public export identifier). */
