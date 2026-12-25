@@ -11,19 +11,19 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-auto-implement/SKILL.md",
-      "computedHash": "a6dd5e40a353fbe6d9240bb29f3fa49cd16d1991818694685ced71e807bc4e7e"
+      "computedHash": "6b33c812c25362b13483bfed1b3872a13b7f15aa95977b3aa532a769b82bdc84"
     },
     "be-before-commit-guard": {
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-before-commit-guard/SKILL.md",
-      "computedHash": "c0131c183ef11e94552016d927c56f5b3f7345652694ce9b65d9be0755649a87"
+      "computedHash": "35e72f2c11de2bdbccc22f027164e8fe44e09fdefc7893aef8d532478d8590b1"
     },
     "be-change-completeness-guard": {
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-change-completeness-guard/SKILL.md",
-      "computedHash": "8e1b518388c390390c66b859e375c104c53e432d21d0f413e4fdd1863089befb"
+      "computedHash": "69b198ab647b5cb618c87fff4d7934637fa5c58bd2129d8c60f9cbc7b17db8bf"
     },
     "be-chaos-test-maintainer": {
       "source": "local",
@@ -41,13 +41,13 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-code-quality-guard/SKILL.md",
-      "computedHash": "52491599a83222aa62cc3a759e57f6bbeeeb752c401f0702261df2982d0054b2"
+      "computedHash": "4d7098e4d937291cda6b798b25ba4a03b67f401604cd4d7ced95e996d53f750f"
     },
     "be-code-smells-and-best-practices": {
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-code-smells-and-best-practices/SKILL.md",
-      "computedHash": "52c1ceda82d63526b2607109c1069665562107319e4596c54faf3e3be3edefbf"
+      "computedHash": "6e9c8e854bc1d8db846c2146b3d7fd22bbb613d9abbec8311011086e53ff8a98"
     },
     "be-contract-test-maintainer": {
       "source": "local",
@@ -65,7 +65,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-db-migration-maintainer/SKILL.md",
-      "computedHash": "d1d0f0df122b7c280f5a6891089b4a603bf15d5057b28c701983ad7a297dec3a"
+      "computedHash": "220a5eeca08fe1308bc30f97bcf40fe3c5200b0a00454c183933aca0361ac66c"
     },
     "be-delegate-search": {
       "source": "local",
@@ -95,7 +95,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-domain-generator/SKILL.md",
-      "computedHash": "ea757adbbc12567e0fcf5101104fb56e8aa6c869f3c0da65f75338a3eab5bc80"
+      "computedHash": "36b33293cf51d2c9bf1442940d23825d0a4db9c44826af4c86cb771007e20926"
     },
     "be-env-schema-add": {
       "source": "local",
@@ -131,13 +131,13 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-iteration-planning/SKILL.md",
-      "computedHash": "a1cbed029f79dc962be6f823b09dab9bdc7596ef2a9d2725c6db327deaa73119"
+      "computedHash": "4634c374cd6935617d9dcb025d85209dfcd5ba7bbe97de165999df3eea06af65"
     },
     "be-kickoff-iteration": {
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-kickoff-iteration/SKILL.md",
-      "computedHash": "6580e06976326f850b9c65705f629b903cb8138f78ecbac0eb217517ab8703bb"
+      "computedHash": "578ea789cd1f6b9a7bb2afe69f88153764e197c9a6f923c22c37d0125fcd42b0"
     },
     "be-lint-warnings-handler": {
       "source": "local",
@@ -167,7 +167,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-pr-babysit/SKILL.md",
-      "computedHash": "3bd5076c6bb51bc1b71af4e1a83f5b3b6945ebbee246a248856ccaf19c5bd300"
+      "computedHash": "d01955f68ad4356716383f1a8c4c35e6b43d083455b50d8ee57bf23fc3b10ff4"
     },
     "be-production-hardening-guard": {
       "source": "local",
@@ -185,13 +185,13 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-rls-tenant-isolation-guard/SKILL.md",
-      "computedHash": "d9ff1d230db907af8286f1a6c8ea1fe32aeece0b9720c715d2e8f5d99e5c36d2"
+      "computedHash": "b0dd3963faa5f037ce0d321417947b45a661ad7fb85f134dbdf1b678e4ff85d7"
     },
     "be-route-catalog": {
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-route-catalog/SKILL.md",
-      "computedHash": "606d54fd8d969359902709ad3018f350eac562f25655c5fe964b01c23098455c"
+      "computedHash": "984f42f0d20a871df1c91ae5e583bd1f4c6cd48c3476b57cb93e06a6811b085a"
     },
     "be-route-schema-doc-guard": {
       "source": "local",
@@ -209,19 +209,19 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-seed-maintainer/SKILL.md",
-      "computedHash": "1a15c96957a902de2ab4da28d09de8ce9515ed24706fff6da90c4273f1a19738"
+      "computedHash": "26fa61ab55d00f61248285356166e85587c3619be9a0c872372e691c9abd5794"
     },
     "be-skill-index": {
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-skill-index/SKILL.md",
-      "computedHash": "da9b0bfc5f197d4ea529de5fbee997058391423a92ad1b89c1ecd31ac8a3cc20"
+      "computedHash": "35af2fe7b1a2b3f667b3a406069c7e7d4c234626719850be413c08a8a484fb03"
     },
     "be-split-to-prs": {
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-split-to-prs/SKILL.md",
-      "computedHash": "feef8ed4c8dec14bb712d370893372bb7e4471d84fb44d066ec24576de9b0856"
+      "computedHash": "36b5d8cb1b847ae31781a5ef13ef4d773bf41ada6df0381c43528a4e88ecfada"
     },
     "be-sql-design-guard": {
       "source": "local",
@@ -239,7 +239,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-supabase-porting/SKILL.md",
-      "computedHash": "1d41b8378ea127cf7e35c3ed9ff341329d400668ab5d81005941b4c9214e50aa"
+      "computedHash": "51ede80756c3c0438f2d34ed0c3a12e4c983c36fabeb4ec1aef344f8e32ce765"
     },
     "be-system-narrative-maintainer": {
       "source": "local",
@@ -263,7 +263,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-workers-events/SKILL.md",
-      "computedHash": "d7f8bc925f24c1abec24ba9919d2614ae53e0cf2436ddaaadee73ac137d7e28b"
+      "computedHash": "ae4a938f945082e45688e83a2cb409e70ae8ad6aa815af785a711fc40a9fba9f"
     },
     "ponytail": {
       "source": "DietrichGebert/ponytail",

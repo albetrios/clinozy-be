@@ -14,7 +14,7 @@ Before scaffolding, confirm:
 
 1. **Which domain?** (folder = DB schema)
    - **auth** — sub-domains: `auth-method/`, `auth-session/`, `auth-mfa/`, `auth-mfa-session/`, `auth-webauthn/`
-   - **user** — sub-domains: `user-settings/`, `user-notification-preferences/`, `user-data-export/`
+   - **user** — sub-domains: `user-settings/`, `user-notification-preferences/`, `user-data-export/`, `user-bug-report/`
    - **tenancy** — sub-domains: `organization/` (nested: `organization-settings/`, `organization-notification-policy/`, `organization-api-key/`), `membership/` (nested: `membership-invitation/`), `member-roles/` (nested: `member-role-permission/`), `permission/`
    - **billing** — sub-domains: `plan/`, `subscription/`, `stripe-webhook/`
    - **notify** — sub-domains: `notification/`, `webhook/` (nested: `webhook-event/` (event types) and `webhook-delivery/` (delivery attempts, queues, workers, DLQ))
@@ -97,7 +97,7 @@ Flat domains (`audit`, `upload`) keep all layers at domain root with no `sub-dom
 
 ## Naming rules
 
-- **Domain folder** = DB schema name: `auth`, `user`, `tenancy`, `billing`, `notify`, `audit`, `upload`.
+- **Domain folder** = DB schema name: `auth`, `user`, `tenancy`, `billing`, `notify`, `audit`, `upload`, `app`.
 - **Sub-domain folder** = domain-prefixed resource name, kebab-case: `user-settings`, `auth-method`, `organization-settings`, `member-role-permission`, `webhook-event`.
 - **Files**: named after the resource — `<resource>.service.ts`, `<resource>.repository.ts`, `<resource>.controller.ts`.
 - **Full names only**: `repository` not `repo`, `organization` not `org`, `database` not `db`, `request` not `req` (except Fastify conventions).

@@ -45,7 +45,7 @@ Workflow **file names** describe *what* runs; the YAML `name:` field is what app
 - [labeler.yml](labeler.yml) — path-based PR labels (attached by PR Governance)
 - [labels.yml](labels.yml) — manual reference for label definitions (name + pastel color + description)
 - [release-please/](release-please/) — release-please config + manifest for `main` (single stable channel)
-- [rulesets/](rulesets/) — branch protection JSON for `main`
+- [rulesets/](rulesets/) — branch protection JSON for `main`, and the rule that refuses new `claude/*` / `codex/*` branches
 - [CODEOWNERS](CODEOWNERS) — review assignments
 
 See [docs/deployment/ci-cd/branch-protection.md](../docs/deployment/ci-cd/branch-protection.md) for the required checks (`Quality gate` + `Checks`).

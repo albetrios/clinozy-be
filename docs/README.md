@@ -99,7 +99,7 @@ Grouped index: **[deployment/README.md](deployment/README.md)** (`setup/`, `ci-c
 | [deployment/setup/railway-github-cli-setup.md](deployment/setup/railway-github-cli-setup.md)                 | Manual Railway + GitHub CLI setup.                                                                |
 | [deployment/ci-cd/cicd-and-deployment.md](deployment/ci-cd/cicd-and-deployment.md)                           | CI pipeline, Railway deploy, GitHub secrets.                                                      |
 | [deployment/ci-cd/deploy-artifact-and-secret-decisions.md](deployment/ci-cd/deploy-artifact-and-secret-decisions.md) | Standing decisions on how clinozy-be ships: deploy artifact + secret handling (the *why*).   |
-| [deployment/ci-cd/branch-protection.md](deployment/ci-cd/branch-protection.md)                               | Required CI checks for `main` (single trunk; `main.json` is the only ruleset).                    |
+| [deployment/ci-cd/branch-protection.md](deployment/ci-cd/branch-protection.md)                               | Required CI checks for `main` (single trunk; `main.json` is the only ruleset for it).             |
 | [deployment/runbooks/hotfix-release.md](deployment/runbooks/hotfix-release.md)                               | Ship an urgent fix (fast-tracked `fix:` PR to `main`, fix-forward).                               |
 | [deployment/runbooks/rollback-deploy.md](deployment/runbooks/rollback-deploy.md)                             | One-click rollback of a bad release: redeploy the `:previous` GHCR images.                        |
 | [deployment/runbooks/production-go-live.md](deployment/runbooks/production-go-live.md)         | **Retired** (single-trunk) — pointer to the current release flow.                                |
@@ -185,6 +185,7 @@ Grouped index: **[deployment/README.md](deployment/README.md)** (`setup/`, `ci-c
 | [reference/reliability/degraded-mode-runbook.md](reference/reliability/degraded-mode-runbook.md) | Degraded-mode behavior when Redis/DB dependencies are impaired. |
 | [reference/reliability/scalability-and-capacity.md](reference/reliability/scalability-and-capacity.md) | Measured single-instance throughput ceiling (~1k req/s), the DB-pool bottleneck, and how to scale past it. |
 | [reference/testing/testing-conventions.md](reference/testing/testing-conventions.md) | Test layers, naming, and `fastify.inject` conventions. |
+| [reference/testing/test-selection-log.md](reference/testing/test-selection-log.md) | One row per frozen iteration: how its tests were chosen and how they went — the evidence for tuning the selection. |
 | [reference/testing/mutation-testing.md](reference/testing/mutation-testing.md) | Mutation testing setup and budgets. |
 | [reference/quality/sonarqube-local.md](reference/quality/sonarqube-local.md) | Local SonarQube quality gate (`pnpm sonar:*`) used at pre-push. |
 | [reference/quality/test-coverage.md](reference/quality/test-coverage.md) | V8 coverage gates and thresholds. |

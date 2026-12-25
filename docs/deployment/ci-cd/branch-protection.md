@@ -10,7 +10,8 @@ trunk), and how that maps to workflows and committed ruleset JSON under
 > so a branch behind `main` is still tested with `main`'s commits). Branch protection requires exactly **two**
 > aggregate contexts — **`Quality gate`** (the pr-ci.yml aggregate that rolls up every merge-gating
 > lane, including the authoritative DB matrix) and **`Checks`** (pr-governance). `main.json` is the
-> **only** committed ruleset: hotfixes fix-forward to `main` via ordinary `fix/*` PRs, so there are
+> **only** branch-protection ruleset ([`agent-branch-names.json`](../../../.github/rulesets/agent-branch-names.json)
+> just refuses new `claude/**` and `codex/**` branches): hotfixes fix-forward to `main` via ordinary `fix/*` PRs, so there are
 > no protected release branches.
 
 **Related docs:** [CI/CD and deployment](cicd-and-deployment.md) (what runs in CI, deploy, and release flow), [Trunk-based workflow](../../process/trunk-based-workflow.md) (branch naming and the single-trunk PR flow).
@@ -109,13 +110,17 @@ Treat these as **post-merge gates**: failing runs still indicate problems on the
 
 **Artifact attestations** (`Docker` image provenance + SBOM, `SBOM` source SBOM) need **GitHub Enterprise Cloud** on a private repository — on any other plan GitHub refuses to store them and the job fails. There, set the repository variable `ARTIFACT_ATTESTATIONS=disabled`: the attest steps are skipped with a warning (cosign signing and the SBOM artifacts are unaffected). The images also carry **cosign attestations**, which work on any plan because cosign stores them next to the image in GHCR: a CycloneDX image SBOM and SLSA v1 build provenance ([`slsa-provenance-predicate.mjs`](../../../tooling/ci/slsa-provenance-predicate.mjs)), attested by digest in [reusable-docker-build-trivy.yml](../../../.github/workflows/reusable-docker-build-trivy.yml). [release-deploy.yml](../../../.github/workflows/release-deploy.yml)'s `Verify signatures + attestations` job runs `cosign verify` and `cosign verify-attestation` (both types) on the API and worker images, pinned to this repository's image workflow and the GitHub OIDC issuer, and `Deploy production` needs it to pass. An image built before these attestations existed fails that job; rebuild it rather than skip the check. Keyless signing writes the repository name to the public Sigstore log; once the repository is private, sign with a key from GitHub secrets instead. clinozy-infra's `pnpm setup:infra:deploy` sets it from the organization's plan; by hand: `gh variable set ARTIFACT_ATTESTATIONS --body disabled --repo albetrios/clinozy-be`. Delete the variable after upgrading the plan.
 
+**Code scanning** (CodeQL, and the Trivy IaC and image SARIF for the Security tab) needs **GitHub Code Security** on a private repository — without it GitHub refuses every upload and those jobs fail. There, set the repository variable `CODE_SCANNING=disabled`: CodeQL still analyzes and any result fails its job (printed in the log, not the Security tab), Trivy's blocking table scans still run, and the uploads are skipped with a warning. By hand: `gh variable set CODE_SCANNING --body disabled --repo albetrios/clinozy-be`. Delete the variable after enabling Code Security.
+
 Manual emergency redeploy: [reusable-railway-deploy.yml](../../../.github/workflows/reusable-railway-deploy.yml) `workflow_dispatch` only (not a PR status check).
 
 ---
 
 ## Ruleset policy summary
 
-These settings match the committed [`main.json`](../../../.github/rulesets/main.json) — the only ruleset. Adjust there and re-sync (`pnpm github:sync`) if policy changes.
+These settings match the committed [`main.json`](../../../.github/rulesets/main.json) — the only ruleset for `main`. Adjust there and re-sync (`pnpm github:sync`) if policy changes.
+
+The second committed ruleset, [`agent-branch-names.json`](../../../.github/rulesets/agent-branch-names.json), protects no branch: it refuses **creating** a `claude/**` or `codex/**` branch, for everyone. The weekly `Ruleset liveness drift` job in [scheduled-release-guards.yml](../../../.github/workflows/scheduled-release-guards.yml) expects every committed ruleset live, so run `pnpm github:sync` right after a new file merges.
 
 | Rule | `main` |
 | ---- | ------ |

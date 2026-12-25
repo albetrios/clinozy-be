@@ -9,7 +9,7 @@
 // (be-guardrails.mjs, the destructive-command and secret guard): it fails CLOSED through
 // failClosed() and readGuardPayload() below, since a guard that lets a call through whenever it
 // breaks guards nothing (H-6).
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,6 +28,30 @@ export const repositoryRoot = resolve(
  */
 export const hookStateDirectory = join(process.env.TMPDIR || "/tmp", "clinozy-be-hooks");
 
+/** How long a hook waits for input that has not arrived yet. */
+const INPUT_WAIT_MS = 3_000;
+
+/**
+ * All of standard input, as text. A pipe with nothing in it yet answers `EAGAIN` instead of blocking;
+ * read as "no payload", a guard that arrived a moment before its input allowed the call unseen.
+ */
+function readStandardInput() {
+  const deadline = Date.now() + INPUT_WAIT_MS;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  const buffer = Buffer.alloc(65_536);
+  const chunks = [];
+  for (;;) {
+    try {
+      const length = readSync(0, buffer);
+      if (length === 0) return Buffer.concat(chunks).toString("utf8");
+      chunks.push(Buffer.from(buffer.subarray(0, length)));
+    } catch (error) {
+      if (error?.code !== "EAGAIN" || Date.now() > deadline) throw error;
+      Atomics.wait(pause, 0, 0, 10);
+    }
+  }
+}
+
 /**
  * The hook payload on stdin as an object, or `null` when there is none to read — a terminal, an
  * unreadable stream, malformed JSON, or JSON that is not an object (fail-open).
@@ -35,7 +59,7 @@ export const hookStateDirectory = join(process.env.TMPDIR || "/tmp", "clinozy-be
 export function readHookPayload() {
   if (process.stdin.isTTY) return null;
   try {
-    const payload = JSON.parse(readFileSync(0, "utf8"));
+    const payload = JSON.parse(readStandardInput());
     return payload && typeof payload === "object" && !Array.isArray(payload) ? payload : null;
   } catch {
     return null;

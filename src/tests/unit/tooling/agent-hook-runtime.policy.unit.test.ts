@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -47,15 +48,34 @@ describe('agent hook runtime', () => {
     const others = scripts.filter((name) => name !== HELPER);
     expect(others.length).toBeGreaterThanOrEqual(15);
     for (const name of others) {
-      expect(code(name), name).not.toMatch(/readFileSync\(0\b|process\.stdin/);
+      expect(code(name), name).not.toMatch(/read(?:File)?Sync\(0\b|process\.stdin/);
       expect(code(name), name).not.toContain('CLAUDE_PROJECT_DIR');
       expect(code(name), name).not.toContain(HOOK_STATE);
       expect(code(name), name).not.toMatch(/\bjq\b/);
     }
     // Anti-vacuity: the helper really does the three jobs.
-    expect(code(HELPER)).toContain('readFileSync(0');
+    expect(code(HELPER)).toContain('readSync(0');
     expect(code(HELPER)).toContain('CLAUDE_PROJECT_DIR');
     expect(code(HELPER)).toContain(HOOK_STATE);
+  });
+
+  it('waits for input that arrives late instead of allowing the edit unseen', async () => {
+    const hook = spawn(process.execPath, [join(HOOKS, 'be-guard-edits.mjs')], {
+      env: { ...process.env, CLAUDE_PROJECT_DIR: process.cwd() },
+    });
+    let stdout = '';
+    hook.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    // An empty pipe answers EAGAIN; read as "no payload", the guard let the edit through.
+    setTimeout(() => {
+      hook.stdin.end(
+        JSON.stringify({ tool_input: { file_path: 'pnpm-lock.yaml', new_string: 'x' } }),
+      );
+    }, 500);
+    await new Promise((resolve) => hook.on('close', resolve));
+
+    expect(stdout).toContain('"deny"');
   });
 
   it("every hook's timeout covers its own script budgets, run one after another", () => {

@@ -339,6 +339,34 @@ const BILLING_POLICY_VARS = {
   }),
 } satisfies Record<string, EnvVarSpec>;
 
+/**
+ * The Vitest harness's lane settings: they let several checkouts on one machine run database tests at
+ * the same time (`pnpm test:lane`, tooling/vitest/run-in-lane.ts). Read by the harness only
+ * (`src/tests/helpers/local-test-database.ts`), never by runtime code; both stay unset everywhere
+ * but on a test command line.
+ */
+const TEST_HARNESS_VARS = {
+  TEST_DATABASE_NAME_SUFFIX: envVar({
+    schema: z
+      .string()
+      .regex(/^[a-z0-9_]{1,32}$/)
+      .optional(),
+    meta: {
+      allowed: '1–32 lower-case letters, digits or underscores (e.g. `lane_b`); unset by default',
+      description:
+        "Test harness only: isolates this checkout's test run to a lane — the test databases become `<project>_test_<suffix>` and `<project>_test_<suffix>_worker_<n>`, the wipe guard accepts only those, the database-suite lock follows them, and the Redis test namespace (and with it the BullMQ prefix) becomes `<stem>:<suffix>:worker-<n>:test:`. Unset, the unsuffixed names.",
+    },
+  }),
+  TEST_REDIS_DATABASE: envVar({
+    schema: z.coerce.number().int().min(0).max(15).optional(),
+    meta: {
+      allowed: 'integer 0–15; unset by default',
+      description:
+        "Test harness only: the Redis logical database the harness points `REDIS_URL` at, so a lane keeps its keys out of the dev stack's database 0. Unset, the database of `REDIS_URL` itself.",
+    },
+  }),
+} satisfies Record<string, EnvVarSpec>;
+
 const envSchemaBase = z.object({
   // Server & process — declared in the SERVER_VARS registry above (allowed values + description).
   ...toSchemaShape(SERVER_VARS),
@@ -795,6 +823,8 @@ const envSchemaBase = z.object({
   BILLING_DUNNING_GRACE_DAYS: z.coerce.number().int().min(0).max(120).default(14),
   // Read-only mode for unpaid clinics — the BILLING_POLICY_VARS registry.
   ...toSchemaShape(BILLING_POLICY_VARS),
+  // Test harness lanes — the TEST_HARNESS_VARS registry (database suffix and Redis database).
+  ...toSchemaShape(TEST_HARNESS_VARS),
 
   /**
    * Category-B. Removes a patient photo's location (its EXIF GPS block and XMP) from the stored
@@ -2186,6 +2216,7 @@ export const ENV_VAR_REGISTRY: Readonly<Record<string, EnvVarSpec>> = {
   ...SERVER_VARS,
   ...EXTERNAL_SERVICE_VARS,
   ...BILLING_POLICY_VARS,
+  ...TEST_HARNESS_VARS,
 };
 
 /** Ordered list of env var names from the schema (for .env.example sync and scripts). */

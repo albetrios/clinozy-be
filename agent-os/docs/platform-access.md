@@ -30,7 +30,7 @@ decide (auto mode decides it without a prompt).
 | ---- | ----- | --- |
 | `allow` | the gates (`pnpm validate*`, `test*`, `lint*`, …), `pnpm iteration*`, `pnpm db*`, `pnpm exec` of a named dev binary (`vitest`, `biome`, `tsc`, `knip`, `markdownlint-cli2`, `commitlint`), `git add` / `commit` / `switch`, `gh run`, codegraph, headroom, and the read-only GitHub MCP tools (`get_*`, `list_*`, `search_*`, PR, issue and Actions reads) | the commands an agent chains run without a prompt; `main` stays protected by its ruleset |
 | `ask` | `git push`, `gh pr merge`, `mcp__github__merge_pull_request` (H-6) | the two calls that publish ask a person first, in every permission mode |
-| `deny` | `git push --force`, `git push -f`, `rm -rf`, `mcp__github__delete_file` | never run by an agent; `be-guardrails.mjs` blocks the shell ones too |
+| `deny` | every force push (`--force`, `-f` or a `+` refspec, wherever it sits in the command), `rm -rf`, `mcp__github__delete_file` | never run by an agent; `be-guardrails.mjs` blocks the shell ones too |
 
 Every other GitHub MCP write (comments, PRs, file edits) is the permission mode's call. In a session that
 holds several repositories, `pnpm agent-os:session-hooks` merges each repository's rules into the

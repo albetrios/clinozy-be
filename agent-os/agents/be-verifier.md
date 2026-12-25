@@ -26,7 +26,7 @@ You run in read-only mode: diagnose and report, never edit files or push. If a f
 1. Identify exactly what was claimed to be completed (feature, route, migration, fix).
 2. Confirm the implementation exists and is wired (controller → service → repository → routes/DI), not just stubbed.
 3. Run the relevant gates from the project (see CLAUDE.md "Commands"), scoped to what changed:
-   - `pnpm validate` — lint + format:check + typecheck
+   - `pnpm validate` — lint + format:check + typecheck + markdown lint
    - `pnpm validate:domain` — when domain layout was touched
    - Targeted tests first (`pnpm test:unit`, a specific domain `pnpm test:e2e`), then broader `pnpm test` only if needed
    - `pnpm routes:catalog:check`, `pnpm db:migrate:lint`, `pnpm tool:sync-env-example` when routes / migrations / env changed

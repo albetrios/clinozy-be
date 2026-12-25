@@ -45,4 +45,4 @@ should be forward-ported to `main` immediately.
 ## Notes
 
 - There is **no promotion** and **no protected `release/*` branch** — `main.json`
-  is the only committed ruleset. The old `production-go-live.md` is retired.
+  is the only branch-protection ruleset. The old `production-go-live.md` is retired.

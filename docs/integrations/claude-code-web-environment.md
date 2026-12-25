@@ -263,7 +263,8 @@ session starts → session-start hook (returns at once) → bootstrap.sh, detach
   [4] .env.local (TEST_MODE on, so the sign-in code screen fills itself in; every run)
   [5] Postgres + Redis — a volume whose first-time setup a pause cut short is rebuilt
   [6] migrate + database logins
-  [7] full demo seed, with the API and worker already starting alongside
+  [7] the OpenAPI spec (pnpm docs:generate: gitignored, read by the API at boot), then the
+      full demo seed, with the API and worker already starting alongside
   [8] API on :3000 — kept running   [9] worker, health on :9090 — kept running
   [10] the demo user signs in (send-code → login → users/me)
   → "live" + the playground card (API, /reference, /admin/queues, worker, logs)
@@ -334,7 +335,7 @@ flowchart TD
 A cloud session can touch GitHub only after the platform is **authorized** on this repo, and opening a PR is a deliberate, gated step — not something the agent does unprompted.
 
 - **One-time authorization (the connect-GitHub prompt).** Install / authorize the platform's GitHub App or connector on `albetrios/clinozy-be` with **least-privilege** scopes — `contents` (read/write the working branch), `pull_requests` (open/update PRs), and `actions: read` (CI status / logs). Without it the session cannot fetch, push, or open a PR.
-- **The branch name is yours to choose — but only before the first push.** The cloud git proxy does **not** pin a session to its assigned `claude/<slug>` branch: a push to any conventional `<type>/<slug>` name succeeds. What it does refuse is **deletes** — `git push --delete`, `git push :ref`, and `DELETE /git/refs/…` all fail (the last with `403 Write access to this GitHub API path is not permitted through this proxy`). A `claude/*` branch that has already been pushed therefore cannot be removed from inside the session; it disappears only when the PR squash-merges. Rename with `git branch -m <type>/<slug>` **before** pushing, per [be-git-branch-naming.mdc](../../agent-os/rules/be-git-branch-naming.mdc), which keeps `claude/*` allowlisted as the fallback.
+- **The branch name is yours to choose — but only before the first push.** The cloud git proxy does **not** pin a session to its assigned `claude/<slug>` branch: a push to any conventional `<type>/<slug>` name succeeds. What it does refuse is **deletes** — `git push --delete`, `git push :ref`, and `DELETE /git/refs/…` all fail (the last with `403 Write access to this GitHub API path is not permitted through this proxy`). A `claude/*` branch that has already been pushed therefore cannot be removed from inside the session; it disappears only when the PR squash-merges. Rename with `git branch -m <type>/<slug>` **before** pushing, per [be-git-branch-naming.mdc](../../agent-os/rules/be-git-branch-naming.mdc): a `claude/*` or `codex/*` push is refused (pre-push, the agent guard hook, the GitHub ruleset `.github/rulesets/agent-branch-names.json`).
 - **"Create PR" asks first — by design.** Opening a pull request is an outward-facing action, so the agent won't do it unsolicited; it confirms first (Claude Code web uses the scoped **GitHub MCP** tools rather than `gh`). Ask explicitly when you want the PR opened, then drive CI to green per [trunk-based-workflow.md](../process/trunk-based-workflow.md).
 
 ---
