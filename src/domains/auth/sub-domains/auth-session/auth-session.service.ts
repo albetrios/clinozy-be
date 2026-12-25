@@ -12,6 +12,7 @@ import {
 } from '@/infrastructure/database/contexts/database-context.js';
 import type { AuthSessionRepository } from './auth-session.repository.js';
 import type { AuthSessionCreateData } from './auth-session.types.js';
+import { sessionLiveThresholds } from './session-lifetime.js';
 import {
   getCachedSessionTokenValid,
   invalidateCachedSessionToken,
@@ -61,12 +62,27 @@ export class AuthSessionService {
     private readonly sessionRepository: AuthSessionRepository,
   ) {}
 
+  /**
+   * The person's live sessions for `GET /auth/me/sessions` — only those `POST /auth/refresh` would
+   * still accept.
+   *
+   * @remarks
+   * - **Algorithm:** resolves the user, then reads `listLiveByUserId` in their own user scope with
+   *   {@link sessionLiveThresholds} at the current time — the bounds the refresh's
+   *   `findSessionLapse` reads, so the list and the refresh agree.
+   * - **Failure modes:** `NotFoundError('User')` when the user is gone.
+   * - **Side effects:** none — it revokes nothing; a lapsed session is revoked by the refresh that
+   *   meets it, and purged by the daily cleanup.
+   * - **Notes:** the caller's own session never drops out: authenticating this request moved its
+   *   `last_active_at` at most one token-cache window (60 s) ago.
+   */
   async list(userPublicId: string) {
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
     if (!user) throw new NotFoundError('User');
+    const thresholds = sessionLiveThresholds(new Date());
     return withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: userPublicId }),
-      callback: (_databaseHandle) => this.sessionRepository.listByUserId(user.id),
+      callback: (_databaseHandle) => this.sessionRepository.listLiveByUserId(user.id, thresholds),
     });
   }
 
