@@ -3,7 +3,7 @@
   "passwordResetSubject": "Restablece tu contraseña",
   "passwordResetHtml": "Haz clic <a href=\"{{resetUrl}}\">aquí</a> para restablecer tu contraseña. Este enlace caduca en {{expiresInMinutes}} minutos.",
   "verificationCodeHeading": "Inicia sesión en tu cuenta",
-  "verificationCodePreheader": "Tu código de inicio de sesión es {{code}}; caduca en {{expiresInMinutes}} minutos.",
+  "verificationCodePreheader": "Tu código de inicio de sesión está dentro; caduca en {{expiresInMinutes}} minutos.",
   "verificationCodeBody": "Introduce el código siguiente para iniciar sesión de forma segura. Este código caduca en {{expiresInMinutes}} minutos.",
   "ignoreIfNotRequested": "Si no lo solicitaste, puedes ignorar este correo.",
   "invitationSubject": "Te han invitado a unirte a {{organizationName}}",
