@@ -643,6 +643,43 @@ describe('StripeWebhookService', () => {
       expect((payload as { plan_id?: number }).plan_id).toBe(42);
     });
 
+    it.each([
+      ['the yearly price', 'price_pro_yearly', 'YEARLY'],
+      ['the monthly price', 'price_pro_monthly', 'MONTHLY'],
+      ['a price in neither column', 'price_unknown', undefined],
+    ])('syncs billing_cycle from %s', async (_label, stripePriceId, billingCycle) => {
+      vi.mocked(planRepository.findByStripePriceId).mockResolvedValueOnce({
+        id: 42,
+        stripe_price_monthly_id: 'price_pro_monthly',
+        stripe_price_yearly_id: 'price_pro_yearly',
+      } as never);
+
+      await service.handleEvent({
+        event: buildEvent({
+          type: 'customer.subscription.updated',
+          data: {
+            object: buildSubscription({
+              items: {
+                data: [
+                  {
+                    current_period_start: periodStartSeconds,
+                    current_period_end: periodEndSeconds,
+                    price: { id: stripePriceId },
+                  },
+                ],
+              },
+            }),
+          },
+        }),
+      });
+
+      const [args] =
+        vi.mocked(subscriptionService.syncFromStripeProviderSubscription).mock.calls[0] ?? [];
+      expect(args?.data.billing_cycle).toBe(billingCycle);
+      // An unmatched price never overwrites the stored cycle.
+      expect(Object.hasOwn(args?.data ?? {}, 'billing_cycle')).toBe(billingCycle !== undefined);
+    });
+
     it('omits plan_id from the sync payload when the price id does not match any catalog row', async () => {
       vi.mocked(planRepository.findByStripePriceId).mockResolvedValueOnce(null as never);
 

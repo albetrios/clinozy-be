@@ -91,16 +91,41 @@ function verifySessionRevocations({ credential, primary, token }) {
   );
 }
 
+function listAuthMethods(token) {
+  return requireData(
+    request('GET', '/auth/me/auth-methods', token, null, 200, 'read'),
+    'linked methods persisted',
+  );
+}
+
+/** One email-code way per person: a second one is a 409 that names the reason. */
+function verifySecondEmailCodeRefused(token) {
+  const duplicate = request(
+    'POST',
+    '/auth/me/auth-methods',
+    token,
+    { method_type: 'EMAIL_CODE' },
+    409,
+  );
+  assertCondition(
+    duplicate.json('error.reason') === 'email_code_already_added',
+    'second email-code way refused: email_code_already_added',
+  );
+}
+
 function verifyLinkedMethod({ token, state }) {
+  // A person who already has the way keeps it: adding and removing it here would take away
+  // something this journey did not make.
+  if (listAuthMethods(token).some((row) => row.method_type === 'EMAIL_CODE')) {
+    verifySecondEmailCodeRefused(token);
+    return;
+  }
   const method = requireData(
     request('POST', '/auth/me/auth-methods', token, { method_type: 'EMAIL_CODE' }),
     'linked method',
   );
   state.linkedMethod = method.id;
-  const methods = requireData(
-    request('GET', '/auth/me/auth-methods', token, null, 200, 'read'),
-    'linked methods persisted',
-  );
+  const methods = listAuthMethods(token);
   assertCondition(
     methods.some((row) => row.id === state.linkedMethod && row.method_type === 'EMAIL_CODE'),
     'linked method is listed',
@@ -109,13 +134,10 @@ function verifyLinkedMethod({ token, state }) {
     !methods.some((row) => 'encrypted_secret' in row || 'user_id' in row),
     'credential material omitted',
   );
+  verifySecondEmailCodeRefused(token);
   request('DELETE', `/auth/me/auth-methods/${state.linkedMethod}`, token, null, 204);
-  const afterDelete = requireData(
-    request('GET', '/auth/me/auth-methods', token, null, 200, 'read'),
-    'linked method removed',
-  );
   assertCondition(
-    !afterDelete.some((row) => row.id === state.linkedMethod),
+    !listAuthMethods(token).some((row) => row.id === state.linkedMethod),
     'linked method absent',
   );
   state.linkedMethod = null;

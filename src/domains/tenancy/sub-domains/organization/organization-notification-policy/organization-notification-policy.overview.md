@@ -21,4 +21,5 @@ CRUD over organization-scoped notification-delivery policies keyed by `(notifica
 
 - Upsert resurrects a soft-deleted `(notification_type, channel)` row on conflict instead of failing or duplicating — one live policy per pair.
 - Deletes are soft (`deleted_at`); hard deletion is exclusively the retention worker's job.
+- The notification dispatch reads the live rules before each send: a live mute silences the channel, `is_mandatory` beats a person's own "off", and `default_enabled` decides for a person who never chose ([notification](../../../../notify/sub-domains/notification/notification.overview.md)).
 - `muted_until` accepts an ISO string at the boundary and is converted to a `Date` in the service before persistence.

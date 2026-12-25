@@ -10,6 +10,7 @@ The top-level tenancy aggregate. Owns the `organizations` table (id, public id, 
 
 ## Key invariants
 
+- **A create without a slug makes one from the name**: kebab form with accents folded, then the same with a short random suffix when it is taken (`acme`, `acme-x7k2p9`); a name without a Latin letter gets `clinic-x7k2p9`. A slug the caller sends is kept as sent, and a taken one is 409 `organization_slug_exists`. The unique index decides, so two creates at once cannot share one.
 - **Slug is unique among LIVE teams only**: `idx_organizations_slug` is a **partial** unique index (`WHERE deleted_at IS NULL`), so a soft-deleted team releases its slug immediately for reuse instead of burning it until tombstone-retention. Matches `SLUG_REGEX`, lowercased, no leading/trailing/consecutive hyphens. Personal organizations carry a NULL slug and are not constrained here.
 - **Single-organization access**: the repository reads the organization and checks owner or active membership in one query under the caller's user RLS context. An explicit access predicate also prevents an unrelated user with an organization GUC from passing the gate.
 - **Public id is the API contract**: 21-char URL-safe; the internal numeric id never appears in URLs or JSON.

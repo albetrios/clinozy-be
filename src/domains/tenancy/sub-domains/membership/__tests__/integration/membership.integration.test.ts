@@ -713,7 +713,9 @@ describe('Membership Sub-Domain — Integration', () => {
           .data ?? [];
       const inviteAccepted = rows.filter((row) => row.type === 'membership.invite_accepted');
       expect(inviteAccepted).toHaveLength(1);
-      expect(inviteAccepted[0]?.action_url).toBe('/settings/members');
+      expect(new URL(inviteAccepted[0]?.action_url ?? '').pathname).toMatch(
+        /^\/organization\/[^/]+\/today$/,
+      );
     });
 
     it('rejects a manager PATCH that tries to activate a never-joined membership', async () => {
@@ -1683,8 +1685,10 @@ describe('Membership Sub-Domain — Integration', () => {
         organizationPublicId: team.organization.public_id,
       });
       const newMemberEmail = `team-member-${randomUUID()}@test.com`;
-      // Reuse the owner role (full permission set) so the privilege-escalation guard also passes.
-      const ownerRolePublicId = await rolePublicId(team.roleId);
+      const memberRole = await createRoleWithPermissions({
+        organizationId: team.organization.id,
+        permissionCodes: [TENANCY_PERMISSIONS.MEMBERSHIP_READ],
+      });
 
       const response = await injectAuthenticated(app, {
         method: 'POST',
@@ -1693,7 +1697,7 @@ describe('Membership Sub-Domain — Integration', () => {
         headers: { 'x-idempotency-key': `idem-${randomUUID()}` },
         payload: {
           email: newMemberEmail,
-          role_ids: [ownerRolePublicId],
+          role_ids: [memberRole.public_id],
         },
       });
 

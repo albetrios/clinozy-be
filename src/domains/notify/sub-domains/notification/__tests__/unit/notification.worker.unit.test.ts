@@ -27,7 +27,7 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
           : callback({}),
     ),
     // Arg-shift adapter: the organization-branch spy keeps its (organizationPublicId, callback)
-    // signature so the existing implementations and assertions stay valid.
+    // signature (the user id third) so the existing implementations and assertions stay valid.
     withAppDatabaseContext: vi.fn(
       ({
         scope,
@@ -37,7 +37,11 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
         callback: (handle: unknown) => Promise<unknown>;
       }) =>
         scope.organizationPublicId !== undefined
-          ? organizationPrincipalContextMock(scope.organizationPublicId, callback)
+          ? organizationPrincipalContextMock(
+              scope.organizationPublicId,
+              callback,
+              scope.userPublicId,
+            )
           : userPrincipalContextMock(scope.userPublicId, callback),
     ),
   };
@@ -90,6 +94,7 @@ function createNotificationRepository(row: unknown): NotificationRepository {
 }
 
 const NOTIFICATION_PUBLIC_ID = 'ntf_9z3rura5kqvcv8zggriym';
+const RECIPIENT_PUBLIC_ID = 'usr_recipient00000000001';
 const MAIL_OUTBOX_TOKEN = '6b1d2e8f-3c4a-4b5d-8e9f-0a1b2c3d4e5f'; // gitleaks:allow
 
 function dispatch(options: {
@@ -101,6 +106,7 @@ function dispatch(options: {
     notificationPublicId: NOTIFICATION_PUBLIC_ID,
     organizationPublicId:
       options.organizationPublicId === undefined ? 'org_public_id' : options.organizationPublicId,
+    userPublicId: RECIPIENT_PUBLIC_ID,
     jobContext: options.jobContext ?? { id: 'job-1' },
     notificationRepository: options.notificationRepository,
   });
@@ -345,6 +351,23 @@ describe('notification.worker', () => {
     );
   });
 
+  it("dedupes the outbox row on the emitter's once key and the recipient when the row carries one", async () => {
+    const repository = createNotificationRepository(
+      buildNotificationRow({
+        type: 'membership.invite_accepted',
+        data: { channels: ['email'], dedupe_key: 'inv_one' },
+      }),
+    );
+
+    await dispatch({ notificationRepository: repository });
+
+    expect(recordOutboxEmailMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dedupeKey: `notification:membership.invite_accepted:inv_one:${RECIPIENT_PUBLIC_ID}`,
+      }),
+    );
+  });
+
   describe('processNotificationJob — the scope comes from the job, never a lookup (sec-D #10)', () => {
     beforeEach(() => {
       globalAdminMaintenanceContextMock.mockReset();
@@ -389,7 +412,7 @@ describe('notification.worker', () => {
       expect(result).toEqual({ outcome: 'dispatched', channels: ['in_app:persisted'] });
     });
 
-    it("reads an organization's notification under the organization scope", async () => {
+    it("reads an organization's notification under the organization and its recipient's scope", async () => {
       const findByPublicIdMock = vi.fn().mockResolvedValue(buildNotificationRow({ data: {} }));
       createWorkerNotificationRepositoryMock.mockReturnValue({
         findByPublicIdForDispatch: findByPublicIdMock,
@@ -403,9 +426,12 @@ describe('notification.worker', () => {
         },
       });
 
+      // Both: the organization's row is tenant-scoped, the recipient's `auth.users` row readable
+      // only by the recipient — the organization scope alone finds no row as the app role.
       expect(organizationPrincipalContextMock).toHaveBeenCalledWith(
         'org_public_id',
         expect.any(Function),
+        'usr_public_id_42',
       );
       expect(userPrincipalContextMock).not.toHaveBeenCalled();
       expect(globalAdminMaintenanceContextMock).not.toHaveBeenCalled();

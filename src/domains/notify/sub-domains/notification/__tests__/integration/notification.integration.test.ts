@@ -165,4 +165,153 @@ describe('Notification Sub-Domain — Integration', () => {
       expect(response.statusCode).toBe(401);
     });
   });
+
+  /**
+   * The list, the unread count and mark-all-read take the open organization from the signed `org`
+   * claim: a person in two clinics must not see, count or clear the other clinic's notices.
+   */
+  describe('the bell answers only for the open organization', () => {
+    async function createTwoOrganizationContext() {
+      const { user, organization: organizationA, token: tokenA } = await createAuthorizedContext();
+      const organizationB = await createTestOrganization({ ownerUserId: user.id });
+      const roleB = await createRoleWithPermissions({
+        organizationId: organizationB.id,
+        permissionCodes: PERMISSIONS,
+      });
+      await createMembership({
+        userId: user.id,
+        organizationId: organizationB.id,
+        roleId: roleB.id,
+      });
+      const tokenB = await generateTestToken({
+        userId: user.public_id,
+        organizationPublicId: organizationB.public_id,
+      });
+      for (const title of ['Clinic A one', 'Clinic A two', 'Clinic A three']) {
+        await createTestNotification({ userId: user.id, organizationId: organizationA.id, title });
+      }
+      await createTestNotification({
+        userId: user.id,
+        organizationId: organizationB.id,
+        title: 'Clinic B',
+      });
+      await createTestNotification({
+        userId: user.id,
+        organizationId: null,
+        title: 'No organization',
+      });
+      const tokenNoOrganization = await generateTestToken({ userId: user.public_id });
+      return { tokenA, tokenB, tokenNoOrganization };
+    }
+
+    it('lists only the open organization and the no-organization notices', async () => {
+      const { tokenB } = await createTwoOrganizationContext();
+
+      const response = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/notify/notifications'),
+        token: tokenB,
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const titles = (response.json() as { data: { title: string }[] }).data.map(
+        (notification) => notification.title,
+      );
+      expect(titles.sort()).toEqual(['Clinic B', 'No organization']);
+    });
+
+    it('counts only the open organization and the no-organization unread notices', async () => {
+      const { tokenB } = await createTwoOrganizationContext();
+
+      const response = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/notify/notifications/unread-count'),
+        token: tokenB,
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect((response.json() as { data: { count: number } }).data.count).toBe(2);
+    });
+
+    it('never serves the count cached in one organization to another organization', async () => {
+      // Clinic A's count (3 + the no-organization one) is read first and cached for the user; switching to
+      // Clinic B must recount, not hand Clinic B the cached 4.
+      const { tokenA, tokenB } = await createTwoOrganizationContext();
+      const readCount = async (token: string) => {
+        const response = await injectAuthenticated(app, {
+          method: 'GET',
+          url: testApiPath('/notify/notifications/unread-count'),
+          token,
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return (response.json() as { data: { count: number } }).data.count;
+      };
+
+      expect(await readCount(tokenA)).toBe(4);
+      expect(await readCount(tokenB)).toBe(2);
+    });
+
+    it('answers only for the no-organization notices when no organization is open', async () => {
+      const { tokenA, tokenNoOrganization } = await createTwoOrganizationContext();
+
+      const list = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/notify/notifications'),
+        token: tokenNoOrganization,
+      });
+      expect(list.statusCode, list.body).toBe(200);
+      expect(
+        (list.json() as { data: { title: string }[] }).data.map(
+          (notification) => notification.title,
+        ),
+      ).toEqual(['No organization']);
+
+      const count = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/notify/notifications/unread-count'),
+        token: tokenNoOrganization,
+      });
+      expect(count.statusCode, count.body).toBe(200);
+      expect((count.json() as { data: { count: number } }).data.count).toBe(1);
+
+      const markAll = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/notify/notifications/mark-all-read'),
+        token: tokenNoOrganization,
+      });
+      expect(markAll.statusCode, markAll.body).toBe(200);
+      expect((markAll.json() as { data: { updated_count: number } }).data.updated_count).toBe(1);
+
+      const organizationACount = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/notify/notifications/unread-count'),
+        token: tokenA,
+      });
+      expect(organizationACount.statusCode, organizationACount.body).toBe(200);
+      expect((organizationACount.json() as { data: { count: number } }).data.count).toBe(3);
+    });
+
+    it('marks only the open organization and the no-organization notices read, leaving the other organization unread', async () => {
+      const { tokenA, tokenB } = await createTwoOrganizationContext();
+
+      const markAll = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/notify/notifications/mark-all-read'),
+        token: tokenB,
+      });
+      expect(markAll.statusCode, markAll.body).toBe(200);
+      expect((markAll.json() as { data: { updated_count: number } }).data.updated_count).toBe(2);
+
+      const organizationAList = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/notify/notifications'),
+        token: tokenA,
+      });
+      const organizationANotifications = (
+        organizationAList.json() as { data: { title: string; is_read: boolean }[] }
+      ).data.filter((notification) => notification.title.startsWith('Clinic A'));
+      expect(organizationANotifications).toHaveLength(3);
+      expect(organizationANotifications.every((notification) => !notification.is_read)).toBe(true);
+    });
+  });
 });

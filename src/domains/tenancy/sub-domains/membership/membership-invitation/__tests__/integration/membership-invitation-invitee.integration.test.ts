@@ -160,6 +160,62 @@ describe('An invited person signs in (launch D84)', () => {
       .where(eq(membership_invitations.public_id, options.invitationPublicId));
   }
 
+  describe('a person invited again after their membership ended', () => {
+    async function removeMember(clinic: Clinic, membershipPublicId: string) {
+      const response = await injectAuthenticated(app, {
+        method: 'DELETE',
+        url: testApiPath(
+          `/tenancy/organization/memberships/${membershipPublicId}?reason=not_needed`,
+        ),
+        token: clinic.adminToken,
+      });
+      expect(response.statusCode, response.body).toBe(204);
+    }
+
+    function refusalOf(response: Awaited<ReturnType<typeof act>>) {
+      const { error } = response.json() as { error: { reason?: string } };
+      return { statusCode: response.statusCode, reason: error.reason };
+    }
+
+    it('removed before accepting: only the new invitation works', async () => {
+      const clinic = await createClinic();
+      const { invitee, inviteeToken } = await createInvitee();
+      const first = await invite(clinic, invitee.email);
+      await removeMember(clinic, first.membershipPublicId);
+      const second = await invite(clinic, invitee.email);
+      expect(second.membershipPublicId).toBe(first.membershipPublicId);
+      expect(second.invitationPublicId).not.toBe(first.invitationPublicId);
+
+      const oldLink = await act({ inviteeToken, ...first, action: 'accept', payload: {} });
+      expect(refusalOf(oldLink)).toEqual({ statusCode: 400, reason: 'invitation_revoked' });
+      const newLink = await act({ inviteeToken, ...second, action: 'accept', payload: {} });
+      expect(newLink.statusCode, newLink.body).toBe(200);
+    });
+
+    it('removed after accepting: the old link says it was replaced, not that they are in', async () => {
+      const clinic = await createClinic();
+      const { invitee, inviteeToken } = await createInvitee();
+      const first = await invite(clinic, invitee.email);
+      const accepted = await act({ inviteeToken, ...first, action: 'accept', payload: {} });
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      const again = await act({ inviteeToken, ...first, action: 'accept', payload: {} });
+      expect(refusalOf(again)).toEqual({
+        statusCode: 400,
+        reason: 'invitation_already_accepted',
+      });
+
+      await removeMember(clinic, first.membershipPublicId);
+      const second = await invite(clinic, invitee.email);
+
+      for (const action of ['accept', 'decline'] as const) {
+        const oldLink = await act({ inviteeToken, ...first, action, payload: {} });
+        expect(refusalOf(oldLink)).toEqual({ statusCode: 400, reason: 'invitation_revoked' });
+      }
+      const newLink = await act({ inviteeToken, ...second, action: 'accept', payload: {} });
+      expect(newLink.statusCode, newLink.body).toBe(200);
+    });
+  });
+
   describe('GET /users/me/membership-invitations (ROUTE #172)', () => {
     it('lists my pending invitation with the clinic, the roles and who invited me', async () => {
       const clinic = await createClinic();

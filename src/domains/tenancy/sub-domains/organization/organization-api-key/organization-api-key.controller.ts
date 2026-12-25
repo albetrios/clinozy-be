@@ -39,13 +39,15 @@ function apiKeyActionOptions(auth: AuthContext): OrganizationApiKeyActionOptions
  * list, get, create (returns the raw key once), update, delete, and rotate.
  * Wraps service calls with principal validation, public-id validation, and the
  * standard response shapers. Create/rotate require a real user principal
- * because they mint new secrets and perform scope-grant checks.
+ * because they mint new secrets and perform scope-grant checks; their routes
+ * also demand a recent step-up on this session first.
  */
 export function createOrganizationApiKeyController(service: OrganizationApiKeyService) {
   return {
     listApiKeys: async (request: FastifyRequest, _reply: FastifyReply) => {
+      const options = apiKeyActionOptions(requirePrincipal(request));
       const scope = requireOrganizationScope(request);
-      const result = await service.list({ scope, query: request.query });
+      const result = await service.list({ scope, query: request.query, options });
       return paginatedResponse({
         data: result.items,
         request_id: getRequestIdentifier(request),
@@ -58,9 +60,10 @@ export function createOrganizationApiKeyController(service: OrganizationApiKeySe
       });
     },
     getApiKey: async (request: FastifyRequest, _reply: FastifyReply) => {
+      const options = apiKeyActionOptions(requirePrincipal(request));
       const scope = requireOrganizationScope(request);
       const apiKeyId = readApiKeyIdParam(request);
-      const data = await service.getByPublicId({ scope, api_key_public_id: apiKeyId });
+      const data = await service.getByPublicId({ scope, api_key_public_id: apiKeyId, options });
       return successResponse({ data, request_id: getRequestIdentifier(request) });
     },
     createApiKey: async (request: FastifyRequest, _reply: FastifyReply) => {

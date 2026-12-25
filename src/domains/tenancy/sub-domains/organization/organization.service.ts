@@ -5,6 +5,7 @@ import {
   ValidationError,
 } from '@/shared/errors/index.js';
 import { assertTeamOrganization } from './organization-capability.js';
+import { assertCallerOwnsOrganization } from './organization-owner.js';
 import { env } from '@/shared/config/env.config.js';
 import {
   PRINCIPAL_SCOPE,
@@ -40,9 +41,52 @@ import { buildOrganizationLogoKeyPrefix } from '@/domains/upload/upload.constant
 import { isSvgContentType } from '@/domains/upload/utils/upload-svg.util.js';
 import type { ObjectStoragePort } from '@/infrastructure/storage/object-storage.port.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import { isPostgresUniqueViolation } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import {
+  getPostgresConstraintName,
+  isPostgresUniqueViolation,
+} from '@/shared/utils/infrastructure/postgres-error.util.js';
+import { generateRandomLowercaseAlphanumeric } from '@/shared/utils/identity/public-id.util.js';
+import { slugFromText } from '@/shared/utils/validation/validation.util.js';
+import {
+  ORGANIZATION_SLUG_FALLBACK,
+  ORGANIZATION_SLUG_MAX_ATTEMPTS,
+  ORGANIZATION_SLUG_MAX_LENGTH,
+  ORGANIZATION_SLUG_SUFFIX_LENGTH,
+} from './organization.constants.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import type { UploadService } from '@/domains/upload/upload.service.js';
+
+/** The live-slug unique index a taken slug collides with. */
+const ORGANIZATION_SLUG_UNIQUE_INDEX = 'idx_organizations_slug';
+
+/**
+ * The slugs a create tries when the body names none: the name in kebab form first, then that form
+ * with a short random suffix (`acme-x7k2p9`), up to {@link ORGANIZATION_SLUG_MAX_ATTEMPTS}. A name
+ * without a Latin letter gives nothing readable, so it gets the suffixed fallback from the start —
+ * a bare `clinic` would only ever fit one of them.
+ */
+function madeOrganizationSlugCandidates(name: string): string[] {
+  const fromName = slugFromText({
+    text: name,
+    maxLength: ORGANIZATION_SLUG_MAX_LENGTH - ORGANIZATION_SLUG_SUFFIX_LENGTH - 1,
+  });
+  const isReadable = /[a-z]/.test(fromName);
+  const base = isReadable ? fromName : ORGANIZATION_SLUG_FALLBACK;
+  return Array.from({ length: ORGANIZATION_SLUG_MAX_ATTEMPTS }, (_, attempt) =>
+    isReadable && attempt === 0
+      ? base
+      : `${base}-${generateRandomLowercaseAlphanumeric(ORGANIZATION_SLUG_SUFFIX_LENGTH)}`,
+  );
+}
+
+/** `409 organization_slug_exists` for a taken slug. */
+function organizationSlugExistsError(slug: string): ConflictError {
+  return new ConflictError(
+    'errors:organizationSlugExists',
+    { slug },
+    `Organization with slug "${slug}" already exists`,
+  ).withReason('organization_slug_exists');
+}
 
 /** An organization row as serialized: the serializer's columns plus the owner's internal id. */
 type OrganizationOutputRow = Omit<
@@ -227,21 +271,6 @@ export class OrganizationService {
     if (!updated) throw new NotFoundError('Organization');
   }
 
-  /**
-   * Refuses a caller who is not the organization's owner (`owner_user_id`) — an API key, which has
-   * no user, included. MUST run inside the organization's database context.
-   */
-  private async assertCallerOwnsOrganization(options: {
-    organization: Pick<Organization, 'owner_user_id'>;
-    callerUserPublicId: string | undefined;
-    messageKey: string;
-  }): Promise<void> {
-    const callerUserId = await this.repository.resolveUserIdByPublicId(options.callerUserPublicId);
-    if (callerUserId === null || callerUserId !== options.organization.owner_user_id) {
-      throw new ForbiddenError(options.messageKey).withReason('owner_only');
-    }
-  }
-
   async requireOrganizationByPublicId(public_id: string): Promise<OrganizationBillingContext> {
     const organization = await this.requireOrganizationRecordByPublicId(public_id);
     return {
@@ -340,15 +369,40 @@ export class OrganizationService {
     return organization.timezone;
   }
 
+  /**
+   * Hands the organization to `new_owner_user_id`, but only while `expected_owner_user_id` — the
+   * owner the caller checked — still owns it.
+   *
+   * @remarks
+   * - **Algorithm:** one guarded `updateOwner` (owner unchanged + new owner still an active member);
+   *   on success, re-read the organization context. MUST be the transfer's first write in its unit
+   *   of work, so a losing request has written nothing.
+   * - **Failure modes:** when the write matches nothing the organization is re-read:
+   *   `NotFoundError('Organization')` when it is gone; `ForbiddenError('errors:onlyOwnerCanTransfer')`
+   *   when a concurrent transfer moved the owner first; else
+   *   `ConflictError('errors:ownershipTransferTargetNotActive')`.
+   * - **Side effects:** writes `organizations.owner_user_id`.
+   */
   async transferOrganizationOwnership({
     organization_public_id,
     new_owner_user_id,
+    expected_owner_user_id,
   }: {
     organization_public_id: string;
     new_owner_user_id: number;
+    expected_owner_user_id: number;
   }): Promise<OrganizationMembershipContext> {
-    const updated = await this.repository.updateOwner(organization_public_id, new_owner_user_id);
+    const updated = await this.repository.updateOwner({
+      public_id: organization_public_id,
+      new_owner_user_id,
+      expected_owner_user_id,
+    });
     if (!updated) {
+      const current = await this.repository.findByPublicId(organization_public_id);
+      if (!current) throw new NotFoundError('Organization');
+      if (current.owner_user_id !== expected_owner_user_id) {
+        throw new ForbiddenError('errors:onlyOwnerCanTransfer');
+      }
       // updateOwner only writes when the target is still an active member (atomic EXISTS guard);
       // a null result means a concurrent suspend/removal won the race after the caller's check.
       throw new ConflictError('errors:ownershipTransferTargetNotActive');
@@ -623,37 +677,39 @@ export class OrganizationService {
             `Maximum number of team organizations (${env.MAX_TEAM_ORGANIZATIONS_PER_OWNER}) reached for this account`,
           );
         }
-        const existing = await this.repository.findBySlug(parsed.slug);
-        if (existing)
-          throw new ConflictError(
-            'errors:organizationSlugExists',
-            { slug: parsed.slug },
-            `Organization with slug "${parsed.slug}" already exists`,
-          ).withReason('organization_slug_exists');
-        try {
-          // Atomically create the organization AND bootstrap the owner's role + full
-          // permissions + membership — without this the creator resolves zero permissions
-          // on their own organization (the permission path is a strict role→membership join).
-          const { organization } = await provisionOrganizationWithOwner({
-            name: parsed.name,
-            slug: parsed.slug,
-            type: 'TEAM',
-            ownerUserId: ownerId,
-          });
-          return await this.toOrganizationOutput(organization);
-        } catch (error) {
-          // Two concurrent creates can both pass the findBySlug pre-check; the
-          // loser hits the `idx_organizations_slug` unique index. Map the
-          // Postgres unique_violation to a 409 instead of a 500.
-          if (isPostgresUniqueViolation(error)) {
-            throw new ConflictError(
-              'errors:organizationSlugExists',
-              { slug: parsed.slug },
-              `Organization with slug "${parsed.slug}" already exists`,
-            ).withReason('organization_slug_exists');
-          }
-          throw error;
+        // A chosen slug is checked and kept (a clash is 409); without one the slug is made from the
+        // name and a clash moves on to a suffixed candidate. Only the caller's own organizations are
+        // visible here (`organizations_user_discovery`), so the live-slug unique index is the real
+        // arbiter: provisioning runs in its own transaction, so a collision there leaves this context
+        // usable for the next candidate.
+        if (parsed.slug !== undefined && (await this.repository.findBySlug(parsed.slug))) {
+          throw organizationSlugExistsError(parsed.slug);
         }
+        const candidates =
+          parsed.slug === undefined ? madeOrganizationSlugCandidates(parsed.name) : [parsed.slug];
+        for (const [attempt, slug] of candidates.entries()) {
+          try {
+            // Atomically create the organization AND bootstrap the owner's role + full
+            // permissions + membership — without this the creator resolves zero permissions
+            // on their own organization (the permission path is a strict role→membership join).
+            const { organization } = await provisionOrganizationWithOwner({
+              name: parsed.name,
+              slug,
+              type: 'TEAM',
+              ownerUserId: ownerId,
+            });
+            return await this.toOrganizationOutput(organization);
+          } catch (error) {
+            // Two concurrent creates can both pass the findBySlug pre-check; the loser hits the
+            // `idx_organizations_slug` unique index. Map the Postgres unique_violation to a 409
+            // instead of a 500 — or, for a made slug, try the next candidate.
+            if (!isPostgresUniqueViolation(error)) throw error;
+            const isSlugTaken = getPostgresConstraintName(error) === ORGANIZATION_SLUG_UNIQUE_INDEX;
+            if (isSlugTaken && attempt < candidates.length - 1) continue;
+            throw organizationSlugExistsError(slug);
+          }
+        }
+        throw organizationSlugExistsError(candidates.at(-1) ?? parsed.name);
       },
     });
     // After the create's own context: provisioning committed the organization in its own
@@ -700,7 +756,8 @@ export class OrganizationService {
         if (parsed.status !== undefined) {
           // B2-3: suspending or archiving decides whether anyone can use the clinic — the owner's
           // call alone, never an Admin's (who could otherwise lock the owner out).
-          await this.assertCallerOwnsOrganization({
+          await assertCallerOwnsOrganization({
+            organizationRepository: this.repository,
             organization,
             callerUserPublicId: updated_by_user_public_id,
             messageKey: 'errors:onlyOwnerCanChangeOrganizationStatus',
@@ -710,11 +767,7 @@ export class OrganizationService {
         if (parsed.slug) {
           const existing = await this.repository.findBySlug(parsed.slug);
           if (existing && existing.public_id !== public_id) {
-            throw new ConflictError(
-              'errors:organizationSlugExists',
-              { slug: parsed.slug },
-              `Organization with slug "${parsed.slug}" already exists`,
-            ).withReason('organization_slug_exists');
+            throw organizationSlugExistsError(parsed.slug);
           }
         }
         let updated: Awaited<ReturnType<typeof this.repository.update>>;
@@ -726,11 +779,7 @@ export class OrganizationService {
           // index. Map the unique_violation to a 409 instead of letting it surface as a 500 —
           // mirroring the create path.
           if (parsed.slug && isPostgresUniqueViolation(error)) {
-            throw new ConflictError(
-              'errors:organizationSlugExists',
-              { slug: parsed.slug },
-              `Organization with slug "${parsed.slug}" already exists`,
-            ).withReason('organization_slug_exists');
+            throw organizationSlugExistsError(parsed.slug);
           }
           throw error;
         }
@@ -832,7 +881,8 @@ export class OrganizationService {
         const found = await this.repository.findByPublicId(public_id);
         if (!found) throw new NotFoundError('Organization');
         if (options.ownerOnly) {
-          await this.assertCallerOwnsOrganization({
+          await assertCallerOwnsOrganization({
+            organizationRepository: this.repository,
             organization: found,
             callerUserPublicId: scope.userPublicId,
             messageKey: 'errors:onlyOwnerCanDeleteOrganization',

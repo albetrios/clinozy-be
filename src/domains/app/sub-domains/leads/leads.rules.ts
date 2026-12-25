@@ -47,11 +47,13 @@ function closedAtAfter({
 async function requireMembership({
   organizationId,
   userId,
+  forShare,
 }: {
   organizationId: number;
   userId: number | null;
+  forShare?: boolean;
 }): Promise<number> {
-  const membershipId = await findMembershipIdOfUser({ organizationId, userId });
+  const membershipId = await findMembershipIdOfUser({ organizationId, userId, forShare });
   if (membershipId === null) {
     throw new ForbiddenError('errors:forbidden').withReason('not_a_member');
   }
@@ -90,9 +92,11 @@ function leadHeldError(heldUntil: Date): ConflictError {
 function createClaimLead(leadsRepository: LeadsRepository) {
   return async ({ existing, context }: BaseRecordActionInput): Promise<BaseRecordRow> => {
     if (!isOpen(existing.status)) throw leadClosedError('errors:leadClosed');
+    // Held until the claim commits: a member removed at this moment cannot be left owning the lead.
     const membershipId = await requireMembership({
       organizationId: context.organizationId,
       userId: context.userId,
+      forShare: true,
     });
     const heldUntil = existing.held_until as Date | null;
     const heldByOther =

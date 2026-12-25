@@ -24,6 +24,7 @@ describe('serializeOrganizationApiKey — no secret leakage', () => {
     const serialized = serializeOrganizationApiKey({
       row,
       organization_public_id: 'org_public_abc',
+      can_manage: true,
     });
     const json = JSON.stringify(serialized);
     expect(json).not.toContain('super-secret-hash-value');
@@ -37,15 +38,48 @@ describe('serializeOrganizationApiKey — no secret leakage', () => {
     const serialized = serializeOrganizationApiKey({
       row,
       organization_public_id: 'org_public_abc',
+      can_manage: true,
     });
     expect(serialized.key_prefix).toBe('ak_prefix12345');
     expect(serialized.key_prefix.length).toBeLessThan(64);
+  });
+
+  it('returns the stored scopes and still no secret', () => {
+    const serialized = serializeOrganizationApiKey({
+      row,
+      organization_public_id: 'org_public_abc',
+      can_manage: true,
+    });
+    expect(serialized.scopes).toEqual(['billing:read']);
+    expect(Object.keys(serialized).sort((left, right) => left.localeCompare(right))).toEqual([
+      'can_manage',
+      'created_at',
+      'expires_at',
+      'id',
+      'key_prefix',
+      'last_used_at',
+      'name',
+      'organization_id',
+      'scopes',
+      'status',
+      'updated_at',
+    ]);
+  });
+
+  it("passes the caller's can_manage through as it is", () => {
+    for (const can_manage of [true, false]) {
+      expect(
+        serializeOrganizationApiKey({ row, organization_public_id: 'org_public_abc', can_manage })
+          .can_manage,
+      ).toBe(can_manage);
+    }
   });
 
   it('maps public_id to id and organization public id', () => {
     const serialized = serializeOrganizationApiKey({
       row,
       organization_public_id: 'org_public_abc',
+      can_manage: true,
     });
     expect(serialized.id).toBe('apikey_public_abc');
     expect(serialized.organization_id).toBe('org_public_abc');

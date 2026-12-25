@@ -17,6 +17,8 @@ import {
 } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { TENANCY_PERMISSIONS } from '@/domains/tenancy/tenancy.permissions.js';
 import type { FastifyInstance } from 'fastify';
+import { computeListFilterFingerprint } from '@/shared/utils/http/list-query.util.js';
+import { encodeListCursor } from '@/shared/utils/http/pagination.util.js';
 
 const ALL_TENANCY_PERMISSIONS = Object.values(TENANCY_PERMISSIONS);
 
@@ -64,6 +66,58 @@ describe('Tenancy Domain — Integration', () => {
   // ─── Organizations ────────────────────────────────────────────
 
   describe('GET /api/v1/users/me/organizations', () => {
+    // Before, a marker of another list was read as this list's position and skipped clinics.
+    it("starts at page 1 for another list's marker and pages through its own markers", async () => {
+      const user = await createTestUser();
+      const token = await generateTestToken({ userId: user.public_id });
+      const clinics = [];
+      for (const name of ['Alpha Clinic', 'Beta Clinic', 'Gamma Clinic']) {
+        clinics.push(await createTestOrganization({ ownerUserId: user.id, name }));
+      }
+      const [, middle] = clinics;
+      const foreignMarkers = [
+        encodeListCursor({
+          created_at: middle!.created_at.toISOString(),
+          id: middle!.id,
+          filter_fingerprint: computeListFilterFingerprint({
+            q: undefined,
+            sort: 'created_at',
+            order: 'asc',
+          }),
+        }),
+        encodeListCursor({ created_at: middle!.created_at.toISOString(), id: middle!.id }),
+      ];
+      const listPage = async (query: string) => {
+        const response = await injectAuthenticated(app, {
+          method: 'GET',
+          url: testApiPath(`/users/me/organizations?${query}`),
+          token,
+        });
+        expect(response.statusCode).toBe(200);
+        return response.json() as {
+          data: { id: string }[];
+          meta: { pagination: { next: string | null; has_more: boolean } };
+        };
+      };
+      const allIds = clinics.map((clinic) => clinic.public_id);
+
+      for (const marker of foreignMarkers) {
+        const page = await listPage(`after=${encodeURIComponent(marker)}`);
+        expect(page.data.map((clinic) => clinic.id)).toEqual(allIds);
+      }
+
+      const seen: string[] = [];
+      let after: string | null = null;
+      do {
+        const page = await listPage(
+          after === null ? 'limit=1' : `limit=1&after=${encodeURIComponent(after)}`,
+        );
+        seen.push(...page.data.map((clinic) => clinic.id));
+        after = page.meta.pagination.next;
+      } while (after !== null && seen.length < 10);
+      expect(seen).toEqual(allIds);
+    });
+
     it('should return 401 without authentication', async () => {
       const response = await injectUnauthenticated(app, {
         method: 'GET',
@@ -109,6 +163,27 @@ describe('Tenancy Domain — Integration', () => {
       expect(response.statusCode).toBe(200);
       expect((response.json() as { data: Record<string, unknown> }).data).toBeDefined();
       expect((response.json() as { data: Record<string, unknown> }).data.name).toBe('Test Org');
+    });
+
+    it('makes the slug from the name when none is sent, with a suffix once it is taken', async () => {
+      const user = await createTestUser();
+      const token = await generateTestToken({ userId: user.public_id });
+      const createClinic = async (name: string) => {
+        const response = await injectAuthenticated(app, {
+          method: 'POST',
+          url: testApiPath('/tenancy/organizations'),
+          token,
+          headers: { 'x-idempotency-key': `create-organization-${randomUUID()}` },
+          payload: { name },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return (response.json() as { data: { slug: string } }).data.slug;
+      };
+
+      expect(await createClinic('Glow Skin & Hair')).toBe('glow-skin-hair');
+      expect(await createClinic('Glow Skin & Hair')).toMatch(/^glow-skin-hair-[a-z0-9]{6}$/);
+      expect(await createClinic('ગ્લો ક્લિનિક')).toMatch(/^clinic-[a-z0-9]{6}$/);
+      expect(await createClinic('ગ્લો ક્લિનિક')).toMatch(/^clinic-[a-z0-9]{6}$/);
     });
 
     it('R9: reclaims a team slug after the owning organization is soft-deleted', async () => {

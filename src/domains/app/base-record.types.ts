@@ -16,6 +16,11 @@ export interface BaseRecordReference {
   table: PgTable;
   /** What the referenced record is, for the 400 message (e.g. `patient`). */
   label: string;
+  /**
+   * The named record will own this one: a write keeps it `FOR SHARE` until it commits, so a member
+   * who is leaving at that moment is refused, or gives this record back too.
+   */
+  isOwner?: boolean;
 }
 
 /** A body field that names a list of records of another table, kept in a link table. */

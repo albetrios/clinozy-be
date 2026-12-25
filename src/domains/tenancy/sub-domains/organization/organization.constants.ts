@@ -39,6 +39,18 @@ export const ORGANIZATION_DEFAULT_SPECIALTIES: readonly OrganizationSpecialty[] 
   ORGANIZATION_SPECIALTY.SKIN,
 ];
 
+/** The longest organization slug (`tenancy.organizations.slug` is `varchar(100)`). */
+export const ORGANIZATION_SLUG_MAX_LENGTH = 100;
+
+/** The start of the slug made for a name without a Latin letter (`"સ્કિન"` → `clinic-x7k2p9`). */
+export const ORGANIZATION_SLUG_FALLBACK = 'clinic';
+
+/** Length of the random suffix a made slug takes when the plain one is taken (`acme-x7k2p9`). */
+export const ORGANIZATION_SLUG_SUFFIX_LENGTH = 6;
+
+/** How many made slugs a create tries before answering `409 organization_slug_exists`. */
+export const ORGANIZATION_SLUG_MAX_ATTEMPTS = 4;
+
 /** IANA timezone a new organization starts with; timed work runs in the organization's timezone. */
 export const ORGANIZATION_DEFAULT_TIMEZONE = 'Asia/Kolkata';
 

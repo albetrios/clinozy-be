@@ -106,7 +106,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'Add member by email',
           description:
-            'Adds a member by email: provisions or resolves the login, creates an invited membership with the given roles (role_ids, main first) and staff profile (phone, tone, branch_ids, working days and hours, commission), and emails an invitation token. The same login added again gets its ended membership back. The invitee becomes active on accept. Outside production, with MEMBERSHIP_INVITATION_TOKEN_ECHO_ENABLED on, invitation.debug_invitation_token carries the raw accept token (for local QA — the email never arrives). Requires membership:create.',
+            'Adds a member by email: provisions or resolves the login, creates an invited membership with the given roles (role_ids, main first; never the Owner role — ownership passes only by transfer) and staff profile (phone, tone, branch_ids, working days and hours, commission), and emails an invitation token. The same login added again gets its ended membership back. The invitee becomes active on accept. Outside production, with MEMBERSHIP_INVITATION_TOKEN_ECHO_ENABLED on, invitation.debug_invitation_token carries the raw accept token (for local QA — the email never arrives). Requires membership:create.',
           tags: ['Membership'],
           body: createMembershipDto,
         },
@@ -123,7 +123,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'Update membership',
           description:
-            "Changes a live member's status (active or suspended), roles (role_ids, main first — replaces the list) and staff profile; an ended member takes display_name only. The owner's status and roles cannot change. expected_updated_at refuses a stale save. Requires membership:update.",
+            "Changes a live member's status (active or suspended), roles (role_ids, main first — replaces the list) and staff profile; an ended member takes display_name only. The owner's status and roles cannot change, and nobody else can be given the Owner role (400 on role_ids — ownership passes only by transfer). expected_updated_at refuses a stale save. Requires membership:update.",
           tags: ['Membership'],
           params: membershipIdParamsDto,
           body: updateMembershipDto,

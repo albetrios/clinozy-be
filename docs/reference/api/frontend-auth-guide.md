@@ -237,6 +237,14 @@ The recovery is the same in every case:
 
 ---
 
+### Turning the MFA requirement on or off
+
+`PATCH /tenancy/organization/settings` with `security_policy` is for the organization **owner** only
+(`403 owner_only`), after a recent step-up with the **password or 2FA** on this session (an email-code
+step-up is refused with `403`). `mfa_required` must be `true` or `false` (`400` otherwise), and setting
+it to `true` also needs a session that proved 2FA, by an account that still has it (`403 mfa_required`)
+— so an owner cannot lock themself out.
+
 ### Step-up before an irreversible action
 
 Deleting the account (`DELETE /users/me`), requesting the data export (`POST /users/me/data-export`),
@@ -247,6 +255,15 @@ transferring ownership (`POST /tenancy/organization/transfer-ownership`), deleti
 MFA verification for an MFA user. Without it they answer
 `403` with `error.reason: "recent_step_up_required"` — ask the user to confirm who they are, then retry. A stolen access
 token alone can therefore not erase an account or an organization.
+
+Minting an organization API key — `POST /tenancy/organization/api-keys` and
+`POST /tenancy/organization/api-keys/{api_key_id}/rotate` — needs the same step-up. A missing
+`api-key:manage` permission answers first, as `403` with `reason: missing_permission`: do not prompt
+for that one. After the step-up, retry with the same `X-Idempotency-Key`: the refused call was not
+recorded. Every API-key answer carries `scopes` and `can_manage`; hide change, rotate and revoke when
+`can_manage` is `false` (the key was made by someone with a permission the caller lacks — acting
+anyway is `403 api_key_creator_outranks_caller`). Rotating an expired key is `409 api_key_expired`
+(create a new key instead) and a turned-off one `409 api_key_revoked` (turn it on first).
 
 **Client checklist (clinozy-fe).** Each of the calls above needs the same wrapper:
 
@@ -264,7 +281,7 @@ token alone can therefore not erase an account or an organization.
 3. Retry the original request once. The window lasts 10 minutes on this session only — a token
    refresh keeps the session, a new login does not — so a second action inside it needs no prompt.
 
-The k6 scenarios `user-data-export.js` and `fe-full-surface.js` (step 53) do exactly this with a
+The k6 scenarios `user-data-export.js` and `fe-full-surface.js` (steps 26 and 53) do exactly this with a
 password.
 
 ## Entry flows → how many calls to the dashboard

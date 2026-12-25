@@ -392,21 +392,62 @@ describe('OrganizationService', () => {
     const result = await service.transferOrganizationOwnership({
       organization_public_id: organizationRow.public_id,
       new_owner_user_id: 99,
+      expected_owner_user_id: organizationRow.owner_user_id,
     });
-    expect(repository.updateOwner).toHaveBeenCalledWith(organizationRow.public_id, 99);
+    // The write is a compare-and-set on the owner the caller checked.
+    expect(repository.updateOwner).toHaveBeenCalledWith({
+      public_id: organizationRow.public_id,
+      new_owner_user_id: 99,
+      expected_owner_user_id: organizationRow.owner_user_id,
+    });
     expect(result.public_id).toBe(organizationRow.public_id);
   });
 
   it('transferOrganizationOwnership rejects when the atomic owner update matches no row', async () => {
-    // A null result from updateOwner means the prospective owner was suspended/removed between the
-    // caller's status check and the write (the EXISTS guard failed) — surface a clean conflict.
+    // A null result from updateOwner while the owner is unchanged means the prospective owner was
+    // suspended/removed between the caller's status check and the write (the EXISTS guard failed)
+    // — surface a clean conflict.
     vi.mocked(repository.updateOwner).mockResolvedValueOnce(null);
+    vi.mocked(repository.findByPublicId).mockResolvedValueOnce(organizationRow as never);
+    const attempt = service.transferOrganizationOwnership({
+      organization_public_id: organizationRow.public_id,
+      new_owner_user_id: 99,
+      expected_owner_user_id: organizationRow.owner_user_id,
+    });
+    await expect(attempt).rejects.toBeInstanceOf(ConflictError);
+    await expect(attempt).rejects.toMatchObject({
+      messageKey: 'errors:ownershipTransferTargetNotActive',
+    });
+  });
+
+  it('transferOrganizationOwnership answers 403 when a concurrent transfer moved the owner first', async () => {
+    // Two transfers at once: the loser's guarded write matches nothing because the owner it checked
+    // (10) no longer owns the organization — the re-read finds the winner's new owner (77).
+    vi.mocked(repository.updateOwner).mockResolvedValueOnce(null);
+    vi.mocked(repository.findByPublicId).mockResolvedValueOnce({
+      ...organizationRow,
+      owner_user_id: 77,
+    } as never);
+    const attempt = service.transferOrganizationOwnership({
+      organization_public_id: organizationRow.public_id,
+      new_owner_user_id: 99,
+      expected_owner_user_id: organizationRow.owner_user_id,
+    });
+    await expect(attempt).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(attempt).rejects.toMatchObject({ messageKey: 'errors:onlyOwnerCanTransfer' });
+    expect(repository.findByPublicId).toHaveBeenCalledWith(organizationRow.public_id);
+  });
+
+  it('transferOrganizationOwnership answers 404 when the organization is gone on re-read', async () => {
+    vi.mocked(repository.updateOwner).mockResolvedValueOnce(null);
+    vi.mocked(repository.findByPublicId).mockResolvedValueOnce(null);
     await expect(
       service.transferOrganizationOwnership({
         organization_public_id: organizationRow.public_id,
         new_owner_user_id: 99,
+        expected_owner_user_id: organizationRow.owner_user_id,
       }),
-    ).rejects.toBeInstanceOf(ConflictError);
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('deleteLogo clears logo when organization has a stored logo key', async () => {
@@ -446,6 +487,63 @@ describe('OrganizationService', () => {
         owner_user_public_id: 'owner_public',
       }),
     ).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  describe('create without a slug', () => {
+    function slugTakenError() {
+      return Object.assign(new Error('duplicate key value violates unique constraint'), {
+        code: '23505',
+        constraint: 'idx_organizations_slug',
+      });
+    }
+
+    async function slugsTriedFor(name: string) {
+      await service.create({ body: { name }, owner_user_public_id: 'owner_public' });
+      return provisionOrganizationWithOwnerMock.mock.calls.map(
+        ([input]) => (input as { slug: string }).slug,
+      );
+    }
+
+    it('makes one from the name, and a suffixed one when that is taken', async () => {
+      provisionOrganizationWithOwnerMock.mockRejectedValueOnce(slugTakenError());
+      const slugs = await slugsTriedFor('Skin Café Adajan');
+      expect(slugs).toEqual([
+        'skin-cafe-adajan',
+        expect.stringMatching(/^skin-cafe-adajan-[a-z0-9]{6}$/),
+      ]);
+      // Another person's clinic is invisible to this read, so the unique index decides.
+      expect(repository.findBySlug).not.toHaveBeenCalled();
+    });
+
+    it.each(['સ્કિન ક્લિનિક', 'スキンクリニック', 'عيادة الجلد', '🌸', '24 / 7'])(
+      'starts with clinic- and a suffix for a name without a Latin letter: %s',
+      async (name) => {
+        expect(await slugsTriedFor(name)).toEqual([expect.stringMatching(/^clinic-[a-z0-9]{6}$/)]);
+      },
+    );
+
+    it('keeps a very long name inside the column with its suffix', async () => {
+      provisionOrganizationWithOwnerMock.mockRejectedValueOnce(slugTakenError());
+      const slugs = await slugsTriedFor('a'.repeat(255));
+      expect(slugs[1]).toHaveLength(100);
+    });
+
+    it('answers 409 after four taken slugs, and never retries another conflict', async () => {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        provisionOrganizationWithOwnerMock.mockRejectedValueOnce(slugTakenError());
+      }
+      await expect(slugsTriedFor('Acme')).rejects.toMatchObject({
+        reason: 'organization_slug_exists',
+      });
+      expect(provisionOrganizationWithOwnerMock).toHaveBeenCalledTimes(4);
+
+      provisionOrganizationWithOwnerMock.mockClear();
+      provisionOrganizationWithOwnerMock.mockRejectedValueOnce(
+        Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'another_index' }),
+      );
+      await expect(slugsTriedFor('Acme')).rejects.toBeInstanceOf(ConflictError);
+      expect(provisionOrganizationWithOwnerMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('TEN-02/R12: create takes the owned-organization quota advisory lock before counting', async () => {

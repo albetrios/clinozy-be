@@ -62,7 +62,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Create subscription',
           description:
-            'Creates a new subscription for the organization. Only one active subscription is allowed. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.',
+            'Creates a new subscription for the organization. Only one active subscription is allowed. A plan without a price for the billing cycle answers 422 `plan_not_available_for_billing_cycle`. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.',
           tags: ['Subscription'],
           body: CreateSubscriptionDto,
         },
@@ -81,7 +81,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Change subscription plan',
           description:
-            'Upgrades or downgrades the subscription to a different plan. Proration is applied automatically. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.',
+            "Upgrades or downgrades the subscription to a different plan. Proration is applied automatically. A plan without a price for the subscription's billing cycle answers 422 `plan_not_available_for_billing_cycle`; a paid plan from a free subscription the payment provider does not know answers 422 `subscription_required` (subscribe to it instead). Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.",
           tags: ['Subscription'],
           params: subscriptionIdParamsDto,
           body: ChangePlanDto,
@@ -184,7 +184,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Create payment method setup',
           description:
-            'Returns a SetupIntent client_secret so the frontend can collect a new card in-app. Requires SUBSCRIPTION_MANAGE and X-Idempotency-Key.',
+            'Returns a SetupIntent client_secret so the frontend can collect a new card in-app. Before the organization has a billing account it answers 422 `billing_account_missing` — choose a plan first. Requires SUBSCRIPTION_MANAGE and X-Idempotency-Key.',
           tags: ['Subscription'],
         },
       },

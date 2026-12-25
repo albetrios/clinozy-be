@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import {
   requireRecentStepUpPreHandler,
   requireRecentStepUpWhenBodyHas,
+  requireStrongRecentStepUpWhenBodyHas,
 } from '@/shared/middlewares/core/recent-step-up.middleware.js';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
@@ -116,7 +117,7 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'Create organization',
           description:
-            'Creates a new organization. The authenticated user becomes the owner automatically.',
+            'Creates a new organization. The authenticated user becomes the owner automatically. `slug` is optional: without one it is made from the name (`acme`, or `acme-x7k2p9` when taken; `clinic-x7k2p9` for a name without a Latin letter). A chosen slug that is taken answers 409 `organization_slug_exists`.',
           tags: ['Organization'],
           body: createOrganizationDto,
         },
@@ -250,12 +251,17 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'Update organization settings',
           description:
-            'Updates organization settings — notifications, locale, security policy and the operating settings. `deleted_record_purge_days` (1–90) is how long a deleted app record stays restorable before the daily purge erases it — never a clinical or a financial record, which is kept for good. Requires ORGANIZATION_UPDATE permission.',
+            'Updates organization settings — notifications, locale, security policy and the operating settings. `deleted_record_purge_days` (1–90) is how long a deleted app record stays restorable before the daily purge erases it — never a clinical or a financial record, which is kept for good. Requires ORGANIZATION_UPDATE permission. A body that carries `security_policy` also needs a user with a recent step-up by password or 2FA on this session (an API key is refused), the organization owner (403 `owner_only`), and, to set `mfa_required: true` (a boolean, 400 otherwise), a session that proved 2FA by an account that still holds it (403 `mfa_required`), so the owner never locks themself out.',
           tags: ['Organization Settings'],
           body: updateOrganizationSettingsDto,
         },
         onRequest: [app.authenticate],
-        preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.ORGANIZATION_UPDATE)],
+        preHandler: [
+          requireOrganizationPermission(TENANCY_PERMISSIONS.ORGANIZATION_UPDATE),
+          // The security policy decides who may use the clinic (its 2FA rule among others) — a stolen
+          // token alone must not change it.
+          requireStrongRecentStepUpWhenBodyHas('security_policy'),
+        ],
       },
       settingsController.updateSettings,
     );
@@ -267,7 +273,7 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'List API keys',
           description:
-            'Returns all API keys for the organization. The key value is masked after creation. Requires API_KEY_READ permission.',
+            'Returns all API keys for the organization. The key value is masked after creation. Each key carries its `scopes` and `can_manage`: whether the caller may change, rotate or revoke it (it made the key, the creator is gone, or the caller holds every permission the creator holds now). Requires API_KEY_READ permission.',
           tags: ['API Key'],
           querystring: listOrganizationApiKeysQueryDto,
         },
@@ -283,7 +289,8 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.API_KEY_READ)],
         schema: {
           summary: 'Get API key',
-          description: 'Returns a single API key by ID. Requires API_KEY_READ permission.',
+          description:
+            'Returns a single API key by ID, with `can_manage` for the caller (see the list). Requires API_KEY_READ permission.',
           tags: ['API Key'],
           params: apiKeyIdParamsDto,
         },
@@ -301,12 +308,18 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'Create API key',
           description:
-            'Creates a new API key. The full key value is only returned once in the creation response. Requires a user principal with API_KEY_MANAGE permission.',
+            'Creates a new API key. The full key value is only returned once in the creation response, beside the key and its `scopes` (1–50 codes, each listed once). Requires a user principal with API_KEY_MANAGE permission (an API key gets 401; a member without it gets 403 `missing_permission` first) and a recent step-up on this session (`POST /auth/step-up`, within 10 minutes). A refused step-up comes before the `X-Idempotency-Key` check, so the same key works after it.',
           tags: ['API Key'],
           body: createOrganizationApiKeyDto,
         },
         onRequest: [app.authenticate],
-        preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.API_KEY_MANAGE)],
+        preHandler: [
+          // Permission first: a member who can never manage keys hears missing_permission, not a
+          // step-up prompt.
+          requireOrganizationPermission(TENANCY_PERMISSIONS.API_KEY_MANAGE),
+          // A stolen session alone must not mint a long-lived credential.
+          requireRecentStepUpPreHandler,
+        ],
       },
       apiKeyController.createApiKey,
     );
@@ -318,7 +331,7 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'Update API key',
           description:
-            "Updates an API key (name or status). Requires API_KEY_MANAGE permission. Reactivating a revoked key (status REVOKED → ACTIVE) is a fresh grant of its scopes: the caller must be a user holding every scope on the key (403 otherwise; API-key principals are refused). A key another member created is changed, rotated or deleted only by a caller holding every code its creator holds (403 otherwise) — a lower-ranked manager cannot touch the owner's or an Admin's keys.",
+            "Updates an API key (name or status). Requires API_KEY_MANAGE permission. Reactivating a revoked key (status REVOKED → ACTIVE) is a fresh grant of its scopes: the caller must be a user holding every scope on the key (403 otherwise; API-key principals are refused). A key another member created is changed, rotated or deleted only by a caller holding every code its creator holds (403 `api_key_creator_outranks_caller` otherwise) — a lower-ranked manager cannot touch the owner's or an Admin's keys; the key's `can_manage` says so beforehand.",
           tags: ['API Key'],
           params: apiKeyIdParamsDto,
           body: updateOrganizationApiKeyDto,
@@ -338,7 +351,7 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'Delete API key',
           description:
-            "Deletes an API key: it stops authenticating at once and the row is hard-deleted after TOMBSTONE_RETENTION_DAYS (default 90). Requires API_KEY_MANAGE permission. A key another member created is changed, rotated or deleted only by a caller holding every code its creator holds (403 otherwise) — a lower-ranked manager cannot touch the owner's or an Admin's keys.",
+            "Deletes an API key: it stops authenticating at once and the row is hard-deleted after TOMBSTONE_RETENTION_DAYS (default 90). Requires API_KEY_MANAGE permission. A key another member created is changed, rotated or deleted only by a caller holding every code its creator holds (403 `api_key_creator_outranks_caller` otherwise) — a lower-ranked manager cannot touch the owner's or an Admin's keys; the key's `can_manage` says so beforehand.",
           tags: ['API Key'],
           params: apiKeyIdParamsDto,
         },
@@ -349,12 +362,16 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
       '/organization/api-keys/:api_key_id/rotate',
       {
         onRequest: [app.authenticate],
-        preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.API_KEY_MANAGE)],
+        preHandler: [
+          // Permission first, then the step-up, as on create.
+          requireOrganizationPermission(TENANCY_PERMISSIONS.API_KEY_MANAGE),
+          requireRecentStepUpPreHandler,
+        ],
         ...STRICT_AUTHED_RATE_LIMIT,
         schema: {
           summary: 'Rotate API key',
           description:
-            "Regenerates the API key secret. The old key is immediately invalidated. Requires a user principal with API_KEY_MANAGE permission. A key another member created is changed, rotated or deleted only by a caller holding every code its creator holds (403 otherwise) — a lower-ranked manager cannot touch the owner's or an Admin's keys.",
+            "Regenerates the API key secret. The old key is immediately invalidated; the new one keeps its name, scopes and expiry. Requires a user principal with API_KEY_MANAGE permission (an API key gets 401) and a recent step-up on this session (`POST /auth/step-up`, within 10 minutes). A key whose `expires_at` has passed is not rotated (409 `api_key_expired` — create a new key instead), nor is one turned off with `PATCH { status: 'REVOKED' }` (409 `api_key_revoked` — turn it on first); neither is changed. A key another member created is changed, rotated or deleted only by a caller holding every code its creator holds (403 `api_key_creator_outranks_caller` otherwise) — a lower-ranked manager cannot touch the owner's or an Admin's keys; the key's `can_manage` says so beforehand.",
           tags: ['API Key'],
           params: apiKeyIdParamsDto,
         },

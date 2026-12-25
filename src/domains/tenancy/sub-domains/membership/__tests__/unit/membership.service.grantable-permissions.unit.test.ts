@@ -84,6 +84,8 @@ describe('MembershipService.create — grantable-permissions guard (sec-T1)', ()
   } as unknown as MemberRolePermissionService;
 
   const membershipRepository = {
+    // The Owner-role check reads the owner's membership; none here holds a role these tests give.
+    findByUserAndOrganization: vi.fn().mockResolvedValue(null),
     create: vi.fn().mockResolvedValue(membershipRow),
     // K7: no ended membership to revive — every add is a new row.
     findLatestEndedForUser: vi.fn().mockResolvedValue(null),
