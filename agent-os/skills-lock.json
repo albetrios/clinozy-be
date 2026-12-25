@@ -125,7 +125,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-idempotency-guard/SKILL.md",
-      "computedHash": "0a43dcab12cd8b3573e27ace6952a403ead41366d6fd81c361acf48094ad149c"
+      "computedHash": "cae5e077fb37e0ef18d92fc6dea0fc6693cf291b3b50ece60633113906966123"
     },
     "be-iteration-planning": {
       "source": "local",
@@ -173,7 +173,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-production-hardening-guard/SKILL.md",
-      "computedHash": "e40f56439d2c7153fac36c308e701ac75206842d9490d3ab694e3dacb247bf96"
+      "computedHash": "e42e9e9c6709d7e1e713b55390f8077c3102783f7bdea7f22a0bc3570216eb20"
     },
     "be-read-cache-guard": {
       "source": "local",
@@ -263,7 +263,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-workers-events/SKILL.md",
-      "computedHash": "ae4a938f945082e45688e83a2cb409e70ae8ad6aa815af785a711fc40a9fba9f"
+      "computedHash": "591f262453bff455523c81b6db49b34c35ae9b074e111bc40751431152f0ee07"
     },
     "ponytail": {
       "source": "DietrichGebert/ponytail",

@@ -5,7 +5,7 @@
 
 Allowed values + description come from the explicit registry; the **default** and **required/optional**
 status are read from each Zod field, so this can never disagree with what boots. Registry coverage:
-**17 / 246** variables migrated to an explicit `{ allowed, description }` entry.
+**20 / 249** variables migrated to an explicit `{ allowed, description }` entry.
 
 | Variable | Allowed values | Default | In registry | Description |
 | --- | --- | --- | :---: | --- |
@@ -83,6 +83,7 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `ENABLE_QUEUE_DASHBOARD` | — | `false` |  | — |
 | `ENABLE_QUEUE_DASHBOARD_MUTATIONS` | — | `false` |  | — |
 | `ENABLE_RESPONSE_ENCRYPTION` | — | `false` |  | — |
+| `EVENT_LOOP_STALL_LOG_MS` | integer 0–60000 (ms; 0 disables) | `200` | ✓ | Event-loop delay (ms, the max over a 10-second window) at which the API logs one event_loop.stall warning naming the routes in flight, with CPU and heap use. |
 | `FASTIFY_CONNECTION_TIMEOUT_MS` | integer 0–600000 (optional; unset or 0 disables) | — *(optional)* | ✓ | Socket inactivity timeout in milliseconds; when set, at least DATABASE_POOL_ACQUIRE_TIMEOUT_MS + STRIPE_HTTP_TIMEOUT_MS. |
 | `FASTIFY_HEADERS_TIMEOUT_MS` | integer 1000–600000 (optional) | — *(optional)* | ✓ | Fastify headers timeout in milliseconds. |
 | `FASTIFY_KEEP_ALIVE_TIMEOUT_MS` | integer 1000–600000 (optional) | — *(optional)* | ✓ | Fastify keep-alive timeout in milliseconds. |
@@ -195,7 +196,7 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `SCALAR_SLUG` | — | — *(optional)* |  | — |
 | `SCHEDULER_ENABLED` | — | `true` |  | — |
 | `SCHEDULER_REGISTRY_AUDIT_STRICT` | — | `true` |  | — |
-| `SCHEDULER_TIMEZONE` | — | — *(optional)* |  | — |
+| `SCHEDULER_TIMEZONE` | — | `UTC` |  | — |
 | `SECRETS_ENCRYPTION_CURRENT_VERSION` | — | `v1` |  | — |
 | `SECRETS_ENCRYPTION_KEY` | — | — *(required)* |  | — |
 | `SECRETS_ENCRYPTION_KEYS` | — | — *(optional)* |  | — |
@@ -225,7 +226,9 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `STRIPE_WEBHOOK_SECRET` | — | — *(optional)* |  | — |
 | `STRIPE_WEBHOOK_TOLERANCE_SECONDS` | — | `150` |  | — |
 | `TEAM_ORGANIZATION_ENABLED` | — | `true` |  | — |
+| `TEST_DATABASE_NAME_SUFFIX` | 1–32 lower-case letters, digits or underscores (e.g. `lane_b`); unset by default | — *(optional)* | ✓ | Test harness only: isolates this checkout's test run to a lane — the test databases become `<project>_test_<suffix>` and `<project>_test_<suffix>_worker_<n>`, the wipe guard accepts only those, the database-suite lock follows them, and the Redis test namespace (and with it the BullMQ prefix) becomes `<stem>:<suffix>:worker-<n>:test:`. Unset, the unsuffixed names. |
 | `TEST_MODE` | — | `false` |  | — |
+| `TEST_REDIS_DATABASE` | integer 0–15; unset by default | — *(optional)* | ✓ | Test harness only: the Redis logical database the harness points `REDIS_URL` at, so a lane keeps its keys out of the dev stack's database 0. Unset, the database of `REDIS_URL` itself. |
 | `TOMBSTONE_RETENTION_DAYS` | — | `90` |  | — |
 | `TRUST_PROXY` | false \| 0, integer 1–10, or comma-separated IP/CIDR list | `false` | ✓ | Reverse proxies Fastify trusts for X-Forwarded-* headers: a hop count, or the proxy addresses (CIDR list). |
 | `TRUST_PROXY_REQUIRED` | — | `true` |  | — |

@@ -30,6 +30,8 @@ src/
     │   │   │   ├── app-automation.integration.test.ts
     │   │   │   ├── app-branch-access.integration.test.ts
     │   │   │   ├── app-exports.integration.test.ts
+    │   │   │   ├── app-idempotency-replay.integration.test.ts
+    │   │   │   ├── app-member-leaving.integration.test.ts
     │   │   │   ├── app-previous-release-writes.integration.test.ts
     │   │   │   ├── app-races.integration.test.ts
     │   │   │   ├── app-read-only-mode.integration.test.ts
@@ -1149,7 +1151,8 @@ src/
     │   │   │   ├── refresh-preserves-active-organization.integration.test.ts
     │   │   │   ├── refresh-reuse-detection.integration.test.ts
     │   │   │   ├── refresh-rotates-token-hash.integration.test.ts
-    │   │   │   └── refresh-session-lifetime.integration.test.ts
+    │   │   │   ├── refresh-session-lifetime.integration.test.ts
+    │   │   │   └── step-up-email-code.integration.test.ts
     │   │   ├── unit/
     │   │   │   ├── auth-me-context.serializer.unit.test.ts
     │   │   │   ├── auth-me-context.service.unit.test.ts
@@ -1183,9 +1186,11 @@ src/
     │   │   ├── __tests__/
     │   │   │   └── unit/
     │   │   │   │   ├── audit-login.util.unit.test.ts
-    │   │   │   │   └── complete-first-factor-auth.unit.test.ts
+    │   │   │   │   ├── complete-first-factor-auth.unit.test.ts
+    │   │   │   │   └── provisional-factor.util.unit.test.ts
     │   │   ├── audit-login.util.ts
-    │   │   └── complete-first-factor-auth.ts
+    │   │   ├── complete-first-factor-auth.ts
+    │   │   └── provisional-factor.util.ts
     │   ├── sub-domains/
     │   │   ├── auth-method/
     │   │   │   ├── __tests__/
@@ -1325,6 +1330,7 @@ src/
     │   │   │       │   ├── webauthn-config.expected-origin.unit.test.ts
     │   │   │       │   ├── webauthn-credential.repository.counter-monotonicity.db.unit.test.ts
     │   │   │       │   ├── webauthn-credential.repository.counter-monotonicity.unit.test.ts
+    │   │   │       │   ├── webauthn-credential.repository.list-order.db.unit.test.ts
     │   │   │       │   ├── webauthn-user-verification.policy.unit.test.ts
     │   │   │       │   ├── webauthn.serializer.unit.test.ts
     │   │   │       │   ├── webauthn.service.authenticate-options.unit.test.ts
@@ -1432,7 +1438,6 @@ src/
     │   │   │   │   │   ├── stripe-webhook-event.repository.ledger-immutability.db.unit.test.ts
     │   │   │   │   │   ├── stripe-webhook-ingress.plugin.unit.test.ts
     │   │   │   │   │   ├── stripe-webhook-organization.util.unit.test.ts
-    │   │   │   │   │   ├── stripe-webhook-raw-body.registry.unit.test.ts
     │   │   │   │   │   ├── stripe-webhook.controller.unit.test.ts
     │   │   │   │   │   ├── stripe-webhook.job.schema.unit.test.ts
     │   │   │   │   │   ├── stripe-webhook.processor-race.unit.test.ts
@@ -1458,7 +1463,6 @@ src/
     │   │   │   ├── stripe-webhook-event.repository.ts
     │   │   │   ├── stripe-webhook-ingress.plugin.ts
     │   │   │   ├── stripe-webhook-organization.util.ts
-    │   │   │   ├── stripe-webhook-raw-body.registry.ts
     │   │   │   ├── stripe-webhook.controller.ts
     │   │   │   ├── stripe-webhook.overview.md
     │   │   │   ├── stripe-webhook.routes.ts
@@ -1479,6 +1483,7 @@ src/
     │   │   │       │   ├── billing-account.serializer.unit.test.ts
     │   │   │       │   ├── payment-provider.port.unit.test.ts
     │   │   │       │   ├── stripe-payment-provider.email.unit.test.ts
+    │   │   │       │   ├── stripe-payment-provider.replay.unit.test.ts
     │   │   │       │   ├── subscription-entitlement.util.unit.test.ts
     │   │   │       │   ├── subscription-period.util.unit.test.ts
     │   │   │       │   ├── subscription-routes-rate-limit.policy.unit.test.ts
@@ -1554,8 +1559,10 @@ src/
     │   │   ├── notification/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── notification-check-before-send.integration.test.ts
     │   │   │   │   │   ├── notification-detail.integration.test.ts
     │   │   │   │   │   ├── notification-unread-count-cache.integration.test.ts
+    │   │   │   │   │   ├── notification-worker-dispatch.integration.test.ts
     │   │   │   │   │   └── notification.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── events/
@@ -1593,6 +1600,7 @@ src/
     │   │   │   │   ├── notification-retention.processor.ts
     │   │   │   │   ├── notification-retention.worker.ts
     │   │   │   │   └── notification.worker.ts
+    │   │   │   ├── notification-action-url.util.ts
     │   │   │   ├── notification-dispatch.service.ts
     │   │   │   ├── notification-unread-count.cache.ts
     │   │   │   ├── notification.controller.ts
@@ -1603,10 +1611,12 @@ src/
     │   │   │   ├── notification.schema.ts
     │   │   │   ├── notification.serializer.ts
     │   │   │   ├── notification.service.ts
-    │   │   │   └── notification.validator.ts
+    │   │   │   ├── notification.validator.ts
+    │   │   │   └── team-alert-email.service.ts
     │   │   └── webhook/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
+    │   │   │       │   ├── webhook-create-live-address.integration.test.ts
     │   │   │       │   ├── webhook-resource-events.integration.test.ts
     │   │   │       │   └── webhook.integration.test.ts
     │   │   │       └── unit/
@@ -1723,6 +1733,7 @@ src/
     │   │   │   ├── membership-row.factory.ts
     │   │   │   └── permission.factory.ts
     │   │   ├── integration/
+    │   │   │   ├── organization-api-key-race.integration.test.ts
     │   │   │   ├── organization-settings-setup-progress.integration.test.ts
     │   │   │   ├── tenancy-audit-trail.integration.test.ts
     │   │   │   ├── tenancy-detail-happy.integration.test.ts
@@ -1940,6 +1951,7 @@ src/
     │   │   │   │   │   ├── unit/
     │   │   │   │   │   │   ├── organization-notification-policy-tombstone-retention.processor.boundary.unit.test.ts
     │   │   │   │   │   │   ├── organization-notification-policy.controller.unit.test.ts
+    │   │   │   │   │   │   ├── organization-notification-policy.repository.db.unit.test.ts
     │   │   │   │   │   │   ├── organization-notification-policy.serializer.unit.test.ts
     │   │   │   │   │   │   ├── organization-notification-policy.service.unit.test.ts
     │   │   │   │   │   │   └── organization-notification-policy.validator.unit.test.ts
@@ -1964,6 +1976,7 @@ src/
     │   │   │   ├── organization-settings/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── unit/
+    │   │   │   │   │   │   ├── organization-mfa-active-organization.unit.test.ts
     │   │   │   │   │   │   ├── organization-mfa-policy.unit.test.ts
     │   │   │   │   │   │   ├── organization-settings.controller.unit.test.ts
     │   │   │   │   │   │   ├── organization-settings.serializer.unit.test.ts
@@ -1976,6 +1989,7 @@ src/
     │   │   │   │   │   ├── organization-settings.bulk.seed.ts
     │   │   │   │   │   └── organization-settings.faker.ts
     │   │   │   │   ├── i18n-locale.cache.ts
+    │   │   │   │   ├── organization-mfa-active-organization.ts
     │   │   │   │   ├── organization-mfa-policy.ts
     │   │   │   │   ├── organization-settings.constants.ts
     │   │   │   │   ├── organization-settings.controller.ts
@@ -1995,6 +2009,7 @@ src/
     │   │   │   │   ├── organization-tombstone-retention.processor.ts
     │   │   │   │   └── organization-tombstone-retention.worker.ts
     │   │   │   ├── organization-capability.ts
+    │   │   │   ├── organization-owner.ts
     │   │   │   ├── organization-provisioning.ts
     │   │   │   ├── organization.constants.ts
     │   │   │   ├── organization.controller.ts
@@ -2013,6 +2028,7 @@ src/
     │   │   │       ├── integration/
     │   │   │       │   └── permissions.integration.test.ts
     │   │   │       └── unit/
+    │   │   │       │   ├── assert-grantable-permissions.util.unit.test.ts
     │   │   │       │   ├── authorization.service.configuration.unit.test.ts
     │   │   │       │   ├── authorization.service.unit.test.ts
     │   │   │       │   ├── permission-cache-lock-order.policy.unit.test.ts
@@ -2047,10 +2063,12 @@ src/
     ├── upload/
     │   ├── __tests__/
     │   │   ├── integration/
+    │   │   │   ├── upload-confirm-race.integration.test.ts
     │   │   │   ├── upload-route-smoke.integration.test.ts
     │   │   │   └── upload.integration.test.ts
     │   │   ├── unit/
     │   │   │   ├── upload-bound-records.unit.test.ts
+    │   │   │   ├── upload-confirm-settlement.util.unit.test.ts
     │   │   │   ├── upload-content-type.util.unit.test.ts
     │   │   │   ├── upload-key-builders.unit.test.ts
     │   │   │   ├── upload-key-rules.property.unit.test.ts
@@ -2080,6 +2098,7 @@ src/
     │   │   ├── upload.bulk.seed.ts
     │   │   └── upload.faker.ts
     │   ├── utils/
+    │   │   ├── upload-confirm-settlement.util.ts
     │   │   ├── upload-content-type.util.ts
     │   │   ├── upload-svg.util.ts
     │   │   └── upload-thumbnail.util.ts
@@ -2357,6 +2376,7 @@ src/
     │   │   │   ├── mail-outbox.resend-idempotency-token.db.unit.test.ts
     │   │   │   ├── mail-outbox.retention.db.unit.test.ts
     │   │   │   ├── mail-outbox.scrub.db.unit.test.ts
+    │   │   │   ├── mail-tag.unit.test.ts
     │   │   │   ├── mail.processor.unit.test.ts
     │   │   │   └── resend-api.error.unit.test.ts
     │   ├── queues/
@@ -2404,6 +2424,8 @@ src/
     ├── observability/
     │   ├── __tests__/
     │   │   └── unit/
+    │   │   │   ├── bullmq-queue-gauges-refresh.unit.test.ts
+    │   │   │   ├── bullmq-queue-oldest-waiting.db.unit.test.ts
     │   │   │   ├── bullmq-trace-propagation.unit.test.ts
     │   │   │   ├── posthog.unit.test.ts
     │   │   │   ├── sentry-integrations.unit.test.ts
@@ -2482,9 +2504,12 @@ src/
     │   ├── dlq/
     │   │   ├── __tests__/
     │   │   │   └── unit/
+    │   │   │   │   ├── dead-letter-admin-alert.processor.db.unit.test.ts
+    │   │   │   │   ├── dead-letter-admin-alert.unit.test.ts
     │   │   │   │   ├── dead-letter-auto-retry-scan.db.unit.test.ts
     │   │   │   │   ├── dlq-auto-retry.processor.unit.test.ts
     │   │   │   │   └── dlq-auto-retry.worker.unit.test.ts
+    │   │   ├── dead-letter-admin-alert.processor.ts
     │   │   ├── dead-letter.repository.ts
     │   │   ├── dead-letter.schema.ts
     │   │   ├── dead-letter.ts
@@ -2501,14 +2526,17 @@ src/
     │   │   │   │   ├── provider-outage-pause.util.unit.test.ts
     │   │   │   │   ├── registry-scheduler-consistency.unit.test.ts
     │   │   │   │   ├── scheduler-registry-audit.unit.test.ts
+    │   │   │   │   ├── worker-clock-watch.unit.test.ts
     │   │   │   │   ├── worker-connection-budget.unit.test.ts
     │   │   │   │   ├── worker-failure-sanitizer.util.unit.test.ts
     │   │   │   │   ├── worker-queue-family.util.unit.test.ts
+    │   │   │   │   ├── worker-redis-watch.unit.test.ts
     │   │   │   │   └── worker-registration.registry.unit.test.ts
     │   │   ├── provider-outage-pause.util.ts
     │   │   ├── provider-pause.util.ts
     │   │   ├── scheduler-registry-audit.ts
     │   │   ├── shutdown-timing.util.ts
+    │   │   ├── worker-clock-watch.ts
     │   │   ├── worker-close.util.ts
     │   │   ├── worker-connection-budget.ts
     │   │   ├── worker-failure-sanitizer.util.ts
@@ -2519,6 +2547,7 @@ src/
     │   │   ├── worker-queue-family.constants.ts
     │   │   ├── worker-queue-family.util.ts
     │   │   ├── worker-queue-heartbeat.ts
+    │   │   ├── worker-redis-watch.ts
     │   │   └── worker-registration.registry.ts
     │   ├── bootstrap.ts
     │   ├── connection.ts
@@ -2765,13 +2794,15 @@ src/
     │   │   ├── __tests__/
     │   │   │   └── unit/
     │   │   │   │   ├── http-cache.util.unit.test.ts
-    │   │   │   │   └── rate-limit-ip-key.util.unit.test.ts
+    │   │   │   │   ├── rate-limit-ip-key.util.unit.test.ts
+    │   │   │   │   └── raw-body-route.registry.unit.test.ts
     │   │   ├── api-versioning.util.ts
     │   │   ├── fastify-server.util.ts
     │   │   ├── http-cache.util.ts
     │   │   ├── list-query.util.ts
     │   │   ├── pagination.util.ts
     │   │   ├── rate-limit-ip-key.util.ts
+    │   │   ├── raw-body-route.registry.ts
     │   │   ├── request.util.ts
     │   │   ├── response.util.ts
     │   │   ├── trust-proxy.util.ts
@@ -2796,6 +2827,7 @@ src/
     │   │   ├── audit-request-context.util.ts
     │   │   ├── database-timestamp.util.ts
     │   │   ├── event-loop-monitor.ts
+    │   │   ├── event-loop-stall-monitor.ts
     │   │   ├── gzip.util.ts
     │   │   ├── health-operational-metrics.util.ts
     │   │   ├── list-cap.util.ts
@@ -2806,6 +2838,7 @@ src/
     │   │   ├── readiness-probe-timeout.util.ts
     │   │   ├── readiness-probes.util.ts
     │   │   ├── redis-counter.util.ts
+    │   │   ├── server-clock.util.ts
     │   │   └── timeout-error.util.ts
     │   ├── security/
     │   │   ├── __tests__/
@@ -2828,10 +2861,15 @@ src/
     │   │   ├── webhook-signature.util.ts
     │   │   └── webhook-url.util.ts
     │   ├── text/
+    │   │   ├── blank-text.util.ts
     │   │   ├── csv.util.ts
     │   │   ├── email.util.ts
-    │   │   └── html-escape.util.ts
+    │   │   ├── html-escape.util.ts
+    │   │   └── storable-text.util.ts
     │   └── validation/
+    │   │   ├── __tests__/
+    │   │       └── unit/
+    │   │       │   └── omit-undefined.util.unit.test.ts
     │   │   ├── bullmq-job-validation.util.ts
     │   │   ├── file-magic.util.ts
     │   │   ├── omit-undefined.util.ts
@@ -2976,6 +3014,7 @@ src/
     │   ├── authz-runtime-coverage.global.test.ts
     │   ├── bullmq-key-prefix.global.test.ts
     │   ├── domain-consistency.global.test.ts
+    │   ├── enqueue-recovery.global.test.ts
     │   ├── ensure-openapi-spec.global-setup.ts
     │   ├── event-wiring-parity.global.test.ts
     │   ├── external-sdk-coverage.global.test.ts
@@ -3000,12 +3039,14 @@ src/
     │   ├── schema-rls-parity.global.test.ts
     │   ├── seed-public-id-entity.global.test.ts
     │   ├── serializer-response-leak.global.test.ts
+    │   ├── server-clock.global.test.ts
     │   ├── service-cross-domain-boundary.global.test.ts
     │   ├── stryker-mutate-paths.global.test.ts
     │   ├── system-validation.global.test.ts
     │   ├── test-hygiene.global.test.ts
     │   ├── test-suite-duplication.global.test.ts
     │   ├── user-identity-policy-organization-filter.global.test.ts
+    │   ├── utc-date-methods.global.test.ts
     │   ├── vitest-project-grouping.global.test.ts
     │   └── worker-readiness.global.test.ts
     ├── helpers/
@@ -3057,9 +3098,11 @@ src/
     │   ├── api/
     │   │   ├── api-contract.integration.test.ts
     │   │   ├── cursor-pagination.integration.test.ts
+    │   │   ├── framework-errors.integration.test.ts
     │   │   ├── openapi-response-validation.integration.test.ts
     │   │   ├── pagination-caps.integration.test.ts
-    │   │   └── scalar-reference.integration.test.ts
+    │   │   ├── scalar-reference.integration.test.ts
+    │   │   └── text-input-checks.integration.test.ts
     │   ├── auth/
     │   │   ├── admin-token-mfa.integration.test.ts
     │   │   └── email-login.integration.test.ts
@@ -3071,6 +3114,7 @@ src/
     │   │   ├── database-error-redaction.integration.test.ts
     │   │   ├── database-pool-priming.integration.test.ts
     │   │   ├── index-hygiene.integration.test.ts
+    │   │   ├── migration-notices.integration.test.ts
     │   │   ├── migration-rollback.integration.test.ts
     │   │   ├── migrations-backward.integration.test.ts
     │   │   ├── migrations-forward.integration.test.ts
@@ -3212,7 +3256,8 @@ src/
     │   │   ├── oauth-callback.security.test.ts
     │   │   ├── open-redirect.security.test.ts
     │   │   ├── privilege-escalation.security.test.ts
-    │   │   └── session-invalidation.security.test.ts
+    │   │   ├── session-invalidation.security.test.ts
+    │   │   └── strong-step-up-gate-matrix.security.test.ts
     │   ├── authz/
     │   │   ├── admin-only.security.test.ts
     │   │   ├── app-cross-organization-references.security.test.ts
@@ -3282,6 +3327,7 @@ src/
     │   │   ├── force-rls-policies-restrict.security.test.ts
     │   │   ├── membership-name-sort.security.test.ts
     │   │   ├── membership-search-resolver.security.test.ts
+    │   │   ├── notification-choices-resolver.security.test.ts
     │   │   ├── organization-provisioning-rls.security.test.ts
     │   │   ├── organization-repository-user-resolvers.security.test.ts
     │   │   ├── organization-rls-session.security.test.ts
@@ -3324,7 +3370,7 @@ src/
     │   │   ├── permission-cache-post-commit.policy.unit.test.ts
     │   │   ├── route-dto-presence.policy.unit.test.ts
     │   │   ├── snake-case-body-keys.policy.unit.test.ts
-    │   │   ├── stripe-webhook-ingress.policy.unit.test.ts
+    │   │   ├── webhook-ingress.policy.unit.test.ts
     │   │   └── zod-route-body-boundary.policy.unit.test.ts
     │   ├── bench/
     │   │   └── bench-runner.unit.test.ts
@@ -3336,6 +3382,7 @@ src/
     │   │   ├── ci-failure-issue.policy.unit.test.ts
     │   │   ├── ci-services.policy.unit.test.ts
     │   │   ├── cleanup-ghcr.policy.unit.test.ts
+    │   │   ├── code-scanning.policy.unit.test.ts
     │   │   ├── codegraph-git-hooks.policy.unit.test.ts
     │   │   ├── compose-stack.policy.unit.test.ts
     │   │   ├── db-shard-balance.policy.unit.test.ts
@@ -3406,7 +3453,9 @@ src/
     │   │   └── load-env-files.unit.test.ts
     │   ├── database/
     │   │   ├── organization-filter-audit.unit.test.ts
-    │   │   └── role-least-privilege-migration.policy.unit.test.ts
+    │   │   ├── postgres-unstorable-text.db.unit.test.ts
+    │   │   ├── role-least-privilege-migration.policy.unit.test.ts
+    │   │   └── updated-at-after-created-at.db.unit.test.ts
     │   ├── domains/
     │   │   └── catalog-memo.unit.test.ts
     │   ├── errors/
@@ -3488,6 +3537,7 @@ src/
     │   │   ├── encryption.middleware.unit.test.ts
     │   │   ├── error-handler-i18n-fallback.middleware.unit.test.ts
     │   │   ├── error-handler-timeout.middleware.unit.test.ts
+    │   │   ├── error-handler.middleware.framework-errors.unit.test.ts
     │   │   ├── error-handler.middleware.status-mapping.unit.test.ts
     │   │   ├── error-handler.middleware.unit.test.ts
     │   │   ├── health.middleware.unit.test.ts
@@ -3499,6 +3549,7 @@ src/
     │   │   ├── metrics.middleware.unit.test.ts
     │   │   ├── middleware-order.unit.test.ts
     │   │   ├── ops.middleware.unit.test.ts
+    │   │   ├── overload-guard-in-flight.middleware.unit.test.ts
     │   │   ├── overload-guard.middleware.unit.test.ts
     │   │   ├── rate-limit-fallback-store.unit.test.ts
     │   │   ├── rate-limit-presets.constants.unit.test.ts
@@ -3564,6 +3615,7 @@ src/
     │   │   ├── route-success-coverage.unit.test.ts
     │   │   ├── route-success-status.unit.test.ts
     │   │   ├── run-pre-commit-guard.unit.test.ts
+    │   │   ├── secrets-key-rotate.db.unit.test.ts
     │   │   ├── settle-check.config.unit.test.ts
     │   │   ├── settle-check.evaluate.unit.test.ts
     │   │   ├── validate-domain.unit.test.ts
@@ -3622,13 +3674,16 @@ src/
     │   │   ├── iteration-freeze.unit.test.ts
     │   │   ├── iteration-frontend-map.unit.test.ts
     │   │   ├── iteration-intake.unit.test.ts
+    │   │   ├── iteration-test-report.unit.test.ts
     │   │   ├── iteration.unit.test.ts
+    │   │   ├── lane-runs.unit.test.ts
     │   │   ├── load-test-monitor.unit.test.ts
     │   │   ├── local-captcha.unit.test.ts
     │   │   ├── local-database-logins.unit.test.ts
     │   │   ├── local-switches.unit.test.ts
     │   │   ├── mcp-previous-server-keys.unit.test.ts
     │   │   ├── merge-coverage-summary.unit.test.ts
+    │   │   ├── migration-selection.unit.test.ts
     │   │   ├── pre-push-steps.unit.test.ts
     │   │   ├── pre-push-tests.unit.test.ts
     │   │   ├── railway-deploy-image.unit.test.ts
@@ -3636,12 +3691,14 @@ src/
     │   │   ├── rotate-live-image-tags.unit.test.ts
     │   │   ├── route-catalog-auth.unit.test.ts
     │   │   ├── route-catalog-reader.unit.test.ts
+    │   │   ├── run-in-lane.unit.test.ts
     │   │   ├── run-parallel.unit.test.ts
     │   │   ├── script.unit.test.ts
     │   │   ├── selector-misses.unit.test.ts
     │   │   ├── sonar-gate.unit.test.ts
     │   │   ├── terminal-output.policy.unit.test.ts
     │   │   ├── test-selection.unit.test.ts
+    │   │   ├── test-stamp.unit.test.ts
     │   │   └── validate-environment-runtime.unit.test.ts
     │   ├── utils/
     │   │   ├── auth/
@@ -3670,12 +3727,14 @@ src/
     │   │   │   └── uuid.util.unit.test.ts
     │   │   ├── infrastructure/
     │   │   │   ├── audit-request-context.util.unit.test.ts
+    │   │   │   ├── event-loop-stall-monitor.unit.test.ts
     │   │   │   ├── list-cap.util.unit.test.ts
     │   │   │   ├── logger.util.unit.test.ts
     │   │   │   ├── postgres-error.util.unit.test.ts
     │   │   │   ├── process-memory-monitor.util.unit.test.ts
     │   │   │   ├── readiness-probe-timeout.util.unit.test.ts
     │   │   │   ├── readiness-probes.util.unit.test.ts
+    │   │   │   ├── server-clock.util.unit.test.ts
     │   │   │   └── timeout-error.util.unit.test.ts
     │   │   ├── security/
     │   │   │   ├── allowed-origins.util.unit.test.ts
@@ -3694,7 +3753,9 @@ src/
     │   │   │   ├── webhook-outbound-fetch.util.unit.test.ts
     │   │   │   └── webhook-url.util.unit.test.ts
     │   │   ├── text/
-    │   │   │   └── email.util.unit.test.ts
+    │   │   │   ├── blank-text.util.unit.test.ts
+    │   │   │   ├── email.util.unit.test.ts
+    │   │   │   └── storable-text.util.unit.test.ts
     │   │   └── validation/
     │   │   │   ├── bullmq-job-validation.unit.test.ts
     │   │   │   ├── file-magic.util.unit.test.ts
@@ -3711,6 +3772,7 @@ src/
     │   │   ├── idempotency-key.property.unit.test.ts
     │   │   ├── locale-hardcoded-fallbacks.policy.unit.test.ts
     │   │   ├── pagination-schema.property.unit.test.ts
+    │   │   ├── request-text-checks.unit.test.ts
     │   │   ├── subdomain-integration.policy.unit.test.ts
     │   │   └── uuid-schema.property.unit.test.ts
     │   ├── workers/

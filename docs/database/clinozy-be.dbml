@@ -585,7 +585,7 @@ Table app.leads {
   public_id varchar(28) [not null]
   retarget_reason varchar(160)
   source varchar(9)
-  status varchar(14) [not null]
+  status varchar(21) [not null]
   updated_at timestamptz [not null]
   updated_by_user_id bigint
 }
@@ -762,7 +762,7 @@ Table app.medical_sale_returns {
   pending_credit_id bigint
   public_id varchar(28) [not null]
   reason varchar(14) [not null]
-  refund_mode varchar(4) [not null]
+  refund_mode varchar(6) [not null]
   returned_by_membership_id bigint
 }
 
@@ -1755,6 +1755,7 @@ Note app.tasks {
 }
 
 Table audit.dead_letter_jobs {
+  admin_alerted_at timestamptz
   attempts_made int [not null]
   auto_retry_resolved_at timestamptz
   created_at timestamptz [not null]
@@ -1915,7 +1916,7 @@ Table auth.sessions {
   refresh_token_hash varchar(64)
   refresh_token_rotated_at timestamptz
   token_hash varchar(64) [not null, unique]
-  user_agent text
+  user_agent varchar(512)
   user_id bigint [not null]
 }
 
