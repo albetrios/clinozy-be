@@ -28,6 +28,7 @@ const ALLOWED_DUPLICATE_NUMBERS = new Set([
   200,
   201,
   204,
+  256, // independent bounds (permission rows of one role, an email tag's length at Resend)
   300,
   304,
   400,
