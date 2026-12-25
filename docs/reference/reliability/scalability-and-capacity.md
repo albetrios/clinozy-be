@@ -68,10 +68,10 @@ trips while each waiter would otherwise fail slowly at
 `DATABASE_POOL_ACQUIRE_TIMEOUT_MS`. Liveness, readiness and metrics paths bypass
 this guard.
 
-The default pool of 30 therefore admits 300 in-flight units of work: a
+The default pool of 70 therefore admits 700 in-flight units of work: a
 synchronized burst of 240 distinct users queues for a connection (bounded by
 `DATABASE_POOL_ACQUIRE_TIMEOUT_MS`) instead of receiving
-`database_pool_overload` 503s. The previous default of three (90 units) shed part
+`database_pool_overload` 503s. The previous default of three (90 units at the pool of 30 of that time) shed part
 of such a burst even with latency inside the SLO. Lower the ratio to fail fast
 earlier under sustained overload; keep acquisition timeouts and event-loop
 shedding enabled either way.
@@ -140,7 +140,7 @@ and concurrent-create paths race their unique indexes (Postgres `23505`):
 | Index the remaining FKs (organization purge scanned `auth.sessions`; user purge scanned `webauthn_credentials`) | **Done** — `migrations/20260923152433_index_uncovered_foreign_keys.sql` |
 | Retire redundant prefix indexes (four on `audit.logs` alone, maintained on every audit write) | **Done** — `migrations/20260923130000_drop_redundant_prefix_indexes.sql` |
 | Keep both true | **Gated** — `src/tests/integration/database/index-hygiene.integration.test.ts` fails on an FK without a usable index, or a B-tree index that leads another |
-| Centralize the per-worker `stalled` listener into `attachDeadLetterAndAlerting` | Proposed — 45 workers each attach identical boilerplate; centralizing makes it structural but changes log-event tags (`*.stalled` → `queue.job.stalled`), so it wants owner review |
+| Centralize the per-worker `stalled` listener into `attachDeadLetterAndAlerting` | Proposed — the 40 registered workers each attach identical boilerplate; centralizing makes it structural but changes log-event tags (`*.stalled` → `queue.job.stalled`), so it wants owner review |
 | Partition `audit.logs` + `webhook_delivery_attempts` by time | Proposed — high-volume append tables; range partitioning keeps retention deletes and recent-window reads cheap at scale (owner decision: ops project) |
 
 See also: [load-testing](../testing/load-testing.md) ·

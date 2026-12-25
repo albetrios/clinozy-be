@@ -78,7 +78,7 @@ cluster at **its own** pool size (process count × its own `DATABASE_POOL_MAX +
 DATABASE_MAINTENANCE_POOL_MAX`), so the service with the largest pool decides: lowering
 `DATABASE_POOL_MAX` on the API service alone still leaves the worker refusing to boot. Before scaling
 past five, either lower `DATABASE_POOL_MAX` on **every** service — at six processes to at most `63`
-(`6 × 73 = 438`), which still covers the worker's demand of 54 but not its burst headroom of 68, so
+(`6 × 73 = 438`), which still covers the worker's demand of 55 but not its burst headroom of 69, so
 the worker boot warns (see [Worker Postgres pool demand](#worker-postgres-pool-demand-per-process)
 below); seven processes cannot cover it — or raise the Neon compute size so `max_connections` grows.
 CI boots get the same arithmetic against the service Postgres (`100 − 10 = 90`):
