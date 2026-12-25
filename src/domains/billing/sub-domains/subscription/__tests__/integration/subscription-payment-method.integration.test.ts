@@ -151,23 +151,37 @@ describe('Billing cards — list, remove, make default', () => {
       .reply(200, stripeCardList(cards));
   }
 
+  /** Stripe's subscription as the default-card read asks for it, with its customer expanded. */
+  function nockReadDefaults(
+    subscriptionId: string,
+    defaults: { subscription?: string | null; customer?: string | null },
+  ) {
+    nock(STRIPE)
+      .get(`/v1/subscriptions/${subscriptionId}`)
+      .query((query) => Object.values(query).includes('customer'))
+      .reply(200, {
+        id: subscriptionId,
+        object: 'subscription',
+        default_payment_method: defaults.subscription ?? null,
+        customer: {
+          id: CUSTOMER_ID,
+          object: 'customer',
+          invoice_settings: { default_payment_method: defaults.customer ?? null },
+        },
+      });
+  }
+
   async function auditRows(action: string) {
     return getOperatorDatabase().select().from(audit_outbox).where(eq(audit_outbox.action, action));
   }
 
-  it('the list lists the cards with the customer default marked', async () => {
-    const { token } = await createCardContext();
+  it('lists the cards with the customer default marked', async () => {
+    const { token, providerSubscriptionId } = await createCardContext();
     nockListCards([
       stripeCard({ id: CARD_ID, customer: CUSTOMER_ID }),
       stripeCard({ id: SECOND_CARD_ID, customer: CUSTOMER_ID, last4: '1881' }),
     ]);
-    nock(STRIPE)
-      .get(`/v1/customers/${CUSTOMER_ID}`)
-      .reply(200, {
-        id: CUSTOMER_ID,
-        object: 'customer',
-        invoice_settings: { default_payment_method: SECOND_CARD_ID },
-      });
+    nockReadDefaults(providerSubscriptionId, { customer: SECOND_CARD_ID });
 
     const response = await injectAuthenticated(app, {
       url: testApiPath('/billing/payment-methods'),
@@ -195,13 +209,14 @@ describe('Billing cards — list, remove, make default', () => {
     ]);
   });
 
-  it('remove removes a card while another remains, and audits brand and last 4 only', async () => {
-    const { token } = await createCardContext();
+  it('removes a card while another remains, and audits brand and last 4 only', async () => {
+    const { token, providerSubscriptionId } = await createCardContext();
     nockRetrieveCard(stripeCard({ id: CARD_ID, customer: CUSTOMER_ID }));
     nockListCards([
       stripeCard({ id: CARD_ID, customer: CUSTOMER_ID }),
       stripeCard({ id: SECOND_CARD_ID, customer: CUSTOMER_ID }),
     ]);
+    nockReadDefaults(providerSubscriptionId, { subscription: SECOND_CARD_ID, customer: CARD_ID });
     nock(STRIPE)
       .post(`/v1/payment_methods/${CARD_ID}/detach`)
       .reply(200, stripeCard({ id: CARD_ID, customer: null }));
@@ -221,9 +236,10 @@ describe('Billing cards — list, remove, make default', () => {
   it.each(['ACTIVE', 'TRIALING', 'PAST_DUE'] as const)(
     'remove refuses the only card while a paid plan is %s — 409 default_card_in_use',
     async (status) => {
-      const { token } = await createCardContext({ status });
+      const { token, providerSubscriptionId } = await createCardContext({ status });
       nockRetrieveCard(stripeCard({ id: CARD_ID, customer: CUSTOMER_ID }));
       nockListCards([stripeCard({ id: CARD_ID, customer: CUSTOMER_ID })]);
+      nockReadDefaults(providerSubscriptionId, {});
 
       const response = await removeCard(token);
 
@@ -233,7 +249,62 @@ describe('Billing cards — list, remove, make default', () => {
     },
   );
 
-  it('remove removes the only card when no paid plan is on (an incomplete subscription)', async () => {
+  it.each([
+    ['the subscription’s default', { subscription: CARD_ID }],
+    ['the customer’s default, with none on the subscription', { customer: CARD_ID }],
+  ])(
+    'refuses to remove %s while a paid plan is on, though another card is on file',
+    async (_label, defaults) => {
+      const { token, providerSubscriptionId } = await createCardContext();
+      nockRetrieveCard(stripeCard({ id: CARD_ID, customer: CUSTOMER_ID }));
+      nockListCards([
+        stripeCard({ id: CARD_ID, customer: CUSTOMER_ID }),
+        stripeCard({ id: SECOND_CARD_ID, customer: CUSTOMER_ID }),
+      ]);
+      nockReadDefaults(providerSubscriptionId, defaults);
+
+      const response = await removeCard(token);
+
+      expect(response.statusCode).toBe(409);
+      expect(errorOf(response).reason).toBe('default_card_in_use');
+    },
+  );
+
+  it('of two cards removed at the same moment with no default set, one stays', async () => {
+    const { token, providerSubscriptionId } = await createCardContext();
+    const cards = [
+      stripeCard({ id: CARD_ID, customer: CUSTOMER_ID }),
+      stripeCard({ id: SECOND_CARD_ID, customer: CUSTOMER_ID }),
+    ];
+    let onFile = [...cards];
+    for (const card of cards) nockRetrieveCard(card);
+    nock(STRIPE)
+      .get('/v1/payment_methods')
+      .query(true)
+      .times(2)
+      .reply(200, () => stripeCardList(onFile));
+    nockReadDefaults(providerSubscriptionId, {});
+    nockReadDefaults(providerSubscriptionId, {});
+    let detachPath = '';
+    nock(STRIPE)
+      .post((path) => {
+        detachPath = path;
+        return path.endsWith('/detach');
+      })
+      .reply(200, async () => {
+        // Long enough for the other request to read the cards meanwhile, were it not held.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        onFile = onFile.filter((card) => !detachPath.includes(card.id));
+        return { object: 'payment_method' };
+      });
+
+    const responses = await Promise.all([removeCard(token), removeCard(token, SECOND_CARD_ID)]);
+
+    expect(responses.map((response) => response.statusCode).sort()).toEqual([204, 409]);
+    expect(onFile).toHaveLength(1);
+  });
+
+  it('removes the only card when no paid plan is on (an incomplete subscription)', async () => {
     const { token } = await createCardContext({ status: 'INCOMPLETE' });
     nockRetrieveCard(stripeCard({ id: CARD_ID, customer: CUSTOMER_ID }));
     nock(STRIPE)

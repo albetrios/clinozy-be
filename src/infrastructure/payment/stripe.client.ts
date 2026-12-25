@@ -244,7 +244,9 @@ export async function retrieveStripeSubscriptionSnapshot(
 
 /**
  * Creates a Stripe subscription in `default_incomplete` payment behaviour so the
- * platform can confirm the first PaymentIntent client-side before activation. Passes a
+ * platform can confirm the first PaymentIntent client-side before activation. The card that pays
+ * it becomes the subscription's default (`save_default_payment_method`, off at Stripe unless
+ * asked for): without it the first renewal would have no card to charge. Passes a
  * Stripe-native idempotency key when provided to make retries safe across HTTP attempts.
  */
 export async function createStripeSubscription(options: {
@@ -272,6 +274,7 @@ export async function createStripeSubscription(options: {
             trial_end: options.trialEnd,
             metadata: options.metadata,
             payment_behavior: 'default_incomplete' as const,
+            payment_settings: { save_default_payment_method: 'on_subscription' as const },
           }),
           options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined,
         );
@@ -666,14 +669,30 @@ export async function listStripePaymentMethods({
   );
 }
 
+/** The id of an expandable Stripe payment method reference, or `null` when it is not set. */
+function paymentMethodIdOf(
+  reference: string | Stripe.PaymentMethod | null | undefined,
+): string | null {
+  return (typeof reference === 'string' ? reference : reference?.id) ?? null;
+}
+
 /**
- * Retrieves the customer's default payment method id when set on invoice settings.
+ * The id of the card Stripe charges at the next renewal, in Stripe's own order: the live
+ * subscription's `default_payment_method`, else the customer's invoice default. `null` when neither
+ * is set.
+ *
+ * @remarks
+ * - **Algorithm:** one read — the subscription with its customer expanded, or the customer alone when
+ *   the organization has no Stripe subscription.
+ * - **Failure modes:** Stripe's errors propagate unwrapped through {@link outboundCall}.
  */
-export async function retrieveStripeCustomerDefaultPaymentMethodId({
+export async function retrieveStripeDefaultPaymentMethodId({
   customerId,
+  subscriptionId,
   requestId,
 }: {
   customerId: string;
+  subscriptionId: string | null;
   requestId?: string | undefined;
 }): Promise<string | null> {
   return outboundCall(
@@ -684,11 +703,14 @@ export async function retrieveStripeCustomerDefaultPaymentMethodId({
       rethrowIf: (error) => error instanceof Stripe.errors.StripeError,
       operation: async () => {
         const stripe = getStripeClient();
-        const customer = await stripe.customers.retrieve(customerId);
-        if (customer.deleted) return null;
-        const defaultPm = customer.invoice_settings?.default_payment_method;
-        if (!defaultPm) return null;
-        return typeof defaultPm === 'string' ? defaultPm : defaultPm.id;
+        const subscription = subscriptionId
+          ? await stripe.subscriptions.retrieve(subscriptionId, { expand: ['customer'] })
+          : null;
+        const subscriptionDefault = paymentMethodIdOf(subscription?.default_payment_method);
+        if (subscriptionDefault) return subscriptionDefault;
+        const customer = subscription?.customer ?? (await stripe.customers.retrieve(customerId));
+        if (typeof customer === 'string' || customer.deleted) return null;
+        return paymentMethodIdOf(customer.invoice_settings?.default_payment_method);
       },
     }),
   );

@@ -392,7 +392,7 @@
   "paymentProviderUnavailable": "El proveedor de pagos no está disponible temporalmente. Vuelve a intentarlo.",
   "paymentDeclined": "El método de pago fue rechazado. Use otro método de pago e inténtelo de nuevo.",
   "paymentProviderResourceMissing": "El proveedor de pagos ya no tiene este registro de facturación. Actualice e inténtelo de nuevo.",
-  "defaultCardInUse": "Es tu única tarjeta y tienes un plan de pago activo. Añade otra tarjeta antes de quitar esta.",
+  "defaultCardInUse": "El plan se cobra en esta tarjeta. Añade otra tarjeta o haz que otra sea la predeterminada y luego quita esta.",
   "subscriptionNotPastDue": "Solo una suscripción con el pago vencido o impagada puede reintentar su pago.",
   "noOpenInvoice": "Esta suscripción no tiene ninguna factura pendiente que pagar.",
   "paymentRetryFailed": {

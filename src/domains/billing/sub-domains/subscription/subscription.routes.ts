@@ -205,7 +205,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Remove payment method',
           description:
-            "Removes a card from the organization's Stripe customer. `{payment_method_id}` is Stripe's `pm_…` card id; a card that is not this organization's answers 404. The only card cannot be removed while a paid plan is on (active, past due, unpaid or trialing) — `409 default_card_in_use`; add another card first. Team organizations only. Requires SUBSCRIPTION_MANAGE permission.",
+            "Removes a card from the organization's Stripe customer. `{payment_method_id}` is Stripe's `pm_…` card id; a card that is not this organization's answers 404. While a paid plan is on (active, past due, unpaid or trialing) neither the only card nor the default one — the card the plan is charged to — can be removed: `409 default_card_in_use`; add another card or make another one the default first. Team organizations only. Requires SUBSCRIPTION_MANAGE permission.",
           tags: ['Subscription'],
           params: paymentMethodIdParamsDto,
         },

@@ -392,7 +392,7 @@
   "paymentProviderUnavailable": "The payment provider is temporarily unavailable. Please try again.",
   "paymentDeclined": "The payment method was declined. Use another payment method and try again.",
   "paymentProviderResourceMissing": "The payment provider no longer has this billing record. Refresh and try again.",
-  "defaultCardInUse": "This is your only card and a paid plan is on. Add another card before removing this one.",
+  "defaultCardInUse": "The plan is charged to this card. Add another card or make another one the default, then remove this one.",
   "subscriptionNotPastDue": "Only a past-due or unpaid subscription can retry its payment.",
   "noOpenInvoice": "This subscription has no unpaid invoice to pay.",
   "paymentRetryFailed": {

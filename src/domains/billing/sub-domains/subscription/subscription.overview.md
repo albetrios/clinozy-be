@@ -57,7 +57,8 @@ stateDiagram-v2
 
 - **Cards live only in Stripe** — no table. `GET /billing/payment-methods` lists the customer's cards with `is_default`; `DELETE /billing/payment-methods/{payment_method_id}` detaches one; `POST …/{payment_method_id}/default` (`X-Idempotency-Key`) sets the customer's `invoice_settings.default_payment_method` and the live Stripe subscription's `default_payment_method`, then answers the cards.
 - **`{payment_method_id}` is Stripe's `pm_…` id** — a non-entity path parameter, shape-checked by `paymentMethodIdParamsDto` (`PAYMENT_METHOD_ID_PATTERN`; a malformed id is a `400`) and ownership-checked against the organization's customer (`retrieveStripePaymentMethod`: no customer, no such card and another customer's card all answer the same `404`).
-- **The last card stays while a paid plan is on**: with a Stripe subscription in `CARD_REQUIRED_SUBSCRIPTION_STATUSES` (`ACTIVE`, `PAST_DUE`, `UNPAID`, `TRIALING`), removing the only card is `409 default_card_in_use`.
+- **The card a paid plan is charged to stays**: with a Stripe subscription in `CARD_REQUIRED_SUBSCRIPTION_STATUSES` (`ACTIVE`, `PAST_DUE`, `UNPAID`, `TRIALING`), removing the only card or the default one is `409 default_card_in_use` — Stripe does not move the default to another card, so the next renewal would have nothing to charge. The two card changes run one at a time per organization (a Redis lock).
+- **The default is the subscription's card, else the customer's** — Stripe's own order (`retrieveStripeDefaultPaymentMethodId`). The card that pays the first invoice becomes the subscription's default (`save_default_payment_method: on_subscription` on create; Stripe leaves it off unless asked).
 - Team organizations only (`422` on a personal one); audit `billing.payment_method.delete` / `.set_default` (WARNING, brand and last four digits only).
 
 ## Payment retry

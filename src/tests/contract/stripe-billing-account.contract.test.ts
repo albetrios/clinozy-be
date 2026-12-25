@@ -5,7 +5,7 @@ import {
   setStripeCustomerDefaultPaymentMethod,
   listStripeInvoices,
   listStripePaymentMethods,
-  retrieveStripeCustomerDefaultPaymentMethodId,
+  retrieveStripeDefaultPaymentMethodId,
   retrieveStripeSubscriptionPaymentClientSecret,
 } from '@/infrastructure/payment/stripe.client.js';
 import nock from 'nock';
@@ -137,20 +137,21 @@ describe('Stripe billing-account read + setup contract (`stripe.client`)', () =>
     expect(paymentMethods[0]?.card?.brand).toBe('visa');
   });
 
-  test('retrieveStripeCustomerDefaultPaymentMethodId reads invoice_settings.default_payment_method', async () => {
+  test('retrieveStripeDefaultPaymentMethodId reads invoice_settings.default_payment_method', async () => {
     nock(stripeOutboundApiHostname)
       .get(`/v1/customers/${contractCustomerId}`)
       .matchHeader('authorization', /^Bearer /)
       .reply(200, customerDefaultPaymentMethodFixture);
 
-    const defaultPaymentMethodId = await retrieveStripeCustomerDefaultPaymentMethodId({
+    const defaultPaymentMethodId = await retrieveStripeDefaultPaymentMethodId({
       customerId: contractCustomerId,
+      subscriptionId: null,
     });
 
     expect(defaultPaymentMethodId).toBe('pm_1CONTRACTfixtureDEFAULT');
   });
 
-  test('retrieveStripeCustomerDefaultPaymentMethodId returns null when no default is set', async () => {
+  test('retrieveStripeDefaultPaymentMethodId returns null when no default is set', async () => {
     nock(stripeOutboundApiHostname)
       .get(`/v1/customers/${contractCustomerId}`)
       .reply(200, {
@@ -160,9 +161,42 @@ describe('Stripe billing-account read + setup contract (`stripe.client`)', () =>
       });
 
     await expect(
-      retrieveStripeCustomerDefaultPaymentMethodId({ customerId: contractCustomerId }),
+      retrieveStripeDefaultPaymentMethodId({
+        customerId: contractCustomerId,
+        subscriptionId: null,
+      }),
     ).resolves.toBeNull();
   });
+
+  // Stripe charges the subscription's own default first, the customer's only when it has none.
+  test.each([
+    ['pm_1CONTRACTsubscription', 'pm_1CONTRACTsubscription'],
+    [null, 'pm_1CONTRACTcustomer'],
+  ])(
+    'retrieveStripeDefaultPaymentMethodId with a subscription default of %s reads %s',
+    async (subscriptionDefault, expected) => {
+      nock(stripeOutboundApiHostname)
+        .get('/v1/subscriptions/sub_CONTRACTfixture01')
+        .query((query) => Object.values(query).includes('customer'))
+        .reply(200, {
+          id: 'sub_CONTRACTfixture01',
+          object: 'subscription',
+          default_payment_method: subscriptionDefault,
+          customer: {
+            id: contractCustomerId,
+            object: 'customer',
+            invoice_settings: { default_payment_method: 'pm_1CONTRACTcustomer' },
+          },
+        });
+
+      await expect(
+        retrieveStripeDefaultPaymentMethodId({
+          customerId: contractCustomerId,
+          subscriptionId: 'sub_CONTRACTfixture01',
+        }),
+      ).resolves.toBe(expected);
+    },
+  );
 
   test('createStripeSetupIntent POSTs customer + card type and returns the client_secret', async () => {
     nock(stripeOutboundApiHostname)
