@@ -23,6 +23,7 @@ import {
   EMPTY_DAY_CLOSE_FIGURES,
 } from './day-closes.repository.js';
 import { day_closes } from './day-closes.schema.js';
+import { DAY_CLOSE_AUTO_CLOSE_BELOW_ZERO_REASON } from './workers/day-close-auto-close.constants.js';
 
 /** What a step writes to the day's events after its row (B27). */
 interface PendingDayEvent {
@@ -42,6 +43,18 @@ export function expectedCashOf({
   figures: DayCloseFigures;
 }): number {
   return (paiseOf(openingCash) + paiseOf(figures.cash_in) - paiseOf(figures.cash_out)) / 100;
+}
+
+/**
+ * B26: what the auto-close worker counts — the expected cash, or nothing with a reason when more
+ * cash left than the drawer held (a count is never below zero).
+ */
+export function autoCloseCountOf(expectedCash: number): {
+  counted: number;
+  differenceReason: string | null;
+} {
+  if (expectedCash >= 0) return { counted: expectedCash, differenceReason: null };
+  return { counted: 0, differenceReason: DAY_CLOSE_AUTO_CLOSE_BELOW_ZERO_REASON };
 }
 
 /** The caller's membership (null for an API key or the worker). */

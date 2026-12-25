@@ -41,4 +41,5 @@ Closing locks the day's money (B6); the auto-close worker (WC-39) closes the day
   `text` is an English log line with that moment's figures (a reopen's: the reason as typed); a
   client renders by `kind` and the day's figures (D81 PAY-M4).
 - **Auto close (B26):** a day still open at the end of the day after it closes with the count
-  taken as expected (`close_kind = auto`); money on a day nobody opened opens it first.
+  taken as expected (`close_kind = auto`); money on a day nobody opened opens it first. An
+  expected cash below zero is counted as nothing, with a difference reason.
