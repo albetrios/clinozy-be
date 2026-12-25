@@ -89,7 +89,9 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    after a cutoff (`mail-outbox-sweeper`, `webhook-delivery-reclaim`,
    `stripe-webhook-event-reclaim`, `subscription-seat-reconcile`,
    `reclaim-pending-user-data-exports`). Table: [When Redis refuses the
-   enqueue](workers-and-events.md#when-redis-refuses-the-enqueue).
+   enqueue](workers-and-events.md#when-redis-refuses-the-enqueue). **(test)**
+   `enqueue-recovery.global.test.ts` — every producer and every job name not itself scheduled names
+   its sweep or the reason it is not recovered.
 7. A queue may set a **rate limiter** only for a real provider limit (mail:
    `RESEND_MAX_REQUESTS_PER_SECOND`, counted across every replica). Put urgent work ahead with
    `priority` lanes (sign-in mail before bulk), not with a second queue.

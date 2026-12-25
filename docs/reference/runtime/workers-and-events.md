@@ -89,7 +89,7 @@ Producers fail fast while Redis is unreachable or full (`noeviction` rejects wri
 | Notification | row written, then deleted when its dispatch fails | not recovered — dropped by design |
 | Data export | `auth.user_data_exports` row, left `pending` | `reclaim-pending-user-data-exports` — a repeatable job on the export queue itself, every 5 min, re-enqueues exports still `pending` after 5 min; the job id is the export's public id |
 
-An enqueue failure never marks an outbox row failed: it leaves the row for its sweep.
+An enqueue failure never marks an outbox row failed: it leaves the row for its sweep. Every producer and every job name not itself scheduled is listed with its recovery — a sweep the scheduler registers, or why it is not recovered — in `src/tests/global/enqueue-recovery.global.test.ts`.
 
 ### Prometheus metrics (BullMQ)
 
