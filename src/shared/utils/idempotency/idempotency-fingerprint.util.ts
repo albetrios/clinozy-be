@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isSensitiveKey } from '@/shared/utils/security/sensitive-redaction.util.js';
+import { isSecretKey } from '@/shared/utils/security/sensitive-redaction.util.js';
 
 /**
  * Route patterns that must never participate in idempotency caching (token or secret issuance).
@@ -22,15 +22,17 @@ const IDEMPOTENCY_EXCLUDED_ROUTE_PATTERNS: RegExp[] = [
 ];
 
 /**
- * JSON field names whose presence in a cached response body would expose secrets.
+ * Exact JSON field names that expose a secret when a response body carries them with a value.
  *
  * @remarks
  * sec-C/M finding #12: the prior 4-name allowlist let many secret-bearing fields slip
  * through (`token`, `secret`, `password_reset_token`, `verification_token`,
  * `mfa_recovery_code`, `private_key`, `csrf_token`, etc.). The fingerprint helper now
- * pairs this allowlist with a substring-match fall-back via {@link isSensitiveKey}
- * (same matcher Pino redaction uses), failing closed on any field whose name carries a
- * sensitive fragment. The named allowlist is retained as a fast path / regression doc.
+ * pairs this allowlist with a substring-match fall-back via {@link isSecretKey} (the secret
+ * fragments, which Pino redaction hides too), failing closed on any field whose name carries a
+ * secret fragment. Personal data the logs hide but the API returns (`email`, `phone`, …) is not a
+ * secret, so its responses stay cacheable and replayable. The named allowlist is retained as a
+ * fast path / regression doc.
  */
 const IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES = new Set([
   'access_token',
@@ -38,7 +40,7 @@ const IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES = new Set([
   'mfa_session_token',
   'refresh_token',
   // route-audit-#3: single-use / signed-URL secrets returned exactly once whose names carry no
-  // sensitive fragment, so `isSensitiveKey` misses them — without this they get neither the
+  // secret fragment, so `isSecretKey` misses them — without this they get neither the
   // `cache-control: no-store` response header (compress.middleware) nor exclusion from the
   // idempotency response cache. `recovery_codes` = plaintext MFA-bypass codes; `download_url`
   // (GDPR data export) and `upload_url` (upload presign) embed time-boxed `X-Amz-Signature` grants.
@@ -50,6 +52,15 @@ const IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES = new Set([
   'file_url',
   'thumbnail_url',
 ]);
+
+/**
+ * True when a JSON field name marks a secret: one of the exact
+ * {@link IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES} or a name holding a secret fragment
+ * ({@link isSecretKey}). Reads the name only: the field's value is the caller's to weigh.
+ */
+function isSecretResponseFieldName(key: string): boolean {
+  return IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES.has(key) || isSecretKey(key);
+}
 
 /**
  * Normalizes a request path for idempotency fingerprinting: strips the query string and
@@ -160,13 +171,15 @@ function objectContainsSecretField(value: unknown): boolean {
   }
   if (typeof value === 'object') {
     for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-      // sec-C/M #12: layered guard. The named allowlist is the fast path /
-      // regression doc for the four most-exposed fields; `isSensitiveKey` is the
-      // broad backstop that catches `token`, `secret`, `password`, `credential`,
-      // `cookie`, `jwt`, `private_key`, and similar substrings. Failing closed
-      // on either match is the same trade-off Pino redaction already accepts.
-      if (IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES.has(key)) return true;
-      if (isSensitiveKey(key)) return true;
+      // sec-C/M #12: layered guard (`isSecretResponseFieldName`). The named allowlist is the
+      // fast path / regression doc for the exact names (some carry no fragment); `isSecretKey` is
+      // the broad backstop that catches `token`, `secret`, `password`, `credential`, `cookie`,
+      // `jwt`, `private_key`, and similar substrings. Failing closed on either match is the same
+      // trade-off Pino redaction already accepts.
+      // A secret-named field whose value is `null` (or absent) holds no secret: a create that
+      // answers `file_url: null` must stay replayable, or a retry would run the write again.
+      const holdsValue = nested !== null && nested !== undefined;
+      if (holdsValue && isSecretResponseFieldName(key)) return true;
       if (objectContainsSecretField(nested)) return true;
     }
     return false;
@@ -176,7 +189,7 @@ function objectContainsSecretField(value: unknown): boolean {
 
 /**
  * sec-C/M #12: substrings that indicate the body almost certainly carries a secret-bearing
- * field when JSON parsing fails. Mirrors the broader `isSensitiveKey` matcher but operates on
+ * field when JSON parsing fails. Mirrors the broader `isSecretKey` matcher but operates on
  * raw bytes — the parse-failure branch never sees parsed keys, so a coarse string search is
  * the only available signal. Match on the JSON-quoted form (`"<fragment>"`) and on adjacent
  * snake_case fragments (`_<fragment>"` / `<fragment>_`) to keep false positives bounded.
@@ -196,6 +209,13 @@ const RESPONSE_BODY_SECRET_FRAGMENTS = [
 /**
  * Returns true when a serialized HTTP response body carries token or raw-secret fields and must
  * not be written to the idempotency Redis cache.
+ *
+ * @remarks
+ * A field counts when {@link isSecretResponseFieldName} answers true for its name and it holds a
+ * value: a secret-named field holding `null` (or absent) does not count. A body that is not JSON
+ * falls back to a substring scan of {@link RESPONSE_BODY_SECRET_FRAGMENTS}. The compression
+ * middleware reuses this matcher, so its `no-store` / `identity-no-compress` choice follows the
+ * same rule as the idempotency cache.
  */
 export function responseBodyContainsSecretFields(body: string): boolean {
   try {

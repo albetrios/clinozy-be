@@ -63,14 +63,17 @@ const compressMiddlewareInner: FastifyPluginAsync = async (app) => {
   // Cache-control is hardened too: even if a proxy strips the suppression encoding, no
   // cache should retain a secret-bearing body. The detection reuses the same
   // {@link responseBodyContainsSecretFields} matcher that gates idempotency caching
-  // (sec-C/M #12) — one source of truth.
+  // (sec-C/M #12) — one source of truth: a field counts when `isSecretResponseFieldName` answers
+  // true for its name and it holds a value; a secret-named field holding `null` does not count.
   // Fast-path: a cheap substring pre-scan lets the 95%+ of secret-free responses skip the
   // expensive JSON.parse + recursive walk inside {@link responseBodyContainsSecretFields}.
   //
   // INVARIANT — this list MUST remain a *superset* of every fragment the canonical matcher
   // catches; otherwise a secret-bearing body would skip the no-store/no-compress hardening
-  // (a BREACH / cache-leak regression). It mirrors, as bare (un-quoted) lowercase substrings:
-  //   • SENSITIVE_KEY_FRAGMENTS               (sensitive-redaction.util.ts — `isSensitiveKey`)
+  // (a BREACH / cache-leak regression). It mirrors, as bare (un-quoted) lowercase substrings, the
+  // two halves of `isSecretResponseFieldName` (idempotency-fingerprint.util.ts):
+  //   • SECRET_KEY_FRAGMENTS                  (sensitive-redaction.util.ts — `isSecretKey`; the
+  //     personal data the logs also hide, an email included, is not a secret here)
   //   • IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES (idempotency-fingerprint.util.ts)
   // Bare matching only ever over-triggers (a false positive merely runs the full check), so it
   // cannot produce a false negative. The superset property is pinned by the compress unit test.
@@ -85,7 +88,6 @@ const compressMiddlewareInner: FastifyPluginAsync = async (app) => {
     'key', // api_key, raw_key, private_key, encryption_key, access_key_id
     'authorization',
     'session', // session_id
-    'email',
     'recovery_code', // recovery_codes
     'download_url',
     'upload_url',

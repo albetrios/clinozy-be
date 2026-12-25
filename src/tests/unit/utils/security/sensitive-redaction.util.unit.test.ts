@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { DrizzleQueryError } from 'drizzle-orm';
 import {
+  isSecretKey,
   isSensitiveKey,
   listDatabaseErrorMessages,
+  PERSONAL_DATA_KEY_FRAGMENTS,
   redactSensitive,
   sanitizeDatabaseError,
   redactSensitiveQueryString,
   redactSensitiveUrl,
+  SECRET_KEY_FRAGMENTS,
   SENSITIVE_KEY_FRAGMENTS,
   SENSITIVE_REDACTION_PLACEHOLDER,
 } from '@/shared/utils/security/sensitive-redaction.util.js';
@@ -29,6 +32,58 @@ describe('redaction single-source invariant (audit #27)', () => {
     for (const path of barePaths) {
       expect(isSensitiveKey(path)).toBe(true);
     }
+  });
+});
+
+// The logs hide a patient's or contact's personal data, but a response may carry it and the
+// idempotency layer may replay it: the log list is the secret list plus the personal data.
+describe('the log list and the secret list', () => {
+  it('derives the log list from the secrets and the personal data — one source, no drift', () => {
+    expect(SENSITIVE_KEY_FRAGMENTS).toEqual([
+      ...SECRET_KEY_FRAGMENTS,
+      ...PERSONAL_DATA_KEY_FRAGMENTS,
+    ]);
+  });
+
+  it.each([
+    'email',
+    'is_email_verified',
+    'primary_phone',
+    'full_name',
+    'first_name',
+    'last_name',
+    'date_of_birth',
+    'address_line_one',
+    'note',
+    'notes',
+    'delete_note',
+  ])('hides %s in logs but does not call it a secret', (key) => {
+    expect(isSensitiveKey(key)).toBe(true);
+    expect(isSecretKey(key)).toBe(false);
+  });
+
+  it.each(['access_token', 'client_secret', 'password', 'raw_key', 'Authorization'])(
+    'calls %s a secret, and hides it in logs',
+    (key) => {
+      expect(isSecretKey(key)).toBe(true);
+      expect(isSensitiveKey(key)).toBe(true);
+    },
+  );
+
+  it('masks a contact in a logged object and keeps its id', () => {
+    const redacted = redactSensitive({
+      contact: { id: 'con_1', first_name: 'Riya', phone: '+919812345678', notes: 'Prefers calls' },
+      notificationPublicId: 'ntf_1',
+    });
+    expect(redacted).toEqual({
+      contact: {
+        id: 'con_1',
+        first_name: SENSITIVE_REDACTION_PLACEHOLDER,
+        phone: SENSITIVE_REDACTION_PLACEHOLDER,
+        notes: SENSITIVE_REDACTION_PLACEHOLDER,
+      },
+      notificationPublicId: 'ntf_1',
+    });
   });
 });
 
