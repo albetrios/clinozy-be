@@ -10,7 +10,7 @@
 # below) already gives us "rebuild only when lockfile changes", which is the
 # dominant speed-up.
 
-ARG NODE_VERSION=24.21.0
+ARG NODE_VERSION=24.23.0
 
 FROM node:${NODE_VERSION}-bookworm-slim
 
@@ -37,7 +37,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
 
 RUN corepack enable \
-  && corepack prepare pnpm@12.8.1 --activate
+  && corepack prepare pnpm@12.10.1 --activate
 RUN pnpm install --frozen-lockfile
 
 COPY . .

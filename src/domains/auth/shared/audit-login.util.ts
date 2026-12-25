@@ -13,12 +13,7 @@ import { verifyAccessToken } from '@/shared/utils/security/jwt.util.js';
  * adding a separate column.
  */
 export type LoginAuditSource =
-  | 'password'
-  | 'email_code'
-  | 'webauthn'
-  | 'mfa_totp'
-  | 'mfa_recovery_code'
-  | `oauth_${string}`;
+  'password' | 'email_code' | 'webauthn' | 'mfa_totp' | 'mfa_recovery_code' | `oauth_${string}`;
 
 /**
  * Subset of the first-factor auth result that carries enough to identify the

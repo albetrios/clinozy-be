@@ -16,10 +16,7 @@ import type { UserSettingsOutput } from '@/domains/user/sub-domains/user-setting
 import type { UserContainer } from './user.container.js';
 
 type AdminUserAuditAction =
-  | 'user.admin.update'
-  | 'user.admin.delete'
-  | 'user.admin.suspend'
-  | 'user.admin.unsuspend';
+  'user.admin.update' | 'user.admin.delete' | 'user.admin.suspend' | 'user.admin.unsuspend';
 
 function getUserIdParam(request: FastifyRequest): string {
   return validatePublicIdParam({

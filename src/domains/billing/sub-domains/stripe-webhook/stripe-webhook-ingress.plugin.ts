@@ -53,8 +53,10 @@ export const stripeWebhookIngressPlugin: FastifyPluginAsync = async (application
         'stripe.webhook.verified',
       );
     } catch (error) {
+      // Never the message: from stripe 23.2.0 a mismatched secret is described by its length and last
+      // four characters, and any caller can trigger this line.
       logger.error(
-        { error: error instanceof Error ? error.message : String(error) },
+        { errorName: error instanceof Error ? error.name : undefined },
         'stripe.webhook.verification_failed',
       );
       throw new ValidationError('errors:stripeWebhookVerificationFailed');
