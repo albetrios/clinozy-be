@@ -123,8 +123,19 @@ function readStamp(path: string): TestStamp | null {
 }
 
 /**
+ * Environment variables that make a test run cover less than its command says: the CI shard filters
+ * (`tooling/vitest/projects.ts`) and the switch that skips the database suites.
+ */
+const NARROWING_VARIABLES = [
+  'VITEST_DOMAIN_FILTER',
+  'VITEST_SECURITY_SLICE',
+  'VITEST_SKIP_DATABASE',
+] as const;
+
+/**
  * Record that `check` passed on `tree` (hashed when the run started; `startedAt` is the lane's own
- * start). Never throws: a stamp that cannot be written only means the next run reruns.
+ * start). A run narrowed by the environment ({@link NARROWING_VARIABLES}) records nothing. Never
+ * throws: a stamp that cannot be written only means the next run reruns.
  */
 export function recordGreenCheck(options: {
   cwd: string;
@@ -137,6 +148,7 @@ export function recordGreenCheck(options: {
   files?: readonly string[];
   startedAt?: string;
 }): void {
+  if (options.check !== 'sonar' && NARROWING_VARIABLES.some((name) => process.env[name])) return;
   try {
     const directory = stampDirectory(options.cwd);
     if (!(directory && options.tree)) return;

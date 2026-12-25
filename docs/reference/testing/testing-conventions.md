@@ -324,8 +324,9 @@ A later run of the same check — `test:select --run` per lane, `test:pre-push` 
 the files changed since the stamped tree go through the selector, and the check is reused when that
 selection picks nothing in its projects (SonarQube: when no code file, `package.json` or lockfile
 changed). A `selected` stamp counts only for the same merge base, and only when it ran every test
-file the new run needs (it records them) — a filtered run (`--changed-only`, `--exclude`, `--files`)
-writes no stamp. It prints `reused — <why>` or `run — <why>`; anything uncertain reruns. `--fresh`
+file the new run needs (it records them) — a filtered run (`--changed-only`, `--exclude`, `--files`,
+or a `VITEST_DOMAIN_FILTER`, `VITEST_SECURITY_SLICE` or `VITEST_SKIP_DATABASE` environment) writes no
+stamp. It prints `reused — <why>` or `run — <why>`; anything uncertain reruns. `--fresh`
 (`test:select`, `sonar:scan`) ignores the stamps, and is the answer after a change to an ignored file
 the tests read (the machine-local env file). So the push after a green Close reruns nothing; after a
 docs-only commit, only a check whose tests read those docs reruns — usually the fast lane, whose

@@ -13,7 +13,7 @@ import {
   stillProven,
   workingTreeHash,
 } from '@tooling/vitest/test-stamp.util.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * `from '<path>'` for a fixture import line, built from the path so the from-alias sequence never
@@ -33,7 +33,17 @@ const selection =
   (projects: Record<string, string[]>, mode: TestSelection['mode'] = 'selected') =>
   () => ({ mode, reasons: ['test'], projects, why: {} });
 
-afterEach(() => removeScratchFolders());
+// The suite itself may run under one of these (CI's unit lane sets VITEST_SKIP_DATABASE).
+beforeEach(() => {
+  for (const name of ['VITEST_DOMAIN_FILTER', 'VITEST_SECURITY_SLICE', 'VITEST_SKIP_DATABASE']) {
+    vi.stubEnv(name, undefined);
+  }
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  removeScratchFolders();
+});
 
 /**
  * Rule T-4: a green check is stamped under `.git/` against the working tree
@@ -137,6 +147,25 @@ describe('green-run stamps', () => {
     expect(reuse({ base: 'base-a', files: ['a.test.ts'], needsFull: true })).toBe(false);
     expect(findReusableCheck({ cwd: root, check: 'sonar' }).reused).toBe(false);
   });
+
+  it.each(['VITEST_DOMAIN_FILTER', 'VITEST_SECURITY_SLICE', 'VITEST_SKIP_DATABASE'])(
+    'records nothing for a run %s narrowed',
+    (name) => {
+      const root = createTestGitRepository({ prefix: 'stamp-narrow-', files: FILES });
+      const tree = workingTreeHash(root);
+      vi.stubEnv(name, 'rest');
+      recordGreenCheck({
+        cwd: root,
+        tree,
+        check: 'tests:db-bound',
+        scope: 'full',
+        command: 'pnpm test',
+      });
+      expect(
+        findReusableCheck({ cwd: root, check: 'tests:db-bound', needsFull: true }).reused,
+      ).toBe(false);
+    },
+  );
 
   it('never lets a selected run overwrite a full stamp of the same tree', () => {
     const root = createTestGitRepository({ prefix: 'stamp-keep-', files: FILES });
