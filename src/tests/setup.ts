@@ -49,6 +49,11 @@ process.env.MAIL_RESERVED_DOMAIN_SKIP_ENABLED = 'false';
 // build clinics with no subscription — pin it OFF with a plain assignment so a machine that switched
 // it on in `.env.local` does not turn their writes into 403s. The suites that cover it switch it on.
 process.env.BILLING_READ_ONLY_ENFORCED = 'false';
+// `API_DOCS_BASE_URL` is optional: a developer's env files set it, CI does not, and every error body's
+// `documentation_url` follows it — so a suite asserting that field passed locally and failed in CI.
+// Pin one value so every run sees the same error body. The unset case is covered by
+// `error-handler.middleware.unit.test.ts`.
+process.env.API_DOCS_BASE_URL = 'https://api-docs.test/errors';
 // Category-B security flags now default to their HARDENED value everywhere; the harness sets the
 // relaxed values explicitly (previously implied by the non-production runtime) so e2e behaves as
 // before: captcha bypass, Referer-fallback origin check, empty webhook allowlist, and unauthenticated
