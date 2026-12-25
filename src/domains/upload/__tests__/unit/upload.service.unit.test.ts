@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   ConflictError,
   ForbiddenError,
@@ -77,6 +77,7 @@ describe('UploadService', () => {
     create: vi.fn().mockResolvedValue(uploadRow),
     findByPublicId: vi.fn().mockResolvedValue(uploadRow),
     findByPublicIdForUser: vi.fn().mockResolvedValue(uploadRow),
+    findByIdForUpdate: vi.fn(),
     findActiveByUserIdAfter: vi.fn().mockResolvedValue([uploadRow]),
     findActiveByOrganizationIdAfter: vi.fn().mockResolvedValue([]),
     markStatus: vi.fn().mockResolvedValue(uploadRow),
@@ -95,11 +96,15 @@ describe('UploadService', () => {
 
   const userService = {
     requireUserRecordByPublicId: vi.fn().mockResolvedValue(user),
+    // The delete's in-use check: no profile photo shows the upload unless a test says so.
+    isAvatarFileKey: vi.fn().mockResolvedValue(false),
   } as unknown as UserService;
 
   const organizationService = {
     requireOrganizationByPublicId: vi.fn().mockResolvedValue({ id: 10, public_id: 'org_public' }),
     findOrganizationByInternalId: vi.fn().mockResolvedValue({ id: 10, public_id: 'org_public' }),
+    // The delete's in-use check: no clinic logo shows the upload unless a test says so.
+    isLogoFileKey: vi.fn().mockResolvedValue(false),
   } as unknown as OrganizationService;
 
   const objectStorage = createObjectStoragePortMock();
@@ -120,9 +125,17 @@ describe('UploadService', () => {
       UPLOAD_MAX_PENDING_PER_ORGANIZATION: 2_000,
     } as ReturnType<typeof getEnv>);
     vi.mocked(repository.findByPublicId).mockResolvedValue(uploadRow as never);
+    // The row lock confirm and delete take re-reads the row the load found — unchanged since,
+    // unless a test says a concurrent confirm or delete moved it meanwhile.
+    vi.mocked(repository.findByIdForUpdate).mockImplementation(
+      (async () =>
+        vi.mocked(repository.findByPublicId).mock.results.at(-1)?.value ?? null) as never,
+    );
     vi.mocked(repository.softDeleteById).mockResolvedValue(uploadRow as never);
     vi.mocked(repository.countPendingByUserId).mockResolvedValue(0);
     vi.mocked(userService.requireUserRecordByPublicId).mockResolvedValue(user as never);
+    vi.mocked(userService.isAvatarFileKey).mockResolvedValue(false);
+    vi.mocked(organizationService.isLogoFileKey).mockResolvedValue(false);
   });
 
   it('createUpload returns presigned url for user avatar', async () => {
@@ -203,6 +216,26 @@ describe('UploadService', () => {
     expect(result).not.toHaveProperty('headers');
   });
 
+  it('createUpload refuses an organization upload without its organization id and reserves nothing', async () => {
+    await expect(
+      service.createUpload({
+        input: {
+          purpose: 'organization-logo',
+          for: 'organization',
+          content_type: 'image/png',
+          file_name: 'logo.png',
+          file_size: 1024,
+        },
+        principal,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      messageKey: 'errors:uploadOrganizationIdRequired',
+    });
+    expect(authorizeOrganization).not.toHaveBeenCalled();
+    expect(repository.create).not.toHaveBeenCalled();
+  });
+
   it('createUpload rejects organization upload without manage permission', async () => {
     authorizeOrganization.mockRejectedValueOnce(
       new ForbiddenError('errors:insufficientOrganizationPermissions'),
@@ -226,6 +259,23 @@ describe('UploadService', () => {
   it('getUpload returns serialized upload', async () => {
     const result = await service.getUpload({ public_id: uploadPublicId, principal });
     expect(result.id).toBe(uploadPublicId);
+  });
+
+  it("getUpload 404s another organization's upload before any permission check", async () => {
+    vi.mocked(repository.findByPublicId).mockResolvedValueOnce({
+      ...uploadRow,
+      status: 'UPLOADED',
+      organization_id: 11,
+    } as never);
+    vi.mocked(organizationService.findOrganizationByInternalId).mockResolvedValueOnce({
+      id: 11,
+      public_id: 'org_other',
+    } as never);
+
+    await expect(
+      service.getUpload({ public_id: uploadPublicId, principal }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(authorizeOrganization).not.toHaveBeenCalled();
   });
 
   it('deleteUpload removes upload for user', async () => {
@@ -293,6 +343,110 @@ describe('UploadService', () => {
       service.deleteUpload({ public_id: uploadPublicId, principal }),
     ).rejects.toBeInstanceOf(NotFoundError);
     expect(authorizeOrganization).not.toHaveBeenCalled();
+  });
+
+  /**
+   * A file the clinic logo or a profile photo shows is refused with
+   * 409 `upload_in_use` — checked under the delete's row lock, before the tombstone, and nothing
+   * is deleted; the reference is never cleared.
+   */
+  describe('deleteUpload refuses an upload a picture shows (409 upload_in_use)', () => {
+    const organizationUpload = {
+      ...uploadRow,
+      user_id: 99,
+      organization_id: 10,
+      file_key: 'organization-logos/org_public/logo.png',
+      status: 'UPLOADED',
+    };
+
+    it('refuses the clinic logo, naming it, and deletes nothing', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(organizationUpload as never);
+      vi.mocked(organizationService.isLogoFileKey).mockResolvedValueOnce(true);
+
+      const refusal = service.deleteUpload({ public_id: uploadPublicId, principal });
+
+      await expect(refusal).rejects.toBeInstanceOf(ConflictError);
+      await expect(refusal).rejects.toMatchObject({
+        statusCode: 409,
+        reason: 'upload_in_use',
+        messageKey: 'errors:uploadInUseAsOrganizationLogo',
+      });
+      expect(organizationService.isLogoFileKey).toHaveBeenCalledWith({
+        organizationInternalId: 10,
+        fileKey: organizationUpload.file_key,
+      });
+      expect(userService.isAvatarFileKey).not.toHaveBeenCalled();
+      expect(repository.softDeleteById).not.toHaveBeenCalled();
+      expect(objectStorage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    it('refuses the caller’s profile photo, naming it, and deletes nothing', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue({
+        ...uploadRow,
+        status: 'UPLOADED',
+      } as never);
+      vi.mocked(userService.isAvatarFileKey).mockResolvedValueOnce(true);
+
+      const refusal = service.deleteUpload({ public_id: uploadPublicId, principal });
+
+      await expect(refusal).rejects.toMatchObject({
+        statusCode: 409,
+        reason: 'upload_in_use',
+        messageKey: 'errors:uploadInUseAsProfilePhoto',
+      });
+      expect(userService.isAvatarFileKey).toHaveBeenCalledWith({
+        userPublicId,
+        fileKey: uploadRow.file_key,
+      });
+      expect(organizationService.isLogoFileKey).not.toHaveBeenCalled();
+      expect(repository.softDeleteById).not.toHaveBeenCalled();
+      expect(objectStorage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    it('checks under the row lock, before the tombstone', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(organizationUpload as never);
+
+      await service.deleteUpload({ public_id: uploadPublicId, principal });
+
+      const lockOrder = vi.mocked(repository.findByIdForUpdate).mock.invocationCallOrder[0]!;
+      const checkOrder = vi.mocked(organizationService.isLogoFileKey).mock.invocationCallOrder[0]!;
+      const tombstoneOrder = vi.mocked(repository.softDeleteById).mock.invocationCallOrder[0]!;
+      expect(lockOrder).toBeLessThan(checkOrder);
+      expect(checkOrder).toBeLessThan(tombstoneOrder);
+    });
+
+    it('deletes an organization upload no logo shows, without asking about profile photos', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(organizationUpload as never);
+      vi.mocked(repository.softDeleteById).mockResolvedValueOnce({
+        ...organizationUpload,
+        deleted_at: new Date(),
+      } as never);
+
+      await service.deleteUpload({ public_id: uploadPublicId, principal });
+
+      expect(organizationService.isLogoFileKey).toHaveBeenCalledTimes(1);
+      expect(userService.isAvatarFileKey).not.toHaveBeenCalled();
+      expect(repository.softDeleteById).toHaveBeenCalledWith(uploadRow.id);
+      expect(objectStorage.deleteObject).toHaveBeenCalledWith(organizationUpload.file_key);
+    });
+
+    it('deletes a personal upload no profile photo shows, without asking about logos', async () => {
+      await service.deleteUpload({ public_id: uploadPublicId, principal });
+
+      expect(userService.isAvatarFileKey).toHaveBeenCalledTimes(1);
+      expect(organizationService.isLogoFileKey).not.toHaveBeenCalled();
+      expect(repository.softDeleteById).toHaveBeenCalledWith(uploadRow.id);
+    });
+
+    it('asks nothing when the row is gone under the lock — 404 as before', async () => {
+      vi.mocked(repository.findByIdForUpdate).mockResolvedValueOnce(null);
+
+      await expect(
+        service.deleteUpload({ public_id: uploadPublicId, principal }),
+      ).rejects.toBeInstanceOf(NotFoundError);
+      expect(userService.isAvatarFileKey).not.toHaveBeenCalled();
+      expect(organizationService.isLogoFileKey).not.toHaveBeenCalled();
+    });
   });
 
   it('sec-UP1: confirmUpload refuses a row without the pending prefix and marks it FAILED', async () => {
@@ -916,6 +1070,170 @@ describe('UploadService', () => {
   });
 
   /**
+   * Confirm and delete re-read the upload under the same row lock before they move it. Without it
+   * a second confirm sent 30-55 ms after the first found the pending object the first had
+   * already published and deleted, and marked a good upload FAILED for good; and a delete racing a
+   * confirm removed only the pending key, and the published final copy stayed in storage for good.
+   * Here the lock read answers what a concurrent request left behind.
+   */
+  describe('confirm and delete serialize on the upload row', () => {
+    const finalKey = uploadRow.file_key;
+    const pendingKey = `pending/${finalKey}`;
+    const pendingRow = { ...uploadRow, file_key: pendingKey, status: 'PENDING' };
+    const confirmedRow = { ...uploadRow, file_key: finalKey, status: 'UPLOADED' };
+
+    beforeEach(() => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(pendingRow as never);
+    });
+
+    it('answers OK, never FAILED, when a concurrent confirm published and deleted the pending object first', async () => {
+      vi.mocked(objectStorage.verifyUploadedObject).mockResolvedValueOnce({
+        kind: 'rejected',
+        reason: 'not_found',
+      });
+      vi.mocked(repository.findByIdForUpdate).mockResolvedValueOnce(confirmedRow as never);
+
+      const result = await service.confirmUpload({ public_id: uploadPublicId, principal });
+
+      expect(result).toMatchObject({ id: uploadPublicId, status: 'UPLOADED' });
+      expect(repository.markStatusById).not.toHaveBeenCalled();
+      expect(repository.markConfirmedById).not.toHaveBeenCalled();
+      expect(objectStorage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    it('answers OK when its copy fails because a concurrent confirm deleted the pending object', async () => {
+      vi.mocked(objectStorage.getObjectFirstBytes).mockResolvedValueOnce({
+        body: PNG_MAGIC,
+        contentType: 'image/png',
+        eTag: '"etag"',
+      });
+      vi.mocked(objectStorage.copyObject).mockRejectedValueOnce(
+        new ExternalServiceError({ integration: 's3', category: 'http_4xx', status: 404 }),
+      );
+      vi.mocked(repository.findByIdForUpdate).mockResolvedValueOnce(confirmedRow as never);
+
+      const result = await service.confirmUpload({ public_id: uploadPublicId, principal });
+
+      expect(result.status).toBe('UPLOADED');
+      expect(repository.markStatusById).not.toHaveBeenCalled();
+    });
+
+    it('moves the row under the lock, then deletes the pending object after the move', async () => {
+      vi.mocked(objectStorage.getObjectFirstBytes).mockResolvedValueOnce({
+        body: PNG_MAGIC,
+        contentType: 'image/png',
+        eTag: '"etag"',
+      });
+      vi.mocked(repository.markConfirmedById).mockResolvedValueOnce(confirmedRow as never);
+
+      await service.confirmUpload({ public_id: uploadPublicId, principal });
+
+      const lockOrder = vi.mocked(repository.findByIdForUpdate).mock.invocationCallOrder[0]!;
+      const moveOrder = vi.mocked(repository.markConfirmedById).mock.invocationCallOrder[0]!;
+      const copyOrder = vi.mocked(objectStorage.copyObject).mock.invocationCallOrder[0]!;
+      const pendingDeleteOrder = vi.mocked(objectStorage.deleteObject).mock.invocationCallOrder[0]!;
+      expect(copyOrder).toBeLessThan(lockOrder);
+      expect(lockOrder).toBeLessThan(moveOrder);
+      expect(moveOrder).toBeLessThan(pendingDeleteOrder);
+      expect(repository.findByIdForUpdate).toHaveBeenCalledWith(uploadRow.id);
+      expect(objectStorage.deleteObject).toHaveBeenCalledWith(pendingKey);
+    });
+
+    it('deletes the final copy it published and answers 404 when the upload was deleted meanwhile', async () => {
+      vi.mocked(objectStorage.getObjectFirstBytes).mockResolvedValueOnce({
+        body: PNG_MAGIC,
+        contentType: 'image/png',
+        eTag: '"etag"',
+      });
+      vi.mocked(repository.findByIdForUpdate).mockResolvedValueOnce(null);
+
+      await expect(
+        service.confirmUpload({ public_id: uploadPublicId, principal }),
+      ).rejects.toBeInstanceOf(NotFoundError);
+      expect(objectStorage.copyObject).toHaveBeenCalledWith(
+        expect.objectContaining({ destinationKey: finalKey }),
+      );
+      expect(objectStorage.deleteObject).toHaveBeenCalledWith(finalKey);
+      expect(repository.markConfirmedById).not.toHaveBeenCalled();
+      expect(repository.markStatusById).not.toHaveBeenCalled();
+    });
+
+    it('never moves an upload that failed meanwhile', async () => {
+      vi.mocked(objectStorage.getObjectFirstBytes).mockResolvedValueOnce({
+        body: PNG_MAGIC,
+        contentType: 'image/png',
+        eTag: '"etag"',
+      });
+      vi.mocked(repository.findByIdForUpdate).mockResolvedValueOnce({
+        ...pendingRow,
+        status: 'FAILED',
+      } as never);
+
+      await expect(
+        service.confirmUpload({ public_id: uploadPublicId, principal }),
+      ).rejects.toMatchObject({ messageKey: 'errors:uploadNotPending' });
+      expect(repository.markConfirmedById).not.toHaveBeenCalled();
+      expect(repository.markStatusById).not.toHaveBeenCalled();
+    });
+
+    it('delete tombstones under the row lock first, then removes the pending key and the final key', async () => {
+      vi.mocked(repository.softDeleteById).mockResolvedValueOnce({
+        ...pendingRow,
+        deleted_at: new Date(),
+      } as never);
+
+      await service.deleteUpload({ public_id: uploadPublicId, principal });
+
+      expect(repository.findByIdForUpdate).toHaveBeenCalledWith(uploadRow.id);
+      expect(repository.softDeleteById).toHaveBeenCalledWith(uploadRow.id);
+      expect(vi.mocked(objectStorage.deleteObject).mock.calls).toEqual([[pendingKey], [finalKey]]);
+      const lockOrder = vi.mocked(repository.findByIdForUpdate).mock.invocationCallOrder[0]!;
+      const tombstoneOrder = vi.mocked(repository.softDeleteById).mock.invocationCallOrder[0]!;
+      const firstObjectDelete = vi.mocked(objectStorage.deleteObject).mock.invocationCallOrder[0]!;
+      expect(lockOrder).toBeLessThan(tombstoneOrder);
+      expect(tombstoneOrder).toBeLessThan(firstObjectDelete);
+    });
+
+    it('delete removes the key the row has under the lock — the final key a confirm moved it to meanwhile', async () => {
+      vi.mocked(repository.findByIdForUpdate).mockResolvedValueOnce(confirmedRow as never);
+      vi.mocked(repository.softDeleteById).mockResolvedValueOnce({
+        ...confirmedRow,
+        deleted_at: new Date(),
+      } as never);
+
+      await service.deleteUpload({ public_id: uploadPublicId, principal });
+
+      expect(vi.mocked(objectStorage.deleteObject).mock.calls).toEqual([[finalKey]]);
+    });
+
+    it('delete answers 404 and deletes no object when the row is gone under the lock', async () => {
+      vi.mocked(repository.findByIdForUpdate).mockResolvedValueOnce(null);
+
+      await expect(
+        service.deleteUpload({ public_id: uploadPublicId, principal }),
+      ).rejects.toBeInstanceOf(NotFoundError);
+      expect(repository.softDeleteById).not.toHaveBeenCalled();
+      expect(objectStorage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    it('delete logs an object it could not remove and still answers, leaving it to retention', async () => {
+      vi.mocked(repository.softDeleteById).mockResolvedValueOnce({
+        ...pendingRow,
+        deleted_at: new Date(),
+      } as never);
+      vi.mocked(objectStorage.deleteObject).mockResolvedValueOnce({
+        kind: 'failed',
+        circuitOpen: false,
+      });
+
+      await expect(
+        service.deleteUpload({ public_id: uploadPublicId, principal }),
+      ).resolves.toBeUndefined();
+      expect(vi.mocked(objectStorage.deleteObject).mock.calls).toEqual([[pendingKey], [finalKey]]);
+    });
+  });
+
+  /**
    * `upload.uploads` splits across two disjoint RLS arms: the owner arm sees only
    * `organization_id IS NULL`, the tenant arm only one organization's rows. So the scope that
    * FOUND a row is the only one that can UPDATE it. Reading an organization-scoped upload under the
@@ -929,6 +1247,13 @@ describe('UploadService', () => {
    */
   describe('UploadService writes reuse the scope that found the row', () => {
     const ORGANIZATION_PUBLIC_ID = 'org_activeorganization01';
+
+    afterEach(() => {
+      vi.mocked(organizationService.findOrganizationByInternalId).mockResolvedValue({
+        id: 10,
+        public_id: 'org_public',
+      } as never);
+    });
 
     async function simulateRlsArms() {
       const { withAppDatabaseContext } = await import(
@@ -957,8 +1282,15 @@ describe('UploadService', () => {
         file_key: `pending/${uploadRow.file_key}`,
         status: 'PENDING',
       };
-      // The owner arm cannot see an organization-scoped row; the tenant arm can.
+      // The row belongs to the active organization (another organization's row is a 404).
+      vi.mocked(organizationService.findOrganizationByInternalId).mockResolvedValue({
+        id: 10,
+        public_id: ORGANIZATION_PUBLIC_ID,
+      } as never);
+      // The owner arm cannot see an organization-scoped row; the tenant arm can — the row lock too.
       vi.mocked(repository.findByPublicId).mockImplementation((async () =>
+        activeScope?.organizationPublicId ? organizationRow : null) as never);
+      vi.mocked(repository.findByIdForUpdate).mockImplementation((async () =>
         activeScope?.organizationPublicId ? organizationRow : null) as never);
       return { scopeAtCall: () => activeScope, organizationRow };
     }

@@ -355,6 +355,8 @@
   "uploadFileSizeExceeded": "File size {{fileSize}} exceeds maximum {{maxSize}} bytes for purpose \"{{purpose}}\"",
   "uploadPendingQuotaExceeded": "Too many pending uploads ({{pending}} of {{limit}}). Confirm or wait for the sweeper to reconcile before requesting another upload URL.",
   "uploadNotPending": "Upload is not awaiting confirmation",
+  "uploadInUseAsOrganizationLogo": "This file is the clinic logo, so it cannot be deleted. Change or remove the logo first.",
+  "uploadInUseAsProfilePhoto": "This file is a profile photo, so it cannot be deleted. Change or remove the profile photo first.",
   "uploadChangedDuringConfirm": "The uploaded file changed while it was being confirmed. Confirm the upload again.",
   "uploadVerificationFailed": "Uploaded object could not be verified against its declared type and size",
   "webhookUrlInvalid": "Invalid webhook URL format",
