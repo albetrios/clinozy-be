@@ -150,8 +150,17 @@ export function frontendMapRoutes(catalog: string): FrontendMapRoute[] {
 }
 
 /**
+ * A route review path in the catalog's spelling: `/api/v1` dropped and `{param}` segments written
+ * `:param` (a path already written `:param` stays as it is).
+ */
+export function normalizeReviewPath(path: string): string {
+  const withoutApiPrefix = path.startsWith(`${API_PREFIX}/`) ? path.slice(API_PREFIX.length) : path;
+  return withoutApiPrefix.replace(/\{([a-z_]+)\}/g, ':$1');
+}
+
+/**
  * Reads the route review's route tables into `METHOD path` → its number (`5.3` — sub-domain 5,
- * route 3), with `{param}` segments written `:param` as the catalog writes them.
+ * route 3), each path normalised by {@link normalizeReviewPath}.
  *
  * @remarks
  * The first table that names a route wins: a sub-domain's summary table and its nested sections
@@ -168,7 +177,7 @@ export function parseRouteReviewNumbers(review: string): ReadonlyMap<string, str
     }
     const row = REVIEW_ROUTE_ROW.exec(line);
     if (!(row?.[1] && row[2] && row[3]) || section === '') continue;
-    const key = `${row[2]} ${row[3].replace(/\{([a-z_]+)\}/g, ':$1')}`;
+    const key = `${row[2]} ${normalizeReviewPath(row[3])}`;
     if (numbers.has(key)) continue;
     numbers.set(key, row[1].includes('.') ? row[1] : `${section}.${row[1]}`);
   }
@@ -179,8 +188,8 @@ export function parseRouteReviewNumbers(review: string): ReadonlyMap<string, str
  * The route review number of a catalog route, or `''` when the review does not name it.
  *
  * @remarks
- * The review writes the clinic's routes without `/app` and the team routes without `/tenancy`, so
- * both spellings are tried.
+ * The review may write the clinic's routes without `/app` and the team routes without `/tenancy`,
+ * so the full path is tried first, then the short one.
  */
 export function routeReviewNumber(lookup: {
   readonly numbers: ReadonlyMap<string, string>;

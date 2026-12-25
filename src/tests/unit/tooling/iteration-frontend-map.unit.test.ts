@@ -67,6 +67,7 @@ const REVIEW = `# Final routes
 | 1 | GET | \`/leads\` | List leads | \`lead:read\` | |
 | 3 | POST | \`/leads\` | Add a lead | \`lead:create\` | req |
 | 4 | GET | \`/leads/{lead_id}\` | Get a lead | \`lead:read\` | |
+| 6 | PATCH | \`/api/v1/app/leads/{lead_id}\` | Edit a lead (full path) | \`lead:update\` | |
 
 ### 5.A Nested
 
@@ -110,6 +111,14 @@ describe('route review numbers', () => {
       }),
     ).toBe('2.9');
     expect(routeReviewNumber({ numbers, route: { method: 'POST', path: '/auth/login' } })).toBe('');
+  });
+
+  it('finds a route the review writes in full, with /api/v1', () => {
+    const numbers = parseRouteReviewNumbers(REVIEW);
+    expect(numbers.get('PATCH /app/leads/:lead_id')).toBe('5.6');
+    expect(
+      routeReviewNumber({ numbers, route: { method: 'PATCH', path: '/app/leads/:lead_id' } }),
+    ).toBe('5.6');
   });
 });
 

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -77,6 +77,13 @@ const FIXTURE: Record<string, string> = {
   'src/tests/helpers/record-contract.helper.ts': `import { services } ${from('@/domains/app/app-records.container.js')};\nexport const contract = services;`,
   [`${STOCK}/__tests__/unit/stock.contract.unit.test.ts`]: `import { contract } ${from('@/tests/helpers/record-contract.helper.js')};`,
   'src/tests/unit/records-wiring.unit.test.ts': `import { services } ${from('@/domains/app/app-records.container.js')};`,
+  // A shared constants file: off the escalation list, judged by its importers; a locale and a
+  // shared util stay on it.
+  'src/shared/constants/stock.constants.ts': "export const STOCK_UNITS = ['box'];",
+  [`${STOCK}/stock.constants-reader.ts`]: `import { STOCK_UNITS } ${from('@/shared/constants/stock.constants.js')};\nexport const units = STOCK_UNITS;`,
+  [`${STOCK}/__tests__/unit/stock.constants-reader.unit.test.ts`]: `import { units } ${from('@/domains/app/sub-domains/stock/stock.constants-reader.js')};`,
+  'src/shared/locales/en/errors.json': '{}',
+  'src/shared/utils/x.util.ts': 'export const x = 1;',
   // A tenancy sub-domain: off the escalation list, so judged by its imports like any other.
   [`${MEMBERSHIP}/membership.service.ts`]: 'export const membershipService = {};',
   [`${MEMBERSHIP}/__tests__/unit/membership.service.unit.test.ts`]: `import { membershipService } ${from('@/domains/tenancy/sub-domains/membership/membership.service.js')};`,
@@ -261,7 +268,9 @@ describe('selectTests', () => {
 
   it('narrows a migration to the tests that read migrations, for a unit-level selection only', () => {
     const migration = 'migrations/20261020000000_add_column.sql';
-    expect(select(migration).reasons[0]).toContain('escalation list');
+    // A full selection judges a migration by its tables (migration-selection.unit.test.ts); this one
+    // does not exist, so it fails closed.
+    expect(select(migration).reasons[0]).toContain('cannot be read as SQL');
     const unitLevel = selectTests({ changedFiles: [migration], repositoryRoot, unitLevel: true });
     expect(unitLevel.mode).toBe('selected');
     expect(unitLevel.projects).toEqual({ unit: ['src/tests/unit/migration-lint.unit.test.ts'] });
@@ -274,6 +283,29 @@ describe('selectTests', () => {
       unitLevel: true,
     });
     expect(withAuth.reasons[0]).toContain('escalation list');
+  });
+
+  it('judges a shared constants file by its importers; a locale or another shared path still runs everything', () => {
+    const constants = select('src/shared/constants/stock.constants.ts');
+    expect(constants.mode).toBe('selected');
+    const tests = selected('src/shared/constants/stock.constants.ts');
+    expect(tests).toContain(`${STOCK}/__tests__/unit/stock.constants-reader.unit.test.ts`);
+    expect(tests).not.toContain(`${LEADS}/__tests__/unit/leads.service.unit.test.ts`);
+    expect(select('src/shared/locales/en/errors.json').reasons[0]).toContain('escalation list');
+    expect(select('src/shared/utils/x.util.ts').reasons[0]).toContain('escalation list');
+  });
+
+  it('keeps every src/shared folder but constants on the escalation list', () => {
+    const folders = readdirSync(join(process.cwd(), 'src/shared'), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    for (const folder of folders) {
+      const listed = ESCALATION_GLOBS.includes(`src/shared/${folder}/**`);
+      expect(listed, folder).toBe(folder !== 'constants');
+    }
+    expect(ESCALATION_GLOBS).toContain('src/shared/*');
+    // The harness reads this one (src/tests/setup.ts), and the import walk stops at the harness.
+    expect(ESCALATION_GLOBS).toContain('src/shared/constants/project-identity.constants.ts');
   });
 
   it('fails closed: the escalation list, an unknown path, an untraceable deletion, any error', () => {
