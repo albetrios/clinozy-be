@@ -22,7 +22,7 @@ When cache and BullMQ **share one instance** (local, or production before isolat
 | Failure mode | Cache workload impact | BullMQ workload impact |
 | ------------ | ------------------- | --------------------------- |
 | OOM / eviction | Permission cache cold; idempotency keys evicted; **writes rejected under `noeviction`** | Queued jobs lost or stalled |
-| Restart without persistence | Cold cache | Job data may be lost |
+| Restart without persistence, `FLUSHALL`, a new instance | Cold cache | Job data may be lost; every worker process registers its cron schedules again within ten seconds (`worker.redis_watch.rebuilt`) |
 | Provider incident | Cache workloads down | Queue workloads down |
 
 Isolating BullMQ onto `REDIS_BULLMQ_URL` removes the cross-workload blast radius: a queue backlog can only fill the queue instance, leaving idempotency and rate-limit writes healthy on the cache instance.

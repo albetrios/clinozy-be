@@ -47,6 +47,7 @@ BullMQ + Redis runtime for the platform. Owns connection management, the worker 
 ## Failure modes
 
 - **Redis unavailable** → workers fail fast and exit; Railway / Kubernetes restarts the pod once Redis recovers.
+- **Redis flushed or replaced** → the cron schedules live only there; every worker process sees its marker gone within ten seconds and registers its own schedules again ([worker-redis-watch.ts](src/infrastructure/queue/worker-runtime/worker-redis-watch.ts), `worker.redis_watch.rebuilt`). Queued jobs are lost; the sweeps those schedules drive re-add them from Postgres.
 - **Worker crashes mid-job** → BullMQ stalls the job and another worker picks it up after the lock duration.
 - **Job exceeds retries, or can never succeed** → final failure → ledger + DLQ + Sentry (warn and no Sentry for an expected one). Replay tooling lives in [dlq/dlq-replay.util.ts](src/infrastructure/queue/dlq/).
 - **Third-party provider down** → its queues (`mail`; `stripe-webhook`, `subscription-seat-sync`; `user-data-export`) pause and probe every five minutes; jobs wait, they are not dead-lettered (`queue.provider_outage.paused`, `bullmq_provider_outage_parked_jobs_total`).

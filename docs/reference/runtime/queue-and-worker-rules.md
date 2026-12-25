@@ -188,6 +188,11 @@ lease ends. So every process reads the time one way:
    of the queues it runs; a service with the scheduler off leaves its families' sweeps unregistered
    and logs `scheduler.disabled.crons_not_registered`. Registration is an idempotent upsert, so
    replicas never double a cron.
+6. **Schedules survive a lost Redis.** They live only in the queue Redis, so every worker process
+   watches a marker key there (`worker-redis-watch.ts`, every ten seconds) and registers its own
+   schedules again when the marker is gone — a flush, a new instance. One lock and one marker per
+   family set, so a split service never hides the loss from another. Logs:
+   `worker.redis_watch.rebuilt`, `worker.redis_watch.failed`.
 
 ## 8. Configuration and capacity
 
