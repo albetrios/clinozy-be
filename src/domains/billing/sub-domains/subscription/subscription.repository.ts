@@ -517,6 +517,7 @@ export class SubscriptionRepository {
         current_period_start: subscriptions.current_period_start,
         current_period_end: subscriptions.current_period_end,
         plan_id: subscriptions.plan_id,
+        billing_cycle: subscriptions.billing_cycle,
       })
       .from(subscriptions)
       .where(eq(subscriptions.provider_subscription_id, provider_subscription_id))
