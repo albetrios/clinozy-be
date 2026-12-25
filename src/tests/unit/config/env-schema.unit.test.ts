@@ -89,6 +89,12 @@ describe('env-schema', () => {
     });
   });
 
+  it('reads crons in UTC unless SCHEDULER_TIMEZONE names a zone, never in the host zone', () => {
+    expect(envSchema.parse(commonRequiredBase).SCHEDULER_TIMEZONE).toBe('UTC');
+    const inKolkata = { ...commonRequiredBase, SCHEDULER_TIMEZONE: 'Asia/Kolkata' };
+    expect(envSchema.parse(inKolkata).SCHEDULER_TIMEZONE).toBe('Asia/Kolkata');
+  });
+
   describe('COOKIE_SAMESITE', () => {
     it('defaults to strict', () => {
       const parsed = envSchema.parse({ ...commonRequiredBase });

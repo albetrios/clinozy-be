@@ -42,7 +42,7 @@ export function createSessionCleanupWorker(): WorkerHandle {
     async () => {
       const retentionDays = env.AUTH_SESSION_RETENTION_DAYS;
       const cutoffDate = new Date();
-      cutoffDate.setDate(cutoffDate.getDate() - retentionDays);
+      cutoffDate.setUTCDate(cutoffDate.getUTCDate() - retentionDays);
 
       logger.info(
         { retentionDays, cutoffDate: cutoffDate.toISOString() },
