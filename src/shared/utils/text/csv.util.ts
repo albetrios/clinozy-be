@@ -7,7 +7,7 @@ const FORMULA_START = /^[=+\-@\t\r]/;
  * A cell that is exactly a phone number — an optional `+`, then 10–15 digits — cannot hold a
  * formula, so it is written as is: a `'+91…` phone breaks an import into another system.
  */
-const PHONE_NUMBER = /^\+?[0-9]{10,15}$/;
+const PHONE_NUMBER = /^\+?\d{10,15}$/;
 
 /**
  * A cell that is entirely a plain decimal — an optional `-`, digits, an optional `.` and digits

@@ -42,7 +42,8 @@ export function workerRedisWatchKeys(families: readonly string[]): {
   marker: string;
   rebuildLock: string;
 } {
-  const scope = `${getBullMQKeyPrefix()}:worker-redis-watch:${[...families].sort().join('+')}`;
+  const sortedFamilies = [...families].sort((left, right) => left.localeCompare(right));
+  const scope = `${getBullMQKeyPrefix()}:worker-redis-watch:${sortedFamilies.join('+')}`;
   return { marker: `${scope}:marker`, rebuildLock: `${scope}:rebuild-lock` };
 }
 

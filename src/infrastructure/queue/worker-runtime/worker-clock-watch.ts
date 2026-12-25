@@ -93,8 +93,10 @@ export async function measurePostgresClock({
       roundTripMilliseconds: monotonicAfter - monotonicBefore,
     });
   }
-  return samples.reduce((best, sample) =>
-    sample.roundTripMilliseconds < best.roundTripMilliseconds ? sample : best,
+  // The loop above always leaves at least one sample.
+  return samples.reduce(
+    (best, sample) => (sample.roundTripMilliseconds < best.roundTripMilliseconds ? sample : best),
+    samples[0] as PostgresClockMeasurement,
   );
 }
 
