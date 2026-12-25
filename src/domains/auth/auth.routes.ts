@@ -452,7 +452,9 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/me/context',
     {
       onRequest: [app.authenticate],
-      ...STRICT_AUTHED_RATE_LIMIT,
+      // A read every open tab repeats once a minute, not a credential write: the strict cap of 10
+      // would lock out a person with several windows, page loads included.
+      ...MODERATE_AUTHED_RATE_LIMIT,
       schema: {
         summary: 'Get my session context',
         description:

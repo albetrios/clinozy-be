@@ -173,4 +173,10 @@ describe('auth public-route rate-limit + captcha policy (public go-live surface)
       expect(findRouteOptionsObject('post', url)).toContain('...MODERATE_AUTHED_RATE_LIMIT');
     });
   }
+
+  // Every open tab reads it once a minute: under the strict cap of 10 a person with several windows
+  // would be refused, page loads included.
+  it('GET /me/context carries MODERATE_AUTHED_RATE_LIMIT', () => {
+    expect(findRouteOptionsObject('get', '/me/context')).toContain('...MODERATE_AUTHED_RATE_LIMIT');
+  });
 });
