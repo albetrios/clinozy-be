@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { UnauthorizedError } from '@/shared/errors/index.js';
 import { TOTP_ISSUER } from '@/shared/constants/project-identity.constants.js';
+import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
 import { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
@@ -419,6 +420,7 @@ describe('MfaService', () => {
 
     const result = await service.enrollConfirm({
       userPublicId: 'user_public',
+      sessionPublicId: 'ses_this',
       body: { code: '123456' },
     });
 
@@ -447,7 +449,11 @@ describe('MfaService', () => {
   it('enrollConfirm rejects when no staged secret is present (expired or never started)', async () => {
     redis.getdel.mockResolvedValueOnce(null);
     await expect(
-      service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } }),
+      service.enrollConfirm({
+        userPublicId: 'user_public',
+        sessionPublicId: 'ses_this',
+        body: { code: '123456' },
+      }),
     ).rejects.toBeInstanceOf(UnauthorizedError);
     expect(authMethodService.createAuthMethodRecord).not.toHaveBeenCalled();
     expect(userService.updateMfaEnabled).not.toHaveBeenCalled();
@@ -458,7 +464,11 @@ describe('MfaService', () => {
     vi.mocked(otp.verify).mockResolvedValueOnce({ valid: false });
     redis.getdel.mockResolvedValueOnce('TESTSECRET');
     await expect(
-      service.enrollConfirm({ userPublicId: 'user_public', body: { code: '000000' } }),
+      service.enrollConfirm({
+        userPublicId: 'user_public',
+        sessionPublicId: 'ses_this',
+        body: { code: '000000' },
+      }),
     ).rejects.toBeInstanceOf(UnauthorizedError);
     expect(authMethodService.createAuthMethodRecord).not.toHaveBeenCalled();
     expect(userService.updateMfaEnabled).not.toHaveBeenCalled();
@@ -501,7 +511,11 @@ describe('MfaService', () => {
     });
     redis.getdel.mockResolvedValueOnce('TESTSECRET');
 
-    await service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } });
+    await service.enrollConfirm({
+      userPublicId: 'user_public',
+      sessionPublicId: 'ses_this',
+      body: { code: '123456' },
+    });
 
     // Both existing TOTP rows are revoked.
     expect(authMethodService.revokeAuthMethod).toHaveBeenCalledWith({
@@ -548,7 +562,11 @@ describe('MfaService', () => {
     vi.mocked(authMethodService.listMfaMethodsByUserId).mockResolvedValueOnce([] as never);
     redis.getdel.mockResolvedValueOnce('TESTSECRET');
 
-    await service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } });
+    await service.enrollConfirm({
+      userPublicId: 'user_public',
+      sessionPublicId: 'ses_this',
+      body: { code: '123456' },
+    });
 
     expect(authMethodService.revokeAuthMethod).not.toHaveBeenCalled();
     expect(invalidateAllUnusedRecoveryCodesForUser).toHaveBeenCalledWith(user.id);
@@ -765,5 +783,69 @@ describe('MfaService', () => {
     await expect(
       service.verify({ userPublicId: 'user_public', body: { code: '123456' } }),
     ).rejects.toBeInstanceOf(UnauthorizedError);
+  });
+
+  /**
+   * An app added under an email-code or not-settled window — or with no readable window (fail
+   * closed) — is not settled for 72 hours and always on this session; under `password` or `mfa` it
+   * is settled. The helper's own factor matrix is
+   * `provisional-factor.util.unit.test.ts`; this pins that enroll confirm uses it.
+   */
+  describe('the settle rule for authenticator apps', () => {
+    it.each([['email_code'], ['provisional_mfa'], [null]])(
+      'an app enrolled under a %s window is provisional on this session',
+      async (window) => {
+        redis.get.mockResolvedValueOnce(window);
+        redis.getdel.mockResolvedValueOnce('TESTSECRET');
+        const before = Date.now();
+
+        await service.enrollConfirm({
+          userPublicId: 'user_public',
+          sessionPublicId: 'ses_this',
+          body: { code: '123456' },
+        });
+
+        expect(redis.get).toHaveBeenCalledWith('step-up:user_public:ses_this');
+        const created = vi.mocked(authMethodService.createAuthMethodRecord).mock.calls[0]![0] as {
+          provisional_until?: Date;
+          enrolled_on_session_public_id?: string;
+        };
+        expect(created.enrolled_on_session_public_id).toBe('ses_this');
+        const provisionalForMilliseconds = (created.provisional_until?.getTime() ?? 0) - before;
+        expect(provisionalForMilliseconds).toBeGreaterThanOrEqual(
+          PROVISIONAL_FACTOR_PERIOD_SECONDS * 1000 - 1000,
+        );
+        expect(provisionalForMilliseconds).toBeLessThanOrEqual(
+          PROVISIONAL_FACTOR_PERIOD_SECONDS * 1000 + 1000,
+        );
+      },
+    );
+
+    it.each([['password'], ['mfa']])(
+      'an app enrolled under a %s window is settled at once',
+      async (window) => {
+        redis.get.mockResolvedValueOnce(window);
+        redis.getdel.mockResolvedValueOnce('TESTSECRET');
+
+        await service.enrollConfirm({
+          userPublicId: 'user_public',
+          sessionPublicId: 'ses_this',
+          body: { code: '123456' },
+        });
+
+        const created = vi.mocked(authMethodService.createAuthMethodRecord).mock.calls[0]![0];
+        expect(created).not.toHaveProperty('provisional_until');
+        expect(created).not.toHaveProperty('enrolled_on_session_public_id');
+      },
+    );
+
+    it('a token without a session is refused 403 before the staged secret is spent', async () => {
+      // Fails closed; the route's step-up gate already refuses such a token (defence in depth).
+      await expect(
+        service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } }),
+      ).rejects.toMatchObject({ statusCode: 403, message: 'errors:recentStepUpRequired' });
+      expect(redis.getdel).not.toHaveBeenCalled();
+      expect(authMethodService.createAuthMethodRecord).not.toHaveBeenCalled();
+    });
   });
 });

@@ -105,7 +105,7 @@ export function createAuthMfaHandlers({
         redis: redisConnection,
         userPublicId: auth.userId,
         sessionPublicId: auth.sessionPublicId,
-        // A-1: a provisional factor (enrolled under an email-code window) opens only a weak window.
+        // A-1: a provisional factor (enrolled under a not-settling window) opens only a weak window.
         factor: data.factor,
       });
       // The session has now proved a second factor: organizations requiring MFA admit it

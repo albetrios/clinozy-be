@@ -48,9 +48,10 @@ import {
 } from './auth-mfa-recovery-code.repository.js';
 import { generateMfaRecoveryCodes } from './auth-mfa-recovery-code.util.js';
 import { sessionExpiresAtFromNow } from '@/domains/auth/sub-domains/auth-session/session-lifetime.js';
-import { findRecentStepUpFactor } from '@/shared/utils/auth/recent-step-up.util.js';
-import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
-import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
+import {
+  isProvisionalFactor,
+  provisionalFieldsForEnrollment,
+} from '@/domains/auth/shared/provisional-factor.util.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
@@ -72,25 +73,6 @@ const MFA_VERIFICATION_FAILURE_KEY_PREFIX = 'mfa:verify:fail:';
  * every step-up (and the other way round).
  */
 type MfaVerificationFlow = 'login' | 'step_up';
-
-/**
- * Whether a second factor is still provisional for a step-up on `sessionPublicId` (A-1): it was
- * enrolled under an email-code window and its `provisional_until` has not passed, or this is the
- * session that enrolled it.
- */
-function isProvisionalFactor({
-  factor,
-  sessionPublicId,
-  now = new Date(),
-}: {
-  factor: { provisional_until: Date | null; enrolled_on_session_public_id: string | null };
-  sessionPublicId: string | undefined;
-  now?: Date;
-}): boolean {
-  if (factor.provisional_until === null) return false;
-  if (factor.provisional_until > now) return true;
-  return sessionPublicId === undefined || factor.enrolled_on_session_public_id === sessionPublicId;
-}
 
 function mfaVerificationFailureKey(options: {
   userPublicId: string;
@@ -371,7 +353,8 @@ export class MfaService {
    *
    * @remarks A-1 — `factor` is the step-up factor the verification earns on `sessionPublicId`:
    * `mfa`, or the weak `provisional_mfa` while the TOTP factor is provisional (enrolled under an
-   * email-code window: until its `provisional_until`, and always on the session that enrolled it).
+   * email-code or not-settled window: until its `provisional_until`, and always on the session that
+   * enrolled it — {@link isProvisionalFactor}).
    */
   async verify({
     userPublicId,
@@ -483,7 +466,9 @@ export class MfaService {
    * and on success persists the auth_methods row, generates {@link MFA_RECOVERY_CODE_COUNT}
    * recovery codes, hashes them via SHA-256 and bulk-inserts the hashes, then flips
    * `is_mfa_enabled`. Returns the plaintext recovery codes EXACTLY ONCE — the server
-   * never holds them again.
+   * never holds them again. The new app is provisional (not settled for
+   * `PROVISIONAL_FACTOR_PERIOD_SECONDS`, and always on this session) when this session's step-up
+   * window is `email_code` or `provisional_mfa`, or unreadable (A-1).
    *
    * Failure modes:
    * - Stage key expired or missing → `errors:mfaEnrollExpired` (user must restart INIT)
@@ -504,9 +489,12 @@ export class MfaService {
     const parsed = validateMfaEnrollConfirm(body);
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
     if (!user) throw new UnauthorizedError(ERROR_KEY_MFA_USER_NOT_FOUND);
-    // A-1: an enrollment authorized by an email-code step-up window (all that brief mailbox access
-    // opens on a passwordless account) yields a provisional factor.
-    const provisionalFields = await this.provisionalFieldsForEnrollment({
+    // A-1: an enrollment authorized by an email-code window (all that brief mailbox access opens on a
+    // passwordless account), by a not-settled app's window (`provisional_mfa`), or by no readable
+    // window (fail closed) yields a provisional factor; only `password` or `mfa` settles it at once.
+    // A token without a session is refused (403) before the staged secret is spent.
+    const provisionalFields = await provisionalFieldsForEnrollment({
+      redis: this.redis,
       userPublicId: user.public_id,
       sessionPublicId,
     });
@@ -590,31 +578,6 @@ export class MfaService {
     return {
       recovery_codes: plaintextRecoveryCodes,
       method_public_id: record.public_id,
-    };
-  }
-
-  /**
-   * The provisional-factor columns for a factor enrolled now on `sessionPublicId` (A-1): set when the
-   * session's step-up window was opened by an email code, empty otherwise.
-   */
-  private async provisionalFieldsForEnrollment({
-    userPublicId,
-    sessionPublicId,
-  }: {
-    userPublicId: string;
-    sessionPublicId: string | undefined;
-  }): Promise<{ provisional_until?: Date; enrolled_on_session_public_id?: string }> {
-    const stepUpFactor = await findRecentStepUpFactor({
-      redis: this.redis,
-      userPublicId,
-      sessionPublicId,
-    });
-    if (stepUpFactor !== 'email_code' || !sessionPublicId) return {};
-    return {
-      provisional_until: new Date(
-        Date.now() + PROVISIONAL_FACTOR_PERIOD_SECONDS * MILLISECONDS_PER_SECOND,
-      ),
-      enrolled_on_session_public_id: sessionPublicId,
     };
   }
 
