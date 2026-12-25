@@ -77,6 +77,8 @@ function routeKeyPath(path: string): string {
 }
 
 function placeholderForParamName(paramName: string): string {
+  // Stripe's card id, a non-entity param: only its own shape reaches the route.
+  if (paramName === 'payment_method_id') return 'pm_placeholder';
   const entity = PARAM_NAME_TO_ENTITY[paramName as keyof typeof PARAM_NAME_TO_ENTITY];
   return entity ? publicIdPlaceholderFor(entity) : 'placeholder';
 }

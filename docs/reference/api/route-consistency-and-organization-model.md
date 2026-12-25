@@ -45,10 +45,13 @@ The catalog's `O` column (backed by [`route-organization-scope.json`](../../../t
 | Transfer ownership | `POST /api/v1/tenancy/organization/transfer-ownership` | `MUTATION` |
 | Manage roles | `POST /api/v1/tenancy/organization/roles` | `ROLES` |
 | Set up payment method | `POST /api/v1/billing/payment-methods/setup` | `BILLING` |
+| Remove a card | `DELETE /api/v1/billing/payment-methods/{payment_method_id}` | `BILLING` |
+| Make a card the default | `POST /api/v1/billing/payment-methods/{payment_method_id}/default` | `BILLING` |
 | Create subscription | `POST /api/v1/billing/subscriptions` | `BILLING` |
 | Change plan | `POST /api/v1/billing/subscriptions/{subscription_id}/change-plan` | `BILLING` |
 | Cancel subscription | `POST /api/v1/billing/subscriptions/{subscription_id}/cancel` | `BILLING` |
 | Resume subscription | `POST /api/v1/billing/subscriptions/{subscription_id}/resume` | `BILLING` |
+| Retry a failed payment | `POST /api/v1/billing/subscriptions/{subscription_id}/retry-payment` | `BILLING` |
 | Read the clinic setup | `GET /api/v1/app/onboarding-setup` | none — 404 with reason `team_organization_required` (a read is never a 422) |
 | Change the clinic setup | `PATCH /api/v1/app/onboarding-setup` | `SETUP` |
 | Take the clinic live | `POST /api/v1/app/onboarding-setup/complete` | `SETUP` |

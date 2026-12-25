@@ -1475,7 +1475,9 @@ src/
     │   │   │       ├── integration/
     │   │   │       │   ├── subscription-happy.integration.test.ts
     │   │   │       │   ├── subscription-lifecycle.integration.test.ts
+    │   │   │       │   ├── subscription-payment-method.integration.test.ts
     │   │   │       │   ├── subscription-refusals.integration.test.ts
+    │   │   │       │   ├── subscription-retry-payment.integration.test.ts
     │   │   │       │   ├── subscription-seat-ceiling.integration.test.ts
     │   │   │       │   ├── subscription-seat-entitlement.integration.test.ts
     │   │   │       │   └── subscription.integration.test.ts
@@ -1484,7 +1486,9 @@ src/
     │   │   │       │   ├── payment-provider.port.unit.test.ts
     │   │   │       │   ├── stripe-payment-provider.email.unit.test.ts
     │   │   │       │   ├── stripe-payment-provider.replay.unit.test.ts
+    │   │   │       │   ├── stripe-payment-provider.retry-payment.unit.test.ts
     │   │   │       │   ├── subscription-entitlement.util.unit.test.ts
+    │   │   │       │   ├── subscription-payment-retry.util.unit.test.ts
     │   │   │       │   ├── subscription-period.util.unit.test.ts
     │   │   │       │   ├── subscription-routes-rate-limit.policy.unit.test.ts
     │   │   │       │   ├── subscription-seat-sync.job.schema.unit.test.ts
@@ -1496,6 +1500,7 @@ src/
     │   │   │       │   ├── subscription.repository.db.unit.test.ts
     │   │   │       │   ├── subscription.repository.stripe-sync.unit.test.ts
     │   │   │       │   ├── subscription.repository.unit.test.ts
+    │   │   │       │   ├── subscription.serializer.payment-retry.unit.test.ts
     │   │   │       │   ├── subscription.serializer.shape.unit.test.ts
     │   │   │       │   ├── subscription.serializer.unit.test.ts
     │   │   │       │   ├── subscription.service.account-reads.unit.test.ts
@@ -1524,6 +1529,7 @@ src/
     │   │   │   ├── payment-provider.port.ts
     │   │   │   ├── stripe-payment-provider.ts
     │   │   │   ├── subscription-entitlement.util.ts
+    │   │   │   ├── subscription-payment-retry.util.ts
     │   │   │   ├── subscription-period.util.ts
     │   │   │   ├── subscription.constants.ts
     │   │   │   ├── subscription.controller.ts
@@ -2933,13 +2939,20 @@ src/
     │   │   │   ├── customer.create.request.fields.json
     │   │   │   ├── customer.create.response.json
     │   │   │   ├── customer.retrieve.default-pm.response.json
+    │   │   │   ├── customer.update.default-pm.response.json
+    │   │   │   ├── invoice.pay.card-declined.error.json
+    │   │   │   ├── invoice.pay.requires-action.error.json
+    │   │   │   ├── invoice.pay.response.json
     │   │   │   ├── invoices.list.response.json
+    │   │   │   ├── payment-method.detach.response.json
+    │   │   │   ├── payment-method.retrieve.response.json
     │   │   │   ├── payment-methods.list.response.json
     │   │   │   ├── setup-intent.create.response.json
     │   │   │   ├── subscription.cancel.response.json
     │   │   │   ├── subscription.create.request.fields.json
     │   │   │   ├── subscription.create.response.json
     │   │   │   ├── subscription.retrieve.confirmation-secret.response.json
+    │   │   │   ├── subscription.retrieve.latest-invoice.response.json
     │   │   │   ├── subscription.retrieve.response.json
     │   │   │   ├── subscription.update.cancel-at-period-end.response.json
     │   │   │   ├── subscription.update.request.fields.json
@@ -2966,6 +2979,7 @@ src/
     │   ├── s3-object-storage-adapter.contract.test.ts
     │   ├── s3-object-storage-adapter.live.contract.test.ts
     │   ├── stripe-billing-account.contract.test.ts
+    │   ├── stripe-invoice-retry.contract.test.ts
     │   ├── stripe-webhook.contract.test.ts
     │   ├── stripe.contract.test.ts
     │   ├── stripe.live.contract.test.ts
@@ -3508,7 +3522,8 @@ src/
     │   │   ├── outbound/
     │   │   │   └── outbound-redaction.unit.test.ts
     │   │   ├── payment/
-    │   │   │   └── stripe-circuit-failure.unit.test.ts
+    │   │   │   ├── stripe-circuit-failure.unit.test.ts
+    │   │   │   └── stripe-payment-refusal.unit.test.ts
     │   │   ├── queue/
     │   │   │   ├── bullmq-connection-tls.unit.test.ts
     │   │   │   ├── bullmq-producer-connection.unit.test.ts

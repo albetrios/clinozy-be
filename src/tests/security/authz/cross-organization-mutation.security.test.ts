@@ -272,6 +272,7 @@ describe('Security: cross-organization mutation isolation (model: organization â
     { label: 'PATCH', method: 'PATCH', suffix: '' },
     { label: 'cancel', method: 'POST', suffix: '/cancel' },
     { label: 'resume', method: 'POST', suffix: '/resume' },
+    { label: 'retry-payment', method: 'POST', suffix: '/retry-payment' },
     { label: 'change-plan', method: 'POST', suffix: '/change-plan', usesPlan: true },
   ];
 
