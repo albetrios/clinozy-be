@@ -85,6 +85,9 @@ overrides:
   # it; it imports only `minimatch` and `Minimatch`, both kept in 11. (@stoplight/spectral-core's
   # minimatch 3 is outside the vulnerable range.)
   '@stryker-mutator/core>minimatch': '^11.0.1'
+  # semver >=7.0.0 <7.8.6 — GHSA-rfgr-cjwv-66j6 (moderate, fixed 7.8.6). The production tree:
+  # bullmq 6.5.0 pins 7.8.5 exactly; the same major.
+  'semver@>=7.0.0 <7.8.6': '^7.8.6'
 
 # Vitest 5 joins suite + test names with " > "; @stryker-mutator/vitest-runner 10.0.0 joins its test ids
 # with spaces, so no test matched and every mutant ran zero tests. Drop once the runner ships the fix
