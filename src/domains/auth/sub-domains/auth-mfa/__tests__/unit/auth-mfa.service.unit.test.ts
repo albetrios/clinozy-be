@@ -1,10 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NotFoundError, UnauthorizedError, ValidationError } from '@/shared/errors/index.js';
 import { TOTP_ISSUER } from '@/shared/constants/project-identity.constants.js';
-import {
-  MFA_VERIFICATION_LOCKOUT_TTL_SECONDS,
-  PROVISIONAL_FACTOR_PERIOD_SECONDS,
-} from '@/shared/constants/security.constants.js';
+import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
+import { MFA_VERIFICATION_LOCKOUT_TTL_SECONDS } from '@/shared/constants/ttl.constants.js';
 import { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
