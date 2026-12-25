@@ -7,7 +7,7 @@ target "_common" {
   dockerfile = "Dockerfile"
   args = {
     NODE_VERSION = "24.21.0"
-    PNPM_VERSION = "12.8.1"
+    PNPM_VERSION = "12.30.1"
   }
 }
 
