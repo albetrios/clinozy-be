@@ -44,7 +44,9 @@ export interface NotificationListServiceOptions {
  *   propagate.
  * - **Side effects:** Postgres reads/writes against `notify.notifications` (mark-read,
  *   mark-all-read, delete).
- * - **Notes:** `listForUser` takes a {@link NotificationListServiceOptions} object.
+ * - **Notes:** the list, the unread count and mark-all-read answer for the organization the scope has
+ *   open, plus the person's notices with none; the single-notice methods and the data export are
+ *   keyed by the person alone.
  */
 export class NotificationService {
   constructor(
@@ -93,6 +95,7 @@ export class NotificationService {
             limit,
             include_total: options.include_total,
           }),
+          scope.organizationPublicId ?? null,
         ),
     });
   }
@@ -136,7 +139,10 @@ export class NotificationService {
     const result = await withAppDatabaseContext({
       scope,
       callback: async () =>
-        this.repository.markAllReadForUser(await this.resolveUserIdInContext(scope.userPublicId)),
+        this.repository.markAllReadForUser(
+          await this.resolveUserIdInContext(scope.userPublicId),
+          scope.organizationPublicId ?? null,
+        ),
     });
     await invalidateCachedUnreadNotificationCount(scope.userPublicId);
     return result;
@@ -155,15 +161,26 @@ export class NotificationService {
    *   request: a transaction, a `set_config`, an id resolve and a `COUNT`, to return one integer.
    */
   async getUnreadCount(scope: UserPrincipalDatabaseScope) {
-    const cached = await getCachedUnreadNotificationCount(scope.userPublicId);
+    const organizationPublicId = scope.organizationPublicId ?? null;
+    const cached = await getCachedUnreadNotificationCount({
+      userPublicId: scope.userPublicId,
+      organizationPublicId,
+    });
     if (cached !== null) return cached;
 
     const count = await withAppDatabaseContext({
       scope,
       callback: async () =>
-        this.repository.countUnreadForUser(await this.resolveUserIdInContext(scope.userPublicId)),
+        this.repository.countUnreadForUser(
+          await this.resolveUserIdInContext(scope.userPublicId),
+          organizationPublicId,
+        ),
     });
-    await setCachedUnreadNotificationCount({ userPublicId: scope.userPublicId, count });
+    await setCachedUnreadNotificationCount({
+      userPublicId: scope.userPublicId,
+      organizationPublicId,
+      count,
+    });
     return count;
   }
 

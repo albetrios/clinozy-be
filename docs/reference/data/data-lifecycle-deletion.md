@@ -34,7 +34,7 @@ How clinozy-be treats **removal** of persisted rows: tombstones (`deleted_at`), 
 Each area must be **documented and implemented** (correct queries, migrations, workers, or explicit guardrails). Work may ship in **multiple PRs**; ordering is for blast radius, not deferring scope.
 
 - **Tenant-config delete** — webhooks, API keys, roles, organization notification policies, etc.
-- **Membership / RBAC teardown** — memberships, role-permission links. A membership ends through **one leave step** (`MembershipService`, launch K4) for a removal (`delete_reason` = the manager's reason), leaving (`left`) and a deleted account (`account_deleted`): it soft-deletes the row, revokes the person's API keys and runs the app's part (`src/domains/app/app-membership-leave.ts` — branch default staff cleared; branch access rows stay, hidden while ended and back on restore) in the same transaction. The membership keeps its `display_name`, frozen once it ends.
+- **Membership / RBAC teardown** — memberships, role-permission links. A membership ends through **one leave step** (`MembershipService`, launch K4) for a removal (`delete_reason` = the manager's reason), leaving (`left`), a deleted account (`account_deleted`) and an invitation that ends before it is accepted — cancelled by a manager (`not_needed`), declined by the invitee (`declined`) or expired (`invitation_expired`): it soft-deletes the row, revokes the person's API keys and runs the app's part (`src/domains/app/app-membership-leave.ts` — branch default staff cleared; branch access rows stay, hidden while ended and back on restore) in the same transaction. The membership keeps its `display_name`, frozen once it ends.
 - **Offboarding identity** — users, settings, notification preferences, uploads, linked rows.
 - **Immutable operational ledger** — subscriptions and `billing.stripe_webhook_events`: **no** naive `deleted_at`; enforce **no stray SQL delete** and provider-aligned `status`.
 - **Ephemeral secrets / credentials** — sessions, verification tokens; retention and hard delete.
@@ -76,7 +76,7 @@ flowchart LR
 | Resource                | Unique conflict target                                    | On conflict behaviour                                                            |
 | ----------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Org notification policy | `(organization_id, notification_type, channel)`           | Tombstone cleared; preferences refreshed                                         |
-| Webhook                 | `(organization_id, url)`                                  | Tombstone cleared; secret/events/`is_enabled` updated; **`public_id` unchanged** |
+| Webhook                 | `(organization_id, url)`                                  | Tombstone cleared; secret/events/`is_enabled` updated; the rotated-out `encrypted_secret_previous` and `secret_rotated_at` cleared; **`public_id` unchanged** — a soft-deleted row only (`WHERE deleted_at IS NOT NULL`): a live row is left as it is and the add answers `409 webhook_url_in_use` |
 
 See migrations **`20260516000002_*` … `*_04_*`** for `deleted_at` columns and uniqueness.
 

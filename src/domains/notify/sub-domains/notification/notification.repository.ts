@@ -1,4 +1,15 @@
-import { getTableColumns, and, count, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import {
+  getTableColumns,
+  and,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { finishKeysetPage } from '@/shared/utils/http/list-query.util.js';
 import { countWithCap } from '@/infrastructure/database/utils/capped-count.util.js';
 import { NOTIFICATION_MARK_ALL_READ_BATCH_SIZE } from '@/shared/constants/notification.constants.js';
@@ -18,6 +29,28 @@ import {
   cursorTimestampSelection,
   parseListCursor,
 } from '@/shared/utils/http/pagination.util.js';
+
+/**
+ * The bell's organization condition: the rows of the organization the request has open, plus the
+ * person's rows that belong to no organization.
+ *
+ * @remarks
+ * `notifications_owner_select` lets a person read their own rows in EVERY organization, so a read
+ * keyed by the user alone would mix the notices of all their clinics. The open organization is
+ * resolved from its public id inside the same statement. With none open (`null`) only the rows
+ * with no organization match; an unknown or soft-deleted one resolves to nothing, so it fails closed
+ * to those rows too.
+ */
+function openOrganizationCondition(organizationPublicId: string | null): SQL | undefined {
+  if (organizationPublicId === null) return isNull(notifications.organization_id);
+  return or(
+    isNull(notifications.organization_id),
+    eq(
+      notifications.organization_id,
+      sql`(SELECT ${organizations.id} FROM ${organizations} WHERE ${organizations.public_id} = ${organizationPublicId} AND ${organizations.deleted_at} IS NULL)`,
+    ),
+  );
+}
 
 /** Keyset-pagination input for {@link NotificationRepository.findByUser}. */
 export interface NotificationListPagination {
@@ -165,18 +198,27 @@ export class NotificationRepository {
     return rows[0] ?? null;
   }
 
-  async findByUser(user_id: number, pagination: NotificationListPagination) {
+  /**
+   * The person's notices of the open organization plus their notices with none, newest first
+   * (keyset). `organization_public_id` is the request's open organization (`null`: none open).
+   */
+  async findByUser(
+    user_id: number,
+    pagination: NotificationListPagination,
+    organization_public_id: string | null,
+  ) {
     const { after, limit } = pagination;
     const includeTotal = pagination.include_total === true;
-    const filterConditions: SQL[] = [eq(notifications.user_id, user_id)];
-    const countWhere = and(...filterConditions);
+    const countWhere = and(
+      eq(notifications.user_id, user_id),
+      openOrganizationCondition(organization_public_id),
+    );
     const cursorCondition = buildDescendingCreatedAtIdCursorCondition({
       createdAtColumn: notifications.created_at,
       idColumn: notifications.id,
       cursor: parseListCursor(after),
     });
-    const where =
-      cursorCondition !== undefined ? and(...filterConditions, cursorCondition) : countWhere;
+    const where = and(countWhere, cursorCondition);
 
     // Fetch one extra row so has_more is accurate without depending on count(*).
     const rowsPromise = this.db()
@@ -233,8 +275,8 @@ export class NotificationRepository {
   }
 
   /**
-   * Marks every unread notification for a user as read, returning the number of
-   * rows actually flipped.
+   * Marks every unread notification of a user in the open organization (and their ones with no
+   * organization) as read, returning the number of rows actually flipped.
    *
    * @remarks
    * - **Algorithm:** loops `UPDATE ... WHERE id IN (SELECT id ... WHERE
@@ -249,9 +291,13 @@ export class NotificationRepository {
    * - **Notes:** sec-D10 — the count is summed from each statement's `RETURNING`,
    *   never a separate pre-count, so the caller-visible total can never drift
    *   from the DB effect even as notifications arrive concurrently; a row that
-   *   arrives mid-loop is simply "after" the mark-all.
+   *   arrives mid-loop is simply "after" the mark-all. Another organization's rows are never
+   *   touched.
    */
-  async markAllReadForUser(user_id: number): Promise<number> {
+  async markAllReadForUser(
+    user_id: number,
+    organization_public_id: string | null,
+  ): Promise<number> {
     let totalMarked = 0;
     for (;;) {
       const database = this.db();
@@ -264,7 +310,13 @@ export class NotificationRepository {
             database
               .select({ id: notifications.id })
               .from(notifications)
-              .where(and(eq(notifications.user_id, user_id), eq(notifications.is_read, false)))
+              .where(
+                and(
+                  eq(notifications.user_id, user_id),
+                  eq(notifications.is_read, false),
+                  openOrganizationCondition(organization_public_id),
+                ),
+              )
               .limit(NOTIFICATION_MARK_ALL_READ_BATCH_SIZE),
           ),
         )
@@ -342,11 +394,21 @@ export class NotificationRepository {
       );
   }
 
-  async countUnreadForUser(user_id: number): Promise<number> {
+  /** The person's unread notices of the open organization plus their unread ones with none. */
+  async countUnreadForUser(
+    user_id: number,
+    organization_public_id: string | null,
+  ): Promise<number> {
     const result = await this.db()
       .select({ count: count() })
       .from(notifications)
-      .where(and(eq(notifications.user_id, user_id), eq(notifications.is_read, false)));
+      .where(
+        and(
+          eq(notifications.user_id, user_id),
+          eq(notifications.is_read, false),
+          openOrganizationCondition(organization_public_id),
+        ),
+      );
     return result[0]?.count ?? 0;
   }
 

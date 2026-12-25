@@ -16,49 +16,95 @@ const UNREAD_COUNT_CACHE_PREFIX = 'notify:unread-count';
 const UNREAD_COUNT_CACHE_NAME = 'notify_unread_count';
 
 /**
- * Keyed on the USER alone, with no organization segment — and that is a claim about row visibility,
- * not a shortcut.
+ * Keyed on the USER alone; the value carries the organization the count was taken in.
  *
  * @remarks
- * `notify.notifications` carries two permissive RLS policies, OR'd: `notifications_owner_select`
- * (rows whose `user_id` is the current user GUC) and `notifications_tenant_isolation` (rows in the
- * active organization). The count query additionally filters `user_id = <me>` in SQL, so the
- * tenant arm can only ever add rows the app-level predicate then removes. The visible set is
- * therefore `{ mine, unread }` regardless of which organization is active, and an organization
- * segment in the key would fragment one answer across N entries — each of them correct, all of
- * them redundant, and every switch a cold miss.
+ * The count is per open organization: the person's unread notices of the organization in the signed
+ * `org` claim, plus the ones with no organization. One key per user keeps every invalidation site
+ * (mark-read, delete, the invite fan-out, the enqueue clean-up) a single tombstone by user id,
+ * so the organization lives in the value instead — {@link encodeUnreadCountCacheValue} — and a count
+ * read for another organization is a miss, never served.
  */
 function buildUnreadCountCacheKey(userPublicId: string): string {
   return `${UNREAD_COUNT_CACHE_PREFIX}:${userPublicId}`;
 }
 
+/** Stands in for "no open organization" in a cached value; a public id never equals it. */
+const NO_ORGANIZATION_MARKER = '-';
+
 /**
- * Returns the cached unread-notification count for a user, or `null` on a miss.
+ * Builds the cached value `<organization>:<count>` for one organization's count.
+ *
+ * @remarks
+ * - **Notes:** the organization is the open organization's public id, or {@link NO_ORGANIZATION_MARKER} when none is open.
+ *   Public ids hold no `:`, so the last `:` always splits organization from count.
+ */
+function encodeUnreadCountCacheValue({
+  organizationPublicId,
+  count,
+}: {
+  organizationPublicId: string | null;
+  count: number;
+}): string {
+  return `${organizationPublicId ?? NO_ORGANIZATION_MARKER}:${count}`;
+}
+
+/**
+ * Reads a cached value back for one organization: the count when it was taken in that organization, else `null`.
+ *
+ * @remarks
+ * - **Notes:** a value from another organization, an old organization-less value (`"3"`) and any count that is not a
+ *   whole number (an empty one included — `Number('')` is 0) are all misses, so the caller recounts in Postgres rather than trusting them.
+ */
+function decodeUnreadCountCacheValue({
+  cached,
+  organizationPublicId,
+}: {
+  cached: string | null;
+  organizationPublicId: string | null;
+}): number | null {
+  if (cached === null) return null;
+  const separatorIndex = cached.lastIndexOf(':');
+  if (separatorIndex === -1) return null;
+  if (cached.slice(0, separatorIndex) !== (organizationPublicId ?? NO_ORGANIZATION_MARKER))
+    return null;
+  const countText = cached.slice(separatorIndex + 1);
+  return /^\d+$/.test(countText) ? Number(countText) : null;
+}
+
+/**
+ * Returns the cached unread-notification count for a user in the open organization, or `null` on a miss.
  *
  * @remarks
  * - **Algorithm:** one Redis `GET` through the tombstone protocol; a non-numeric payload is
- *   treated as a miss rather than trusted.
+ *   treated as a miss rather than trusted, and so is a count taken in another organization.
  * - **Failure modes:** Redis errors surface as a miss (logged by the shared util), so the caller
  *   falls through to Postgres. Never throws into the read path.
  * - **Side effects:** increments `read_cache_requests_total{cache="notify_unread_count"}`.
  * - **Notes:** the caller MUST already have authenticated and narrowed the scope — this cache
  *   sits outside RLS, so reading it before authorization would hand one user another's count.
  */
-export async function getCachedUnreadNotificationCount(
-  userPublicId: string,
-): Promise<number | null> {
+export async function getCachedUnreadNotificationCount({
+  userPublicId,
+  organizationPublicId,
+}: {
+  userPublicId: string;
+  organizationPublicId: string | null;
+}): Promise<number | null> {
   const cached = await readTombstonedCacheEntry({
     key: buildUnreadCountCacheKey(userPublicId),
     metricName: UNREAD_COUNT_CACHE_NAME,
   });
-  const parsed = cached === null ? Number.NaN : Number(cached);
-  const hit = Number.isInteger(parsed);
-  recordReadCacheRequest({ cache: UNREAD_COUNT_CACHE_NAME, result: hit ? 'hit' : 'miss' });
-  return hit ? parsed : null;
+  const count = decodeUnreadCountCacheValue({ cached, organizationPublicId });
+  recordReadCacheRequest({
+    cache: UNREAD_COUNT_CACHE_NAME,
+    result: count === null ? 'miss' : 'hit',
+  });
+  return count;
 }
 
 /**
- * Caches a freshly computed unread count.
+ * Caches a freshly computed unread count, tagged with the organization it was counted in.
  *
  * @remarks
  * - **Algorithm:** `SET … EX … NX` via the shared protocol, so a racing invalidation wins over a
@@ -68,18 +114,21 @@ export async function getCachedUnreadNotificationCount(
  * - **Notes:** TTL is {@link NOTIFICATION_UNREAD_COUNT_CACHE_TTL_SECONDS}. It is a backstop, not
  *   the invalidation strategy: two writers move this count without naming a user — the retention
  *   sweep (deletes by `created_at`) and the enqueue-rollback delete (knows only a row id) — and
- *   the TTL is what bounds staleness from those.
+ *   the TTL is what bounds staleness from those. Because the write is `NX`, a value already held
+ *   for another organization stays until it expires or is tombstoned; the other organization just misses until then.
  */
 export async function setCachedUnreadNotificationCount({
   userPublicId,
+  organizationPublicId,
   count,
 }: {
   userPublicId: string;
+  organizationPublicId: string | null;
   count: number;
 }): Promise<void> {
   await populateTombstonedCacheEntry({
     key: buildUnreadCountCacheKey(userPublicId),
-    value: String(count),
+    value: encodeUnreadCountCacheValue({ organizationPublicId, count }),
     ttlSeconds: NOTIFICATION_UNREAD_COUNT_CACHE_TTL_SECONDS,
     metricName: UNREAD_COUNT_CACHE_NAME,
   });
