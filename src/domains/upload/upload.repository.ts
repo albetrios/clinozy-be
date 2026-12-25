@@ -197,7 +197,7 @@ export class UploadRepository {
    * was purged are not shown by any.
    *
    * @remarks
-   * - **Algorithm:** one `EXISTS`-style read of the bound record's table by its public id, in the
+   * - **Algorithm:** one read of the bound record's table by its organization and public id, in the
    *   caller's organization context. Read under the upload's row lock: a record write that attaches
    *   the key updates the same upload row ({@link bindKeysToRecord}), so it either committed before
    *   this read or finds the upload gone.
@@ -205,9 +205,11 @@ export class UploadRepository {
    *   never deleted on a guess.
    */
   async isShownByBoundRecord(
-    row: Pick<UploadRow, 'file_key' | 'bound_resource' | 'bound_public_id'>,
+    row: Pick<UploadRow, 'file_key' | 'organization_id' | 'bound_resource' | 'bound_public_id'>,
   ): Promise<boolean> {
     if (row.bound_resource === null || row.bound_public_id === null) return false;
+    // Only an organization's upload is ever bound; one that is not cannot be looked up, so it stays.
+    if (row.organization_id === null) return true;
     const record = UPLOAD_BOUND_RECORD_TABLES[row.bound_resource];
     if (!record) return true;
     const { column, isList } = record.fileKeys;
@@ -216,6 +218,7 @@ export class UploadRepository {
       .from(record.table)
       .where(
         and(
+          eq(record.organizationId, row.organization_id),
           eq(record.publicId, row.bound_public_id),
           isList ? arrayContains(column, [row.file_key]) : eq(column, row.file_key),
         ),
