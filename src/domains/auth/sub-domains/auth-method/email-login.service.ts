@@ -27,7 +27,6 @@ import type { EmailSendCodeResult } from '@/domains/auth/auth.types.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { UserAuthRecord } from '@/domains/user/user.types.js';
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
-import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session/auth-session.service.js';
 import type { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import type { VerificationTokenRepository } from './verification-token/verification-token.repository.js';
@@ -122,7 +121,6 @@ export class EmailLoginService {
   constructor(
     private readonly userService: UserService,
     private readonly verificationTokenRepository: VerificationTokenRepository,
-    private readonly organizationSettingsService: OrganizationSettingsService,
     private readonly mfaService: MfaService,
     private readonly authSessionService: AuthSessionService,
     private readonly authMethodService: AuthMethodService,
@@ -478,7 +476,6 @@ export class EmailLoginService {
               },
               ipAddress,
               userAgent,
-              organizationSettingsService: this.organizationSettingsService,
               mfaService: this.mfaService,
               authSessionService: this.authSessionService,
             });

@@ -103,7 +103,6 @@ function buildService(overrides: { user?: unknown; credential?: unknown; listAct
     {} as never,
     {} as never,
     {} as never,
-    {} as never,
   );
   return { service, userService, credentialRepository };
 }

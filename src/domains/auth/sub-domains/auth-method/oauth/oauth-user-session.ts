@@ -12,7 +12,6 @@ import type { UserService } from '@/domains/user/user.service.js';
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
 import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session/auth-session.service.js';
 import type { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
-import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import { AUTH_METHOD_TYPE } from '@/domains/auth/sub-domains/auth-method/auth-method.constants.js';
 import {
   completeFirstFactorAuth,
@@ -96,22 +95,14 @@ export async function completeOAuthUserSession(parameters: {
   userService: UserService;
   authMethodService: AuthMethodService;
   authSessionService: AuthSessionService;
-  organizationSettingsService: OrganizationSettingsService;
   mfaService: MfaService;
   provider: OAuthProvider;
   profile: OAuthProfile;
   ipAddress: string;
   userAgent?: string;
 }): Promise<FirstFactorAuthResult & { user: UserAuthRecord }> {
-  const {
-    userService,
-    authMethodService,
-    authSessionService,
-    organizationSettingsService,
-    mfaService,
-    provider,
-    profile,
-  } = parameters;
+  const { userService, authMethodService, authSessionService, mfaService, provider, profile } =
+    parameters;
 
   // route-audit: normalize the provider email (case-insensitive mailbox) the SAME way every other
   // entry point does (login/email-code/forgot all use trimmedEmail → lowercase). Without this, OAuth
@@ -224,7 +215,6 @@ export async function completeOAuthUserSession(parameters: {
     },
     ipAddress: parameters.ipAddress,
     userAgent: parameters.userAgent,
-    organizationSettingsService,
     mfaService,
     authSessionService,
   });

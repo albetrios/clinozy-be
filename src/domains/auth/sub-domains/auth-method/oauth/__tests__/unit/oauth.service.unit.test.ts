@@ -50,16 +50,12 @@ describe('OAuthService', () => {
   const userService = {} as UserService;
   const authMethodService = {} as AuthMethodService;
   const authSessionService = {} as AuthSessionService;
-  const organizationSettingsService = {
-    userHasOrganizationRequiringMfa: vi.fn().mockResolvedValue(false),
-  } as never;
   const mfaService = { createMfaSession: vi.fn() } as never;
   const service = new OAuthService(
     userService,
     authMethodService,
     authSessionService,
     redis,
-    organizationSettingsService,
     mfaService,
   );
 

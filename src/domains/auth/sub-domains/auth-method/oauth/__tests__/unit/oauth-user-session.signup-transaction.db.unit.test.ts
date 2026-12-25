@@ -18,9 +18,6 @@ vi.mock('@/domains/auth/shared/complete-first-factor-auth.js', () => ({
   }),
 }));
 
-const organizationSettingsServiceStub = {
-  userHasOrganizationRequiringMfa: vi.fn().mockResolvedValue(false),
-};
 const mfaServiceStub = {
   createMfaSession: vi.fn(),
 };
@@ -50,7 +47,6 @@ describe('completeOAuthUserSession (database transaction boundary)', () => {
         userService,
         authMethodService: failingAuthMethodService as never,
         authSessionService: authSessionServiceStub as never,
-        organizationSettingsService: organizationSettingsServiceStub as never,
         mfaService: mfaServiceStub as never,
         provider: 'google',
         profile: { email, provider_user_id: 'google-rollback-1' },
@@ -76,7 +72,6 @@ describe('completeOAuthUserSession (database transaction boundary)', () => {
       userService,
       authMethodService,
       authSessionService: authSessionServiceStub as never,
-      organizationSettingsService: organizationSettingsServiceStub as never,
       mfaService: mfaServiceStub as never,
       provider: 'github',
       profile: { email, provider_user_id: 'github-signup-1', name: 'Octo Cat' },

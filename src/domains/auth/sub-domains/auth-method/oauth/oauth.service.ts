@@ -19,7 +19,6 @@ import {
   buildGitHubOAuthRedirectUrl,
   exchangeGitHubOAuthCode,
 } from './providers/github-oauth.provider.js';
-import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import type { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import { completeOAuthUserSession } from './oauth-user-session.js';
 import type { FirstFactorAuthResult } from '@/domains/auth/shared/complete-first-factor-auth.js';
@@ -55,7 +54,6 @@ export class OAuthService {
     private readonly authMethodService: AuthMethodService,
     private readonly authSessionService: AuthSessionService,
     private readonly redis: Redis,
-    private readonly organizationSettingsService: OrganizationSettingsService,
     private readonly mfaService: MfaService,
   ) {}
 
@@ -115,7 +113,6 @@ export class OAuthService {
       userService: this.userService,
       authMethodService: this.authMethodService,
       authSessionService: this.authSessionService,
-      organizationSettingsService: this.organizationSettingsService,
       mfaService: this.mfaService,
       provider: normalizedProvider,
       profile,

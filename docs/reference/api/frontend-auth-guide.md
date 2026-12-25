@@ -217,7 +217,9 @@ read it.
 When the session hasn't proved MFA, you get `403` with `error.reason: "mfa_required"` from:
 
 - `POST /auth/switch-to-organization` — e.g. right after accepting an invitation into a team that
-  requires MFA, when the user logged in without it;
+  requires MFA, when the user logged in without it, or after a person **without 2FA** signed in
+  (sign-in never asks them for a code they do not have: it leaves that clinic out of the token,
+  so the token names their personal organization, or none);
 - any organization route — e.g. the organization turned MFA on after the user logged in.
 
 And `POST /auth/refresh` will not keep that organization in the new token — it falls back to the
@@ -273,7 +275,7 @@ sequenceDiagram
   participant API as clinozy-be
   Note over FE,API: step 1 — obtain an access token (any entry flow below)
   FE->>API: POST /auth/login  [or email verification-code login / oauth callback / passkey verify / refresh]
-  alt user has MFA, or organization policy requires it
+  alt user has MFA
     API-->>FE: 200 { mfa_required: true, mfa_session_token }
     FE->>API: POST /auth/mfa/login { mfa_session_token, totp_code }
   end
@@ -287,7 +289,7 @@ sequenceDiagram
 The first-factor entry points (`login`, `email/send-code`, `email/login`, `oauth/.../callback`, `webauthn/authenticate/verify`, `password/reset`) all return the **same discriminated body** — branch on the field, **not** the HTTP status (every POST here is `200`):
 
 - `{ access_token, session_id }` → logged in; store the token and call `GET /auth/me/context`.
-- `{ mfa_required: true, mfa_session_token }` → collect a TOTP or recovery code and call `POST /auth/mfa/login`, which then returns `{ access_token, session_id }`.
+- `{ mfa_required: true, mfa_session_token }` → collect a TOTP or recovery code and call `POST /auth/mfa/login`, which then returns `{ access_token, session_id }`. Only a person **with** 2FA gets this; a person without 2FA in a clinic that requires it is signed in, without that clinic in the token ([Organizations that require MFA](#organizations-that-require-mfa)).
 
 | Entry flow | API call sequence (in order) | Terminal success body | Calls to dashboard |
 |------------|------------------------------|-----------------------|--------------------|

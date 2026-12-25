@@ -68,9 +68,6 @@ describe('completeOAuthUserSession', () => {
     createSessionForUser: vi.fn().mockResolvedValue({ public_id: 'session_public' }),
   };
 
-  const organizationSettingsService = {
-    userHasOrganizationRequiringMfa: vi.fn().mockResolvedValue(false),
-  };
   const mfaService = {
     createMfaSession: vi.fn(),
   };
@@ -80,7 +77,6 @@ describe('completeOAuthUserSession', () => {
       userService: userService as never,
       authMethodService: authMethodService as never,
       authSessionService: authSessionService as never,
-      organizationSettingsService: organizationSettingsService as never,
       mfaService: mfaService as never,
       provider: 'google',
       profile: {
@@ -148,7 +144,6 @@ describe('completeOAuthUserSession', () => {
         userService: userService as never,
         authMethodService: authMethodService as never,
         authSessionService: authSessionService as never,
-        organizationSettingsService: organizationSettingsService as never,
         mfaService: mfaService as never,
         provider: 'google',
         profile: {
@@ -336,7 +331,6 @@ describe('completeOAuthUserSession', () => {
       userService: userService as never,
       authMethodService: authMethodService as never,
       authSessionService: authSessionService as never,
-      organizationSettingsService: organizationSettingsService as never,
       mfaService: mfaService as never,
       provider: 'google',
       profile: { email: '  Victim@Example.COM ', provider_user_id: 'google-1' },

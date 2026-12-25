@@ -24,7 +24,6 @@ import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
 import type { WebauthnCredentialRepository } from './webauthn-credential.repository.js';
 import { serializeWebauthnCredentialList } from './webauthn.serializer.js';
-import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import type { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import {
   completeFirstFactorAuth,
@@ -106,7 +105,6 @@ export class WebauthnService {
     private readonly authSessionService: AuthSessionService,
     private readonly credentialRepository: WebauthnCredentialRepository,
     private readonly redis: Redis,
-    private readonly organizationSettingsService: OrganizationSettingsService,
     private readonly mfaService: MfaService,
     private readonly authMethodService: AuthMethodService,
   ) {}
@@ -376,7 +374,6 @@ export class WebauthnService {
       },
       ipAddress,
       userAgent,
-      organizationSettingsService: this.organizationSettingsService,
       mfaService: this.mfaService,
       authSessionService: this.authSessionService,
       // Non-pinned path: self-heal a missing personal organization into the token (item #5).

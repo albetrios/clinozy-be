@@ -92,7 +92,6 @@ import { env } from '@/shared/config/env.config.js';
 import { AUTH_EVENT } from '@/domains/auth/sub-domains/auth-method/events/auth.events.js';
 import { completeFirstFactorAuth } from '@/domains/auth/shared/complete-first-factor-auth.js';
 import { ensurePersonalOrganization } from '@/domains/tenancy/sub-domains/organization/resolve-active-organization.js';
-import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import type { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session/auth-session.service.js';
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
@@ -115,10 +114,6 @@ describe('EmailLoginService', () => {
     updateEmailVerified: vi.fn().mockResolvedValue(user),
     requireUserRecordByPublicId: vi.fn(),
   } as unknown as UserService;
-
-  const organizationSettingsService = {
-    userHasOrganizationRequiringMfa: vi.fn().mockResolvedValue(false),
-  } as unknown as OrganizationSettingsService;
 
   const mfaService = {
     createMfaSession: vi.fn(),
@@ -152,7 +147,6 @@ describe('EmailLoginService', () => {
   const service = new EmailLoginService(
     userService,
     verificationTokenRepository,
-    organizationSettingsService,
     mfaService,
     authSessionService,
     authMethodService,
