@@ -149,7 +149,9 @@ export function createAuthAuthMethodHandlers({
       // before any attempt is counted, since a spent password budget revokes this session (A-3).
       const sessionPublicId = auth.sessionPublicId;
       if (!sessionPublicId) {
-        throw new ForbiddenError('errors:recentStepUpRequired');
+        throw new ForbiddenError('errors:recentStepUpRequired').withReason(
+          'recent_step_up_required',
+        );
       }
       let factor: StepUpFactor;
       if ('password' in parsed) {

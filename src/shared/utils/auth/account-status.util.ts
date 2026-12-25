@@ -31,10 +31,10 @@ export type AccountActiveInput = {
  */
 export function assertUserAccountActive(input: AccountActiveInput): void {
   if (input.status !== ACTIVE_USER_STATUS) {
-    throw new UnauthorizedError('errors:accountNotActive');
+    throw new UnauthorizedError('errors:accountNotActive').withReason('account_not_active');
   }
   if (input.deleted_at !== undefined && input.deleted_at !== null) {
-    throw new UnauthorizedError('errors:accountNotActive');
+    throw new UnauthorizedError('errors:accountNotActive').withReason('account_not_active');
   }
 }
 

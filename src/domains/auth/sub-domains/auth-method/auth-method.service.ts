@@ -781,7 +781,7 @@ export class AuthMethodService {
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
     if (!user) throw new NotFoundError('User');
     if (user.is_mfa_enabled) {
-      throw new ForbiddenError('errors:mfaStepUpRequired');
+      throw new ForbiddenError('errors:mfaStepUpRequired').withReason('mfa_step_up_required');
     }
     if (!user.password_hash) throw new UnauthorizedError('errors:passwordAuthNotEnabled');
     const attemptKey = `${PASSWORD_STEP_UP_ATTEMPT_KEY_PREFIX}${user.public_id}`;

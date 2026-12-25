@@ -537,10 +537,12 @@ export class EmailLoginService {
     const user = await this.userService.requireUserRecordByPublicId(options.userPublicId);
     if (!user) throw new NotFoundError('User');
     if (user.is_mfa_enabled) {
-      throw new ForbiddenError('errors:mfaStepUpRequired');
+      throw new ForbiddenError('errors:mfaStepUpRequired').withReason('mfa_step_up_required');
     }
     if (user.password_hash) {
-      throw new ForbiddenError('errors:passwordStepUpRequired');
+      throw new ForbiddenError('errors:passwordStepUpRequired').withReason(
+        'password_step_up_required',
+      );
     }
     // Parity with `login` (sec-review): bound online code-guessing with the same per-user attempt cap
     // (checked AFTER the MFA/password guards so a legitimate wrong-method rejection is not counted as

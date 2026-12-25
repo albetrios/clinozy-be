@@ -95,7 +95,9 @@ export function createAuthMfaHandlers({
       }
       // Step-up sentinel is per-(user, session) (sec-A2); fail closed if session id is missing.
       if (!auth.sessionPublicId) {
-        throw new ForbiddenError('errors:recentStepUpRequired');
+        throw new ForbiddenError('errors:recentStepUpRequired').withReason(
+          'recent_step_up_required',
+        );
       }
       await recordRecentStepUp({
         redis: redisConnection,

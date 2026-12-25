@@ -307,7 +307,7 @@ export class AuthSessionService {
       read: () => this.userService.findUserRecordByPublicId(userPublicId),
     });
     if (user?.status !== 'ACTIVE' || user.deleted_at !== null) {
-      throw new UnauthorizedError('errors:accountNotActive');
+      throw new UnauthorizedError('errors:accountNotActive').withReason('account_not_active');
     }
 
     // E-2: the idle timeout counts from the session's last REQUEST, not only its last refresh —

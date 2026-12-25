@@ -413,7 +413,7 @@ export class AuthService {
     if (!user) throw new UnauthorizedError('errors:userNotFound');
 
     if (user.status !== 'ACTIVE') {
-      throw new UnauthorizedError('errors:accountNotActive');
+      throw new UnauthorizedError('errors:accountNotActive').withReason('account_not_active');
     }
 
     // audit-#3: preserve the organization the caller switched to. The selected organization is
@@ -508,7 +508,8 @@ export class AuthService {
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: userPublicId }),
       callback: async () => {
         const record = await this.userService.requireUserRecordByPublicId(userPublicId);
-        if (record.status !== 'ACTIVE') throw new UnauthorizedError('errors:accountNotActive');
+        if (record.status !== 'ACTIVE')
+          throw new UnauthorizedError('errors:accountNotActive').withReason('account_not_active');
         const organization = await findUserActiveOrganizationByPublicId({
           userInternalId: record.id,
           organizationPublicId,
@@ -546,7 +547,8 @@ export class AuthService {
     sessionPublicId: string;
   }): Promise<{ access_token: string; organization_public_id: string }> {
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
-    if (user.status !== 'ACTIVE') throw new UnauthorizedError('errors:accountNotActive');
+    if (user.status !== 'ACTIVE')
+      throw new UnauthorizedError('errors:accountNotActive').withReason('account_not_active');
     // Self-heal: provision the personal organization on demand when personal is enabled but missing,
     // so this can no longer 404 for a personal-enabled deployment. Returns undefined only when
     // personal organizations are disabled → 404 as before.

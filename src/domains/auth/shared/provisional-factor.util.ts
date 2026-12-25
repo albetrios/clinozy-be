@@ -88,7 +88,7 @@ export async function provisionalFieldsForEnrollment({
   now?: Date;
 }): Promise<ProvisionalEnrollmentFields> {
   if (!sessionPublicId) {
-    throw new ForbiddenError('errors:recentStepUpRequired');
+    throw new ForbiddenError('errors:recentStepUpRequired').withReason('recent_step_up_required');
   }
   const stepUpFactor = await findRecentStepUpFactor({ redis, userPublicId, sessionPublicId });
   if (stepUpFactor !== undefined && !PROVISIONAL_ENROLLMENT_WINDOW_FACTORS.includes(stepUpFactor)) {
