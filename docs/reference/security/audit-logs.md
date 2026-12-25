@@ -151,6 +151,7 @@ A webhook URL is recorded as its origin only — the path and query can carry th
 
 - `public_id` — the row's own public id (`aud_…`), minted by every writer; the list API returns it as `id` and the S3 export writes it as each line's `id`. The bigserial `id` never leaves the database.
 - `actor_user_id` / `actor_api_key_id` — the acting user or organization API key, resolved by the drain from the public id the request carried; both NULL only for an anonymous row (see [Actors](#actors)).
+- `created_at` — when the event was staged (the outbox row's own `created_at`, to the microsecond), not when the drain ran; events that share a time list in staging order. The DLQ rows written straight to `audit.logs` take their insert time. Rows drained before this rule (added 2026-12-25) keep the time of their drain.
 - `organization_id` — set when the mutation is organization-scoped (resolved from the access token's `org` claim).
 - `metadata` — public ids and non-PII context (no passwords or tokens). The list API and the export run `sanitizeAuditMetadata` (`audit.serializer.ts`): the internal-id keys `auth_method_id` / `mfa_method_id` are dropped, and a value under a credential-like key (`password`, `secret`, `token`, `api_key`, …, but never a `*public_id` key) is replaced by `[REDACTED]`.
 
