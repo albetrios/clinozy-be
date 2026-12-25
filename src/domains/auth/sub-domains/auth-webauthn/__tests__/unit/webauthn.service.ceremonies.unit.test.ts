@@ -18,10 +18,14 @@ const { consumeChallengeMock, createChallengeMock } = vi.hoisted(() => ({
   createChallengeMock: vi.fn().mockResolvedValue('challenge-token'),
 }));
 
-vi.mock('@/domains/auth/sub-domains/auth-webauthn/webauthn-challenge.js', () => ({
-  createWebauthnChallenge: createChallengeMock,
-  consumeWebauthnChallenge: consumeChallengeMock,
-}));
+vi.mock(
+  '@/domains/auth/sub-domains/auth-webauthn/webauthn-challenge.js',
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    createWebauthnChallenge: createChallengeMock,
+    consumeWebauthnChallenge: consumeChallengeMock,
+  }),
+);
 
 const { generateRegistrationOptionsMock, verifyRegistrationMock, verifyAuthenticationMock } =
   vi.hoisted(() => ({
@@ -361,7 +365,10 @@ describe('WebauthnService.verifyRegistration', () => {
 
     await expect(
       service.verifyRegistration({ userPublicId: ACTIVE_USER.public_id, body: registrationBody }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      errors: [{ field: 'challenge_token' }],
+    });
     expect(verifyRegistrationMock).not.toHaveBeenCalled();
     expect(credentialRepository.createCredential).not.toHaveBeenCalled();
   });

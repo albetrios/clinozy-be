@@ -143,7 +143,8 @@ describe('Auth e2e: WebAuthn passkey enrolment and sign-in', () => {
       headers: { origin: BROWSER_ORIGIN },
       payload: registration.payload,
     });
-    expect(registrationReplay.statusCode).toBe(401);
+    // 400, never 401: the person adding a passkey is signed in.
+    expect(registrationReplay.statusCode).toBe(400);
 
     const listResponse = await injectAuthenticated(app, {
       method: 'GET',
