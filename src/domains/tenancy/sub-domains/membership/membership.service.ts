@@ -2045,7 +2045,8 @@ export class MembershipService {
    * and the former owner moves to the Admin role — or to `former_owner_role_id` — in one transaction.
    *
    * @remarks
-   * - **Algorithm:** inside the organization context — the caller must be the owner; the new owner
+   * - **Algorithm:** inside the organization context, holding the organization's row — the caller must
+   *   be the owner; the new owner
    *   must be an active member; the former owner's new main role is resolved (the named one, else
    *   the Admin system role, else the new owner's current main role) and may never be the Owner
    *   role. Then the guarded `owner_user_id` flip
@@ -2073,6 +2074,9 @@ export class MembershipService {
     const result = await withAppDatabaseContext({
       scope,
       callback: async () => {
+        // Before the owner is read: two transfers at once would both read the old owner, and the
+        // second would then work with the roles the first has already moved.
+        await this.organizationService.lockOrganizationForOwnerChange(organization_public_id);
         const organization =
           await this.organizationService.requireOrganizationRecordByPublicId(
             organization_public_id,
