@@ -233,6 +233,22 @@ describe('Contact activity — integration (routes-final §4.C–4.D)', () => {
     });
     firstMessage = flow.last('.data.id');
     flow.expectValue('send: placeholders filled', '.data.body', 'Hi Asha, about .');
+    // A name is sent as written: no replacement pattern is read in it, no placeholder filled.
+    const oddName = "$& $$ $' <interest>";
+    await flow.expect(200, 'an odd first name', 'PATCH', `/app/contacts/${bela}`, {
+      first_name: oddName,
+    });
+    await flow.expect(
+      200,
+      'send to an odd first name',
+      'POST',
+      `/app/contacts/${bela}/activities/send-message`,
+      { type: 'whatsapp', body: 'Hi <first>, about <interest>.' },
+    );
+    flow.expectValue('send: the name as written', '.data.body', `Hi ${oddName}, about .`);
+    await flow.expect(200, 'the first name back', 'PATCH', `/app/contacts/${bela}`, {
+      first_name: 'Bela',
+    });
     flow.expectValue(
       'send: sent and queued',
       '[.data.direction, .data.delivery_status] | join(",")',
