@@ -39,6 +39,7 @@ import {
 import { PendingCreditsRepository } from './pending-credits.repository.js';
 import { SettlePendingCreditDto, type SettlePendingCreditInput } from './pending-credits.dto.js';
 import { pending_credits } from './pending-credits.schema.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const invoicesRepository = new InvoicesRepository();
 const creditNotesRepository = new InvoiceCreditNotesRepository();
@@ -150,7 +151,7 @@ async function settleByRefund(options: {
       invoice_id: invoice?.id ?? null,
       invoice_credit_note_id: creditNoteId,
       pending_credit_id: credit.id,
-      paid_at: body.paid_at === undefined ? new Date() : new Date(body.paid_at),
+      paid_at: body.paid_at === undefined ? serverDate() : new Date(body.paid_at),
       ...splitsToColumns(body.splits ?? []),
     },
   });
@@ -183,7 +184,7 @@ async function settleByMoneyBack(options: {
       contact_id: credit.contact_id,
       payee_name: typedPartyName(credit),
       pending_credit_id: credit.id,
-      paid_at: body.paid_at === undefined ? new Date() : new Date(body.paid_at),
+      paid_at: body.paid_at === undefined ? serverDate() : new Date(body.paid_at),
       ...splitsToColumns(body.splits ?? []),
     },
   });
@@ -224,7 +225,7 @@ async function settleOnBill(options: {
       contact_id: credit.contact_id,
       invoice_id: invoice.id,
       pending_credit_id: credit.id,
-      paid_at: new Date(),
+      paid_at: serverDate(),
       ...splitsToColumns([{ mode: 'credit', amount: body.amount }]),
     },
   });

@@ -40,7 +40,7 @@ Application-level encryption for short secrets at rest (MFA TOTP seeds, webhook 
 
 4. Once no `v1` rows remain, drop `v1` from `SECRETS_ENCRYPTION_KEYS` (and rotate `SECRETS_ENCRYPTION_KEY` to the `v2` value).
 
-The script walks `auth.mfa_methods.encrypted_secret` and `notify.webhooks.encrypted_secret`, decrypting each value by its stored version and re-encrypting with the current version.
+The script walks every column in its `FIELD_SECRET_ROTATION_COLUMNS` list — `auth.mfa_methods.encrypted_secret`, `notify.webhooks.encrypted_secret` and `notify.webhooks.encrypted_secret_previous` (the prior signing key, still used during a webhook secret's rotation overlap) — decrypting each value by its stored version and re-encrypting with the current version. A new `encryptFieldSecret` column joins that list. The script reads the tables outside any database context, so `DATABASE_URL` must connect as a role that bypasses RLS (`rolsuper` or `rolbypassrls`, e.g. the Neon owner `clinozy_be_<environment>_owner` — see [resource-limits.md](../../deployment/runbooks/resource-limits.md)): both tables are FORCE RLS, so any other role finds no rows and would report zero while old rows remain. It checks the connected role first and refuses to run — dry run included, exit code 1 — as a role subject to RLS.
 
 ## Envelope format
 

@@ -34,6 +34,7 @@ import {
   purchaseGstSummaryExport,
 } from './medical-purchase-orders.gst-summary.js';
 import { medical_purchase_orders } from './medical-purchase-orders.schema.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const medicinesRepository = new MedicinesRepository();
 const suppliersRepository = new SuppliersRepository();
@@ -531,7 +532,7 @@ async function receiveOrder(input: BaseRecordActionInput): Promise<BaseRecordRow
     order.id,
     {
       stage: MEDICAL_PURCHASE_ORDER_STAGE.RECEIVED,
-      received_at: new Date(),
+      received_at: serverDate(),
       ...totalsValues(totals),
       ...(body.supplier_bill_number === undefined
         ? {}

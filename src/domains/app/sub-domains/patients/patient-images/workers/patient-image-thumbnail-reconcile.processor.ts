@@ -8,6 +8,7 @@ import {
   PATIENT_IMAGE_THUMBNAIL_SWEEP_MAX_PER_RUN,
   PATIENT_IMAGE_THUMBNAIL_SWEEP_WINDOW_MS,
 } from './patient-image-thumbnail.constants.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 /**
  * The thumbnail sweep (lost enqueues): re-adds a thumbnail job for every photo whose thumbnail
@@ -25,7 +26,7 @@ import {
  * - **Side effects:** jobs on `patient-image-thumbnail`.
  */
 export async function runPatientImageThumbnailReconcileJob(
-  now: Date = new Date(),
+  now: Date = serverDate(),
 ): Promise<{ enqueuedCount: number; failedCount: number }> {
   const createdBefore = new Date(now.getTime() - PATIENT_IMAGE_THUMBNAIL_SWEEP_GRACE_MS);
   const createdAfter = new Date(now.getTime() - PATIENT_IMAGE_THUMBNAIL_SWEEP_WINDOW_MS);

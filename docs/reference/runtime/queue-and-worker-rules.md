@@ -69,7 +69,8 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    `QUEUE_RETRY_JITTER_RATIO` (a `custom` backoff needs the worker's `settings.backoffStrategy`), and
    capped `removeOnComplete` / `removeOnFail` (`DEFAULT_JOB_RETENTION_COUNT`, `SEVEN_DAYS_SECONDS`).
    There is no global default; cron queues get `SCHEDULED_QUEUE_DEFAULT_JOB_OPTIONS` from the
-   scheduler.
+   scheduler: three attempts, about 15 and 30 seconds apart, so a short database or Redis outage does
+   not dead-letter the crons that started in it.
 4. **Pick the job's identity on purpose**:
 
    | Contract | Use |
@@ -88,7 +89,9 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    after a cutoff (`mail-outbox-sweeper`, `webhook-delivery-reclaim`,
    `stripe-webhook-event-reclaim`, `subscription-seat-reconcile`,
    `reclaim-pending-user-data-exports`). Table: [When Redis refuses the
-   enqueue](workers-and-events.md#when-redis-refuses-the-enqueue).
+   enqueue](workers-and-events.md#when-redis-refuses-the-enqueue). **(test)**
+   `enqueue-recovery.global.test.ts` — every producer and every job name not itself scheduled names
+   its sweep or the reason it is not recovered.
 7. A queue may set a **rate limiter** only for a real provider limit (mail:
    `RESEND_MAX_REQUESTS_PER_SECOND`, counted across every replica). Put urgent work ahead with
    `priority` lanes (sign-in mail before bulk), not with a second queue.
@@ -115,6 +118,31 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
 6. **No external call inside a database context**: read in one short context, close it, call
    Stripe / S3 / Resend / HTTP, then write in another — a checkout held across a network call starves
    the pool under load. **(test)** `rls-context-network-isolation.global.test.ts`
+7. **Time comes from Postgres** — see [Time](#time) below.
+
+### Time
+
+Postgres is the one clock. A machine clock drifts (a Railway worker was measured gaining about 1.3 s
+a day from each deploy), and two processes on two clocks disagree about when a hold, a snooze or a
+lease ends. So every process reads the time one way:
+
+1. **`serverNow()` / `serverDate()`** (`src/shared/utils/infrastructure/server-clock.util.ts`) in
+   every time read under `src/domains/app`, `src/infrastructure/queue` and `src/infrastructure/mail`
+   — never `Date.now()` or `new Date()`. A time read elsewhere that is compared with one the worker
+   writes follows the same rule (the Stripe webhook event leases do).
+2. **The anchor**: the clock watch (`worker-clock-watch.ts`, started in every worker process and in
+   the API) reads `clock_timestamp()` every minute — three samples, the shortest round trip kept
+   (Cristian's algorithm, the client step of NTP) — and anchors Postgres's time to the process's
+   monotonic clock (`performance.now()`). `serverNow()` = anchor + monotonic time since, so it does not
+   drift with the machine clock and does not jump when the machine clock is set. A failed read keeps
+   the last anchor; before the first anchor (and in tests with fake timers) it is `Date.now()`.
+3. **Durations** may use `performance.now()` directly — a difference of two monotonic reads needs no
+   anchor.
+4. A condition that only compares stored times is best kept in SQL (`now()`), where no clock of ours
+   is involved.
+
+**(test)** `server-clock.global.test.ts` (no raw clock read in app, queue and mail code),
+`server-clock.util.unit.test.ts`, `worker-clock-watch.unit.test.ts`
 
 ## 6. Failures and third-party outages
 
@@ -140,7 +168,8 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    against the circuit, so it neither opens it nor pauses the queue; the job fails on its own.
 4. **Dead letters** go to Postgres (`audit.dead_letter_jobs`, the record) and the Redis mirror
    `<queue>-dlq` (max 1,000, trimmed after 30 days). `dlq-auto-retry` replays eligible ones every
-   15 minutes, up to `DLQ_AUTO_RETRY_MAX_COUNT` (3) times, only while the provider's circuit is closed.
+   15 minutes, up to `DLQ_AUTO_RETRY_MAX_COUNT` (3) times, only while the provider's circuit is closed;
+   the same tick first emails `GLOBAL_ADMIN_EMAILS` one digest of the rows not yet alerted.
 
 ## 7. Crons and sweeps
 
@@ -162,6 +191,11 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    of the queues it runs; a service with the scheduler off leaves its families' sweeps unregistered
    and logs `scheduler.disabled.crons_not_registered`. Registration is an idempotent upsert, so
    replicas never double a cron.
+6. **Schedules survive a lost Redis.** They live only in the queue Redis, so every worker process
+   watches a marker key there (`worker-redis-watch.ts`, every ten seconds) and registers its own
+   schedules again when the marker is gone — a flush, a new instance. One lock and one marker per
+   family set, so a split service never hides the loss from another. Logs:
+   `worker.redis_watch.rebuilt`, `worker.redis_watch.failed`.
 
 ## 8. Configuration and capacity
 
@@ -207,6 +241,7 @@ and the pinned counts in `worker-registration.registry.unit.test.ts` and `schedu
 - Don't create a `Queue` / `Worker` / `QueueEvents` without `prefix: getBullMQKeyPrefix()`.
 - Don't add a rate limiter as a substitute for the provider pause, or pause a queue whose jobs call
   different endpoints.
+- Don't read `Date.now()` or `new Date()` in app, queue or mail code — `serverNow()` / `serverDate()`.
 - Don't turn `SCHEDULER_ENABLED` off on a worker service that runs cron queues.
 
 ## Related

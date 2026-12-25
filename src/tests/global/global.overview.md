@@ -11,7 +11,9 @@ Vitest project: `global` (configured in [tooling/vitest/projects.ts](tooling/vit
 What this suite covers:
 
 - Domain dependency rules (services: same-domain repository + other domains' services only; no `request-database.context` from workers, etc.).
-- Layer boundaries beyond services — controllers/routes never runtime-import repositories, schemas, or database infrastructure; repositories never import services/controllers; dto/validator/serializer stay pure (`layer-boundary.global.test.ts`).
+- Layer boundaries beyond services — controllers/routes never runtime-import repositories, schemas, or database infrastructure; repositories never import services/controllers; dto/validator/serializer stay pure (`layer-boundary.global.test.ts`). Shared infrastructure never runtime-imports a domain, outside its listed composition roots.
+- Enqueue recovery — every file that adds to a queue, and every job name that is not itself scheduled, names the scheduled sweep that re-adds a lost job or the reason there is none (`enqueue-recovery.global.test.ts`).
+- One clock — no `Date.now()` / `new Date()` in the app domain, the mail outbox or the queue runtime; time comes from Postgres through `serverNow()` / `serverDate()` (`server-clock.global.test.ts`).
 - Worker readiness — every domain that registers a worker has a corresponding heartbeat and DLQ wiring.
 - Cross-domain audit surface pinning — exactly the reviewed set of non-audit files imports `@/domains/audit/*`, so an audit trail can neither vanish nor grow silently (`audit-surface-pinning.global.test.ts`).
 - Schema / route catalog drift detection.

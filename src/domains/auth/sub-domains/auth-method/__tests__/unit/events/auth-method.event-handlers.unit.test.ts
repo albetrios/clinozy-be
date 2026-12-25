@@ -15,7 +15,8 @@ vi.mock('@/infrastructure/mail/queues/mail.queue.js', () => ({
   dispatchOutboxEmail: (...arguments_: unknown[]) => dispatchOutboxEmailMock(...arguments_),
 }));
 
-vi.mock('@/infrastructure/mail/mail.service.js', () => ({
+vi.mock('@/infrastructure/mail/mail.service.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   isMailConfigured: vi.fn(() => true),
 }));
 

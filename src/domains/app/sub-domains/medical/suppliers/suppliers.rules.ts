@@ -27,6 +27,7 @@ import { applySupplierCredits } from './supplier-credits/supplier-credits.ledger
 import { PaySupplierDto } from './suppliers.dto.js';
 import type { SuppliersRepository } from './suppliers.repository.js';
 import { suppliers } from './suppliers.schema.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const ordersRepository = new MedicalPurchaseOrdersRepository();
 
@@ -75,7 +76,7 @@ async function paySupplier(input: BaseRecordActionInput): Promise<BaseRecordRow>
   if (paying > duePaise) {
     throw new ConflictError('errors:paymentMoreThanDue').withReason('more_than_due');
   }
-  const paidAt = body.paid_at === undefined ? new Date() : new Date(body.paid_at);
+  const paidAt = body.paid_at === undefined ? serverDate() : new Date(body.paid_at);
   let remaining = paying;
   for (const order of orders) {
     if (remaining === 0) break;

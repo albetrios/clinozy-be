@@ -5,6 +5,15 @@ import {
   CircuitBreaker,
   CircuitBreakerOpenError,
 } from '@/infrastructure/resilience/circuit-breaker.js';
+import {
+  addSentryBreadcrumb,
+  captureMessage,
+} from '@/infrastructure/observability/sentry/sentry.js';
+
+vi.mock('@/infrastructure/observability/sentry/sentry.js', () => ({
+  addSentryBreadcrumb: vi.fn(),
+  captureMessage: vi.fn(),
+}));
 
 describe('CircuitBreaker', () => {
   it('should open after failure threshold and fail fast (in-memory fallback)', async () => {
@@ -40,6 +49,38 @@ describe('CircuitBreaker', () => {
       circuitName: 'open-error-retry-after',
       retryAfterMs: expect.any(Number),
     });
+  });
+
+  it('raises only OPEN to Sentry; HALF_OPEN and CLOSED ride as breadcrumbs', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-20T10:00:00.000Z'));
+      vi.mocked(captureMessage).mockClear();
+      vi.mocked(addSentryBreadcrumb).mockClear();
+      const circuit = new CircuitBreaker({
+        name: 'state-reporting-in-memory',
+        failureThreshold: 1,
+        resetTimeoutMs: 1_000,
+      });
+
+      await expect(
+        circuit.execute(async () => Promise.reject(new Error('upstream'))),
+      ).rejects.toThrow('upstream');
+      vi.setSystemTime(new Date('2026-12-20T10:00:01.001Z'));
+      await expect(circuit.execute(async () => 'recovered')).resolves.toBe('recovered');
+
+      const stateMessages = vi
+        .mocked(captureMessage)
+        .mock.calls.map(([report]) => report.message)
+        .filter((message) => message.includes('state:'));
+      expect(stateMessages).toEqual(['Circuit breaker "state-reporting-in-memory" state: OPEN']);
+      expect(vi.mocked(addSentryBreadcrumb).mock.calls.map(([crumb]) => crumb.message)).toEqual([
+        'Circuit breaker "state-reporting-in-memory" state: HALF_OPEN',
+        'Circuit breaker "state-reporting-in-memory" state: CLOSED',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('should pass through when circuit is closed', async () => {
@@ -117,5 +158,44 @@ describe('CircuitBreaker', () => {
     await expect(circuit.execute(async () => Promise.resolve('ok'))).rejects.toBeInstanceOf(
       CircuitBreakerOpenError,
     );
+  });
+
+  it('reports a local fallback at most once a minute per circuit, with the count since', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-11-28T10:00:00.000Z'));
+      vi.mocked(captureMessage).mockClear();
+      const redis = {
+        defineCommand: vi.fn(),
+        get: vi.fn(async () => null),
+        circuitMutate: vi.fn(async () => {
+          throw new Error('redis_unavailable');
+        }),
+      } as unknown as Redis;
+      const circuit = new CircuitBreaker({
+        name: `fallback-report-${randomUUID()}`,
+        redis,
+        failureThreshold: 1_000,
+        resetTimeoutMs: 60_000,
+      });
+      const failOnce = () =>
+        expect(circuit.execute(async () => Promise.reject(new Error('upstream')))).rejects.toThrow(
+          'upstream',
+        );
+      const fallbackReports = () =>
+        vi
+          .mocked(captureMessage)
+          .mock.calls.filter(([report]) => report.message.includes('fell back to local state'));
+
+      for (let call = 0; call < 50; call += 1) await failOnce();
+      expect(fallbackReports()).toHaveLength(1);
+
+      vi.setSystemTime(new Date('2026-11-28T10:01:00.001Z'));
+      await failOnce();
+      expect(fallbackReports()).toHaveLength(2);
+      expect(fallbackReports()[1]?.[0].options?.extra).toMatchObject({ fallbackCount: 50 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

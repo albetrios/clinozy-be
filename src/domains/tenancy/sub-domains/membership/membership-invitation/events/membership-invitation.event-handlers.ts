@@ -2,7 +2,7 @@ import { eventBus, scheduleCommitDispatch, type DomainEvent } from '@/core/event
 import { recordOutboxEmail } from '@/infrastructure/mail/queues/mail.queue.js';
 import { invitationTemplate } from '@/infrastructure/mail/templates/invitation.template.js';
 import { translateMailText } from '@/infrastructure/mail/templates/base.template.js';
-import { isMailConfigured } from '@/infrastructure/mail/mail.service.js';
+import { buildMailCategoryTag, isMailConfigured } from '@/infrastructure/mail/mail.service.js';
 import { env } from '@/shared/config/env.config.js';
 import { DEFAULT_FRONTEND_URL } from '@/shared/constants/index.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
@@ -51,7 +51,7 @@ async function handleMembershipInvitationEmail({
       },
     }),
     html,
-    tags: [{ name: 'category', value: 'invitation' }],
+    tags: [buildMailCategoryTag('invitation')],
   });
   await scheduleCommitDispatch({
     task: { type: 'mail_outbox', mailOutboxToken },

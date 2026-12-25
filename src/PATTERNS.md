@@ -325,6 +325,33 @@ sequenceDiagram
 
 Full write-up, including when *not* to cache: [docs/reference/runtime/read-caching.md](docs/reference/runtime/read-caching.md).
 
+## server-clock
+
+### Purpose
+
+Give every process one clock — Postgres's — so a host clock that drifts or jumps cannot change a decision, and the API and every worker agree on when a hold, a snooze or a lease ends. A Railway machine's clock was measured gaining about 1.3 s a day from each deploy.
+
+### Where it lives
+
+- Clock: [`shared/utils/infrastructure/server-clock.util.ts`](shared/utils/infrastructure/server-clock.util.ts) (`serverNow`, `serverDate`, `anchorServerClock`)
+- Watch: [`infrastructure/queue/worker-runtime/worker-clock-watch.ts`](infrastructure/queue/worker-runtime/worker-clock-watch.ts) (`measurePostgresClock`, `checkWorkerClock`, `startWorkerClockWatch`), started in [`infrastructure/queue/bootstrap.ts`](infrastructure/queue/bootstrap.ts) for every worker process and in [`server.ts`](server.ts) for the API
+- Rule: [`docs/reference/runtime/queue-and-worker-rules.md`](../docs/reference/runtime/queue-and-worker-rules.md) › Time
+
+### Implementation
+
+- Every minute the watch reads `clock_timestamp()` three times and keeps the sample with the shortest round trip (Cristian's algorithm, the client step of NTP); the server time is taken as the reply plus half that round trip.
+- The sample anchors Postgres's time to the process's monotonic clock (`performance.now()`); `serverNow()` is the anchor plus monotonic time since. The monotonic clock never jumps, and the anchor is refreshed every minute, so the error stays within half a round trip plus a minute of oscillator drift (milliseconds).
+- A failed read keeps the last anchor. Before the first anchor `serverNow()` is `Date.now()`, so a test's fake timers still steer it.
+- A machine clock more than 2 s off logs `worker.clock.skew` at most once an hour; it changes no decision.
+- Postgres is one server for all three logins (no read replicas), so every process anchors to the same clock. Redis's clock is never read; BullMQ delays are relative.
+
+### How to apply
+
+- Read time with `serverNow()` / `serverDate()` in `src/domains/app`, `src/infrastructure/queue` and `src/infrastructure/mail` — never `Date.now()` / `new Date()` (`server-clock.global.test.ts` fails on a new one). Durations may use `performance.now()`.
+- A new long-running process that compares times with another process starts the watch (`startWorkerClockWatch`) and closes it on shutdown.
+- A condition that only compares stored times is best kept in SQL (`now()`), where no clock of ours is involved.
+- Never answer drift with a scheduled redeploy.
+
 ## import-paths
 
 ### Purpose

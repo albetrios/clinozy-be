@@ -17,6 +17,7 @@ import {
   MAINTENANCE_SCOPE,
   withMaintenanceDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
+import { serverNow } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const DEFAULT_SWEEP_BATCH_SIZE = 100;
 
@@ -83,8 +84,8 @@ async function runMailOutboxSweeperJobInner(): Promise<MailOutboxSweeperJobResul
   const reclaimWindowMultiplier =
     resendCircuitState === 'OPEN' ? MAIL_OUTBOX_RECLAIM_CIRCUIT_OPEN_MULTIPLIER : 1;
   const effectiveReclaimSendingMinutes = reclaimSendingOlderThanMinutes * reclaimWindowMultiplier;
-  const pendingCutoff = new Date(Date.now() - pendingOlderThanMinutes * 60_000);
-  const sendingCutoff = new Date(Date.now() - effectiveReclaimSendingMinutes * 60_000);
+  const pendingCutoff = new Date(serverNow() - pendingOlderThanMinutes * 60_000);
+  const sendingCutoff = new Date(serverNow() - effectiveReclaimSendingMinutes * 60_000);
   const batchSize = env.MAIL_OUTBOX_SWEEP_BATCH_SIZE ?? DEFAULT_SWEEP_BATCH_SIZE;
 
   const reclaimedSendingTokens = await reclaimStaleSendingMailOutboxTokens(
@@ -112,7 +113,7 @@ async function runMailOutboxSweeperJobInner(): Promise<MailOutboxSweeperJobResul
   }
 
   const prunedCount = await deleteFinishedMailOutboxRowsCreatedBefore(
-    new Date(Date.now() - MAIL_OUTBOX_FINISHED_RETENTION_DAYS * MILLISECONDS_PER_DAY),
+    new Date(serverNow() - MAIL_OUTBOX_FINISHED_RETENTION_DAYS * MILLISECONDS_PER_DAY),
     MAIL_OUTBOX_PRUNE_BATCH_SIZE,
   );
 

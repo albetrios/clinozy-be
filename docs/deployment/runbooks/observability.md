@@ -53,6 +53,7 @@ Dynamic gauges (pool, BullMQ depth, event loop) refresh on each scrape via [`ref
 | `database_rls_checkout_hold_seconds` | Histogram (`path`) | How long an RLS checkout pins a pooled connection, by path: `scoped_context` (a unit of work), `session_context` (pre-auth session artifact), `maintenance_context` (bypass) |
 | `http_request_duration_seconds` | Histogram | Per-route latency; p95 via `histogram_quantile` |
 | `bullmq_queue_waiting` | Gauge (`queue`) | Queue backlog per BullMQ queue (with `bullmq_queue_active` / `_delayed` / `_failed`) |
+| `bullmq_queue_oldest_waiting_seconds` | Gauge (`queue`) | Age in seconds of the oldest job waiting in each queue — the `wait` list or any priority level of the `prioritized` set, from when it was added or became due; delayed jobs are not waiting. Read on each metrics refresh with one read-only Lua call per queue that looks only at each list's next job and each priority level's head, never the backlog. 0 when none waits; a failed read logs `metrics.bullmq.queue_oldest_waiting.failed` and drops that queue's series until the next good read. A job retried after a backoff keeps its first add time. Depth alone does not show a stuck queue: **alert when `mail` or `stripe-webhook` stays above 60 s for 5 minutes**, unless the queue is paused for its provider (`bullmq_provider_outage_parked_jobs_total` rising) |
 | `bullmq_provider_outage_parked_jobs_total` | Counter (`queue`, `provider`, `reason`) | Jobs parked because their third-party provider (`resend`, `stripe`, `s3`) was down (`reason=outage` — each one re-arms the queue's five-minute pause) or throttling us (`reason=throttle` — paused for the provider's `Retry-After`). A steady `throttle` rate means `RESEND_MAX_REQUESTS_PER_SECOND` is above what the Resend team allows (another environment may share it). Alert when it keeps rising for more than ~15 minutes — the provider is still down and that queue's backlog is waiting (not lost). It drains on its own at most five minutes after the provider recovers. See [workers-and-events.md → Provider outage pause](../../reference/runtime/workers-and-events.md#provider-outage-pause) |
 | `read_cache_requests_total` | Counter (`cache`, `result`) | Read-through cache lookups by cache name and result (`hit` \| `miss`). Alert on a **sustained drop**, never an absolute value — the right ratio differs per cache. A ratio near zero means that cache is pure overhead (a Redis round trip to still ask Postgres); a ratio that collapses after a deploy usually means an invalidation became too broad. The label is the cache's name, never its key, so cardinality stays bounded. See [read-caching.md](../../reference/runtime/read-caching.md) |
 | `process_unhandled_rejections_total` | Counter (`process`) | Non-fatal `unhandledRejection` events tolerated by the burst handler (`process="api"` / `"worker"`); alert on a sustained sub-threshold rate — it hides a persistent failing path that never trips the fatal burst exit |
@@ -68,6 +69,7 @@ histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by 
 max_over_time(postgres_pool_waiting{pool="primary"}[5m])
 sum by (pool) (postgres_pool_connections{state="in_use"}) / sum by (pool) (postgres_pool_max_connections)
 sum by (queue) (bullmq_queue_waiting)
+max by (queue) (bullmq_queue_oldest_waiting_seconds{queue=~"mail|stripe-webhook"}) > 60
 event_loop_lag_ms
 max_over_time(database_rls_active_checkouts[5m])
 histogram_quantile(0.95, sum(rate(database_rls_checkout_hold_seconds_bucket[5m])) by (le, path))
@@ -117,7 +119,9 @@ Production defaults (override with `SENTRY_TRACES_SAMPLE_RATE` / `SENTRY_PROFILE
 - Routes under **`/api/v1/billing`** and **Stripe webhook** paths
 - Requests slower than **`SENTRY_SLOW_TRANSACTION_MS`** (default **3000** ms)
 
-Health-check transactions are dropped. Fast successful requests use deterministic baseline sampling (~5% prod) so error and slow paths stay fully covered at lower volume.
+Health-check transactions are dropped, and so is a trace whose root is itself a Redis or database call: BullMQ's polls, lock renewals and queue gauges run outside any request, and tracing each one used up the span quota. Redis calls inside a request stay in that request's trace. Fast successful requests are sampled once, at the head, at the trace baseline so error and slow paths stay fully covered at lower volume.
+
+`traceLifecycle: 'static'` keeps whole transactions: Sentry 11 streams spans by default, and streamed spans skip `beforeSendTransaction`.
 
 Unit tests: `src/infrastructure/observability/__tests__/unit/sentry.unit.test.ts`.
 

@@ -55,6 +55,8 @@ const ALLOWED_PATH_FRAGMENTS: Record<MaintenanceContextKind, readonly string[]> 
     'metrics/business-metrics.ts', // Prometheus gauges over system tables
     'queue/commit-dispatch/commit-dispatch.executor.ts', // commit-dispatch store access
     'queue/dlq/dlq-auto-retry.processor.ts', // DLQ replay bookkeeping
+    'queue/dlq/dead-letter-admin-alert.processor.ts', // ledger rows for the admins' digest
+    'notification/team-alert-email.service.ts', // the admins' alert email: a tenantless outbox row
   ],
 };
 

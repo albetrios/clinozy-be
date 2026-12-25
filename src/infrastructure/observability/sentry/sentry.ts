@@ -217,6 +217,9 @@ export function initSentry(): void {
     integrations,
 
     // ── Tracing ─────────────────────────────────────────────────────
+    // Sentry 11 streams spans by default and then ignores `beforeSendTransaction` below — the
+    // redaction and the slow-request tag. Keep whole transactions.
+    traceLifecycle: 'static',
     // Env var override → code default (0.05 prod) → tracesSampler boosts errors/5xx
     tracesSampleRate: defaultTracesSampleRate,
     tracesSampler: (samplingContext) =>
@@ -248,7 +251,8 @@ export function initSentry(): void {
     beforeSendTransaction(event) {
       const tailDecision = resolveTailTransactionDecision({
         input: event,
-        baselineTracesSampleRate: defaultTracesSampleRate,
+        // `tracesSampler` already applied the baseline; a second pass would square it (0.1 → 0.01).
+        baselineTracesSampleRate: 1,
         slowTransactionThresholdMs,
       });
       if (tailDecision === 'drop') {
@@ -392,12 +396,22 @@ export function isSentryInitialized(): boolean {
  * attacker- and client-controllable noise, and burns the error budget. Anything
  * without a numeric `statusCode` is an unclassified throw, so it is captured.
  *
- * Mirrors the app error handler's own `statusCode >= 500` capture rule, so the
+ * A 503 is degraded mode, not a defect: load shed by the overload guard, a dependency down, a
+ * circuit open, an integration not configured. It is signalled where it happens (the circuit
+ * opening, the pool alerter, the `request.service_unavailable` log line), so capturing it per
+ * request paged Sentry once per call — a bot probing unknown paths during a shed became
+ * an error issue.
+ *
+ * Mirrors the app error handler's own capture rule (`statusCode >= 500`, 503 excepted), so the
  * two paths cannot disagree about what counts as an incident.
  */
 export function shouldCaptureErrorInSentry(error: unknown): boolean {
   const statusCode = (error as { statusCode?: unknown } | null | undefined)?.statusCode;
-  return typeof statusCode !== 'number' || statusCode >= 500;
+  if (typeof statusCode !== 'number') return true;
+  return statusCode >= 500 && statusCode !== SERVICE_UNAVAILABLE_STATUS;
 }
+
+/** HTTP 503 — degraded mode the client retries; never captured by {@link shouldCaptureErrorInSentry}. */
+const SERVICE_UNAVAILABLE_STATUS = 503;
 
 export { Sentry };

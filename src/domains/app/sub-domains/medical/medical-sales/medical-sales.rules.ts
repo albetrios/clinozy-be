@@ -45,6 +45,7 @@ import {
   medicalSaleDuesQueryDto,
 } from './medical-sales.dto.js';
 import type { MedicalSaleLineRow, MedicalSalesRepository } from './medical-sales.repository.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const contactsRepository = new ContactsRepository();
 const invoicesRepository = new InvoicesRepository();
@@ -186,7 +187,7 @@ async function prepareSale({
     delete values[key];
   }
   values.invoice_id = invoice.id;
-  values.sold_at = new Date();
+  values.sold_at = serverDate();
 }
 
 /** MD20: a sale is voided only with nothing paid on its invoice and nothing returned. */

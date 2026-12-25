@@ -3,6 +3,7 @@ import { getRequestDatabase } from '@/infrastructure/database/contexts/database-
 import { BaseRecordRepository } from '@/domains/app/base-record.repository.js';
 import { RECORD_DELETE_REASON } from '@/shared/constants/record-fields.constants.js';
 import { prescription_kits } from './prescription-kits.schema.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 /**
  * Persistence for `app.prescription_kits` (launch ROUTE #133, routes-final 7.D) — the shared app
@@ -30,7 +31,7 @@ export class PrescriptionKitsRepository extends BaseRecordRepository {
   }): Promise<void> {
     await getRequestDatabase()
       .update(prescription_kits)
-      .set({ deleted_at: new Date(), delete_reason: RECORD_DELETE_REASON.NOT_NEEDED })
+      .set({ deleted_at: serverDate(), delete_reason: RECORD_DELETE_REASON.NOT_NEEDED })
       .where(
         and(
           eq(prescription_kits.organization_id, options.organization_id),

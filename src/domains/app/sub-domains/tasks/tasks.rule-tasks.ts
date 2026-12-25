@@ -6,6 +6,7 @@ import {
 import { TASK_OWNER_ROLE, TASK_RULE, type TaskRule } from './tasks.constants.js';
 import { TasksRepository } from './tasks.repository.js';
 import { MILLISECONDS_PER_HOUR } from '@/shared/constants/ttl.constants.js';
+import { serverDate, serverNow } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 /** The record columns a task may point at — at most one (TK5). */
 export type TaskRecordLink =
@@ -69,7 +70,7 @@ export function organizationClock(options: {
 }): Date {
   const today = calendarDateInTimeZone({
     timeZone: options.timeZone,
-    at: options.now ?? new Date(),
+    at: options.now ?? serverDate(),
   });
   return instantInTimeZone({
     date: addDaysToCalendarDate({ date: today, days: options.days }),
@@ -103,7 +104,7 @@ export async function openCallBackTask(options: {
     contactId: options.contactId,
     link: options.link,
     branchId: options.branchId,
-    dueAt: new Date(Date.now() + hours * MILLISECONDS_PER_HOUR),
+    dueAt: new Date(serverNow() + hours * MILLISECONDS_PER_HOUR),
     priority: 'high',
     userId: options.userId,
   });

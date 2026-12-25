@@ -46,7 +46,8 @@ vi.mock('@/infrastructure/mail/mail-outbox.repository.js', () => ({
   markMailOutboxFailed: vi.fn(),
 }));
 
-vi.mock('@/infrastructure/mail/mail.service.js', () => ({
+vi.mock('@/infrastructure/mail/mail.service.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   isMailConfigured: () => true,
   sendEmail: (...arguments_: unknown[]) => sendEmailMock(...arguments_),
 }));

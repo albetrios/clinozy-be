@@ -14,6 +14,7 @@ import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import { PATIENT_TREATMENT_STATUS } from './patient-treatments.constants.js';
 import type { PatientTreatmentsRepository } from './patient-treatments.repository.js';
 import { patient_treatments } from './patient-treatments.schema.js';
+import { serverNow } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const checkInsRepository = new PatientCheckInsRepository();
 const patientOfferingsRepository = new PatientOfferingsRepository();
@@ -24,7 +25,7 @@ const REVERSE = 'reverse';
 
 /** A session is never in the future (TR8) — else a 400 on `performed_at`. */
 function assertPerformedNotFuture(performedAt: unknown): void {
-  if (performedAt instanceof Date && performedAt.getTime() > Date.now()) {
+  if (performedAt instanceof Date && performedAt.getTime() > serverNow()) {
     throw fieldValidationError({
       field: 'performed_at',
       messageKey: 'errors:validation.patientTreatmentPerformedFuture',
