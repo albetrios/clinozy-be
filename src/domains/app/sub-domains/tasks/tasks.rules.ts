@@ -47,6 +47,7 @@ import { openRuleTask, organizationClock, TASK_RECORD_LINK_VALUES } from './task
 import { tasks } from './tasks.schema.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { MILLISECONDS_PER_DAY, MILLISECONDS_PER_HOUR } from '@/shared/constants/ttl.constants.js';
+import { serverDate, serverNow } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const contactsRepository = new ContactsRepository();
 const leadsRepository = new LeadsRepository();
@@ -304,7 +305,7 @@ async function moveLeadOwner(options: {
       held_until:
         options.membershipId === null
           ? null
-          : new Date(Date.now() + holdDays * MILLISECONDS_PER_DAY),
+          : new Date(serverNow() + holdDays * MILLISECONDS_PER_DAY),
     },
     options.context.userId,
   );
@@ -361,7 +362,7 @@ async function resolvedValues(options: {
     return {
       ...kept,
       status: TASK_STATUS.SNOOZED,
-      snoozed_until: new Date(Date.now() + TASK_NO_ANSWER_SNOOZE_HOURS * MILLISECONDS_PER_HOUR),
+      snoozed_until: new Date(serverNow() + TASK_NO_ANSWER_SNOOZE_HOURS * MILLISECONDS_PER_HOUR),
       snooze_label: 'No answer',
     };
   }
@@ -369,7 +370,7 @@ async function resolvedValues(options: {
     ...kept,
     status: TASK_STATUS.DONE,
     outcome: body.outcome,
-    resolved_at: new Date(),
+    resolved_at: serverDate(),
     is_resolved_automatically: false,
     resolved_by_membership_id: await findMembershipIdOfUser({
       organizationId: context.organizationId,
@@ -555,7 +556,7 @@ export function createTasksRules(repository: TasksRepository): BaseRecordRules {
     prepareRemove: (existing) => assertMadeByHand(existing),
     prepareTransition: (action, values) => {
       if (action !== 'snooze') return;
-      if ((values.snoozed_until as Date).getTime() <= Date.now()) {
+      if ((values.snoozed_until as Date).getTime() <= serverNow()) {
         throw fieldValidationError({
           field: 'snoozed_until',
           messageKey: 'errors:validation.taskSnoozeInPast',

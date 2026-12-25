@@ -12,6 +12,7 @@ import { attachDeadLetterAndAlerting } from '@/infrastructure/queue/dlq/dead-let
 import { attachBullMQJobMetrics } from '@/infrastructure/observability/metrics/bullmq-metrics.js';
 import { attachWorkerQueueHeartbeat } from '@/infrastructure/queue/worker-runtime/worker-queue-heartbeat.js';
 import { registerScheduledJobs } from '@/infrastructure/queue/scheduler.js';
+import { startWorkerClockWatch } from '@/infrastructure/queue/worker-runtime/worker-clock-watch.js';
 import { auditSchedulerRegistryConsistency } from '@/infrastructure/queue/worker-runtime/scheduler-registry-audit.js';
 import {
   computeWorkerPostgresPoolDemand,
@@ -71,7 +72,8 @@ function pushWorkerWithRuntimeHooks({
 /**
  * Boots every BullMQ worker selected by `WORKER_QUEUE_FAMILIES` for the current
  * process: starts RSS monitoring, audits the registry against the scheduler cron
- * list, registers repeatable jobs for queues that have a worker locally, then
+ * list, registers repeatable jobs for queues that have a worker locally, starts the
+ * clock watch, then
  * instantiates each worker (skipping `mail` / `stripe-webhook` when their secrets
  * are missing) and attaches the DLQ + Sentry `failed` listener
  * ({@link attachDeadLetterAndAlerting}), the job-duration histogram and the queue heartbeat. Returned handles are drained in reverse
@@ -127,6 +129,9 @@ export async function registerDomainWorkers(
   });
   const schedulerHandle = await registerScheduledJobs({ activeQueueNames });
   workers.push(schedulerHandle);
+
+  // Every worker process reads its time from Postgres's clock (`serverNow`), whatever its families.
+  workers.push(await startWorkerClockWatch());
 
   const registrations = getWorkerRegistrationsForFamilies(selectedFamilies);
 

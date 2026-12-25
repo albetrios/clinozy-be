@@ -43,6 +43,7 @@ import { invoices } from './invoices.schema.js';
 import { serializeInvoiceItem, serializeInvoicePreview } from './invoices.serializer.js';
 import type { BilledContactOutput, InvoicePreviewOutput } from './invoices.types.js';
 import { validatePreviewInvoice, validatePreviewInvoiceChange } from './invoices.validator.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const contactsRepository = new ContactsRepository();
 const paymentsRepository = new PaymentsRepository();
@@ -184,7 +185,7 @@ async function recordPaidNow(options: {
       branch_id: invoice.branch_id as number,
       contact_id: invoice.contact_id,
       invoice_id: invoice.id,
-      paid_at: payment.paid_at === undefined ? new Date() : new Date(payment.paid_at),
+      paid_at: payment.paid_at === undefined ? serverDate() : new Date(payment.paid_at),
       reference: payment.reference ?? null,
       ...splitsToColumns(payment.splits),
     },

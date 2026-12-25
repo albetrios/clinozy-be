@@ -47,6 +47,7 @@ import {
   APPOINTMENT_VISIT_STAGE_VALUES,
 } from './appointments.constants.js';
 import type { AppointmentsRepository } from './appointments.repository.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 /** The fields that place an appointment — a change to any of them re-checks the slot. */
 const SLOT_FIELDS = [
@@ -284,7 +285,7 @@ async function placeWalkIn({
   context: BaseRecordWriteContext;
 }): Promise<void> {
   const now = await organizationNow(context);
-  const at = new Date();
+  const at = serverDate();
   values.appointment_date = now.today;
   values.start_time = clockTimeOfMinutes(
     now.nowMinutes - (now.nowMinutes % APPOINTMENT_DURATION_STEP),

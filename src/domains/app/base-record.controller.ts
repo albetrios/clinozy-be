@@ -20,6 +20,7 @@ import { withOrganizationExportSlot } from '@/domains/app/app-export-gate.js';
 import type { BaseRecordService } from './base-record.service.js';
 import type { BaseRecordExportOutput, BaseRecordVisibility } from './base-record.types.js';
 import { toCsv } from '@/shared/utils/text/csv.util.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 /** The request's path params (every route of a table declares its own param schema). */
 function pathParams(request: FastifyRequest): Record<string, string | undefined> {
@@ -584,7 +585,7 @@ export class BaseRecordController<Output extends { id: string }> {
       extra: { medical_columns: medicalColumns },
     });
     const data: BaseRecordExportOutput = {
-      file_name: `${this.options.exportName ?? this.options.resource}-${new Date().toISOString().slice(0, 10)}.csv`,
+      file_name: `${this.options.exportName ?? this.options.resource}-${serverDate().toISOString().slice(0, 10)}.csv`,
       content_type: 'text/csv',
       row_count: presented.length,
       is_truncated,

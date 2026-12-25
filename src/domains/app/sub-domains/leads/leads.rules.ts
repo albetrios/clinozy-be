@@ -18,6 +18,7 @@ import {
   LEAD_STATUS,
 } from './leads.constants.js';
 import type { LeadsRepository } from './leads.repository.js';
+import { serverDate, serverNow } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const contactsRepository = new ContactsRepository();
 
@@ -39,7 +40,7 @@ function closedAtAfter({
 }): Date | null {
   if (!(LEAD_CLOSED_STATUS_VALUES as readonly unknown[]).includes(status)) return null;
   const stillClosed = previous && !isOpen(previous.status) && previous.closed_at instanceof Date;
-  return stillClosed ? (previous.closed_at as Date) : new Date();
+  return stillClosed ? (previous.closed_at as Date) : serverDate();
 }
 
 /** The caller's membership in the organization — 403 for a caller who is not a member. */
@@ -70,7 +71,7 @@ function leadStatusByBookingError(messageKey: string): ConflictError {
 /** When a hold that starts now ends — the organization's `lead_hold_days` from now (D40). */
 async function holdEnd(context: BaseRecordWriteContext): Promise<Date> {
   const { lead_hold_days: holdDays } = await context.ports.organizationSettings(context.scope);
-  return new Date(Date.now() + holdDays * MILLISECONDS_PER_DAY);
+  return new Date(serverNow() + holdDays * MILLISECONDS_PER_DAY);
 }
 
 /** The 409 of a lead another member holds, naming when the hold ends. */
@@ -98,7 +99,7 @@ function createClaimLead(leadsRepository: LeadsRepository) {
       existing.owner_membership_id !== null &&
       existing.owner_membership_id !== membershipId &&
       heldUntil !== null &&
-      heldUntil > new Date();
+      heldUntil > serverDate();
     if (heldByOther) throw leadHeldError(heldUntil);
     const claimed = await leadsRepository.claim({
       leadId: existing.id,
@@ -110,7 +111,7 @@ function createClaimLead(leadsRepository: LeadsRepository) {
     // Refused by the guard: closed, removed or claimed by another member meanwhile
     const now = await leadsRepository.findById(existing.id);
     if (!(now && isOpen(now.status))) throw leadClosedError('errors:leadClosed');
-    throw leadHeldError((now.held_until as Date | null) ?? new Date());
+    throw leadHeldError((now.held_until as Date | null) ?? serverDate());
   };
 }
 
