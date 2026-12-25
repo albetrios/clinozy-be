@@ -189,3 +189,18 @@ export interface CallerMembershipContext {
   membership_id: string;
   roles: CallerRoleSummary[];
 }
+
+/**
+ * One clinic of a person's "download my data" file, as the membership service reads it
+ *: the organization, the membership's status and start, and the
+ * person's MAIN role there by name.
+ */
+export interface MembershipOrganizationUserDataExport {
+  name: string;
+  slug: string | null;
+  /** The membership status (`active`, …) — the export's `status`. */
+  status: string;
+  /** The main role's name (`Owner`, `Doctor`, a custom role's) — `null` when none is readable. */
+  role_name: string | null;
+  created_at: Date;
+}

@@ -65,6 +65,13 @@ interface OrganizationListPagination {
   limit: number;
 }
 
+/** A person's main role in one organization — {@link OrganizationRepository.resolveMainRolesForUser}. */
+export interface OrganizationMainRoleRow {
+  organization_id: number;
+  role_public_id: string;
+  role_name: string;
+}
+
 /**
  * Drizzle data-access for the `tenancy.organizations` table. Honours
  * soft-delete (`deleted_at IS NULL`) on every read; supports cursor-based
@@ -221,6 +228,36 @@ export class OrganizationRepository {
       .orderBy(asc(organizations.created_at), asc(organizations.id))
       .limit(limit + 1);
     return finishKeysetPage({ rows, args: { limit } });
+  }
+
+  /**
+   * The person's MAIN role in each of the given organizations where they hold a membership that has
+   * not ended (active, invited or suspended) — the data export's `role`. `tenancy.roles` is behind
+   * the organization-only policy, so the user-context read goes through the SECURITY DEFINER
+   * `tenancy.resolve_main_roles_for_user`, which answers only that person's own memberships.
+   */
+  async resolveMainRolesForUser(
+    user_public_id: string,
+    organization_ids: readonly number[],
+  ): Promise<OrganizationMainRoleRow[]> {
+    if (organization_ids.length === 0) return [];
+    const organizationIdValues = sql.join(
+      organization_ids.map((organization_id) => sql`${organization_id}`),
+      sql`, `,
+    );
+    const result = await getRequestDatabase().execute(
+      sql`SELECT organization_id, role_public_id, role_name FROM tenancy.resolve_main_roles_for_user(${user_public_id}, ARRAY[${organizationIdValues}]::bigint[])`,
+    );
+    const rows = extractResolverRows<{
+      organization_id: number | string;
+      role_public_id: string;
+      role_name: string;
+    }>(result);
+    return rows.map((row) => ({
+      organization_id: Number(row.organization_id),
+      role_public_id: row.role_public_id,
+      role_name: row.role_name,
+    }));
   }
 
   /**
