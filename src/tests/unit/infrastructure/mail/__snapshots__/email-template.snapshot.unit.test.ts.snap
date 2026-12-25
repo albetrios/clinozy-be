@@ -61,7 +61,7 @@ exports[`mail templates (snapshots) > verificationCodeTemplate matches snapshot 
   </style>
 </head>
 <body>
-  <span class="preheader">Your sign-in code is AB2CD3 — expires in 15 minutes.</span>
+  <span class="preheader">Your sign-in code is inside — it expires in 15 minutes.</span>
   <div class="container">
     <div class="card">
       
