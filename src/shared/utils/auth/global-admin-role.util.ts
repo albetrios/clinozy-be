@@ -1,5 +1,6 @@
 import { env } from '@/shared/config/env.config.js';
 import { GLOBAL_ROLES, type GlobalRole } from '@/shared/constants/roles.constants.js';
+import { z } from 'zod';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 
 function parseGlobalAdminEmails(): Set<string> {
@@ -17,10 +18,11 @@ function parseGlobalAdminEmails(): Set<string> {
 
 /**
  * The platform team's addresses (`GLOBAL_ADMIN_EMAILS`, lower-cased, in order, no repeats) — the
- * recipients of a team alert.
+ * recipients of a team alert. An entry that is no email address (`Ops <ops@x.com>`) is left out:
+ * its mail job would fail for good, and that dead letter would be the next alert, for ever.
  */
 export function listGlobalAdminEmails(): string[] {
-  return [...parseGlobalAdminEmails()];
+  return [...parseGlobalAdminEmails()].filter((email) => z.email().safeParse(email).success);
 }
 
 /** Returns super_admin when email is listed in GLOBAL_ADMIN_EMAILS; otherwise undefined. */

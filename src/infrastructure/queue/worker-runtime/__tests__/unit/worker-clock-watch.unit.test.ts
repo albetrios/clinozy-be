@@ -72,6 +72,19 @@ describe('the worker clock watch', () => {
     expect(warn).toHaveBeenCalledWith(expect.anything(), 'worker.clock.check_failed');
   });
 
+  it('keeps a good anchor when a reading was slow, and takes a slow one when there is none', async () => {
+    const slow = (postgresMilliseconds: number) => async () => ({
+      ...(await measurementWith(0)()),
+      postgresMilliseconds,
+      roundTripMilliseconds: 5_000,
+    });
+    await checkWorkerClock({ measure: slow(POSTGRES_TIME) });
+    expect(Math.abs(serverNow() - POSTGRES_TIME)).toBeLessThan(1_000);
+
+    await checkWorkerClock({ measure: slow(POSTGRES_TIME + 60_000) });
+    expect(Math.abs(serverNow() - POSTGRES_TIME)).toBeLessThan(1_000);
+  });
+
   it('warns about a drifted clock at most once an hour, and never within two seconds', async () => {
     let monotonic = 10 * 60 * 60_000;
     const skewWarnings = () =>

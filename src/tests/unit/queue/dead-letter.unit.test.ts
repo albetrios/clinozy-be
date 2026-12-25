@@ -484,6 +484,10 @@ describe('dead-letter helpers', () => {
         expect(queueAddMock).toHaveBeenCalledTimes(1);
       });
       expect(sentryCaptureExceptionMock).not.toHaveBeenCalled();
+      // Already "alerted": the admins' digest is for failures on our side.
+      expect(insertDeadLetterJobMock).toHaveBeenCalledWith(
+        expect.objectContaining({ admin_alerted_at: expect.any(Date) }),
+      );
     });
 
     it('retries an expected failure that still has attempts left', async () => {

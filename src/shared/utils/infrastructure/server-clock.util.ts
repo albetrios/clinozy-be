@@ -66,6 +66,11 @@ export function anchorServerClock({
   anchor = { postgresMilliseconds, monotonicMilliseconds };
 }
 
+/** Whether {@link serverNow} already runs on Postgres's time (an anchor was set in this process). */
+export function isServerClockAnchored(): boolean {
+  return anchor !== null;
+}
+
 /**
  * Drops the anchor — {@link serverNow} is `Date.now()` again. For tests.
  *

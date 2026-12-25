@@ -73,6 +73,7 @@ export function createAuthContainer({
     mfaService,
     redisConnection,
     authMethodService,
+    organizationSettingsService,
   );
   const emailLoginService = new EmailLoginService(
     userService,

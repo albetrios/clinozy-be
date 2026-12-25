@@ -217,9 +217,9 @@ read it.
 When the session hasn't proved MFA, you get `403` with `error.reason: "mfa_required"` from:
 
 - `POST /auth/switch-to-organization` — e.g. right after accepting an invitation into a team that
-  requires MFA, when the user logged in without it, or after a person **without 2FA** signed in
-  (sign-in never asks them for a code they do not have: it leaves that clinic out of the token,
-  so the token names their personal organization, or none);
+  requires MFA, when the user logged in without it, or after a person **without 2FA** signed in by
+  emailed code, provider or passkey (that sign-in never asks them for a code they do not have: it
+  leaves that clinic out of the token, so the token names their personal organization, or none);
 - any organization route — e.g. the organization turned MFA on after the user logged in.
 
 And `POST /auth/refresh` will not keep that organization in the new token — it falls back to the
@@ -308,7 +308,7 @@ sequenceDiagram
 The first-factor entry points (`login`, `email/send-code`, `email/login`, `oauth/.../callback`, `webauthn/authenticate/verify`, `password/reset`) all return the **same discriminated body** — branch on the field, **not** the HTTP status (every POST here is `200`):
 
 - `{ access_token, session_id }` → logged in; store the token and call `GET /auth/me/context`.
-- `{ mfa_required: true, mfa_session_token }` → collect a TOTP or recovery code and call `POST /auth/mfa/login`, which then returns `{ access_token, session_id }`. A wrong code is `401` `mfa_code_wrong`; after too many wrong TOTP codes it is `429` `mfa_locked` — show the wait from `Retry-After` and offer a recovery code. Either way the token is spent: start again from the first factor. Only a person **with** 2FA gets this; a person without 2FA in a clinic that requires it is signed in, without that clinic in the token ([Organizations that require MFA](#organizations-that-require-mfa)).
+- `{ mfa_required: true, mfa_session_token }` → collect a TOTP or recovery code and call `POST /auth/mfa/login`, which then returns `{ access_token, session_id }`. A wrong code is `401` `mfa_code_wrong`; after too many wrong TOTP codes it is `429` `mfa_locked` — show the wait from `Retry-After` and offer a recovery code. Either way the token is spent: start again from the first factor. Who gets this: a person **with** 2FA, and — on `login` only — a person without 2FA in a clinic that requires it (a password alone also opens the step-up that adds a first 2FA app, so it is not enough there: offer the emailed code instead). By every other way that person is signed in, without that clinic in the token.
 
 | Entry flow | API call sequence (in order) | Terminal success body | Calls to dashboard |
 |------------|------------------------------|-----------------------|--------------------|

@@ -8,6 +8,7 @@ import {
   resolveDefaultActiveOrganizationPublicId,
 } from '@/domains/tenancy/sub-domains/organization/resolve-active-organization.js';
 import { withoutUnmetOrganizationMfa } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-mfa-active-organization.js';
+import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import type { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session/auth-session.service.js';
 import { sessionExpiresAtFromNow } from '@/domains/auth/sub-domains/auth-session/session-lifetime.js';
@@ -38,6 +39,11 @@ export type FirstFactorAuthResult =
  * requires 2FA ({@link withoutUnmetOrganizationMfa}, the rule refresh applies): that clinic stays
  * closed (`403 mfa_required`) until they set up 2FA.
  *
+ * A PASSWORD alone is the exception (`passwordOnlyPolicy`). It also opens the step-up that adds a first
+ * 2FA app, so a stolen one would set up the thief's own app and walk into the clinic. A person of a
+ * clinic that requires 2FA who has none signs in with an emailed code, a provider or a passkey instead
+ * — something a leaked password does not hold; their password sign-in stops at the 2FA step.
+ *
  * `ensurePersonalOrganizationOnMiss` (item #5) opts a caller into self-healing: when the user
  * resolves to NO active organization but personal organizations are enabled, provision their personal organization so
  * the minted token carries it instead of `undefined`. Only **non-pinned** callers may opt in — the
@@ -51,10 +57,15 @@ export async function completeFirstFactorAuth(options: {
   userAgent?: string | undefined;
   mfaService: MfaService;
   authSessionService: AuthSessionService;
+  /** Password sign-in only: asks for the 2FA step when a clinic of the person requires it (see @remarks). */
+  passwordOnlyPolicy?: Pick<OrganizationSettingsService, 'userHasOrganizationRequiringMfa'>;
   /** Non-pinned callers only: provision a personal organization when the user resolves to none (see @remarks). */
   ensurePersonalOrganizationOnMiss?: boolean;
 }): Promise<FirstFactorAuthResult> {
-  if (options.user.is_mfa_enabled) {
+  if (
+    options.user.is_mfa_enabled ||
+    (await options.passwordOnlyPolicy?.userHasOrganizationRequiringMfa(options.user.id))
+  ) {
     const mfaSessionToken = await options.mfaService.createMfaSession(options.user.public_id);
     return { mfa_required: true, mfa_session_token: mfaSessionToken };
   }

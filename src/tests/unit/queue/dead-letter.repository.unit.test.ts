@@ -41,6 +41,7 @@ describe('insertDeadLetterJob', () => {
       max_attempts: 3,
       failed_at: failedAt,
       replay_depth: 2,
+      admin_alerted_at: null,
     });
 
     expect(insertMock).toHaveBeenCalledTimes(1);
@@ -58,6 +59,7 @@ describe('insertDeadLetterJob', () => {
       max_attempts: 3,
       failed_at: failedAt,
       replay_depth: 2,
+      admin_alerted_at: null,
     });
   });
 
@@ -74,6 +76,7 @@ describe('insertDeadLetterJob', () => {
       max_attempts: 1,
       failed_at: new Date('2026-05-29T12:00:00.000Z'),
       replay_depth: 0,
+      admin_alerted_at: null,
     });
 
     expect(valuesMock).toHaveBeenCalledWith(
@@ -97,6 +100,7 @@ describe('insertDeadLetterJob', () => {
         max_attempts: 3,
         failed_at: new Date(),
         replay_depth: 0,
+        admin_alerted_at: null,
       }),
     ).rejects.toThrow('postgres-down');
   });

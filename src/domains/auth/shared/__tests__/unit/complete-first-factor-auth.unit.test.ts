@@ -192,6 +192,25 @@ describe('completeFirstFactorAuth — a clinic that requires 2FA', () => {
     );
   });
 
+  it.each([
+    ['stops a password sign-in at the 2FA step when a clinic of theirs requires it', true],
+    ['lets a password sign-in through when no clinic requires it', false],
+  ])('%s', async (_name, isRequired) => {
+    const services = buildServices();
+    const userHasOrganizationRequiringMfa = vi.fn().mockResolvedValue(isRequired);
+
+    const result = await completeFirstFactorAuth({
+      user,
+      ipAddress: '127.0.0.1',
+      passwordOnlyPolicy: { userHasOrganizationRequiringMfa },
+      ...services,
+    });
+
+    // A leaked password also opens the step-up that adds a first 2FA app: it must not get that far.
+    expect('mfa_required' in result).toBe(isRequired);
+    expect(userHasOrganizationRequiringMfa).toHaveBeenCalledWith(user.id);
+  });
+
   it('still asks a person with 2FA for the code', async () => {
     const services = buildServices();
 

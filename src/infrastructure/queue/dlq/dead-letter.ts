@@ -343,6 +343,9 @@ async function persistDeadLetterFailureToPostgres({
       max_attempts: maxAttempts,
       failed_at: serverDate(),
       replay_depth: readReplayDepth(job.data),
+      // An expected failure (a customer's dead webhook endpoint) is theirs to fix: in the ledger, but
+      // never in the admins' digest, where a burst of them would bury a failure on our side.
+      admin_alerted_at: isExpectedFinalFailure(error) ? serverDate() : null,
     });
 
     logger.info(

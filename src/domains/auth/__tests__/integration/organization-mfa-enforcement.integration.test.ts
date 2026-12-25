@@ -190,40 +190,48 @@ describe('organization MFA policy is enforced after login', () => {
   });
 
   // A 2FA step the person cannot pass (no 2FA set up) locked them out of their own account.
-  it.each(['password', 'email code'] as const)(
-    'signs a person without 2FA in by %s, leaving a clinic that requires it out of the token',
-    async (way) => {
-      const { user, password } = await createTestUserWithPassword({ isEmailVerified: true });
-      const personal = await ensurePersonalOrganization({ id: user.id, public_id: user.public_id });
-      expect(personal).toBeDefined();
-      // The clinic is the login default (teams first), so the rule has to swap it out.
-      const organization = await organizationWithMember({ userId: user.id, mfaRequired: true });
+  it('signs a person without 2FA in by email code, leaving a clinic that requires it out of the token', async () => {
+    const { user } = await createTestUserWithPassword({ isEmailVerified: true });
+    const personal = await ensurePersonalOrganization({ id: user.id, public_id: user.public_id });
+    expect(personal).toBeDefined();
+    // The clinic is the login default (teams first), so the rule has to swap it out.
+    const organization = await organizationWithMember({ userId: user.id, mfaRequired: true });
 
-      // The email code signs in inside its own pinned transaction, where the rule's reads must work too.
-      const login =
-        way === 'password'
-          ? await injectUnauthenticated(application, {
-              method: 'POST',
-              url: testApiPath('/auth/login'),
-              payload: { email: user.email, password },
-            })
-          : await signInByEmailCode(user.email);
+    // The email code signs in inside its own pinned transaction, where the rule's reads must work too.
+    const login = await signInByEmailCode(user.email);
 
-      expect(login.statusCode, login.body).toBe(200);
-      const data = (login.json() as { data: { access_token?: string; mfa_required?: boolean } })
-        .data;
-      expect(data.mfa_required).toBeUndefined();
-      expect(data.access_token).toEqual(expect.any(String));
-      const loginToken = data.access_token as string;
-      // Signed into the person's own (personal) organization — never the clinic that needs 2FA.
-      expect(tokenClaims(loginToken).org).toBe(personal?.public_id);
+    expect(login.statusCode, login.body).toBe(200);
+    const data = (login.json() as { data: { access_token?: string; mfa_required?: boolean } }).data;
+    expect(data.mfa_required).toBeUndefined();
+    expect(data.access_token).toEqual(expect.any(String));
+    const loginToken = data.access_token as string;
+    // Signed into the person's own (personal) organization — never the clinic that needs 2FA.
+    expect(tokenClaims(loginToken).org).toBe(personal?.public_id);
 
-      // The clinic stays closed until the person sets up 2FA.
-      const refused = await switchTo(loginToken, organization.public_id);
-      expect(refused.statusCode).toBe(403);
-      expect(errorReason(refused)).toBe('mfa_required');
-    },
-  );
+    // The clinic stays closed until the person sets up 2FA.
+    const refused = await switchTo(loginToken, organization.public_id);
+    expect(refused.statusCode).toBe(403);
+    expect(errorReason(refused)).toBe('mfa_required');
+  });
+
+  // The password also opens the step-up that adds a first 2FA app: signed in with a leaked one, a
+  // thief would add their own app and enter the clinic.
+  it('gives no session for a password alone to a person of a clinic that requires 2FA', async () => {
+    const { user, password } = await createTestUserWithPassword({ isEmailVerified: true });
+    await organizationWithMember({ userId: user.id, mfaRequired: true });
+
+    const login = await injectUnauthenticated(application, {
+      method: 'POST',
+      url: testApiPath('/auth/login'),
+      payload: { email: user.email, password },
+    });
+
+    expect(login.statusCode, login.body).toBe(200);
+    expect((login.json() as { data: Record<string, unknown> }).data).toMatchObject({
+      mfa_required: true,
+    });
+    expect(login.json()).not.toHaveProperty('data.access_token');
+  });
 
   it('a session whose last 2FA method was removed no longer enters a clinic that requires 2FA', async () => {
     const user = await createTestUser({ isEmailVerified: true });

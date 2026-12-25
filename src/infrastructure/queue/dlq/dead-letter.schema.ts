@@ -18,7 +18,8 @@ import { auditSchema } from '@/infrastructure/database/pg-schemas.js';
  *   original job). The sweeper replays each row at most once and stops at
  *   `DLQ_AUTO_RETRY_MAX_COUNT` — the lineage lives here, not in a Redis counter.
  * - **Admin alert:** the `dlq-auto-retry` tick emails `GLOBAL_ADMIN_EMAILS` one digest of the
- *   rows not yet alerted and not auto-resolved, then stamps `admin_alerted_at`.
+ *   rows not yet alerted and not auto-resolved, then stamps `admin_alerted_at`. An expected
+ *   failure is stamped at insert, so it is never in the digest.
  * - **No secrets:** `payload_summary` carries a hand-picked metadata summary only; raw
  *   job payloads, HTML bodies, and full webhook bodies are intentionally excluded.
  * - **Schema choice:** lives in the `audit` Postgres schema (operational failure record),
@@ -48,7 +49,8 @@ export const dead_letter_jobs = auditSchema.table(
     // never block the head of the queue or replay twice.
     auto_retry_resolved_at: timestamp('auto_retry_resolved_at', { withTimezone: true }),
     // Stamped once the admins' dead-letter digest carrying this row was handed to the mail outbox
-    // (20261225100000). NULL = not alerted yet; the next `dlq-auto-retry` tick includes it.
+    // (20261225100000), or at insert for an expected failure the digest leaves out. NULL = not alerted
+    // yet; the next `dlq-auto-retry` tick includes it.
     admin_alerted_at: timestamp('admin_alerted_at', { withTimezone: true }),
   },
   (table) => [

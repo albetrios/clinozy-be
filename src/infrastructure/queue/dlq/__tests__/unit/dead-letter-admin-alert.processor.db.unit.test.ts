@@ -122,6 +122,18 @@ describe('dead-letter admin alert (database)', () => {
     expect(await alertedAt(later.id)).not.toBeNull();
   });
 
+  it('never emails an entry of GLOBAL_ADMIN_EMAILS that is no address', async () => {
+    env.GLOBAL_ADMIN_EMAILS = 'Ops <ops@example.com>, second@example.com';
+    await seedDeadLetterRow();
+
+    await alertAdminsOfDeadLetterJobs({ sendTeamAlert: sendTeamAlertEmail });
+
+    const emails = await alertEmails();
+    expect(emails.map((email) => email.dedupe_key.split(':').at(-1))).toEqual([
+      'second@example.com',
+    ]);
+  });
+
   it('stamps nothing when the send fails or reaches no admin, and alerts on the next run', async () => {
     const row = await seedDeadLetterRow();
 

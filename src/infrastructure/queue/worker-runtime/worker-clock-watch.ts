@@ -5,7 +5,10 @@ import {
   MILLISECONDS_PER_MINUTE,
 } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import { anchorServerClock } from '@/shared/utils/infrastructure/server-clock.util.js';
+import {
+  anchorServerClock,
+  isServerClockAnchored,
+} from '@/shared/utils/infrastructure/server-clock.util.js';
 
 /** How often each process reads Postgres's clock. */
 const CLOCK_CHECK_INTERVAL_MS = MILLISECONDS_PER_MINUTE;
@@ -15,6 +18,12 @@ const CLOCK_SKEW_WARN_MS = 2_000;
 
 /** A drifted clock is anchored, so its warning is logged at most once an hour, not every minute. */
 const CLOCK_SKEW_WARN_EVERY_MS = MILLISECONDS_PER_HOUR;
+
+/**
+ * A reading that took longer than this never replaces an anchor: its error can be half its round trip,
+ * while the monotonic clock drifts by milliseconds until the next reading.
+ */
+const CLOCK_MAX_ROUND_TRIP_MS = 1_000;
 
 /** Clock samples per reading; the one with the shortest round trip is kept (the least error). */
 const CLOCK_SAMPLES_PER_READING = 3;
@@ -97,7 +106,8 @@ export async function measurePostgresClock({
  *   monotonic instant (`anchorServerClock` — from then on the machine's wall clock reaches no time
  *   decision); logs `worker.clock.skew` (warn, at most once an hour) when the machine clock is over
  *   {@link CLOCK_SKEW_WARN_MS} off.
- * - **Failure modes:** a failed read keeps the last good anchor and is logged
+ * - **Failure modes:** a reading slower than {@link CLOCK_MAX_ROUND_TRIP_MS} keeps the last good
+ *   anchor; a failed read keeps it too and is logged
  *   (`worker.clock.check_failed`); never throws.
  * - **Side effects:** the anchor; the log.
  */
@@ -110,6 +120,9 @@ export async function checkWorkerClock({
 } = {}): Promise<void> {
   try {
     const measurement = await measure();
+    if (measurement.roundTripMilliseconds > CLOCK_MAX_ROUND_TRIP_MS && isServerClockAnchored()) {
+      return;
+    }
     anchorServerClock(measurement);
     if (Math.abs(measurement.skewMilliseconds) <= CLOCK_SKEW_WARN_MS) return;
     const checkedMonotonicMilliseconds = monotonicNow();

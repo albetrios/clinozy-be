@@ -21,6 +21,8 @@ export interface DeadLetterJobInsert {
   failed_at: Date;
   /** How many dead-letter replays led to this failure (0 = the original job). */
   replay_depth: number;
+  /** Set for a failure nobody here can act on: stamped as alerted, the admins' digest leaves it out. */
+  admin_alerted_at: Date | null;
 }
 
 /**
@@ -53,6 +55,7 @@ export async function insertDeadLetterJob(record: DeadLetterJobInsert): Promise<
     max_attempts: record.max_attempts,
     failed_at: record.failed_at,
     replay_depth: record.replay_depth,
+    admin_alerted_at: record.admin_alerted_at,
   });
 }
 

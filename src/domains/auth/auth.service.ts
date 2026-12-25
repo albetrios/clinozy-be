@@ -24,6 +24,7 @@ import { captureMessage } from '@/infrastructure/observability/sentry/sentry.js'
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { incrementWithExpiryOnFirst } from '@/shared/utils/infrastructure/redis-counter.util.js';
 import type { UserService } from '@/domains/user/user.service.js';
+import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import type { AuthSessionService } from './sub-domains/auth-session/auth-session.service.js';
 import {
   findSessionLapse,
@@ -56,8 +57,8 @@ const IP_FAILED_LOGIN_KEY_PREFIX = 'auth:failed_login:ip:';
  *
  * @remarks
  * - **Algorithm:** the password branch returns `{ access_token, session_public_id }`;
- *   when the user has MFA on, the password is consumed without issuing a JWT and a
- *   Redis-backed MFA session token is returned instead.
+ *   when the user has MFA on, or a clinic of theirs requires it, the password is consumed
+ *   without issuing a JWT and a Redis-backed MFA session token is returned instead.
  * - **Failure modes:** consumers should disambiguate via the `mfa_required` field before
  *   reading either union arm.
  * - **Side effects:** none — purely the result shape.
@@ -93,7 +94,8 @@ export interface PasswordResetResult {
  * @remarks
  * - **Algorithm:** lookup user by email, verify password (argon2 with optional rehash),
  *   then either issue a JWT + persisted session or return an `mfa_required` token when MFA
- *   is enabled on the user ({@link completeFirstFactorAuth}). The account-lockout
+ *   is enabled on the user or required by one of their clinics ({@link completeFirstFactorAuth}:
+ *   a password alone never reaches the set-up of a first 2FA app there). The account-lockout
  *   window is checked *after* password verification so a correct credential always bypasses
  *   it — the lock only rejects further failed attempts, preventing a victim-account DoS.
  * - **Failure modes:** disposable-email check throws `ValidationError`; bad password,
@@ -117,6 +119,7 @@ export class AuthService {
     private readonly mfaService: MfaService,
     private readonly redis: Redis,
     private readonly authMethodService: AuthMethodService,
+    private readonly organizationSettingsService: OrganizationSettingsService,
   ) {}
 
   private buildIpKey(ipAddress: string): string {
@@ -298,6 +301,7 @@ export class AuthService {
       userAgent,
       mfaService: this.mfaService,
       authSessionService: this.authSessionService,
+      passwordOnlyPolicy: this.organizationSettingsService,
       // Non-pinned path: self-heal a missing personal organization into the token (item #5).
       ensurePersonalOrganizationOnMiss: true,
     });

@@ -109,7 +109,7 @@ A weak window is enough to add an authenticator app or a passkey, not for a dest
 
 **Removing the last MFA method** clears `mfa_verified_at` on every session of the person in the same transaction, so no later switch or refresh mints `amr: ['mfa']`.
 
-**An organization that requires MFA** never locks a member without MFA out: they are signed in with that organization left out of the token, and it stays closed (**403** `mfa_required`) until they set MFA up. A person with MFA always gets the MFA step.
+**An organization that requires MFA** never locks a member without MFA out: they are signed in with that organization left out of the token, and it stays closed (**403** `mfa_required`) until they set MFA up. A person with MFA always gets the MFA step. The exception is a **password alone**: `POST /auth/login` answers such a member with the MFA step, because the same password would open the step-up that adds a first authenticator app; they sign in with an emailed code, a provider or a passkey.
 
 ## Related
 
