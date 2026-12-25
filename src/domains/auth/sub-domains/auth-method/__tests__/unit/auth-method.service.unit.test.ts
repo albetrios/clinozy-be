@@ -544,7 +544,7 @@ describe('AuthMethodService', () => {
           new_password: 'NewPassword123!',
         },
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject({ statusCode: 409, reason: 'password_not_set' });
   });
 
   it('forgotPassword rejects disposable email', async () => {
@@ -599,7 +599,11 @@ describe('AuthMethodService', () => {
           new_password: 'NewPassword123!',
         },
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      reason: 'current_password_incorrect',
+      errors: [{ field: 'current_password' }],
+    });
   });
 
   it('delete throws NotFoundError when user record is missing', async () => {

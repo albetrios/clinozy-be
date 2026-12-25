@@ -5,7 +5,13 @@ import {
   decryptFieldSecret,
   encryptFieldSecret,
 } from '@/shared/utils/security/field-secret-encryption.util.js';
-import { ForbiddenError, UnauthorizedError } from '@/shared/errors/index.js';
+import {
+  fieldValidationError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+  type ValidationError,
+} from '@/shared/errors/index.js';
 import {
   assertEmailVerifiedForCredentialEnrollment,
   assertUserAccountActive,
@@ -59,6 +65,23 @@ import {
 
 const ERROR_KEY_MFA_USER_NOT_FOUND = 'errors:mfaUserNotFound';
 const ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE = 'errors:mfaInvalidOrExpiredCode';
+
+/** `error.reason` of a wrong 2FA code, at the sign-in step and at the signed-in enroll confirm. */
+const MFA_CODE_WRONG_REASON = 'mfa_code_wrong';
+
+/**
+ * `400` on the `code` field with `reason` — the signed-in enroll confirm's refusal. Never a `401`:
+ * the website reads one as "signed out", refreshes the token and sends the spent code again.
+ */
+function mfaEnrollCodeError({
+  messageKey,
+  reason,
+}: {
+  messageKey: string;
+  reason: 'mfa_code_wrong' | 'mfa_enroll_expired';
+}): ValidationError {
+  return fieldValidationError({ field: 'code', messageKey }).withReason(reason);
+}
 
 /** Redis key prefix marking a TOTP code consumed by a user (by public id), used to reject replay within its validity window. */
 const MFA_TOTP_CONSUMED_KEY_PREFIX = 'mfa:totp:consumed:';
@@ -233,20 +256,23 @@ export class MfaService {
    * Marks a freshly-verified TOTP code as consumed in Redis and rejects it if it
    * was already used. `SET NX` makes the check-and-set atomic so two concurrent
    * requests carrying the same valid code cannot both succeed; a replay surfaces
-   * as the generic invalid-code error to avoid leaking that the code was valid.
+   * as the caller's wrong-code refusal (`refusal`, the generic `401` invalid-code error by default)
+   * to avoid leaking that the code was valid — the signed-in enroll confirm passes its `400`.
    */
   private async rejectReplayedTotpCode({
     userPublicId,
     totpCode,
+    refusal = () => new UnauthorizedError(ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE),
   }: {
     userPublicId: string;
     totpCode: string;
+    refusal?: () => Error;
   }): Promise<void> {
     const codeHash = createHash('sha256').update(totpCode).digest('hex');
     const key = `${MFA_TOTP_CONSUMED_KEY_PREFIX}${userPublicId}:${codeHash}`;
     const stored = await this.redis.set(key, '1', 'EX', MFA_TOTP_CODE_REPLAY_TTL_SECONDS, 'NX');
     if (stored === null) {
-      throw new UnauthorizedError(ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE);
+      throw refusal();
     }
   }
 
@@ -470,12 +496,14 @@ export class MfaService {
    * `PROVISIONAL_FACTOR_PERIOD_SECONDS`, and always on this session) when this session's step-up
    * window is `email_code` or `provisional_mfa`, or unreadable (A-1).
    *
-   * Failure modes:
-   * - Stage key expired or missing → `errors:mfaEnrollExpired` (user must restart INIT)
-   * - Code does not verify → `errors:mfaInvalidOrExpiredCode` (stage was already
-   *   GETDEL'd; user must restart INIT, which is acceptable because the secret is
-   *   one-time-use and a wrong-code attempt is most often a fat-fingered transcription
-   *   that warrants regenerating to be safe)
+   * Failure modes — each a `400` naming the `code` field, never a `401`: the person is signed in, and
+   * the website reads a 401 as "signed out":
+   * - Stage key expired or missing → `errors:mfaEnrollExpired`, reason `mfa_enroll_expired` (user
+   *   must restart INIT)
+   * - Code does not verify, or was already spent (replay) → `errors:mfaInvalidOrExpiredCode`,
+   *   reason `mfa_code_wrong` (stage was already GETDEL'd; user must restart INIT, which is
+   *   acceptable because the secret is one-time-use and a wrong-code attempt is most often a
+   *   fat-fingered transcription that warrants regenerating to be safe)
    */
   async enrollConfirm({
     userPublicId,
@@ -504,9 +532,17 @@ export class MfaService {
     // concurrent confirm requests from both seeing the same staged secret.
     const encryptedStagedSecret = await this.redis.getdel(stageKey);
     if (!encryptedStagedSecret) {
-      throw new UnauthorizedError('errors:mfaEnrollExpired');
+      throw mfaEnrollCodeError({
+        messageKey: 'errors:mfaEnrollExpired',
+        reason: 'mfa_enroll_expired',
+      });
     }
 
+    const codeWrongError = () =>
+      mfaEnrollCodeError({
+        messageKey: ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE,
+        reason: MFA_CODE_WRONG_REASON,
+      });
     const secret = decryptFieldSecret(encryptedStagedSecret);
     const result = await verify({
       secret,
@@ -514,12 +550,16 @@ export class MfaService {
       epochTolerance: MFA_TOTP_TOLERANCE_STEPS * TOTP_STEP_SECONDS,
     });
     if (!result.valid) {
-      throw new UnauthorizedError(ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE);
+      throw codeWrongError();
     }
 
     // Mark the code consumed so it can't double as both an enroll-verify and an
     // immediate step-up verify within the replay window.
-    await this.rejectReplayedTotpCode({ userPublicId: user.public_id, totpCode: parsed.code });
+    await this.rejectReplayedTotpCode({
+      userPublicId: user.public_id,
+      totpCode: parsed.code,
+      refusal: codeWrongError,
+    });
 
     const plaintextRecoveryCodes = generateMfaRecoveryCodes(MFA_RECOVERY_CODE_COUNT);
     const recoveryCodeHashes = plaintextRecoveryCodes.map(hashMfaRecoveryCode);
@@ -592,7 +632,10 @@ export class MfaService {
    * password-only authentication in direct contradiction of organization policy. The check
    * pre-computes the remaining-count by listing first, so the revoke does NOT execute
    * when the policy would be violated. Non-last deletions and users in MFA-non-required
-   * organizations are unaffected.
+   * organizations are unaffected. A method that is gone (removed already, unknown, or another
+   * person's — the same answer, no existence leak) is `404`; an id naming a sign-in way that is not
+   * a 2FA method is `400` on `mfa_method_id`. Never `401`: the person is signed in, and the website
+   * reads a 401 as "signed out".
    */
   async deleteMfa({
     userPublicId,
@@ -616,9 +659,12 @@ export class MfaService {
           methodPublicId: mfaMethodPublicId,
           userId: user.id,
         });
-        if (!found) throw new UnauthorizedError('errors:mfaMethodNotFound');
+        if (!found) throw new NotFoundError('Two-factor method');
         if (found.method_type !== 'MFA_TOTP') {
-          throw new UnauthorizedError('errors:mfaNotTotpMethod');
+          throw fieldValidationError({
+            field: 'mfa_method_id',
+            messageKey: 'errors:mfaNotTotpMethod',
+          });
         }
         // Pre-check: would this revoke leave zero MFA methods? If yes AND any of the user's
         // organizations requires MFA, refuse BEFORE executing the revoke (sec-A4).

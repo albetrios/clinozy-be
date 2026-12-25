@@ -167,6 +167,28 @@ describe('webauthn-challenge', () => {
     },
   );
 
+  it('answers a spent or mismatched registration challenge 400 on `challenge_token` — the caller is signed in', async () => {
+    vi.mocked(redis.getdel)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          kind: 'authentication',
+          user_public_id: 'user_public_abc',
+          challenge: 'c1',
+        }),
+      );
+
+    for (const challengeToken of ['spent-token', 'sign-in-token']) {
+      await expect(
+        consumeWebauthnChallenge({ redis, challengeToken, expectedKind: 'registration' }),
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        messageKey: 'errors:webauthnInvalidChallenge',
+        errors: [{ field: 'challenge_token' }],
+      });
+    }
+  });
+
   it.each(['registration', 'authentication'] as const)(
     'preserves additional metadata and an opaque challenge owner for %s',
     async (kind) => {

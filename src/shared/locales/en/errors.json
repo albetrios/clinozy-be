@@ -332,7 +332,6 @@
   "mfaInvalidOrExpiredCode": "Invalid or expired code",
   "mfaInvalidOrExpiredSession": "Invalid or expired MFA session. Please log in again.",
   "mfaInvalidOrExpiredRecoveryCode": "Invalid or already-used recovery code",
-  "mfaMethodNotFound": "MFA method not found",
   "mfaNotTotpMethod": "Not an MFA method",
   "mfaOnlyTotpSupported": "Only MFA_TOTP is supported",
   "mfaEnrollExpired": "MFA enrollment has expired or was not started. Please restart the enrollment flow.",
@@ -495,6 +494,7 @@
     "Passkey": "Passkey",
     "Owner membership": "Owner membership",
     "OAuth provider": "OAuth provider",
-    "Circuit breaker": "Circuit breaker"
+    "Circuit breaker": "Circuit breaker",
+    "Two-factor method": "Two-factor method"
   }
 }

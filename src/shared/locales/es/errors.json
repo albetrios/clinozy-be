@@ -332,7 +332,6 @@
   "mfaInvalidOrExpiredCode": "Código no válido o caducado",
   "mfaInvalidOrExpiredSession": "Sesión MFA no válida o caducada. Por favor, inicia sesión de nuevo.",
   "mfaInvalidOrExpiredRecoveryCode": "Código de recuperación no válido o ya utilizado",
-  "mfaMethodNotFound": "Método MFA no encontrado",
   "mfaNotTotpMethod": "No es un método MFA",
   "mfaOnlyTotpSupported": "Solo se admite MFA_TOTP",
   "mfaEnrollExpired": "La inscripción en MFA ha caducado o no se inició. Reinicia el flujo de inscripción.",
@@ -495,6 +494,7 @@
     "Passkey": "la llave de acceso",
     "Owner membership": "la membresía del propietario",
     "OAuth provider": "el proveedor OAuth",
-    "Circuit breaker": "el disyuntor"
+    "Circuit breaker": "el disyuntor",
+    "Two-factor method": "el método de dos factores"
   }
 }

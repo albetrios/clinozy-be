@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DEFAULT_LANGUAGE, type SupportedLanguage } from '@/shared/constants/i18n.constants.js';
 import {
   ConflictError,
+  fieldValidationError,
   ForbiddenError,
   NotFoundError,
   UnauthorizedError,
@@ -697,12 +698,20 @@ export class AuthMethodService {
     const parsed = validateChangePassword(body);
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
     if (!user) throw new NotFoundError('User');
-    if (!user.password_hash) throw new UnauthorizedError('errors:passwordAuthNotEnabled');
+    // Never a 401 here: the person is signed in, and the website reads a 401 as "signed out".
+    if (!user.password_hash) {
+      throw new ConflictError('errors:passwordAuthNotEnabled').withReason('password_not_set');
+    }
     const { valid } = await verifyPassword({
       plaintext: parsed.current_password,
       storedHash: user.password_hash,
     });
-    if (!valid) throw new UnauthorizedError('errors:currentPasswordIncorrect');
+    if (!valid) {
+      throw fieldValidationError({
+        field: 'current_password',
+        messageKey: 'errors:currentPasswordIncorrect',
+      }).withReason('current_password_incorrect');
+    }
     // Hash BEFORE the transaction: argon2 is CPU-bound (~100 ms) and must not hold a pooled
     // connection open inside the transaction.
     const passwordHash = await hashPassword(parsed.new_password);

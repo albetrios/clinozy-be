@@ -288,7 +288,33 @@ describe('Auth Method Sub-Domain — Integration', () => {
     });
   });
 
-  describe('POST /api/v1/auth/password/change — owner notice (A-1)', () => {
+  describe('POST /api/v1/auth/password/change', () => {
+    it('answers a wrong current password 400 on `current_password`, never 401, and changes nothing', async () => {
+      const { user, password } = await createTestUserWithPassword();
+      const token = await generateTestToken({ userId: user.public_id, stepUp: true });
+
+      const response = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/password/change'),
+        token,
+        payload: {
+          current_password: 'Not-The-Password-42!',
+          new_password: 'A-Brand-New-Passphrase-42!',
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(400);
+      expect(response.json()).toMatchObject({
+        error: { reason: 'current_password_incorrect', errors: [{ field: 'current_password' }] },
+      });
+      const login = await injectUnauthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/login'),
+        payload: { email: user.email, password },
+      });
+      expect(login.statusCode, login.body).toBe(200);
+    });
+
     it("emails the owner that the password changed, with a this-wasn't-me line", async () => {
       const { user, password } = await createTestUserWithPassword();
       const token = await generateTestToken({ userId: user.public_id, stepUp: true });

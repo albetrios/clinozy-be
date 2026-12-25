@@ -29,7 +29,11 @@ import {
   completeFirstFactorAuth,
   type FirstFactorAuthResult,
 } from '@/domains/auth/shared/complete-first-factor-auth.js';
-import { consumeWebauthnChallenge, createWebauthnChallenge } from './webauthn-challenge.js';
+import {
+  consumeWebauthnChallenge,
+  createWebauthnChallenge,
+  invalidWebauthnChallengeError,
+} from './webauthn-challenge.js';
 import {
   resolveWebauthnExpectedOrigin,
   resolveWebauthnRelyingPartyId,
@@ -90,7 +94,8 @@ export type WebauthnAuthenticateOptionsResult = {
  * - **Failure modes:** mismatched challenge user, replayed/forged assertions, or
  *   counter regression surface as `UnauthorizedError` or `ValidationError` with
  *   WebAuthn-specific i18n keys (`errors:webauthnInvalidChallenge`,
- *   `errors:webauthnAuthenticationFailed`, `errors:webauthnCredentialNotFound`, …). The
+ *   `errors:webauthnAuthenticationFailed`, `errors:webauthnCredentialNotFound`, …) — a bad
+ *   challenge at the signed-in registration is a `400`, never a `401`. The
  *   `authenticate/options` step never reveals account existence: every email gets the same
  *   options (discoverable credentials, no `allowCredentials`); only the challenge owner differs.
  * - **Side effects:** writes to {@link webauthn_credentials} (`createCredential`,
@@ -176,7 +181,7 @@ export class WebauthnService {
       expectedKind: 'registration',
     });
     if (challenge.user_public_id !== userPublicId) {
-      throw new UnauthorizedError('errors:webauthnInvalidChallenge');
+      throw invalidWebauthnChallengeError('registration');
     }
 
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);

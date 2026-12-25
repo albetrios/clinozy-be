@@ -266,7 +266,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Change current password',
         description:
-          "Changes the authenticated user's password. Requires the current password for verification.",
+          "Changes the authenticated user's password. Requires the current password for verification: a wrong one is a 400 on `current_password` with reason `current_password_incorrect`, and an account without a password is refused with 409 `password_not_set`.",
         tags: ['Password'],
         body: ChangePasswordDto,
       },
@@ -313,7 +313,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Confirm MFA enrollment (phase 2 of 2)',
         description:
-          'Verifies a 6-digit TOTP code against the secret staged by `POST /auth/me/mfa/enroll`. On success the auth method is persisted, recovery codes are generated and hashed, and is_mfa_enabled is flipped. The current session is marked as having proved a second factor (organizations requiring MFA admit it after the next switch or refresh). The plaintext recovery codes are returned EXACTLY ONCE in this response.',
+          'Verifies a 6-digit TOTP code against the secret staged by `POST /auth/me/mfa/enroll`. On success the auth method is persisted, recovery codes are generated and hashed, and is_mfa_enabled is flipped. The current session is marked as having proved a second factor (organizations requiring MFA admit it after the next switch or refresh). The plaintext recovery codes are returned EXACTLY ONCE in this response. A wrong or already used code is a 400 on `code` with reason `mfa_code_wrong`, and an expired or missing enrollment a 400 with reason `mfa_enroll_expired` — in both cases start again with `POST /auth/me/mfa/enroll` (each staged secret takes one try).',
         tags: ['MFA'],
         body: MfaEnrollConfirmDto,
       },
@@ -345,7 +345,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Complete passkey registration',
         description:
-          'Verifies the attestation response from a WebAuthn registration ceremony and persists the credential. Requires recent step-up authentication.',
+          'Verifies the attestation response from a WebAuthn registration ceremony and persists the credential. Requires recent step-up authentication. A spent, expired or mismatched challenge is a 400 on `challenge_token` — request new options.',
         tags: ['WebAuthn'],
         body: webauthnRegisterVerifyDto,
       },
@@ -406,7 +406,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Remove MFA method',
         description:
-          'Deletes an enrolled MFA method. Cannot remove the last MFA method if MFA is required by organization policy.',
+          "Deletes an enrolled MFA method. Cannot remove the last MFA method if MFA is required by organization policy. A method that is gone, unknown or not the caller's is a 404.",
         tags: ['MFA'],
         params: mfaMethodIdParamsDto,
       },
