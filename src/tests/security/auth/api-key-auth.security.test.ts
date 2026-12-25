@@ -23,7 +23,7 @@ import { users } from '@/domains/user/user.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 type ApiKeyCreateResponse = {
-  data: { api_key: { id: string }; raw_key: string };
+  data: { api_key: { id: string; can_manage: boolean }; raw_key: string };
 };
 
 describe('Security: Organization API key authentication', () => {
@@ -55,10 +55,12 @@ describe('Security: Organization API key authentication', () => {
       organizationId: organization.id,
       roleId: role.id,
     });
-    // Flat api-key routes resolve the organization from the JWT `org` claim.
+    // Flat api-key routes resolve the organization from the JWT `org` claim. Minting a key needs a
+    // step-up on this session.
     const token = await generateTestToken({
       userId: user.public_id,
       organizationPublicId: organization.public_id,
+      stepUp: true,
     });
 
     const createResponse = await injectAuthenticated(app, {
@@ -255,6 +257,7 @@ describe('Security: Organization API key authentication', () => {
       const memberToken = await generateTestToken({
         userId: member.public_id,
         organizationPublicId: organization.public_id,
+        stepUp: true,
       });
       const created = await injectAuthenticated(app, {
         method: 'POST',
@@ -413,7 +416,11 @@ describe('Security: Organization API key authentication', () => {
         roleId: managerRole.id,
       });
       const tokenFor = (userPublicId: string) =>
-        generateTestToken({ userId: userPublicId, organizationPublicId: organization.public_id });
+        generateTestToken({
+          userId: userPublicId,
+          organizationPublicId: organization.public_id,
+          stepUp: true,
+        });
       const seniorToken = await tokenFor(senior.public_id);
       const managerToken = await tokenFor(manager.public_id);
       const createKey = async (token: string) => {
@@ -437,6 +444,30 @@ describe('Security: Organization API key authentication', () => {
         token: managerToken,
       });
       expect(deleteSenior.statusCode, deleteSenior.body).toBe(403);
+      // The refusal names the key rule, and the list said so first.
+      expect((deleteSenior.json() as { error: { reason?: string } }).error.reason).toBe(
+        'api_key_creator_outranks_caller',
+      );
+      const canManageBy = async (token: string) => {
+        const listed = await injectAuthenticated(app, {
+          url: testApiPath('/tenancy/organization/api-keys'),
+          token,
+        });
+        expect(listed.statusCode, listed.body).toBe(200);
+        return Object.fromEntries(
+          (listed.json() as { data: Array<{ id: string; can_manage: boolean }> }).data.map(
+            (key) => [key.id, key.can_manage],
+          ),
+        );
+      };
+      expect(await canManageBy(managerToken)).toEqual({
+        [seniorKey.data.api_key.id]: false,
+        [managerKey.data.api_key.id]: true,
+      });
+      expect(await canManageBy(seniorToken)).toEqual({
+        [seniorKey.data.api_key.id]: true,
+        [managerKey.data.api_key.id]: true,
+      });
       const revokeSenior = await injectAuthenticated(app, {
         method: 'PATCH',
         url: keyPath(seniorKey.data.api_key.id),

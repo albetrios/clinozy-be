@@ -74,9 +74,11 @@ describe('Security: tenancy grant escalation (API-key scopes, role assignment, o
       organizationId: organization.id,
       roleId: role.id,
     });
+    // Minting an API key also needs a step-up on this session.
     const token = await generateTestToken({
       userId: actor.public_id,
       organizationPublicId: organization.public_id,
+      stepUp: true,
     });
     return { owner, organization, actor, role, token };
   }
@@ -170,9 +172,14 @@ describe('Security: tenancy grant escalation (API-key scopes, role assignment, o
       });
 
       expect(response.statusCode).toBe(200);
-      // The serializer deliberately drops `scopes` (they are a server-side capability, not a
-      // display field), so the key's existence is asserted through the list route instead.
-      const body = response.json() as { data: { api_key: { id: string }; raw_key: string } };
+      // The answer carries the granted scopes; the list proves the key was stored.
+      const body = response.json() as {
+        data: { api_key: { id: string; scopes: string[] }; raw_key: string };
+      };
+      expect(body.data.api_key.scopes).toEqual([
+        TENANCY_PERMISSIONS.ORGANIZATION_READ,
+        TENANCY_PERMISSIONS.MEMBERSHIP_READ,
+      ]);
       expect(body.data.raw_key).toBeTruthy();
 
       const list = await injectAuthenticated(app, {

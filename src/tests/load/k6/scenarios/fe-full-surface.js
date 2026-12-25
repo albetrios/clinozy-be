@@ -482,9 +482,15 @@ function notifyBlock(auth) {
 }
 
 /** 25-28 settings › integrations: API keys. */
-function apiKeyBlock(auth, unique) {
+function apiKeyBlock(auth, unique, password) {
   const state = { ok: true };
   const step = stepper(state);
+
+  // Creating a key needs a recent step-up on this session; pool users have a password for it.
+  http.post(`${API}/auth/step-up`, JSON.stringify({ password }), {
+    headers: auth,
+    tags: { name: 'api-key-step-up' },
+  });
 
   // Create FIRST, then list — see the note at the list call below.
 
@@ -1151,7 +1157,7 @@ export function feFullJourney() {
     [200],
   );
 
-  if (!apiKeyBlock(auth, unique)) state.ok = false;
+  if (!apiKeyBlock(auth, unique, cred.password)) state.ok = false;
   if (!webhookBlock(auth, unique)) state.ok = false;
   if (!roleBlock(auth, unique)) state.ok = false;
   const seats = subscriptionBlock(auth, opening);

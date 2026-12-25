@@ -226,6 +226,7 @@ describe('auth audit trail — security events reach audit.logs', () => {
     const token = await generateTestToken({
       userId: keyManager.public_id,
       organizationPublicId: organization.public_id,
+      stepUp: true,
     });
 
     const minted = await injectAuthenticated(application, {

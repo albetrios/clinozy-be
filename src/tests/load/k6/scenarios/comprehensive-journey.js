@@ -226,6 +226,7 @@ const unexpectedFailures = new Rate('unexpected_failures');
 
 // ---- per-VU auth state ----
 let token = null;
+let steppedUpAt = 0;
 let cred = null;
 
 function pick() {
@@ -284,7 +285,18 @@ function doLogin() {
     t = sr.json('data.access_token') || t;
   }
   token = t;
+  steppedUpAt = 0;
   return t;
+}
+
+// Minting an API key needs a recent step-up on this session. The window lasts 10 minutes, so a VU
+// steps up again only once it is about to close, never once per iteration.
+const STEP_UP_REFRESH_MILLISECONDS = 9 * 60 * 1000;
+
+function ensureStepUp() {
+  if (Date.now() - steppedUpAt < STEP_UP_REFRESH_MILLISECONDS) return;
+  const response = req('step-up', 'POST', '/auth/step-up', { password: cred.password });
+  if (response.status === 200) steppedUpAt = Date.now();
 }
 
 function req(name, method, path, body, idempotent) {
@@ -376,6 +388,7 @@ function phaseRole(uniq) {
 }
 
 function phaseApiKey(uniq) {
+  ensureStepUp();
   const r = req(
     'create-api-key',
     'POST',
