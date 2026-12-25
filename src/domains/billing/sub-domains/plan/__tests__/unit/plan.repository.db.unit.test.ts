@@ -35,6 +35,19 @@ describe('PlanRepository (database)', () => {
     expect(missingId).toBeNull();
   });
 
+  it('findAllActive lists the cheapest plan first and keeps equal prices in id order after an update', async () => {
+    const first = await createTestPlan({ name: 'Same price A' });
+    const second = await createTestPlan({ name: 'Same price B' });
+    const cheapest = await createTestPlan({ name: 'Cheapest' });
+    await database.update(plans).set({ price_monthly: '50.00' }).where(eq(plans.id, second.id));
+    // Updated last, so without an ORDER BY its row would move behind the other.
+    await database.update(plans).set({ price_monthly: '50.00' }).where(eq(plans.id, first.id));
+    await database.update(plans).set({ price_monthly: '1.00' }).where(eq(plans.id, cheapest.id));
+
+    const listed = await repository.findAllActive();
+    expect(listed.map((row) => row.id)).toEqual([cheapest.id, first.id, second.id]);
+  });
+
   // sec-r4-D3: findAllActive must apply a hard row cap so an unbounded plan
   // catalog can never page the entire table into the API process.
   it('findAllActive caps results at 100 rows even when more active plans exist (sec-r4-D3)', async () => {

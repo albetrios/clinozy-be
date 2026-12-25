@@ -1,5 +1,5 @@
 import { and, asc, eq, or } from 'drizzle-orm';
-import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import { getContextFreeDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
 
 /**
@@ -15,19 +15,22 @@ const PLAN_FIND_ALL_ACTIVE_LIMIT = 100;
 
 /**
  * Drizzle access to the `billing.plans` catalog table. Plans are a global system
- * table (no organization scope), so reads do not depend on RLS context.
+ * table (no organization scope) whose app-role policy is `USING (true)`, so the reads do not depend
+ * on RLS context and use `getContextFreeDatabase` — the public plan list has no context to give.
  */
 export class PlanRepository {
+  /** The active plans, cheapest first; `id` breaks a tie, so the public list never reorders itself. */
   async findAllActive() {
-    return getRequestDatabase()
+    return getContextFreeDatabase()
       .select()
       .from(plans)
       .where(eq(plans.is_active, true))
+      .orderBy(asc(plans.price_monthly), asc(plans.id))
       .limit(PLAN_FIND_ALL_ACTIVE_LIMIT);
   }
 
   async findByPublicId(public_id: string) {
-    const rows = await getRequestDatabase()
+    const rows = await getContextFreeDatabase()
       .select()
       .from(plans)
       .where(eq(plans.public_id, public_id))
@@ -36,7 +39,11 @@ export class PlanRepository {
   }
 
   async findById(id: number) {
-    const rows = await getRequestDatabase().select().from(plans).where(eq(plans.id, id)).limit(1);
+    const rows = await getContextFreeDatabase()
+      .select()
+      .from(plans)
+      .where(eq(plans.id, id))
+      .limit(1);
     return rows[0] ?? null;
   }
 
@@ -44,7 +51,7 @@ export class PlanRepository {
    * Returns the `included_seats` of the cheapest active plan — the "Free tier" seat ceiling.
    *
    * @remarks
-   * - **Algorithm:** orders active plans by `price_monthly` ascending (served by
+   * - **Algorithm:** orders active plans by `price_monthly` ascending, then `id` (served by
    *   `idx_plans_active_price`) and takes the first row's `included_seats`.
    * - **Failure modes:** returns `null` when no active plan exists OR the cheapest plan grants
    *   unlimited seats (`included_seats IS NULL`) — both mean "no Free-tier ceiling to enforce".
@@ -53,11 +60,11 @@ export class PlanRepository {
    *   tracks whatever the catalog's entry tier is rather than a hard-coded constant.
    */
   async findFreePlanSeatCeiling(): Promise<number | null> {
-    const rows = await getRequestDatabase()
+    const rows = await getContextFreeDatabase()
       .select({ included_seats: plans.included_seats })
       .from(plans)
       .where(eq(plans.is_active, true))
-      .orderBy(asc(plans.price_monthly))
+      .orderBy(asc(plans.price_monthly), asc(plans.id))
       .limit(1);
     return rows[0]?.included_seats ?? null;
   }
@@ -78,7 +85,7 @@ export class PlanRepository {
    * handler now passes the resolved id into `syncFromStripeProviderSubscription`.
    */
   async findByStripePriceId(stripe_price_id: string) {
-    const rows = await getRequestDatabase()
+    const rows = await getContextFreeDatabase()
       .select()
       .from(plans)
       .where(
