@@ -111,7 +111,7 @@ export type ProcessMailOutboxJobResult =
  *   and no retry fixes it (it used to stay `sending` and loop through the sweeper forever);
  *   a Resend outage (`ProviderOutageError` — the circuit is open, or this failure left it open or
  *   half-open) is never terminal, even on the last attempt: the claim is released and the worker
- *   pauses the queue until Resend is back; so is a Resend throttle (429 `rate_limit_exceeded`),
+ *   pauses the queue until Resend is back; so is a Resend throttle (any 429 but a spent quota),
  *   which pauses it for Resend's `Retry-After`; a Resend per-email rejection fails the row and
  *   completes as `rejected`. With `MAIL_RESERVED_DOMAIN_SKIP_ENABLED` (local and development only)
  *   recipients on a reserved domain are dropped before the send, and a row left with none is

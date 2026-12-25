@@ -42,7 +42,7 @@ This module is **infrastructure**, not a domain — it offers `recordOutboxEmail
 
 ## Failure modes
 
-- **Burst over Resend's rate limit** → prevented: the worker's limiter paces sends to `RESEND_MAX_REQUESTS_PER_SECOND` across every replica. A 429 `rate_limit_exceeded` that still arrives is a throttle — no circuit failure, no attempt spent, the queue pauses for Resend's `Retry-After`.
+- **Burst over Resend's rate limit** → prevented: the worker's limiter paces sends to `RESEND_MAX_REQUESTS_PER_SECOND` across every replica. A 429 that still arrives (any but a spent daily or monthly quota) is a throttle — no circuit failure, no attempt spent, the queue pauses for Resend's `Retry-After`.
 - **Broadcast in progress when someone signs in** → the sign-in code goes first: notification email is enqueued in the `bulk` lane (a BullMQ priority), transactional mail in none, and BullMQ takes the latter first.
 - **Resend down** (the `resend` circuit opens, or a send failure leaves it open or half-open) → the `mail` queue pauses on every replica for five minutes and the job is parked without spending an attempt; the claim is released, so the row stays `pending` — never failed — however long the outage lasts. The next job after each pause is the probe; once Resend answers, the backlog drains. See [Provider outage pause](docs/reference/runtime/workers-and-events.md#provider-outage-pause).
 - **Resend API timeout while the circuit stays closed** → BullMQ retries with backoff; final failure → DLQ + Sentry. Mail outbox row stays for forensic value.
