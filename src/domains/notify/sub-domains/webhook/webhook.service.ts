@@ -289,7 +289,7 @@ export class WebhookService {
             throw new ConflictError(
               'errors:webhookUrlExists',
               parsed.url ? { url: parsed.url } : undefined,
-            );
+            ).withReason('webhook_url_in_use');
           }
           throw error;
         }

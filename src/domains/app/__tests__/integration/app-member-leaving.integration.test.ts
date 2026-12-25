@@ -161,6 +161,28 @@ describe('A record given to a member who is leaving — integration', () => {
     },
   );
 
+  it("the member leaves first: a branch's default staff waits for it and answers 400", async () => {
+    const { membershipPublicId } = fixture.members.pharmacist;
+    await operatorQuery`
+      UPDATE tenancy.memberships SET deleted_at = NULL, delete_reason = NULL
+      WHERE public_id = ${membershipPublicId}`;
+    let sent: ReturnType<AppFlow['call']> | undefined;
+    await withOperatorTransaction(async (transaction) => {
+      await transaction`
+        UPDATE tenancy.memberships SET deleted_at = now(), delete_reason = 'mistake'
+        WHERE public_id = ${membershipPublicId}`;
+      sent = call('PATCH', `/app/branches/${fixture.branches.vesu}`, {
+        default_pharmacist_membership_id: membershipPublicId,
+      });
+      await waitForLockWait({
+        tableName: 'memberships',
+        failureMessage: 'the branch did not wait for the leaving member',
+      });
+    });
+
+    expect((await sent!).status).toBe(400);
+  });
+
   it.each(assignments({ lead: 'doctor', task: 'accountant', contact: 'marketing' }))(
     'sent at once with the removal: $name never stays with the ended member',
     async ({ member, send, countOwned }) => {

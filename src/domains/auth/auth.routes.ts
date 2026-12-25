@@ -58,7 +58,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     schema: {
       summary: 'Login with email and password',
       description:
-        'Authenticates a user with email and password credentials. Returns access and refresh tokens on success. If MFA is enabled, returns a challenge requiring a second factor.',
+        'Authenticates a user with email and password credentials. Returns access and refresh tokens on success. If MFA is enabled, or an organization of the user requires it, returns a challenge requiring a second factor; a user without MFA then signs in with an emailed code, a provider or a passkey.',
       tags: ['Auth'],
       body: LoginDto,
     },
