@@ -83,6 +83,7 @@ describe('UploadService', () => {
     markStatus: vi.fn().mockResolvedValue(uploadRow),
     markStatusById: vi.fn().mockResolvedValue(uploadRow),
     markConfirmedById: vi.fn().mockResolvedValue(uploadRow),
+    isShownByBoundRecord: vi.fn().mockResolvedValue(false),
     softDelete: vi.fn().mockResolvedValue(uploadRow),
     softDeleteById: vi.fn().mockResolvedValue(uploadRow),
     softDeleteAllByUserId: vi.fn().mockResolvedValue(1),
@@ -399,6 +400,26 @@ describe('UploadService', () => {
         fileKey: uploadRow.file_key,
       });
       expect(organizationService.isLogoFileKey).not.toHaveBeenCalled();
+      expect(repository.softDeleteById).not.toHaveBeenCalled();
+      expect(objectStorage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    it('refuses a file its clinic record shows, and deletes nothing', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue({
+        ...organizationUpload,
+        file_key: 'organizations/org_public/uploads/report.pdf',
+        bound_resource: 'patient_report',
+        bound_public_id: 'rpt_1',
+      } as never);
+      vi.mocked(repository.isShownByBoundRecord).mockResolvedValueOnce(true);
+
+      const refusal = service.deleteUpload({ public_id: uploadPublicId, principal });
+
+      await expect(refusal).rejects.toMatchObject({
+        statusCode: 409,
+        reason: 'upload_in_use',
+        messageKey: 'errors:uploadInUseByRecord',
+      });
       expect(repository.softDeleteById).not.toHaveBeenCalled();
       expect(objectStorage.deleteObject).not.toHaveBeenCalled();
     });

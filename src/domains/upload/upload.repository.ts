@@ -1,5 +1,6 @@
 import {
   and,
+  arrayContains,
   asc,
   count,
   eq,
@@ -17,6 +18,7 @@ import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime
 import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { uploads } from '@/domains/upload/upload.schema.js';
+import { UPLOAD_BOUND_RECORD_TABLES } from '@/domains/upload/upload-bound-records.js';
 import {
   UPLOAD_PENDING_ORGANIZATION_QUOTA_ADVISORY_LOCK_NAMESPACE,
   UPLOAD_PENDING_QUOTA_ADVISORY_LOCK_NAMESPACE,
@@ -187,6 +189,39 @@ export class UploadRepository {
       )
       .returning({ file_key: uploads.file_key });
     return rows.length;
+  }
+
+  /**
+   * Whether the clinic record an upload is bound to still names it (C-2): its row, live or deleted
+   * but restorable, holds the key. An unbound upload, one taken off its record and one whose record
+   * was purged are not shown by any.
+   *
+   * @remarks
+   * - **Algorithm:** one `EXISTS`-style read of the bound record's table by its public id, in the
+   *   caller's organization context. Read under the upload's row lock: a record write that attaches
+   *   the key updates the same upload row ({@link bindKeysToRecord}), so it either committed before
+   *   this read or finds the upload gone.
+   * - **Failure modes:** a `bound_resource` this build does not know counts as shown, so a file is
+   *   never deleted on a guess.
+   */
+  async isShownByBoundRecord(
+    row: Pick<UploadRow, 'file_key' | 'bound_resource' | 'bound_public_id'>,
+  ): Promise<boolean> {
+    if (row.bound_resource === null || row.bound_public_id === null) return false;
+    const record = UPLOAD_BOUND_RECORD_TABLES[row.bound_resource];
+    if (!record) return true;
+    const { column, isList } = record.fileKeys;
+    const rows = await getRequestDatabase()
+      .select({ one: drizzleSql`1` })
+      .from(record.table)
+      .where(
+        and(
+          eq(record.publicId, row.bound_public_id),
+          isList ? arrayContains(column, [row.file_key]) : eq(column, row.file_key),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
   }
 
   /**
