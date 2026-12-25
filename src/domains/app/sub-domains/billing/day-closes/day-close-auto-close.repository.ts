@@ -19,6 +19,7 @@ import {
   selectDayCloseFigures,
   selectLastCountedCash,
 } from './day-closes.repository.js';
+import { autoCloseCountOf } from './day-closes.rules.js';
 import {
   DAY_CLOSE_AUTO_CLOSE_AFTER_DAYS,
   DAY_CLOSE_AUTO_CLOSE_DAYS_PER_JOB,
@@ -84,7 +85,8 @@ export async function findOrganizationsWithDaysToClose(
  * - **Algorithm:** the due days are the organization's open day closes up to two days before its
  *   today and the unopened days its live money fell on, in branch and date order (so a carried
  *   opening follows the close before it). Closing one locks it `FOR UPDATE` (B6), sums its live
- *   payments' cash and stores the count as expected (`close_kind = auto`).
+ *   payments' cash and stores the count as expected (`close_kind = auto`) — or as nothing, with a
+ *   difference reason, when the expected cash is below zero.
  */
 export class DayCloseAutoCloseRepository {
   constructor(private readonly databaseHandle: WorkerDatabaseHandle) {}
@@ -158,7 +160,8 @@ export class DayCloseAutoCloseRepository {
   }
 
   /**
-   * B26: closes an open day with the count taken as expected; false when it is no longer open.
+   * B26: closes an open day with the count taken as expected (nothing, with a reason, when the
+   * expected cash is below zero); false when it is no longer open.
    * Takes it `FOR UPDATE` first, so a payment write on that day waits (B6).
    */
   async closeAsExpected(options: { organizationId: number; dayCloseId: number }): Promise<boolean> {
@@ -177,13 +180,14 @@ export class DayCloseAutoCloseRepository {
       ).get(options.dayCloseId) ?? EMPTY_DAY_CLOSE_FIGURES;
     const opening = paiseOf(locked[0].opening);
     const expected = (opening + paiseOf(figures.cash_in) - paiseOf(figures.cash_out)) / 100;
+    const { counted, differenceReason } = autoCloseCountOf(expected);
     await this.databaseHandle
       .update(day_closes)
       .set({
         status: DAY_CLOSE_STATUS.CLOSED,
         expected_cash: String(expected),
-        counted_cash: String(expected),
-        difference_reason: null,
+        counted_cash: String(counted),
+        difference_reason: differenceReason,
         close_kind: DAY_CLOSE_KIND.AUTO,
         closed_at: sql`now()`,
         updated_at: databaseUpdatedAtTimestamp(day_closes.created_at),
@@ -195,7 +199,10 @@ export class DayCloseAutoCloseRepository {
       organizationId: options.organizationId,
       dayCloseId: options.dayCloseId,
       kind: DAY_CLOSE_EVENT_KIND.AUTO_CLOSED,
-      text: `Auto-closed: counted as expected ${rupees(expected)}`,
+      text:
+        differenceReason === null
+          ? `Auto-closed: counted as expected ${rupees(expected)}`
+          : `Auto-closed: counted ${rupees(counted)}, expected ${rupees(expected)}`,
       membershipId: null,
       userId: null,
     });
