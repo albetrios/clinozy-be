@@ -1,5 +1,5 @@
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
-import { memberReference } from '@/domains/app/app-member-reference.js';
+import { memberReference, ownerMemberReference } from '@/domains/app/app-member-reference.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -71,7 +71,7 @@ export class TasksService extends BaseRecordService<TaskOutput> {
       parseList: validateListTasksQuery,
       serialize: serializeTask,
       references: [
-        memberReference('owner_membership_id'),
+        ownerMemberReference('owner_membership_id'),
         memberReference('resolved_by_membership_id'),
         { field: 'contact_id', table: contacts, label: 'contact' },
         { field: 'lead_id', table: leads, label: 'lead' },

@@ -1265,6 +1265,7 @@ export class BaseRecordService<Output> {
         table: reference.table,
         organizationId,
         publicIds: [value],
+        forShare: reference.isOwner,
       });
       const id = ids.get(value);
       if (id === undefined) throw referenceNotFound({ reference, publicIds: [value] });

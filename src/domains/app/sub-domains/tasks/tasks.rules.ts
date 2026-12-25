@@ -157,7 +157,10 @@ async function assertOwner(options: {
   }
 }
 
-/** A member public id → its internal id here (400 on `field` when it is no member). */
+/**
+ * The member who gets the task: public id → internal id here (400 on `field` when it is no member),
+ * held until the write commits so their leaving cannot strand the task ({@link resolveRecordIds}).
+ */
 async function memberIdOf(options: {
   publicId: string | undefined;
   context: BaseRecordWriteContext;
@@ -169,6 +172,7 @@ async function memberIdOf(options: {
       table: memberships,
       organizationId: options.context.organizationId,
       publicIds: [options.publicId],
+      forShare: true,
     })
   ).get(options.publicId);
   if (id === undefined) {
@@ -283,6 +287,7 @@ async function claimLeadOfTask({
   const membershipId = await findMembershipIdOfUser({
     organizationId: context.organizationId,
     userId: context.userId,
+    forShare: true,
   });
   if (membershipId === null) return;
   await moveLeadOwner({ leadId: task.lead_id, membershipId, context });

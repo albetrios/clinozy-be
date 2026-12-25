@@ -14,3 +14,16 @@ import type { BaseRecordReference } from './base-record.types.js';
 export function memberReference(field: string): BaseRecordReference {
   return { field, table: memberships, label: 'team member' };
 }
+
+/**
+ * {@link memberReference} for the member who owns the record (a lead's or a task's
+ * `owner_membership_id`), which the leave step gives back when they go.
+ *
+ * @remarks
+ * - **Algorithm:** the same field, with the member held `FOR SHARE` until the write commits
+ *   ({@link BaseRecordReference.isOwner}): an assignment that races the member's leaving either
+ *   finds them gone (400) or is seen and released by the leave step.
+ */
+export function ownerMemberReference(field: string): BaseRecordReference {
+  return { ...memberReference(field), isOwner: true };
+}

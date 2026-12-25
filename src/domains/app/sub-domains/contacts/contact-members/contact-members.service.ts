@@ -5,7 +5,7 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { NotFoundError } from '@/shared/errors/index.js';
-import { replaceLinkedIds } from '@/domains/app/base-record.repository.js';
+import { replaceLinkedIds, resolveRecordIds } from '@/domains/app/base-record.repository.js';
 import { resolveMembershipIds } from '@/domains/app/sub-domains/memberships/memberships.rules.js';
 import type { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
 import {
@@ -75,6 +75,14 @@ export class ContactMembersService {
       scope,
       callback: async () => {
         const ids = await this.requireContactId({ scope, contactPublicId });
+        // Held until the write commits, so a member who is leaving at this moment is refused below or
+        // has this row cleared by the leave step.
+        await resolveRecordIds({
+          table: CONTACT_MEMBERS_LINK.targetTable,
+          organizationId: ids.organization,
+          publicIds: parsed.membership_ids,
+          forShare: true,
+        });
         const resolved = await resolveMembershipIds({
           membershipService: this.membershipService,
           organizationId: ids.organization,

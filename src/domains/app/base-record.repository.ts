@@ -348,8 +348,13 @@ function liveRowFilter(table: PgTable): SQL | undefined {
  *
  * @remarks
  * - **Algorithm:** one `public_id IN (...)` read on the request's handle (RLS scopes it to the
- *   organization; the `organization_id` filter repeats that boundary).
+ *   organization; the `organization_id` filter repeats that boundary). `forShare` keeps the rows
+ *   `FOR SHARE` until the unit of work ends: a delete in flight is waited for and its row is then
+ *   absent, and a later delete waits for this unit — for a member who is given a record, so the
+ *   leave step releases it too (`FOR KEY SHARE` would not wait: a soft delete takes only
+ *   `FOR NO KEY UPDATE`).
  * - **Failure modes:** none beyond the query; an unknown id is simply absent from the map.
+ * - **Side effects:** none; with `forShare`, row locks until the transaction ends.
  */
 export async function resolveRecordIds(options: {
   table: PgTable;
@@ -357,12 +362,13 @@ export async function resolveRecordIds(options: {
   publicIds: readonly string[];
   /** Column values each row must also have (`{ is_active: true }`). */
   equals?: Readonly<Record<string, unknown>> | undefined;
+  forShare?: boolean | undefined;
 }): Promise<Map<string, number>> {
   const unique = [...new Set(options.publicIds)];
   if (unique.length === 0) return new Map();
   const idColumn = columnOf(options.table, 'id');
   const publicIdColumn = columnOf(options.table, 'public_id');
-  const rows = (await getRequestDatabase()
+  const query = getRequestDatabase()
     .select({ id: idColumn, public_id: publicIdColumn })
     .from(options.table)
     .where(
@@ -374,7 +380,11 @@ export async function resolveRecordIds(options: {
           eq(columnOf(options.table, name), value),
         ),
       ),
-    )) as { id: number; public_id: string }[];
+    );
+  const rows = (await (options.forShare ? query.for('share') : query)) as {
+    id: number;
+    public_id: string;
+  }[];
   return new Map(rows.map((row) => [row.public_id, row.id]));
 }
 
@@ -588,14 +598,16 @@ export async function listVisibleBranchIds(options: {
  *
  * @remarks
  * - **Algorithm:** one read of `tenancy.memberships` by organization and user — the id every
- *   `*_membership_id` column holds.
+ *   `*_membership_id` column holds. `forShare` as in {@link resolveRecordIds}: for a caller who is
+ *   about to own a record.
  */
 export async function findMembershipIdOfUser(options: {
   organizationId: number;
   userId: number | null;
+  forShare?: boolean | undefined;
 }): Promise<number | null> {
   if (options.userId === null) return null;
-  const rows = await getRequestDatabase()
+  const query = getRequestDatabase()
     .select({ id: memberships.id })
     .from(memberships)
     .where(
@@ -606,6 +618,7 @@ export async function findMembershipIdOfUser(options: {
       ),
     )
     .limit(1);
+  const rows = await (options.forShare ? query.for('share') : query);
   return rows[0]?.id ?? null;
 }
 
