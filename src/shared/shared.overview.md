@@ -40,7 +40,7 @@ Sub-areas: `config/`, `errors/`, `types/`, `constants/`, `utils/` (sub-categoriz
   failing at first use. `config/load-env-files.ts` layers `.env.<NODE_ENV>` then `.env.local`.
 - **Middleware registration is centralized.** `middlewares/index.ts` exports `registerMiddleware()`,
   the single ordered entry point called from `app.ts`; the groups are `core/`, `rate-limit/`,
-  `security/`, `session/`, `tenant/`.
+  `security/`, `session/`.
 
 ## Failure modes
 

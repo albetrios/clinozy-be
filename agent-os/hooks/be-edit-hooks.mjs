@@ -151,7 +151,7 @@ function afterEdit(payload, session) {
       [
         "📋 Gates implied by your uncommitted changes (run them before you finish):",
         ...gates.map((reminder) => `  • ${reminder}`),
-        `  Then: pnpm validate (lint + format + typecheck). ${SKILL_MAP}`,
+        `  Then: pnpm validate (lint + format + typecheck + markdown lint). ${SKILL_MAP}`,
       ].join("\n"),
     );
   }
@@ -180,7 +180,7 @@ function atStop(session) {
   if (gates.length > 0) {
     console.log("\n📋 Before you finish — gates implied by your uncommitted changes:");
     for (const reminder of gates) console.log(`  • ${reminder}`);
-    console.log(`  Then: pnpm validate (lint + format + typecheck). ${SKILL_MAP}`);
+    console.log(`  Then: pnpm validate (lint + format + typecheck + markdown lint). ${SKILL_MAP}`);
     return "fired";
   }
   console.log("\n📋 Done. Quick checks: pnpm validate:domain --strict && pnpm tsdoc:check");
