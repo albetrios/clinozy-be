@@ -66,6 +66,7 @@ import {
 
 const organization = { id: 1, public_id: 'org_public', owner_user_id: 99 };
 const role = { id: 2, public_id: 'role_public', name: 'Admin' };
+const ownerRole = { id: 1, public_id: 'owner_role_public', name: 'Owner' };
 const membershipRow = membershipRowFixture({ joined_at: new Date() });
 
 const asScope = (organizationPublicId: string) =>
@@ -183,8 +184,12 @@ describe('MembershipService', () => {
     vi.mocked(organizationService.resolveUserInternalIdByPublicId).mockResolvedValue(10);
     vi.mocked(membershipRepository.findByPublicId).mockResolvedValue(membershipRow as never);
     vi.mocked(membershipRepository.findAnyByPublicId).mockResolvedValue(membershipRow as never);
-    vi.mocked(membershipRepository.findByUserAndOrganization).mockResolvedValue(
-      membershipRow as never,
+    // The owner (user 99) holds the Owner role (id 1); everyone else reads as the member row.
+    vi.mocked(membershipRepository.findByUserAndOrganization).mockImplementation(
+      async (userId: number) =>
+        (userId === organization.owner_user_id
+          ? { ...membershipRow, user_id: organization.owner_user_id, role_id: ownerRole.id }
+          : membershipRow) as never,
     );
     vi.mocked(membershipRepository.update).mockResolvedValue(membershipRow as never);
     vi.mocked(membershipRepository.softDelete).mockResolvedValue(membershipRow as never);
@@ -417,6 +422,72 @@ describe('MembershipService', () => {
       }),
     ).rejects.toMatchObject({ reason: 'owner_membership_fixed' });
     expect(membershipRepository.update).not.toHaveBeenCalled();
+  });
+
+  describe('the Owner role passes only by transfer', () => {
+    const asked = [
+      ['as the main role', ['owner_role_public'], [ownerRole]],
+      ['as an extra role', ['role_public', 'owner_role_public'], [role, ownerRole]],
+    ] as const;
+
+    function resolveRolesTo(resolved: readonly { id: number }[]) {
+      for (const resolvedRole of resolved) {
+        vi.mocked(memberRoleService.requireRoleRecordForOrganization).mockResolvedValueOnce(
+          resolvedRole as never,
+        );
+      }
+    }
+
+    it.each(asked)('an invitation cannot give it %s', async (_label, roleIds, resolved) => {
+      resolveRolesTo(resolved);
+      await expect(
+        service.create({
+          scope: asScope('org_public'),
+          body: { email: 'invitee@example.com', role_ids: roleIds },
+          invited_by_user_public_id: 'owner_public',
+        }),
+      ).rejects.toMatchObject({
+        errors: [{ field: 'role_ids', messageKey: 'errors:validation.inviteOwnerRole' }],
+      });
+      // Refused before the address gets a login.
+      expect(userService.findOrCreateInvitedByEmail).not.toHaveBeenCalled();
+    });
+
+    it.each(asked)('a role change cannot give it %s', async (_label, roleIds, resolved) => {
+      resolveRolesTo(resolved);
+      await expect(
+        service.update({
+          scope: asScope('org_public'),
+          membership_public_id: 'mem_public',
+          body: { role_ids: roleIds },
+          updated_by_user_public_id: 'owner_public',
+        }),
+      ).rejects.toMatchObject({
+        errors: [{ field: 'role_ids', messageKey: 'errors:validation.ownerRoleByRoleChange' }],
+      });
+      expect(membershipRepository.update).not.toHaveBeenCalled();
+    });
+
+    it("the owner's own row keeps it while their extra roles change", async () => {
+      vi.mocked(membershipRepository.findAnyByPublicId).mockResolvedValue({
+        ...membershipRow,
+        user_id: organization.owner_user_id,
+        role_id: ownerRole.id,
+      } as never);
+      resolveRolesTo([ownerRole, role]);
+      await service.update({
+        scope: asScope('org_public'),
+        membership_public_id: 'mem_public',
+        body: { role_ids: ['owner_role_public', 'role_public'] },
+        updated_by_user_public_id: 'owner_public',
+      });
+      expect(membershipRepository.update).toHaveBeenCalledWith(
+        'mem_public',
+        organization.id,
+        expect.objectContaining({ role_id: ownerRole.id }),
+        expect.anything(),
+      );
+    });
   });
 
   it('update allows modifying a non-owner membership with matching user_id below owner', async () => {

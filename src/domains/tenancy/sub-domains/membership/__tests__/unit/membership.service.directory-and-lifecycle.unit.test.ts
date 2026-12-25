@@ -977,6 +977,15 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
       invited_by_user_public_id: 'inviter_public',
     };
 
+    beforeEach(() => {
+      // The owner holds the Owner role, never the one these invitations give.
+      vi.mocked(membershipRepository.findByUserAndOrganization).mockResolvedValue({
+        ...membershipRow,
+        user_id: organization.owner_user_id,
+        role_id: membershipRow.role_id + 1,
+      } as never);
+    });
+
     it('adopts the default locale for an invitee still on the factory settings', async () => {
       await wiredService.create(createInput);
       expect(userSettingsService.getForInvitedUser).toHaveBeenCalledWith('user_public');

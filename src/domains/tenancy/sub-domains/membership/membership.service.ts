@@ -1027,8 +1027,29 @@ export class MembershipService {
   }
 
   /**
+   * Refuses the Owner role (the owner's main role) in `role_ids`: a 400 on `role_ids`. Ownership
+   * passes only by transfer, so neither an invitation nor a role change gives it — not even the
+   * owner's own, who holds every code the grant guard asks for; each passes its own message.
+   */
+  private async assertNotOwnerRole(options: {
+    organization: OrganizationMembershipContext;
+    roleIds: readonly number[];
+    messageKey: 'errors:validation.inviteOwnerRole' | 'errors:validation.ownerRoleByRoleChange';
+  }): Promise<void> {
+    const ownerMembership = await this.membershipRepository.findByUserAndOrganization(
+      options.organization.owner_user_id,
+      options.organization.id,
+    );
+    if (ownerMembership && options.roleIds.includes(ownerMembership.role_id)) {
+      throw new ValidationError(options.messageKey, undefined, undefined, [
+        { field: 'role_ids', messageKey: options.messageKey },
+      ]);
+    }
+  }
+
+  /**
    * The checks a member add must pass, in order — a TEAM organization, `role_ids` that are live roles
-   * here (main first, D5), the caller holding every code those roles grant, and a free seat — and
+   * here (main first, D5) and not the Owner role, the caller holding every code those roles grant, and a free seat — and
    * what passed them. MUST run inside the organization's database context; the seat check takes the
    * per-organization seat lock, held until that context commits.
    *
@@ -1060,6 +1081,11 @@ export class MembershipService {
     });
     const [role, ...additionalRoles] = roles;
     if (!role) throw new ValidationError('errors:invalidInput');
+    await this.assertNotOwnerRole({
+      organization,
+      roleIds: roles.map((resolved) => resolved.id),
+      messageKey: 'errors:validation.inviteOwnerRole',
+    });
     // Privilege-escalation guard: the caller must already hold every permission the assigned roles
     // would grant, or a MEMBERSHIP_CREATE holder could mint an Admin membership for a throwaway
     // address and accept it → full organization takeover. Runs BEFORE any row is persisted.
@@ -1297,6 +1323,13 @@ export class MembershipService {
             ownerUserId: organization.owner_user_id,
             mainRoleId: roles[0]?.id,
           });
+          if (membership.user_id !== organization.owner_user_id) {
+            await this.assertNotOwnerRole({
+              organization,
+              roleIds: roles.map((resolved) => resolved.id),
+              messageKey: 'errors:validation.ownerRoleByRoleChange',
+            });
+          }
         }
         // Role ordering: only a caller holding every permission of the member's roles changes them.
         await this.assertCallerHoldsMemberPermissions({
@@ -2089,6 +2122,7 @@ export class MembershipService {
         const transferred = await this.organizationService.transferOrganizationOwnership({
           organization_public_id,
           new_owner_user_id: newOwnerUserId,
+          expected_owner_user_id: currentUserId,
         });
         if (
           !(formerOwnerMembership && ownerRoleId !== undefined && formerOwnerRoleId !== undefined)
