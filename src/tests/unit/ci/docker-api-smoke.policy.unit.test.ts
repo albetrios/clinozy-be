@@ -48,6 +48,16 @@ describe('post-merge API smoke against the built image', () => {
     expect(boot).toContain('-e EMAIL_FROM_ADDRESS=noreply@example.com');
   });
 
+  it('boots with relaxed per-IP caps, as the smoke needs', () => {
+    // Every smoke request comes from one IP, so the per-IP caps would answer the sweep with 429
+    // once it passes 100 requests a minute.
+    const boot = dockerSteps.get('Boot API container and verify /readyz') ?? '';
+    expect(boot).toContain('-e RATE_LIMIT_RELAXED_CAPS=true');
+    // The relaxed caps leave the global per-IP cap (RATE_LIMIT_MAX, 100 a minute) alone; the sweep
+    // passes 150 requests, so the boot lifts it to PR CI's 1000.
+    expect(boot).toContain('-e RATE_LIMIT_MAX=1000');
+  });
+
   it('boots as one API process, so the connection budget fits the default CI Postgres', () => {
     // With the budget flag off and no count, the check assumes one API plus one worker, which
     // needs more connections than the service's default max_connections (100) leaves.
