@@ -1,192 +1,377 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { enterOnCommitScope, eventBus } from '@/core/events/event-bus.js';
-import { createNotificationDispatch } from '@/domains/notify/sub-domains/notification/notification-dispatch.service.js';
-import type { NotificationRepository } from '@/domains/notify/sub-domains/notification/notification.repository.js';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { initializeI18nextForBackgroundWork } from '@/shared/middlewares/core/i18n.middleware.js';
+import type {
+  NotificationChoiceRow,
+  NotificationRecipientRow,
+  NotificationRepository,
+  OrganizationNotificationRuleRow,
+} from '@/domains/notify/sub-domains/notification/notification.repository.js';
+import type { NotificationType } from '@/shared/constants/notification.constants.js';
 
-const { enqueueNotificationMock } = vi.hoisted(() => ({
-  enqueueNotificationMock: vi.fn().mockResolvedValue(undefined),
+const { scheduleCommitDispatchMock, recordOutboxEmailMock, isMailConfiguredMock } = vi.hoisted(
+  () => ({
+    scheduleCommitDispatchMock: vi.fn(),
+    recordOutboxEmailMock: vi.fn(),
+    isMailConfiguredMock: vi.fn(),
+  }),
+);
+
+vi.mock('@/core/events/event-bus.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  scheduleCommitDispatch: scheduleCommitDispatchMock,
+}));
+// No Postgres in the unit lane: each savepoint runs its callback directly.
+vi.mock('@/infrastructure/database/transaction.js', () => ({
+  withSavepoint: vi.fn(async (callback: () => Promise<unknown>) => callback()),
+}));
+vi.mock('@/infrastructure/mail/queues/mail.queue.js', () => ({
+  recordOutboxEmail: recordOutboxEmailMock,
+}));
+vi.mock('@/infrastructure/mail/mail.service.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isMailConfigured: isMailConfiguredMock,
 }));
 
-vi.mock('@/domains/notify/sub-domains/notification/queues/notification.queue.js', () => ({
-  enqueueNotification: (...arguments_: unknown[]) => enqueueNotificationMock(...arguments_),
-}));
+import {
+  buildNotificationEmailDedupeKey,
+  createNotificationDispatch,
+  type DispatchNotificationInput,
+} from '@/domains/notify/sub-domains/notification/notification-dispatch.service.js';
 
 const NOTIFICATION_PUBLIC_ID = 'ntf_9z3rura5kqvcv8zggriym';
-const RECIPIENT_PUBLIC_ID = 'usr_recipient00000000001';
+const MAIL_OUTBOX_TOKEN = '6b1d2e8f-3c4a-4b5d-8e9f-0a1b2c3d4e5f'; // gitleaks:allow
+const RECIPIENT_ONE: NotificationRecipientRow = {
+  id: 1,
+  publicId: 'usr_one',
+  email: 'one@example.com',
+};
+const RECIPIENT_TWO: NotificationRecipientRow = {
+  id: 2,
+  publicId: 'usr_two',
+  email: 'two@example.com',
+};
 
-describe('NotificationDispatch', () => {
-  const notificationRepository = {
-    create: vi.fn().mockResolvedValue({ publicId: NOTIFICATION_PUBLIC_ID }),
-    findOrganizationPublicIdByOrganizationId: vi.fn().mockResolvedValue('org_public'),
-    resolveUserPublicIdsByInternalIds: vi.fn(),
-  } as unknown as NotificationRepository;
+/** An organization rule row as the repository answers it: the column defaults, then `overrides`. */
+function rule(
+  channel: string,
+  overrides: Partial<Omit<OrganizationNotificationRuleRow, 'channel'>> = {},
+): OrganizationNotificationRuleRow {
+  return { channel, default_enabled: true, is_mandatory: false, is_muted: false, ...overrides };
+}
 
-  const dispatch = createNotificationDispatch(notificationRepository);
+/** Recipient 1's stored choice for a channel. */
+function choice(options: { channel: string; isEnabled: boolean }): NotificationChoiceRow {
+  return {
+    user_id: 1,
+    notification_type: 'membership.invite_accepted',
+    channel: options.channel,
+    is_enabled: options.isEnabled,
+  };
+}
 
-  beforeEach(() => {
-    enqueueNotificationMock.mockClear();
-    vi.mocked(notificationRepository.create).mockClear();
-    vi.mocked(notificationRepository.findOrganizationPublicIdByOrganizationId).mockClear();
-    vi.mocked(notificationRepository.resolveUserPublicIdsByInternalIds).mockReset();
-    vi.mocked(notificationRepository.resolveUserPublicIdsByInternalIds).mockResolvedValue([
-      RECIPIENT_PUBLIC_ID,
-    ]);
+function setup({
+  choices = [],
+  rules = [],
+  recipients = [RECIPIENT_ONE, RECIPIENT_TWO],
+}: {
+  choices?: NotificationChoiceRow[];
+  rules?: OrganizationNotificationRuleRow[];
+  recipients?: NotificationRecipientRow[];
+} = {}) {
+  const repository = {
+    findOrganizationPublicIdByOrganizationId: vi.fn(async (): Promise<string | null> => 'org_one'),
+    resolveRecipientsForDispatch: vi.fn(async () => recipients),
+    listNotificationChoices: vi.fn(async () => choices),
+    listOrganizationNotificationRules: vi.fn(async () => rules),
+    create: vi.fn(async (_input: { data?: Record<string, unknown> }) => ({
+      publicId: NOTIFICATION_PUBLIC_ID,
+    })),
+  };
+  const dispatch = createNotificationDispatch(repository as unknown as NotificationRepository);
+  return { repository, dispatch };
+}
+
+function input(overrides: Partial<DispatchNotificationInput> = {}): DispatchNotificationInput {
+  return {
+    recipientUserIds: [1, 2],
+    organization_id: 7,
+    type: 'membership.invite_accepted',
+    title: 'Invitation accepted',
+    message: 'Body',
+    action_url: 'https://app.example.com/organization/acme',
+    channels: ['in_app', 'email'],
+    locale: 'en',
+    dedupe_key: 'inv_one',
+    ...overrides,
+  };
+}
+
+// The email template's own copy comes from the locale files.
+beforeAll(async () => {
+  await initializeI18nextForBackgroundWork();
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  isMailConfiguredMock.mockReturnValue(true);
+  recordOutboxEmailMock.mockResolvedValue(MAIL_OUTBOX_TOKEN);
+});
+
+describe('NotificationDispatch — the check before send', () => {
+  it('reads the choices of every recipient, and the rules, in one query each', async () => {
+    const { dispatch, repository } = setup();
+    await dispatch.createAndDispatchNotification({ input: input() });
+
+    expect(repository.listNotificationChoices).toHaveBeenCalledExactlyOnceWith({
+      userInternalIds: [1, 2],
+      types: ['membership.invite_accepted'],
+    });
+    expect(repository.listOrganizationNotificationRules).toHaveBeenCalledExactlyOnceWith({
+      organization_id: 7,
+      type: 'membership.invite_accepted',
+    });
   });
 
-  it('defers enqueueNotification until flushOnCommit', async () => {
-    enterOnCommitScope();
-    await dispatch.createAndDispatchNotification({
-      input: {
-        user_id: 1,
-        organization_id: 2,
-        type: 'billing',
-        title: 'Test',
-        message: 'Body',
-      },
+  it('nothing chosen, no rule: an inbox row per recipient that carries the email, and its job', async () => {
+    const { dispatch, repository } = setup();
+    const result = await dispatch.createAndDispatchNotification({
+      input: input(),
+      options: { requestId: 'req-1' },
     });
 
-    expect(enqueueNotificationMock).not.toHaveBeenCalled();
-
-    await eventBus.flushOnCommit();
-    expect(enqueueNotificationMock).toHaveBeenCalledOnce();
+    expect(repository.create).toHaveBeenCalledTimes(2);
+    expect(repository.create).toHaveBeenCalledWith({
+      user_id: 1,
+      organization_id: 7,
+      type: 'membership.invite_accepted',
+      title: 'Invitation accepted',
+      message: 'Body',
+      action_url: 'https://app.example.com/organization/acme',
+      data: { channels: ['in_app', 'email'], locale: 'en', dedupe_key: 'inv_one' },
+    });
     // Public ids only travel with the post-commit task: the job outlives an id restart.
-    expect(enqueueNotificationMock).toHaveBeenCalledWith({
-      notificationPublicId: NOTIFICATION_PUBLIC_ID,
-      organizationPublicId: 'org_public',
-      userPublicId: RECIPIENT_PUBLIC_ID,
+    expect(scheduleCommitDispatchMock).toHaveBeenCalledWith({
+      task: {
+        type: 'notification',
+        notificationPublicId: NOTIFICATION_PUBLIC_ID,
+        organizationPublicId: 'org_one',
+        userPublicId: 'usr_one',
+      },
+      options: { requestId: 'req-1' },
     });
-    expect(notificationRepository.resolveUserPublicIdsByInternalIds).toHaveBeenCalledWith([1]);
+    expect(recordOutboxEmailMock).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      inAppUserPublicIds: ['usr_one', 'usr_two'],
+      emailOnlyUserPublicIds: [],
+      skippedCount: 0,
+      failedCount: 0,
+    });
   });
 
-  it('resolves organization public id before inserting the notification row', async () => {
-    const callOrder: string[] = [];
-    vi.mocked(
-      notificationRepository.findOrganizationPublicIdByOrganizationId,
-    ).mockImplementationOnce(async () => {
-      callOrder.push('lookup');
-      return 'org_public';
+  it('in-app off, email on: no row — one outbox email with the once key, sent in the bulk lane', async () => {
+    const { dispatch, repository } = setup({
+      choices: [choice({ channel: 'IN_APP', isEnabled: false })],
+      recipients: [RECIPIENT_ONE],
     });
-    vi.mocked(notificationRepository.resolveUserPublicIdsByInternalIds).mockImplementationOnce(
-      async () => {
-        callOrder.push('recipient');
-        return [RECIPIENT_PUBLIC_ID];
-      },
+    const result = await dispatch.createAndDispatchNotification({
+      input: input({ recipientUserIds: [1] }),
+    });
+
+    expect(repository.create).not.toHaveBeenCalled();
+    expect(recordOutboxEmailMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        to: 'one@example.com',
+        subject: 'Invitation accepted',
+        html: expect.stringContaining('href="https://app.example.com/organization/acme"'),
+        dedupeKey: 'notification:membership.invite_accepted:inv_one:usr_one',
+      }),
     );
-    vi.mocked(notificationRepository.create).mockImplementationOnce(async () => {
-      callOrder.push('create');
-      return { publicId: NOTIFICATION_PUBLIC_ID };
+    expect(scheduleCommitDispatchMock).toHaveBeenCalledExactlyOnceWith({
+      task: { type: 'mail_outbox', mailOutboxToken: MAIL_OUTBOX_TOKEN, lane: 'bulk' },
+      options: undefined,
     });
-
-    enterOnCommitScope();
-    await dispatch.createAndDispatchNotification({
-      input: {
-        user_id: 1,
-        organization_id: 2,
-        type: 'billing',
-        title: 'Test',
-        message: 'Body',
-      },
-    });
-
-    expect(callOrder).toEqual(['lookup', 'recipient', 'create']);
+    expect(result.emailOnlyUserPublicIds).toEqual(['usr_one']);
   });
 
-  it('skips organization lookup and passes null public id for user-only notifications', async () => {
-    enterOnCommitScope();
-    await dispatch.createAndDispatchNotification({
-      input: {
-        user_id: 1,
-        type: 'system',
-        title: 'Test',
-        message: 'Body',
-      },
+  it('one person turning everything off does not touch the others', async () => {
+    const { dispatch, repository } = setup({
+      choices: [
+        choice({ channel: 'IN_APP', isEnabled: false }),
+        choice({ channel: 'EMAIL', isEnabled: false }),
+      ],
     });
+    const result = await dispatch.createAndDispatchNotification({ input: input() });
 
-    expect(notificationRepository.findOrganizationPublicIdByOrganizationId).not.toHaveBeenCalled();
-
-    await eventBus.flushOnCommit();
-    expect(enqueueNotificationMock).toHaveBeenCalledWith({
-      notificationPublicId: NOTIFICATION_PUBLIC_ID,
-      organizationPublicId: null,
-      userPublicId: RECIPIENT_PUBLIC_ID,
-    });
+    expect(repository.create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ user_id: 2 }),
+    );
+    expect(recordOutboxEmailMock).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ inAppUserPublicIds: ['usr_two'], skippedCount: 1 });
   });
 
-  it('does not create the notification when the recipient does not resolve', async () => {
-    vi.mocked(notificationRepository.resolveUserPublicIdsByInternalIds).mockResolvedValueOnce([]);
+  it('the offered channels stay an upper bound: an in-app-only notice sends no email', async () => {
+    const { dispatch, repository } = setup({ rules: [rule('EMAIL', { is_mandatory: true })] });
+    await dispatch.createAndDispatchNotification({ input: input({ channels: ['in_app'] }) });
+
+    expect(repository.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ channels: ['in_app'] }) }),
+    );
+    expect(recordOutboxEmailMock).not.toHaveBeenCalled();
+  });
+
+  it('an email with no mail configuration is skipped, not failed', async () => {
+    isMailConfiguredMock.mockReturnValue(false);
+    const { dispatch } = setup({ rules: [rule('IN_APP', { is_muted: true })] });
+    const result = await dispatch.createAndDispatchNotification({ input: input() });
+
+    expect(recordOutboxEmailMock).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ skippedCount: 2, failedCount: 0 });
+  });
+
+  it('a notification without an organization reads no rule and dispatches with a null one', async () => {
+    const { dispatch, repository } = setup();
+    const { organization_id: _organizationId, ...personal } = input();
+    await dispatch.createAndDispatchNotification({ input: personal });
+
+    expect(repository.findOrganizationPublicIdByOrganizationId).not.toHaveBeenCalled();
+    expect(repository.listOrganizationNotificationRules).not.toHaveBeenCalled();
+    expect(scheduleCommitDispatchMock).toHaveBeenCalledWith(
+      expect.objectContaining({ task: expect.objectContaining({ organizationPublicId: null }) }),
+    );
+  });
+
+  it('a recipient that does not resolve is counted and the rest go out; all failing rethrows', async () => {
+    const { dispatch } = setup({ recipients: [RECIPIENT_ONE] });
+    const result = await dispatch.createAndDispatchNotification({ input: input() });
+    expect(result).toMatchObject({ inAppUserPublicIds: ['usr_one'], failedCount: 1 });
 
     await expect(
-      dispatch.createAndDispatchNotification({
-        input: {
-          user_id: 404,
-          type: 'system',
-          title: 'Test',
-          message: 'Body',
-        },
+      dispatch.createAndDispatchNotification({ input: input({ recipientUserIds: [2] }) }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('one failed insert does not drop the rest', async () => {
+    const { dispatch, repository } = setup();
+    repository.create.mockRejectedValueOnce(new Error('insert failed'));
+    const result = await dispatch.createAndDispatchNotification({ input: input() });
+
+    expect(result).toMatchObject({ inAppUserPublicIds: ['usr_two'], failedCount: 1 });
+  });
+
+  it('a missing organization fails before any write', async () => {
+    const { dispatch, repository } = setup();
+    repository.findOrganizationPublicIdByOrganizationId.mockResolvedValueOnce(null);
+
+    await expect(dispatch.createAndDispatchNotification({ input: input() })).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    expect(repository.create).not.toHaveBeenCalled();
+    expect(scheduleCommitDispatchMock).not.toHaveBeenCalled();
+  });
+
+  it('the email dedupe key names the type, the once key and the person', () => {
+    expect(
+      buildNotificationEmailDedupeKey({
+        type: 'membership.invite_accepted',
+        dedupeKey: 'inv_one',
+        userPublicId: 'usr_one',
       }),
-    ).rejects.toMatchObject({ statusCode: 404, messageParams: { resource: 'User' } });
-
-    expect(notificationRepository.create).not.toHaveBeenCalled();
+    ).toBe('notification:membership.invite_accepted:inv_one:usr_one');
   });
+});
 
-  it('does not create the notification when organization lookup fails', async () => {
-    const lookupError = new Error('organization lookup failed');
-    vi.mocked(
-      notificationRepository.findOrganizationPublicIdByOrganizationId,
-    ).mockRejectedValueOnce(lookupError);
+const NOTHING = { inApp: false, email: false };
+const IN_APP_ONLY = { inApp: true, email: false };
+const EMAIL_ONLY = { inApp: false, email: true };
+const BOTH = { inApp: true, email: true };
 
-    await expect(
-      dispatch.createAndDispatchNotification({
-        input: {
-          user_id: 1,
-          organization_id: 2,
-          type: 'billing',
-          title: 'Test',
-          message: 'Body',
-        },
-      }),
-    ).rejects.toBe(lookupError);
+describe('NotificationDispatch — the order that decides a channel', () => {
+  it.each<{
+    name: string;
+    type?: NotificationType;
+    choices?: NotificationChoiceRow[];
+    rules?: OrganizationNotificationRuleRow[];
+    expected: { inApp: boolean; email: boolean };
+  }>([
+    { name: 'no choice, no rule: on', expected: BOTH },
+    {
+      name: 'a stored off is off',
+      choices: [choice({ channel: 'EMAIL', isEnabled: false })],
+      expected: IN_APP_ONLY,
+    },
+    {
+      name: 'an off-by-default rule is off for a person who never chose',
+      rules: [rule('EMAIL', { default_enabled: false })],
+      expected: IN_APP_ONLY,
+    },
+    {
+      name: 'a stored on beats an off-by-default rule',
+      choices: [choice({ channel: 'EMAIL', isEnabled: true })],
+      rules: [rule('EMAIL', { default_enabled: false })],
+      expected: BOTH,
+    },
+    {
+      name: 'a stored off beats an on-by-default rule',
+      choices: [choice({ channel: 'IN_APP', isEnabled: false })],
+      rules: [rule('IN_APP')],
+      expected: EMAIL_ONLY,
+    },
+    {
+      name: 'a mandatory rule beats a stored off and its own off default',
+      choices: [choice({ channel: 'EMAIL', isEnabled: false })],
+      rules: [rule('EMAIL', { is_mandatory: true, default_enabled: false })],
+      expected: BOTH,
+    },
+    {
+      name: 'a live mute beats a mandatory rule and a stored on',
+      choices: [choice({ channel: 'EMAIL', isEnabled: true })],
+      rules: [rule('EMAIL', { is_mandatory: true, is_muted: true })],
+      expected: IN_APP_ONLY,
+    },
+    {
+      name: 'both channels muted: nothing',
+      rules: [rule('EMAIL', { is_muted: true }), rule('IN_APP', { is_muted: true })],
+      expected: NOTHING,
+    },
+    {
+      name: 'security.alert ignores a stored off and an off-by-default rule',
+      type: 'security.alert',
+      choices: [choice({ channel: 'IN_APP', isEnabled: false })],
+      rules: [rule('EMAIL', { default_enabled: false })],
+      expected: BOTH,
+    },
+    {
+      name: 'system.maintenance is still silenced by a live mute',
+      type: 'system.maintenance',
+      rules: [rule('IN_APP', { is_muted: true })],
+      expected: EMAIL_ONLY,
+    },
+  ])('$name', async ({ type, choices, rules, expected }) => {
+    const { dispatch, repository } = setup({
+      recipients: [RECIPIENT_ONE],
+      ...(choices === undefined ? {} : { choices }),
+      ...(rules === undefined ? {} : { rules }),
+    });
+    await dispatch.createAndDispatchNotification({
+      input: input({ recipientUserIds: [1], ...(type === undefined ? {} : { type }) }),
+    });
 
-    expect(notificationRepository.create).not.toHaveBeenCalled();
+    const channels = repository.create.mock.calls[0]?.[0].data?.channels as string[] | undefined;
+    expect({
+      inApp: channels !== undefined,
+      email: channels?.includes('email') ?? recordOutboxEmailMock.mock.calls.length > 0,
+    }).toEqual(expected);
   });
+});
 
-  it('resolves recipient public ids through the repository batch resolver', async () => {
-    // The invite-accepted handler needs public ids to key each recipient's unread-count cache,
-    // and it has only internal ids. This is the seam; it lives on the dispatch because that is
-    // the repository handle a cross-domain event handler is allowed to reach.
-    vi.mocked(notificationRepository.resolveUserPublicIdsByInternalIds).mockResolvedValue([
-      'usr_one',
-      'usr_two',
-    ]);
-    await expect(dispatch.resolveRecipientPublicIds([11, 22])).resolves.toEqual([
-      'usr_one',
-      'usr_two',
-    ]);
-    expect(notificationRepository.resolveUserPublicIdsByInternalIds).toHaveBeenCalledWith([11, 22]);
-  });
-
-  it('the module-level resolver refuses to run before the container wired the dispatch', async () => {
-    // Boot-order bug, not a runtime condition — an unconfigured singleton quietly answering []
-    // would skip every cache invalidation instead of failing somewhere a human would see it.
-    // Imported fresh rather than reusing the file's module instance, so this does not depend on
-    // no earlier test in this file having configured the singleton.
+describe('createAndDispatchNotification (module singleton)', () => {
+  it('refuses to run before the container wired the dispatch', async () => {
     vi.resetModules();
     const fresh = await import(
       '@/domains/notify/sub-domains/notification/notification-dispatch.service.js'
     );
-
-    await expect(fresh.resolveNotificationRecipientPublicIds([1])).rejects.toThrow(
+    await expect(fresh.createAndDispatchNotification({ input: input() })).rejects.toThrow(
       /Notification dispatch is not configured/,
     );
-
-    vi.mocked(notificationRepository.resolveUserPublicIdsByInternalIds).mockResolvedValue([
-      'usr_one',
-      'usr_two',
-    ]);
-    fresh.configureNotificationDispatch(fresh.createNotificationDispatch(notificationRepository));
-    await expect(fresh.resolveNotificationRecipientPublicIds([11, 22])).resolves.toEqual([
-      'usr_one',
-      'usr_two',
-    ]);
   });
 });

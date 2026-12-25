@@ -15,11 +15,12 @@ export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 /**
  * Canonical notification-type vocabulary — a single source of truth shared by the surfaces that
  * key notifications: user notification preferences, organization notification policies, and the
- * emitted in-app notifications (via the bulk seeder today; the live dispatch path when wired).
+ * emitted notifications.
  *
  * Types are namespaced `domain.event`. DTOs validate `notification_type` against this list so an
  * unknown type is rejected as a 422 at the edge (mirroring `NOTIFICATION_CHANNELS`), keeping the
- * three surfaces on one vocabulary — a prerequisite for a preference to ever gate a delivery.
+ * three surfaces on one vocabulary: the dispatch matches a person's choices and the organization's
+ * rules to a notification by its type.
  */
 export const NOTIFICATION_TYPES = [
   'system.welcome',
@@ -36,6 +37,14 @@ export const NOTIFICATION_TYPES = [
 
 /** A notification type accepted by notification preference / policy endpoints. */
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+/**
+ * Whether a type is about the account or the service itself (`security.alert`, `system.*`): it goes
+ * out whatever a person chose or a rule's default says. Only an organization's live mute silences it.
+ */
+export function isAlwaysSentNotificationType(type: NotificationType): boolean {
+  return type === 'security.alert' || type.startsWith('system.');
+}
 
 /**
  * Maximum rows a single `markAllReadForUser` UPDATE touches before looping

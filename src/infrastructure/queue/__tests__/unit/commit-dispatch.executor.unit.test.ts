@@ -98,6 +98,15 @@ describe('executeCommitDispatchTask', () => {
     });
   });
 
+  it('keeps the bulk lane of a notification email, so sign-in codes still go first', async () => {
+    await execute({ type: 'mail_outbox', mailOutboxToken: MAIL_OUTBOX_TOKEN, lane: 'bulk' });
+
+    expect(dispatchOutboxEmailMock).toHaveBeenCalledWith({
+      mailOutboxToken: MAIL_OUTBOX_TOKEN,
+      options: { lane: 'bulk' },
+    });
+  });
+
   it('enqueues a notification with its public ids only', async () => {
     await execute({
       type: 'notification',

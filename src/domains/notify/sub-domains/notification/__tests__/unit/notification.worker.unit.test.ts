@@ -93,6 +93,7 @@ function createNotificationRepository(row: unknown): NotificationRepository {
 }
 
 const NOTIFICATION_PUBLIC_ID = 'ntf_9z3rura5kqvcv8zggriym';
+const RECIPIENT_PUBLIC_ID = 'usr_recipient00000000001';
 const MAIL_OUTBOX_TOKEN = '6b1d2e8f-3c4a-4b5d-8e9f-0a1b2c3d4e5f'; // gitleaks:allow
 
 function dispatch(options: {
@@ -104,6 +105,7 @@ function dispatch(options: {
     notificationPublicId: NOTIFICATION_PUBLIC_ID,
     organizationPublicId:
       options.organizationPublicId === undefined ? 'org_public_id' : options.organizationPublicId,
+    userPublicId: RECIPIENT_PUBLIC_ID,
     jobContext: options.jobContext ?? { id: 'job-1' },
     notificationRepository: options.notificationRepository,
   });
@@ -344,6 +346,23 @@ describe('notification.worker', () => {
     expect(recordOutboxEmailMock).toHaveBeenCalledWith(
       expect.objectContaining({
         dedupeKey: `notification:${NOTIFICATION_PUBLIC_ID}:email:user@example.com`,
+      }),
+    );
+  });
+
+  it("dedupes the outbox row on the emitter's once key and the recipient when the row carries one", async () => {
+    const repository = createNotificationRepository(
+      buildNotificationRow({
+        type: 'membership.invite_accepted',
+        data: { channels: ['email'], dedupe_key: 'inv_one' },
+      }),
+    );
+
+    await dispatch({ notificationRepository: repository });
+
+    expect(recordOutboxEmailMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dedupeKey: `notification:membership.invite_accepted:inv_one:${RECIPIENT_PUBLIC_ID}`,
       }),
     );
   });

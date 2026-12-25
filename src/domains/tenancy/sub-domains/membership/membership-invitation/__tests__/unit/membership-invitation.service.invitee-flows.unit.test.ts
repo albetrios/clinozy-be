@@ -69,7 +69,7 @@ import {
 const now = new Date('2026-06-01T00:00:00.000Z');
 const futureDate = new Date('2026-06-15T00:00:00.000Z');
 const pastDate = new Date('2026-05-01T00:00:00.000Z');
-const organization = { id: 1, public_id: 'org_public_abc', name: 'Test Org' };
+const organization = { id: 1, public_id: 'org_public_abc', name: 'Test Org', slug: 'test-org' };
 const membership = { id: 10, public_id: 'mem_public_xyz', organization_id: 1, user_id: 5 };
 const lookup = {
   organization_public_id: 'org_public_abc',
@@ -329,8 +329,10 @@ describe('MembershipInvitationService — the invitee flows (launch D84) and the
           type: MEMBERSHIP_INVITATION_EVENT.ACCEPTED,
           payload: {
             recipient_user_ids: [7],
+            invitation_public_id: 'inv_public_123',
             organization_id: 1,
             organization_name: 'Test Org',
+            organization_slug: 'test-org',
             invitee_name: 'Ira Nair',
             locale: 'es',
           },
@@ -351,7 +353,7 @@ describe('MembershipInvitationService — the invitee flows (launch D84) and the
       await service.accept(acceptInput);
       expect(eventBus.emit).toHaveBeenCalledWith(
         expect.objectContaining({
-          payload: expect.objectContaining({ organization_name: '' }),
+          payload: expect.objectContaining({ organization_name: '', organization_slug: null }),
         }),
       );
     });
@@ -712,8 +714,10 @@ describe('MembershipInvitationService — the invitee flows (launch D84) and the
           type: MEMBERSHIP_INVITATION_EVENT.DECLINED,
           payload: {
             recipient_user_ids: [2],
+            invitation_public_id: 'inv_public_123',
             organization_id: 1,
             organization_name: 'Test Org',
+            organization_slug: 'test-org',
             invitee_name: 'Ira Nair',
             locale: 'es',
           },

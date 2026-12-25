@@ -4,6 +4,7 @@ import {
   enqueueNotification,
 } from '@/domains/notify/sub-domains/notification/queues/notification.queue.js';
 import { enqueueUserDataExport } from '@/domains/user/sub-domains/user-data-export/queues/user-data-export.queue.js';
+import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { CommitDispatchTask } from '@/infrastructure/queue/commit-dispatch/commit-dispatch.types.js';
 
@@ -21,16 +22,14 @@ import type { CommitDispatchTask } from '@/infrastructure/queue/commit-dispatch/
  */
 export async function executeCommitDispatchTask(task: CommitDispatchTask): Promise<void> {
   switch (task.type) {
-    case 'mail_outbox':
-      if (task.requestId !== undefined) {
-        await dispatchOutboxEmail({
-          mailOutboxToken: task.mailOutboxToken,
-          options: { requestId: task.requestId },
-        });
-      } else {
-        await dispatchOutboxEmail({ mailOutboxToken: task.mailOutboxToken });
-      }
+    case 'mail_outbox': {
+      const options = omitUndefined({ requestId: task.requestId, lane: task.lane });
+      await dispatchOutboxEmail({
+        mailOutboxToken: task.mailOutboxToken,
+        ...(Object.keys(options).length === 0 ? {} : { options }),
+      });
       return;
+    }
     case 'notification':
       try {
         await enqueueNotification({

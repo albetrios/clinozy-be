@@ -11,6 +11,7 @@ import {
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { notifications } from '@/domains/notify/sub-domains/notification/notification.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { organization_notification_policies } from '@/domains/tenancy/sub-domains/organization/organization-notification-policy/organization-notification-policy.schema.js';
 import { users } from '@/domains/user/user.schema.js';
 import {
   buildDescendingCreatedAtIdCursorCondition,
@@ -43,6 +44,46 @@ export interface CreateNotificationInput {
   data?: Record<string, unknown>;
   action_url?: string;
   action_label?: string;
+}
+
+/** One recipient as the dispatch needs them: internal id, public id and the address emails go to. */
+export interface NotificationRecipientRow {
+  id: number;
+  publicId: string;
+  email: string | null;
+}
+
+/** One stored notification choice of a recipient (`auth.user_notification_preferences`). */
+export interface NotificationChoiceRow {
+  user_id: number;
+  notification_type: string;
+  channel: string;
+  is_enabled: boolean;
+}
+
+/**
+ * One organization rule for a notification type and channel
+ * (`tenancy.organization_notification_policies`), as the dispatch reads it: the rule's default,
+ * whether it is mandatory, and whether its mute is live now (`muted_until` in the future).
+ */
+export interface OrganizationNotificationRuleRow {
+  channel: string;
+  default_enabled: boolean;
+  is_mandatory: boolean;
+  is_muted: boolean;
+}
+
+/** The rows of a raw `execute` (postgres-js answers an array, node-postgres `{ rows }`). */
+function executedRows<T>(result: unknown): T[] {
+  return (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as T[];
+}
+
+/** `ARRAY[...]` contents of bound values for a SECURITY DEFINER resolver's array parameter. */
+function sqlValueList(values: readonly (number | string)[]): SQL {
+  return sql.join(
+    values.map((value) => sql`${value}`),
+    sql`, `,
+  );
 }
 
 /**
@@ -235,27 +276,70 @@ export class NotificationRepository {
   }
 
   /**
-   * Batch-resolves recipient internal ids to public ids, for keying their per-user caches.
-   *
-   * @remarks
-   * Goes through the `auth.resolve_user_public_ids_by_ids` SECURITY DEFINER function rather than
-   * joining `auth.users`: that table is FORCE RLS and self-scoped, so a join from the
-   * organization-scoped context this runs in matches zero rows. Same resolver the audit
-   * serializer uses for the same reason. Empty input answers without a round trip.
+   * The recipients' public ids and email addresses, by internal id, through the SECURITY DEFINER
+   * `auth.resolve_user_summaries_by_ids` — `auth.users` is owner-only under RLS and the dispatch
+   * runs in the organization's context. A missing id is left out.
    */
-  async resolveUserPublicIdsByInternalIds(userInternalIds: readonly number[]): Promise<string[]> {
+  async resolveRecipientsForDispatch(
+    userInternalIds: readonly number[],
+  ): Promise<NotificationRecipientRow[]> {
     if (userInternalIds.length === 0) return [];
-    const userIdValues = sql.join(
-      userInternalIds.map((userInternalId) => sql`${userInternalId}`),
-      sql`, `,
-    );
     const result = await this.db().execute(
-      sql`SELECT public_id FROM auth.resolve_user_public_ids_by_ids(ARRAY[${userIdValues}]::bigint[])`,
+      sql`SELECT id, public_id, email FROM auth.resolve_user_summaries_by_ids(ARRAY[${sqlValueList(userInternalIds)}]::bigint[])`,
     );
-    const rows = (
-      Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])
-    ) as { public_id: string }[];
-    return rows.map((row) => row.public_id);
+    return executedRows<{ id: number | string; public_id: string; email: string | null }>(
+      result,
+    ).map((row) => ({ id: Number(row.id), publicId: row.public_id, email: row.email }));
+  }
+
+  /**
+   * Every stored choice of these recipients for these types — ONE query per notification, through
+   * the SECURITY DEFINER `auth.resolve_notification_choices_by_user_ids` (the preferences are
+   * owner-only under RLS). A missing row means the person never chose.
+   */
+  async listNotificationChoices({
+    userInternalIds,
+    types,
+  }: {
+    userInternalIds: readonly number[];
+    types: readonly string[];
+  }): Promise<NotificationChoiceRow[]> {
+    if (userInternalIds.length === 0 || types.length === 0) return [];
+    const result = await this.db().execute(
+      sql`SELECT user_id, notification_type, channel, is_enabled FROM auth.resolve_notification_choices_by_user_ids(ARRAY[${sqlValueList(userInternalIds)}]::bigint[], ARRAY[${sqlValueList(types)}]::text[])`,
+    );
+    return executedRows<Omit<NotificationChoiceRow, 'user_id'> & { user_id: number | string }>(
+      result,
+    ).map((row) => ({ ...row, user_id: Number(row.user_id) }));
+  }
+
+  /**
+   * The organization's live rules for this type, one row per channel (soft-deleted rows left out) —
+   * read in the organization's own RLS context, in ONE query per notification. `is_muted` is
+   * computed here (`muted_until > now()`), so an expired mute reads as no mute.
+   */
+  async listOrganizationNotificationRules({
+    organization_id,
+    type,
+  }: {
+    organization_id: number;
+    type: string;
+  }): Promise<OrganizationNotificationRuleRow[]> {
+    return this.db()
+      .select({
+        channel: organization_notification_policies.channel,
+        default_enabled: organization_notification_policies.default_enabled,
+        is_mandatory: organization_notification_policies.is_mandatory,
+        is_muted: sql<boolean>`coalesce(${organization_notification_policies.muted_until} > now(), false)`,
+      })
+      .from(organization_notification_policies)
+      .where(
+        and(
+          eq(organization_notification_policies.organization_id, organization_id),
+          eq(organization_notification_policies.notification_type, type),
+          isNull(organization_notification_policies.deleted_at),
+        ),
+      );
   }
 
   async countUnreadForUser(user_id: number): Promise<number> {

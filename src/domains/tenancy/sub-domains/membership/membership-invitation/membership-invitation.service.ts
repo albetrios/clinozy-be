@@ -506,8 +506,10 @@ export class MembershipInvitationService {
                 type: MEMBERSHIP_INVITATION_EVENT.ACCEPTED,
                 payload: {
                   recipient_user_ids: recipientUserIds,
+                  invitation_public_id,
                   organization_id: lookup.organization_id,
                   organization_name: organization?.name ?? '',
+                  organization_slug: organization?.slug ?? null,
                   invitee_name: memberDisplayName(actingUser),
                   locale: await this.resolveOrganizationLanguage(lookup.organization_public_id),
                 } satisfies MembershipInvitationAcceptedPayload,
@@ -657,8 +659,10 @@ export class MembershipInvitationService {
           type: MEMBERSHIP_INVITATION_EVENT.DECLINED,
           payload: {
             recipient_user_ids: recipientUserIds,
+            invitation_public_id: options.invitation.public_id,
             organization_id: options.organizationId,
             organization_name: organization?.name ?? '',
+            organization_slug: organization?.slug ?? null,
             invitee_name: options.inviteeName,
             locale: await this.resolveOrganizationLanguage(options.organizationPublicId),
           } satisfies MembershipInvitationDeclinedPayload,
