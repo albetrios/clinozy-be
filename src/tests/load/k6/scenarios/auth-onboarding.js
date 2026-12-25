@@ -2,12 +2,17 @@ import http from 'k6/http';
 import { sleep } from 'k6';
 import { API_PREFIX, THRESHOLDS, SCENARIOS, PUBLIC_AUTH_FORM_HEADERS } from '../helpers/config.js';
 import { checkOk, checkStatus, checkResponseTime } from '../helpers/checks.js';
+import { credentialPool } from '../helpers/pool.js';
 
 /**
  * k6 Scenario: Auth + Onboarding Flow
  *
  * Simulates user login, profile fetch, and organization creation.
  * Tests the complete onboarding user journey.
+ *
+ * Each VU signs in as its own user of the credential pool (`pnpm db:seed:loadtest`), never as one
+ * shared account: a failed login counts against the account, so a burst on the demo user could lock
+ * the account every later nightly step signs in as.
  */
 export const options = {
   scenarios: {
@@ -22,13 +27,11 @@ export const options = {
 };
 
 export function authOnboarding() {
-  // Step 1: Attempt login
+  // Step 1: Attempt login, as this VU's own pool user
+  const credential = credentialPool[(__VU - 1) % credentialPool.length];
   const loginResponse = http.post(
     `${API_PREFIX}/auth/login`,
-    JSON.stringify({
-      email: __ENV.DEMO_EMAIL || 'demo@example.com',
-      password: __ENV.DEMO_PASSWORD || 'DemoPassword123!',
-    }),
+    JSON.stringify({ email: credential.email, password: credential.password }),
     { headers: PUBLIC_AUTH_FORM_HEADERS, tags: { name: 'auth-login' } },
   );
   checkOk(loginResponse, 'login');

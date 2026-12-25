@@ -57,7 +57,7 @@ describe('k6 coverage policy (#67)', () => {
     const workflow = readFileSync(workflowPath, 'utf8');
     const gateSection = workflow.slice(
       workflow.indexOf('Gate — health'),
-      workflow.indexOf('k6 auth-onboarding'),
+      workflow.indexOf('Refresh load-test credentials (before the informational scenarios)'),
     );
 
     for (const scenario of gatedScenarios) {
@@ -65,6 +65,22 @@ describe('k6 coverage policy (#67)', () => {
     }
     expect(gateSection).toContain('id: gate');
     expect(workflow).toContain('Enforce gate success (SLO)');
+  });
+
+  it('signs auth-onboarding in from the credential pool, seeded before it runs', () => {
+    // Every VU on the one demo account counted each other's failed logins against the account the
+    // rest of the nightly signs in as.
+    const workflow = readFileSync(workflowPath, 'utf8');
+    const scenario = readFileSync(
+      join(process.cwd(), 'src/tests/load/k6/scenarios/auth-onboarding.js'),
+      'utf8',
+    );
+    expect(scenario).toContain('credentialPool[(__VU - 1) % credentialPool.length]');
+    expect(scenario).not.toContain('DEMO_EMAIL');
+    expect(workflow.indexOf('run: pnpm db:seed:loadtest')).toBeGreaterThan(0);
+    expect(workflow.indexOf('scenarios/auth-onboarding.js')).toBeGreaterThan(
+      workflow.indexOf('run: pnpm db:seed:loadtest'),
+    );
   });
 
   it('defines smoke thresholds without minimum req/s for low-VU scenarios', () => {
