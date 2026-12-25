@@ -96,8 +96,7 @@ export function buildManifestKey(options: {
  * (`runInDatabaseContext`, one per discovery and per batch) and every S3 call outside one: a
  * single transaction across the whole export sat idle through each S3 request, and one slow
  * upload past the 30-second `idle_in_transaction_session_timeout` ended the session — with the
- * day's remaining tenants never exported, since the job has one attempt and used to export only
- * yesterday.
+ * day's remaining tenants never exported, since a run used to export only yesterday.
  *
  * 1. For each of the last {@link AUDIT_EXPORT_LOOKBACK_DAYS} UTC days (`[D-n, D-n+1)`, bounded by
  *    UTC midnights so the job can run from any time zone without missing or double-counting rows)
