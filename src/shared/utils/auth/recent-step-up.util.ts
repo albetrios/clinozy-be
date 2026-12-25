@@ -11,9 +11,8 @@ export const RECENT_STEP_UP_TTL_SECONDS = 10 * 60;
  * MFA/passkey). It CANNOT satisfy {@link hasRecentStrongStepUp}, so an email-code step-up window
  * can enroll a factor but can never revoke a session or delete a credential.
  * `provisional_mfa` is an MFA step-up with a factor that was enrolled under an email-code or
- * not-settled window
- * and is still provisional (A-1, `PROVISIONAL_FACTOR_PERIOD_SECONDS`, or the enrolling session) —
- * weak like `email_code`.
+ * not-settled window and is still provisional (A-1, `PROVISIONAL_FACTOR_PERIOD_SECONDS`, or the
+ * enrolling session) — weak like `email_code`.
  */
 export const STEP_UP_FACTORS = ['password', 'mfa', 'email_code', 'provisional_mfa'] as const;
 /** A factor accepted by `POST /auth/step-up` / MFA verify — see {@link STEP_UP_FACTORS}. */

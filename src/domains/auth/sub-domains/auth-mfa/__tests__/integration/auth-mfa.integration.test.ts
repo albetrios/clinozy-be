@@ -13,10 +13,21 @@ import { seedRecentStepUpForTestUser } from '@/tests/helpers/test-step-up.helper
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { auth_methods } from '@/domains/auth/sub-domains/auth-method/auth-method.schema.js';
+import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import { mail_outbox } from '@/infrastructure/mail/mail-outbox.schema.js';
 import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import { sessions } from '@/domains/auth/sub-domains/auth-session/auth-session.schema.js';
+
+/** The session's "proved a second factor" mark, read past RLS. */
+async function sessionMfaVerifiedAt(sessionPublicId: string): Promise<Date | null | undefined> {
+  const [row] = await getOperatorDatabase()
+    .select({ mfa_verified_at: sessions.mfa_verified_at })
+    .from(sessions)
+    .where(eq(sessions.public_id, sessionPublicId));
+  return row?.mfa_verified_at;
+}
 
 /** Codes each TOTP secret has already spent in this file — the server refuses a replayed code. */
 const spentTotpCodesBySecret = new Map<string, Set<string>>();
@@ -248,6 +259,8 @@ describe('MFA Sub-Domain — Integration', () => {
         payload: { code: await generateTotpCode({ secret }) },
       });
       expect(confirm.statusCode, confirm.body).toBe(200);
+      // Confirming marked the session as having proved 2FA.
+      expect(await sessionMfaVerifiedAt(sessionPublicId)).toBeInstanceOf(Date);
 
       const enrolled = await injectAuthenticated(app, {
         method: 'GET',
@@ -265,6 +278,18 @@ describe('MFA Sub-Domain — Integration', () => {
       });
       expect(response.statusCode, response.body).toBe(204);
       expect(response.body).toBe('');
+      // With the last factor gone, no session keeps the 2FA mark (refresh and switch mint `amr`
+      // from it, so a clinic requiring 2FA would still admit it).
+      expect(await sessionMfaVerifiedAt(sessionPublicId)).toBeNull();
+      // A step-up that passed in another tab before the removal and marks only now finds no 2FA
+      // method under the credential lock — the session stays unmarked.
+      expect(
+        await app.authDomain.mfaService.markSessionSecondFactorProved({
+          userPublicId: user.public_id,
+          sessionPublicId,
+        }),
+      ).toBe(false);
+      expect(await sessionMfaVerifiedAt(sessionPublicId)).toBeNull();
 
       const afterDelete = await injectAuthenticated(app, {
         method: 'GET',
@@ -538,6 +563,123 @@ describe('MFA Sub-Domain — Integration', () => {
       const signedOut = await signOutEverywhereElse(token);
       expect(signedOut.statusCode, signedOut.body).toBe(204);
     });
+  });
+
+  /**
+   * An app added during a weak re-sign-in is not settled for 72 hours, and always on the session
+   * that added it. Marking only the email-code window let a 72-hour provisional factor turn into a
+   * settled one in minutes: add app A, verify with it, then add app B.
+   */
+  describe('an app enrolled under a not-settled window is provisional', () => {
+    /** Inits and confirms an authenticator app on `token`'s session; returns its secret. */
+    async function enrollApp(token: string): Promise<string> {
+      const enroll = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll'),
+        token,
+        payload: { method_type: 'MFA_TOTP' },
+      });
+      expect(enroll.statusCode, enroll.body).toBe(200);
+      const { secret } = (enroll.json() as { data: { secret: string } }).data;
+      const confirm = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll/confirm'),
+        token,
+        payload: { code: await unspentTotpCode(secret) },
+      });
+      expect(confirm.statusCode, confirm.body).toBe(200);
+      return secret;
+    }
+
+    /** The live app's two "not settled" marks. */
+    async function liveAppMarks(userId: number) {
+      const [row] = await getOperatorDatabase()
+        .select({
+          provisionalUntil: auth_methods.provisional_until,
+          enrolledOn: auth_methods.enrolled_on_session_public_id,
+        })
+        .from(auth_methods)
+        .where(
+          and(
+            eq(auth_methods.user_id, userId),
+            eq(auth_methods.method_type, 'MFA_TOTP'),
+            isNull(auth_methods.revoked_at),
+          ),
+        );
+      return row;
+    }
+
+    async function verifyTotp(options: { token: string; code: string }) {
+      const verify = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/verify'),
+        token: options.token,
+        payload: { code: options.code },
+      });
+      expect(verify.statusCode, verify.body).toBe(200);
+    }
+
+    it('regression: app A under email_code → re-sign-in with A (provisional_mfa) → app B is provisional', async () => {
+      const user = await createTestUser({ isEmailVerified: true });
+      const adding = await generateTestTokenAndSession({ userId: user.public_id });
+      await seedRecentStepUpForTestUser(user.public_id, adding.sessionPublicId, 'email_code');
+
+      const secretA = await enrollApp(adding.token);
+      await verifyTotp({ token: adding.token, code: await unspentTotpCode(secretA) });
+      expect(await redisConnection.get(`step-up:${user.public_id}:${adding.sessionPublicId}`)).toBe(
+        'provisional_mfa',
+      );
+
+      // App B, added under the weak provisional_mfa window, replaces A — and is not settled.
+      const secretB = await enrollApp(adding.token);
+      const marks = await liveAppMarks(user.id);
+      expect(marks?.enrolledOn).toBe(adding.sessionPublicId);
+      const provisionalForMilliseconds = (marks?.provisionalUntil?.getTime() ?? 0) - Date.now();
+      expect(provisionalForMilliseconds).toBeGreaterThan(
+        (PROVISIONAL_FACTOR_PERIOD_SECONDS - 60) * 1000,
+      );
+
+      // On another session B's code opens only a weak window, which cannot sign out everywhere.
+      const other = await generateTestTokenAndSession({ userId: user.public_id });
+      await verifyTotp({ token: other.token, code: await unspentTotpCode(secretB) });
+      expect(await redisConnection.get(`step-up:${user.public_id}:${other.sessionPublicId}`)).toBe(
+        'provisional_mfa',
+      );
+      const signOutEverywhereElse = await injectAuthenticated(app, {
+        method: 'DELETE',
+        url: testApiPath('/auth/me/sessions'),
+        token: other.token,
+      });
+      expect(signOutEverywhereElse.statusCode, signOutEverywhereElse.body).toBe(403);
+    });
+
+    it.each(['email_code', 'provisional_mfa'] as const)(
+      'an app enrolled under a %s window carries both marks',
+      async (window) => {
+        const user = await createTestUser({ isEmailVerified: true });
+        const { token, sessionPublicId } = await generateTestTokenAndSession({
+          userId: user.public_id,
+        });
+        await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, window);
+        await enrollApp(token);
+        const marks = await liveAppMarks(user.id);
+        expect(marks?.enrolledOn).toBe(sessionPublicId);
+        expect(marks?.provisionalUntil).toBeInstanceOf(Date);
+      },
+    );
+
+    it.each(['mfa', 'password'] as const)(
+      'an app enrolled under a settled %s window is settled at once',
+      async (window) => {
+        const user = await createTestUser({ isEmailVerified: true });
+        const { token, sessionPublicId } = await generateTestTokenAndSession({
+          userId: user.public_id,
+        });
+        await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, window);
+        await enrollApp(token);
+        expect(await liveAppMarks(user.id)).toEqual({ provisionalUntil: null, enrolledOn: null });
+      },
+    );
   });
 
   describe('pre-hijacking guard: unverified email cannot seed a login factor', () => {

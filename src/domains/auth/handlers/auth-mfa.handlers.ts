@@ -18,10 +18,7 @@ import type { AuthContainer } from '@/domains/auth/auth.container.js';
 import { toSupportedLanguage } from '@/shared/constants/i18n.constants.js';
 import { ACCOUNT_SECURITY_NOTICE } from '@/domains/auth/sub-domains/auth-method/events/auth.events.js';
 
-type AuthMfaHandlersDependencies = Pick<
-  AuthContainer,
-  'mfaService' | 'authSessionService' | 'authMethodService'
->;
+type AuthMfaHandlersDependencies = Pick<AuthContainer, 'mfaService' | 'authMethodService'>;
 
 /**
  * Best-effort discriminator for a FAILED MFA login attempt, inferred from which credential field the
@@ -39,7 +36,6 @@ function mfaLoginSourceFromBody(body: unknown): LoginAuditSource {
 /** Builds the MFA Fastify handlers: `verifyMfaLogin` (public login completion via `mfa_session_token`), `verifyMfa` (authenticated step-up), `enrollMfa`, `listMfaMethods`, and `deleteMfa`. */
 export function createAuthMfaHandlers({
   mfaService,
-  authSessionService,
   authMethodService,
 }: AuthMfaHandlersDependencies) {
   return {
@@ -109,8 +105,12 @@ export function createAuthMfaHandlers({
         factor: data.factor,
       });
       // The session has now proved a second factor: organizations requiring MFA admit it
-      // (switch / refresh re-mint its token with `amr: ['mfa']`).
-      await authSessionService.markSessionMfaVerified(auth.sessionPublicId);
+      // (switch / refresh re-mint its token with `amr: ['mfa']`) — marked under the credential
+      // lock, only while the person still holds 2FA.
+      await mfaService.markSessionSecondFactorProved({
+        userPublicId: auth.userId,
+        sessionPublicId: auth.sessionPublicId,
+      });
       await recordScopedAuditEvent({
         request,
         input: {
@@ -151,7 +151,10 @@ export function createAuthMfaHandlers({
       // Confirming enrollment verified a fresh code from the new factor — a second factor proven
       // on this session, so an invited user who must enroll can enter an MFA-required organization.
       if (auth.sessionPublicId) {
-        await authSessionService.markSessionMfaVerified(auth.sessionPublicId);
+        await mfaService.markSessionSecondFactorProved({
+          userPublicId: auth.userId,
+          sessionPublicId: auth.sessionPublicId,
+        });
       }
       await recordScopedAuditEvent({
         request,

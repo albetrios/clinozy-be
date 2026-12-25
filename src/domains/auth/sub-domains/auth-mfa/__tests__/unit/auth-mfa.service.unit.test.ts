@@ -106,6 +106,8 @@ describe('MfaService', () => {
 
   const authSessionService = {
     createSessionForUser: vi.fn().mockResolvedValue({ public_id: 'session_public' }),
+    clearSessionsMfaVerified: vi.fn().mockResolvedValue(0),
+    markSessionMfaVerified: vi.fn().mockResolvedValue(true),
   } as unknown as AuthSessionService;
 
   const redis = {
@@ -622,6 +624,52 @@ describe('MfaService', () => {
       public_id: 'user_public',
       enabled: false,
     });
+    // No session keeps a 2FA mark once no 2FA method is left.
+    expect(authSessionService.clearSessionsMfaVerified).toHaveBeenCalledTimes(1);
+  });
+
+  // The 2FA mark lands under the lock deleteMfa takes, and only
+  // while a 2FA method remains — a step-up that passed before another tab removed the last method
+  // cannot mark the session afterwards.
+  it('markSessionSecondFactorProved marks the session under the credential lock while 2FA remains', async () => {
+    const callOrder: string[] = [];
+    vi.mocked(authMethodService.acquireCredentialMutationLock).mockImplementationOnce(async () => {
+      callOrder.push('lock');
+    });
+    vi.mocked(authMethodService.listMfaMethodsByUserId).mockImplementationOnce(async () => {
+      callOrder.push('count');
+      return [{ id: 5, method_type: 'MFA_TOTP' }] as never;
+    });
+    vi.mocked(authSessionService.markSessionMfaVerified).mockImplementationOnce(async () => {
+      callOrder.push('mark');
+      return true;
+    });
+
+    const marked = await service.markSessionSecondFactorProved({
+      userPublicId: 'user_public',
+      sessionPublicId: 'session_public',
+    });
+
+    expect(marked).toBe(true);
+    expect(callOrder).toEqual(['lock', 'count', 'mark']);
+    expect(authMethodService.acquireCredentialMutationLock).toHaveBeenCalledWith(user.id);
+    expect(authSessionService.markSessionMfaVerified).toHaveBeenCalledWith({
+      sessionPublicId: 'session_public',
+      owner: { id: user.id, public_id: user.public_id },
+    });
+  });
+
+  it('markSessionSecondFactorProved leaves the session unmarked once no 2FA method remains', async () => {
+    vi.mocked(authMethodService.listMfaMethodsByUserId).mockResolvedValueOnce([] as never);
+
+    const marked = await service.markSessionSecondFactorProved({
+      userPublicId: 'user_public',
+      sessionPublicId: 'session_public',
+    });
+
+    expect(marked).toBe(false);
+    expect(authMethodService.acquireCredentialMutationLock).toHaveBeenCalledWith(user.id);
+    expect(authSessionService.markSessionMfaVerified).not.toHaveBeenCalled();
   });
 
   it('listMfaMethods returns enrolled methods with the opaque public id (route-#10)', async () => {
@@ -666,6 +714,7 @@ describe('MfaService', () => {
       public_id: 'user_public',
       enabled: false,
     });
+    expect(authSessionService.clearSessionsMfaVerified).not.toHaveBeenCalled();
   });
 
   it('deleteMfa rejects unknown or non-TOTP methods', async () => {

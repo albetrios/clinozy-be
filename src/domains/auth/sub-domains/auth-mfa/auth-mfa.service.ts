@@ -639,7 +639,51 @@ export class MfaService {
         // The nested withAppDatabaseContext (user scope) call reuses the already-pinned handle.
         if (remaining.length === 0) {
           await this.userService.updateMfaEnabled({ public_id: user.public_id, enabled: false });
+          // With no factor left, no session of theirs may keep passing as 2FA-verified (refresh and
+          // switch mint `amr` from this mark) — same transaction.
+          await this.authSessionService.clearSessionsMfaVerified({
+            id: user.id,
+            public_id: user.public_id,
+          });
         }
+      },
+    });
+  }
+
+  /**
+   * Marks the session as having proved a second factor — after a passed step-up or a confirmed
+   * enrollment — but only while the person still holds 2FA. Returns whether the session was marked.
+   *
+   * @remarks
+   * - **Algorithm:** one user-scoped unit: the credential-mutation lock {@link deleteMfa} takes,
+   *   then the count of the person's 2FA methods, then the mark only when one remains.
+   * - **Failure modes:** an unknown person is `401` (`errors:mfaUserNotFound`); a database error
+   *   propagates.
+   * - **Side effects:** writes `auth.sessions.mfa_verified_at` of that one live session.
+   * - **Notes:** without the lock, tab A's step-up could pass, tab B remove the last 2FA method and
+   *   clear every mark, and tab A then mark the session anyway — the next refresh would mint
+   *   `amr: ['mfa']` for a person with no 2FA. Under the lock the mark either lands first (and the
+   *   removal clears it) or finds no method and is skipped.
+   */
+  async markSessionSecondFactorProved({
+    userPublicId,
+    sessionPublicId,
+  }: {
+    userPublicId: string;
+    sessionPublicId: string;
+  }): Promise<boolean> {
+    const user = await this.userService.requireUserRecordByPublicId(userPublicId);
+    if (!user) throw new UnauthorizedError(ERROR_KEY_MFA_USER_NOT_FOUND);
+    return withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: user.public_id }),
+      callback: async () => {
+        await this.authMethodService.acquireCredentialMutationLock(user.id);
+        const methods = await this.authMethodService.listMfaMethodsByUserId(user.id);
+        if (methods.length === 0) return false;
+        return this.authSessionService.markSessionMfaVerified({
+          sessionPublicId,
+          owner: { id: user.id, public_id: user.public_id },
+        });
       },
     });
   }
