@@ -42,7 +42,7 @@ export interface TeamAlertEmailInput {
 export async function sendTeamAlertEmail(input: TeamAlertEmailInput): Promise<number> {
   const addresses = listGlobalAdminEmails();
   if (addresses.length === 0 || !isMailConfigured()) {
-    logger.warn({ alert: input.key, addressCount: addresses.length }, 'notify.team_alert.skipped');
+    logger.warn({ alert: input.key, recipientCount: addresses.length }, 'notify.team_alert.skipped');
     return 0;
   }
   // The copy is plain text here: `buildNotificationEmailHtml` escapes what goes into the HTML.
@@ -67,6 +67,6 @@ export async function sendTeamAlertEmail(input: TeamAlertEmailInput): Promise<nu
     });
     await dispatchOutboxEmail({ mailOutboxToken, options: { lane: 'bulk' } });
   }
-  logger.info({ alert: input.key, addressCount: addresses.length }, 'notify.team_alert.sent');
+  logger.info({ alert: input.key, recipientCount: addresses.length }, 'notify.team_alert.sent');
   return addresses.length;
 }

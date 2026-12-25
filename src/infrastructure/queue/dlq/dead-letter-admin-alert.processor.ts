@@ -253,7 +253,7 @@ export async function alertAdminsOfDeadLetterJobs({
       scope: MAINTENANCE_SCOPE.SYSTEM_TABLE_WORKER,
       callback: () => markDeadLetterJobsAdminAlerted(rows.map((row) => row.id)),
     });
-    logger.info({ rowCount: rows.length, addressCount: emailedCount }, 'dlq.admin_alert.sent');
+    logger.info({ rowCount: rows.length, recipientCount: emailedCount }, 'dlq.admin_alert.sent');
     return rows.length;
   } catch (error) {
     logger.warn(
