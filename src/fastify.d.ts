@@ -20,11 +20,18 @@ declare module 'fastify' {
     /**
      * sec-B finding #7: routes set this flag to request that the global
      * content-type parser capture the raw body buffer onto `request.rawBody`
-     * for HMAC signature verification. The Stripe webhook routes plugin reads
-     * this flag in its `onRoute` hook and populates the raw-body URL registry
-     * read by the parser at request time.
+     * for HMAC signature verification, and leave the body unparsed — the route's ingress
+     * plugin parses the raw bytes once their signature passed. The app-level `onRoute`
+     * hook in `src/app.ts` reads it (with {@link FastifyContextConfig.rawBodySignatureHeader})
+     * and fills the raw-body route registry the parser reads at request time.
      */
     captureRawBody?: boolean;
+    /**
+     * The header that carries the provider's signature on a `captureRawBody` route
+     * (`stripe-signature`): the raw body is kept only when the request carries it. Required
+     * whenever `captureRawBody` is set — boot fails without it.
+     */
+    rawBodySignatureHeader?: string;
   }
 
   interface FastifyRequest {
