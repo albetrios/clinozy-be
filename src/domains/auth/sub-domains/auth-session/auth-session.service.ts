@@ -12,6 +12,7 @@ import {
 } from '@/infrastructure/database/contexts/database-context.js';
 import type { AuthSessionRepository } from './auth-session.repository.js';
 import type { AuthSessionCreateData } from './auth-session.types.js';
+import { sessionLiveThresholds } from './session-lifetime.js';
 import {
   getCachedSessionTokenValid,
   invalidateCachedSessionToken,
@@ -61,12 +62,27 @@ export class AuthSessionService {
     private readonly sessionRepository: AuthSessionRepository,
   ) {}
 
+  /**
+   * The person's live sessions for `GET /auth/me/sessions` — only those `POST /auth/refresh` would
+   * still accept.
+   *
+   * @remarks
+   * - **Algorithm:** resolves the user, then reads `listLiveByUserId` in their own user scope with
+   *   {@link sessionLiveThresholds} at the current time — the bounds the refresh's
+   *   `findSessionLapse` reads, so the list and the refresh agree.
+   * - **Failure modes:** `NotFoundError('User')` when the user is gone.
+   * - **Side effects:** none — it revokes nothing; a lapsed session is revoked by the refresh that
+   *   meets it, and purged by the daily cleanup.
+   * - **Notes:** the caller's own session never drops out: authenticating this request moved its
+   *   `last_active_at` at most one token-cache window (60 s) ago.
+   */
   async list(userPublicId: string) {
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
     if (!user) throw new NotFoundError('User');
+    const thresholds = sessionLiveThresholds(new Date());
     return withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: userPublicId }),
-      callback: (_databaseHandle) => this.sessionRepository.listByUserId(user.id),
+      callback: (_databaseHandle) => this.sessionRepository.listLiveByUserId(user.id, thresholds),
     });
   }
 
@@ -291,7 +307,7 @@ export class AuthSessionService {
       read: () => this.userService.findUserRecordByPublicId(userPublicId),
     });
     if (user?.status !== 'ACTIVE' || user.deleted_at !== null) {
-      throw new UnauthorizedError('errors:accountNotActive');
+      throw new UnauthorizedError('errors:accountNotActive').withReason('account_not_active');
     }
 
     // E-2: the idle timeout counts from the session's last REQUEST, not only its last refresh —
@@ -327,17 +343,46 @@ export class AuthSessionService {
   }
 
   /**
-   * Records that the session just proved a second factor (MFA step-up or enrollment), so
+   * Marks the session as having proved a second factor (MFA step-up or enrollment confirm), so
    * organizations whose security policy requires MFA admit it on the next switch or refresh.
    *
    * @remarks
-   * Only a live session (not revoked, not expired) is marked; returns whether one was. The
-   * current access token is unchanged — the next switch or refresh mints one with `amr: ['mfa']`.
+   * Only a live session (not revoked, not expired) of the owner is marked; returns whether one
+   * was. Runs in the owner's user scope, so inside the caller's open user scope it joins that
+   * transaction — `MfaService.markSessionSecondFactorProved` calls it under the credential lock,
+   * only while the person still holds 2FA. The current access token is unchanged — the next switch
+   * or refresh mints one with `amr: ['mfa']`.
    */
-  async markSessionMfaVerified(sessionPublicId: string): Promise<boolean> {
+  async markSessionMfaVerified({
+    sessionPublicId,
+    owner,
+  }: {
+    sessionPublicId: string;
+    owner: { id: number; public_id: string };
+  }): Promise<boolean> {
     return withAppDatabaseContext({
-      scope: SESSION_SCOPE.ARTIFACT({ sessionPublicId: sessionPublicId }),
-      callback: (_databaseHandle) => this.sessionRepository.markMfaVerified(sessionPublicId),
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: owner.public_id }),
+      callback: (_databaseHandle) =>
+        this.sessionRepository.markMfaVerified(sessionPublicId, owner.id),
+    });
+  }
+
+  /**
+   * Clears the "proved a second factor" mark on every session of the person — called when their
+   * last 2FA factor is removed.
+   *
+   * @remarks
+   * - **Algorithm:** one user-scoped `UPDATE` of `auth.sessions`; inside the caller's open user
+   *   scope it joins that transaction.
+   * - **Failure modes:** a database error propagates (the caller's removal rolls back with it).
+   * - **Side effects:** writes `auth.sessions`. The live access token keeps its `amr` until it
+   *   expires; refresh and organization switch read the cleared mark, so the next token has none —
+   *   and an organization requiring 2FA stops admitting those sessions.
+   */
+  async clearSessionsMfaVerified(owner: { id: number; public_id: string }): Promise<number> {
+    return withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: owner.public_id }),
+      callback: (_databaseHandle) => this.sessionRepository.clearMfaVerifiedByUserId(owner.id),
     });
   }
 

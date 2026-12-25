@@ -9,12 +9,12 @@ import {
 } from '@/shared/errors/index.js';
 import { signAccessToken } from '@/shared/utils/security/jwt.util.js';
 import { organizationRequiresMfa } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-mfa-policy.js';
+import { resolveDefaultActiveOrganizationPublicId } from '@/domains/tenancy/sub-domains/organization/resolve-active-organization.js';
 import { AuthService } from '@/domains/auth/auth.service.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session/auth-session.service.js';
 import type { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
-import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   ACCOUNT_LOCKOUT_MINUTES,
@@ -150,10 +150,6 @@ describe('AuthService', () => {
     createMfaSession: vi.fn().mockResolvedValue('mfa_session_token'),
   } as unknown as MfaService;
 
-  const organizationSettingsService = {
-    userHasOrganizationRequiringMfa: vi.fn().mockResolvedValue(false),
-  } as unknown as OrganizationSettingsService;
-
   const redis = {
     get: vi.fn().mockResolvedValue(null),
     incr: vi.fn().mockResolvedValue(1),
@@ -174,7 +170,6 @@ describe('AuthService', () => {
     userService,
     authSessionService,
     mfaService,
-    organizationSettingsService,
     redis,
     authMethodService,
   );
@@ -182,7 +177,6 @@ describe('AuthService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(userService.findByEmail).mockResolvedValue(user as never);
-    vi.mocked(organizationSettingsService.userHasOrganizationRequiringMfa).mockResolvedValue(false);
     vi.mocked(redis.get).mockResolvedValue(null);
     vi.mocked(redis.incr).mockResolvedValue(1);
     vi.mocked(redis.expire).mockResolvedValue(1);
@@ -206,16 +200,20 @@ describe('AuthService', () => {
     expect(authSessionService.createSessionForUser).not.toHaveBeenCalled();
   });
 
-  it('login returns mfa_required when an organization requires MFA', async () => {
-    vi.mocked(organizationSettingsService.userHasOrganizationRequiringMfa).mockResolvedValue(true);
+  it('login signs a person without 2FA in even when their clinic requires it, keeping that clinic out of the token', async () => {
+    vi.mocked(resolveDefaultActiveOrganizationPublicId).mockResolvedValueOnce('org_requires_mfa');
+    vi.mocked(organizationRequiresMfa).mockResolvedValueOnce(true);
+
     const result = await service.login({
       body: { email: user.email, password: 'ValidPassword12!' },
       ipAddress: '127.0.0.1',
     });
-    expect(result).toEqual({
-      mfa_required: true,
-      mfa_session_token: 'mfa_session_token',
-    });
+
+    expect('access_token' in result && result.access_token).toBe('jwt-access-token');
+    expect(mfaService.createMfaSession).not.toHaveBeenCalled();
+    expect(vi.mocked(signAccessToken).mock.calls.at(-1)?.[0].organizationPublicId).not.toBe(
+      'org_requires_mfa',
+    );
   });
 
   it('login returns access token and session id', async () => {

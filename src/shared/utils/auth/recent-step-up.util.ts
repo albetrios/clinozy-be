@@ -8,11 +8,11 @@ export const RECENT_STEP_UP_TTL_SECONDS = 10 * 60;
  * destructive-mutation gate can require a STRONG factor.
  *
  * @remarks `email_code` is a bootstrap-only factor (a passwordless account enrolling its FIRST
- * MFA/passkey). It CANNOT satisfy {@link hasRecentStrongStepUp}, so an email-code step-up window
+ * MFA/passkey). It CANNOT satisfy {@link isStrongStepUpFactor}, so an email-code step-up window
  * can enroll a factor but can never revoke a session or delete a credential.
- * `provisional_mfa` is an MFA step-up with a factor that was enrolled under an email-code window
- * and is still provisional (A-1, `PROVISIONAL_FACTOR_PERIOD_SECONDS`, or the enrolling session) —
- * weak like `email_code`.
+ * `provisional_mfa` is an MFA step-up with a factor that was enrolled under an email-code or
+ * not-settled window and is still provisional (A-1, `PROVISIONAL_FACTOR_PERIOD_SECONDS`, or the
+ * enrolling session) — weak like `email_code`.
  */
 export const STEP_UP_FACTORS = ['password', 'mfa', 'email_code', 'provisional_mfa'] as const;
 /** A factor accepted by `POST /auth/step-up` / MFA verify — see {@link STEP_UP_FACTORS}. */
@@ -20,6 +20,19 @@ export type StepUpFactor = (typeof STEP_UP_FACTORS)[number];
 
 /** Factors strong enough to authorize destructive credential/session mutations (never `email_code`). */
 const STRONG_STEP_UP_FACTORS: readonly StepUpFactor[] = ['password', 'mfa'];
+
+/**
+ * Whether a step-up window's factor is strong enough for a destructive credential/session mutation
+ * (`password` or `mfa`); `undefined` (no window) is not.
+ *
+ * @remarks Excludes `email_code` bootstrap windows and `provisional_mfa`: a passwordless account may
+ * open a window with an email code to enroll its first factor, but must NOT be able to revoke
+ * sessions or delete credentials on it. Read the factor with {@link findRecentStepUpFactor}, which
+ * fails closed on a missing session id and on an unknown stored value.
+ */
+export function isStrongStepUpFactor(factor: StepUpFactor | undefined): boolean {
+  return factor !== undefined && STRONG_STEP_UP_FACTORS.includes(factor);
+}
 
 const RECENT_STEP_UP_KEY_PREFIX = 'step-up:';
 
@@ -49,7 +62,7 @@ function buildRecentStepUpKey({
  *
  * @remarks Requires a non-empty `sessionPublicId` so the sentinel is per-session (sec-A2);
  * an empty/missing session id is a programming error and would defeat the binding. The stored
- * value is the factor (not the session id) so {@link hasRecentStrongStepUp} can exclude
+ * value is the factor (not the session id) so {@link isStrongStepUpFactor} can exclude
  * `email_code` windows from destructive mutations.
  */
 export async function recordRecentStepUp({
@@ -117,29 +130,4 @@ export async function hasRecentStepUp({
   }
   const value = await redis.get(buildRecentStepUpKey({ userPublicId, sessionPublicId }));
   return value !== null;
-}
-
-/**
- * Returns true only when the session's recent step-up was completed via a STRONG factor
- * (`password` or `mfa`) — used to gate destructive credential/session mutations.
- *
- * @remarks Excludes `email_code` bootstrap windows: a passwordless account may open a step-up
- * window with an email code to enroll its first MFA/passkey, but must NOT be able to revoke
- * sessions or delete credentials on that weaker factor. Fails closed on a missing session id and
- * on any stored value that is not a strong factor.
- */
-export async function hasRecentStrongStepUp({
-  redis,
-  userPublicId,
-  sessionPublicId,
-}: {
-  redis: Redis;
-  userPublicId: string;
-  sessionPublicId: string | undefined;
-}): Promise<boolean> {
-  if (!sessionPublicId) {
-    return false;
-  }
-  const value = await redis.get(buildRecentStepUpKey({ userPublicId, sessionPublicId }));
-  return value !== null && STRONG_STEP_UP_FACTORS.includes(value as StepUpFactor);
 }

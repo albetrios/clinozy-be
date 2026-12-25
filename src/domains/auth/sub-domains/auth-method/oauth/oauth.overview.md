@@ -23,7 +23,8 @@ Browser contract: the provider's registered redirect URI (`OAUTH_<PROVIDER>_REDI
 ## Key invariants
 
 - The Redis state entry is consumed **exactly once** (single-use delete on callback); a replayed or forged callback fails with `UnauthorizedError`, as does a nonce mismatch.
-- Code exchange always carries the PKCE verifier; an unsupported provider name fails with `NotImplementedError` before any redirect is minted.
+- Code exchange always carries the PKCE verifier; an unsupported or unconfigured provider is a 404 before any redirect is minted, and `GET /auth/oauth/providers` lists only the providers whose client id and secret are set.
+- **The provider account decides who signs in**: the callback first looks for a live `OAUTH` method with this `provider` + `provider_user_id` and signs that person in, whatever email the account carries now; the email is used only when no one is linked yet.
 
 ## Lifecycle
 

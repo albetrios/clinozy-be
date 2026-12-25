@@ -78,6 +78,7 @@ stateDiagram-v2
 - **Export with > GDPR_EXPORT_MAX_ROWS_PER_TABLE rows in one table** → truncated with a metadata note in the bundle; logged at `info`.
 - **S3 write failure during export** → BullMQ retries the worker job; final failure → DLQ.
 - **User soft-delete while an export is in flight** → export still completes (the read path is a user principal scope on the user public id; soft-delete does not revoke history reads).
+- **Two invites of one new email at once** (one clinic or two) → both find no user and both create one; the loser hits `idx_users_email_unique`, re-reads by email and returns the winner's user (`findOrCreateInvitedByEmail`) — no 500, and both invites land on the one login.
 - **Settings row missing** → API returns the platform default; no error.
 
 ## Policy constants

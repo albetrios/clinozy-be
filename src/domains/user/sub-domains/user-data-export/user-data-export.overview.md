@@ -37,6 +37,10 @@ stateDiagram-v2
   failed --> dlq: final failure → DLQ + Sentry
 ```
 
+## What a clinic entry says
+
+An `organizations[]` entry is `{ name, slug, role, status, joined_at }` — `role` the person's MAIN role there by name (`Owner`, `Doctor`, a custom role's; `null` when none is readable; roles held beside it are not in the file), `status` the membership status. The export runs in the person's user scope, where `tenancy.roles` is behind the organization-only policy, so the membership service reads the role through the SECURITY DEFINER reader `tenancy.resolve_main_roles_for_user` (every membership that has not ended — active, invited or suspended) in the same unit of work.
+
 ## External integrations
 
 - **S3** — bundle written to a per-user prefix; presigned download URL issued.

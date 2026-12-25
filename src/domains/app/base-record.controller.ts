@@ -313,7 +313,7 @@ export class BaseRecordController<Output extends { id: string }> {
     const fields = this.options.exportStepUpFields ?? [];
     if (!fields.some((field) => !hidden.includes(field))) return false;
     if (request.auth?.kind !== 'user') {
-      throw new ForbiddenError('errors:strongStepUpRequired');
+      throw new ForbiddenError('errors:strongStepUpRequired').withReason('strong_step_up_required');
     }
     await requireStrongRecentStepUpPreHandler(request, reply);
     return true;

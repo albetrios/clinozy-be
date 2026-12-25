@@ -13,7 +13,7 @@ import {
   withAppDatabaseContext,
   type OrganizationPrincipalDatabaseScope,
 } from '@/infrastructure/database/contexts/database-context.js';
-import type { OrganizationRepository } from './organization.repository.js';
+import type { OrganizationMainRoleRow, OrganizationRepository } from './organization.repository.js';
 import type {
   Organization,
   OrganizationBillingContext,
@@ -304,6 +304,29 @@ export class OrganizationService {
   }
 
   /**
+   * The user's MAIN role in each of the given organizations where they hold a membership that has
+   * not ended (active, invited or suspended) — the data export's `role`.
+   *
+   * @remarks
+   * - **Algorithm:** one read through the SECURITY DEFINER `tenancy.resolve_main_roles_for_user`
+   *   ({@link OrganizationRepository.resolveMainRolesForUser}) — `tenancy.roles` sits behind the
+   *   organization-only tenant policy, so a user-scope caller cannot join it.
+   * - **Failure modes:** none beyond the query; no organization id → an empty list.
+   * - **Side effects:** none — reads.
+   * - **Notes:** runs inside the caller's open database context (opens none), so it shares the
+   *   caller's unit of work and connection.
+   */
+  async resolveMainRolesForUser({
+    userPublicId,
+    organizationIds,
+  }: {
+    userPublicId: string;
+    organizationIds: readonly number[];
+  }): Promise<OrganizationMainRoleRow[]> {
+    return this.repository.resolveMainRolesForUser(userPublicId, organizationIds);
+  }
+
+  /**
    * The IANA time zone the organization's timed work runs in (launch D7, D41) — its "today".
    *
    * @remarks
@@ -359,6 +382,30 @@ export class OrganizationService {
       type: organization.type,
       stripe_customer_id: organization.stripe_customer_id,
     };
+  }
+
+  /**
+   * Whether `fileKey` is the organization's logo — the upload key {@link uploadLogo} stored in
+   * `logo_url`.
+   *
+   * @remarks
+   * - **Algorithm:** reads the live organization by its internal id and compares its `logo_url`
+   *   with the key exactly: {@link uploadLogo} stores the confirmed upload's own key, never a URL.
+   * - **Failure modes:** none of its own — an organization the caller's context cannot see (or a
+   *   deleted one) answers `false`.
+   * - **Side effects:** none. Runs in the caller's database context, so an upload delete asks it
+   *   inside its own unit of work (the organization's context sees its own row) — the check
+   *   `UploadService.deleteUpload` makes before it tombstones an upload a logo uses.
+   */
+  async isLogoFileKey({
+    organizationInternalId,
+    fileKey,
+  }: {
+    organizationInternalId: number;
+    fileKey: string;
+  }): Promise<boolean> {
+    const organization = await this.repository.findById(organizationInternalId);
+    return organization !== null && organization.logo_url === fileKey;
   }
 
   async resolveUserInternalIdByPublicId(
@@ -884,10 +931,12 @@ export class OrganizationService {
         const organization = await this.repository.findByPublicId(public_id);
         if (!organization) throw new NotFoundError('Organization');
         // Re-bound in the writing transaction (route-audit L2) — not only via the key prefix, and
-        // not only before the storage call — so the upload cannot be deleted between check and write.
+        // not only before the storage call. The row is read FOR SHARE until this commit, so a
+        // delete of the upload waits and then refuses it as the logo, or this attach finds it gone.
         await this.offboardingUploadService!.assertKeyConfirmedForOwner({
           fileKey: parsed.key,
           organizationInternalId: organization.id,
+          lockForShare: true,
         });
         const previous = organization.logo_url;
         const userId = await this.repository.resolveUserIdByPublicId(updated_by_user_public_id);

@@ -37,6 +37,13 @@ export async function createMfaSession({
   return mfaSessionToken;
 }
 
+/** The refusal of a missing, spent, expired or malformed MFA session token. */
+function invalidMfaSessionError(): UnauthorizedError {
+  return new UnauthorizedError('errors:mfaInvalidOrExpiredSession').withReason(
+    'mfa_session_invalid',
+  );
+}
+
 /** Single-use lookup: atomically reads-and-deletes the Redis entry (`GETDEL`), parses the JSON payload, and returns the original user public id; throws `UnauthorizedError` (`errors:mfaInvalidOrExpiredSession`) on any failure. The atomic consume guarantees only one of two concurrent verifies can read a non-null value, preventing token replay in a GET-then-DEL race. */
 export async function verifyMfaSession({
   redis,
@@ -46,23 +53,23 @@ export async function verifyMfaSession({
   mfaSessionToken: string;
 }): Promise<MfaSessionPayload> {
   if (!mfaSessionToken || mfaSessionToken.length === 0) {
-    throw new UnauthorizedError('errors:mfaInvalidOrExpiredSession');
+    throw invalidMfaSessionError();
   }
 
   const storedPayloadRaw = await redis.getdel(`${MFA_SESSION_KEY_PREFIX}${mfaSessionToken}`);
   if (!storedPayloadRaw) {
-    throw new UnauthorizedError('errors:mfaInvalidOrExpiredSession');
+    throw invalidMfaSessionError();
   }
 
   let storedPayload: unknown;
   try {
     storedPayload = JSON.parse(storedPayloadRaw);
   } catch {
-    throw new UnauthorizedError('errors:mfaInvalidOrExpiredSession');
+    throw invalidMfaSessionError();
   }
 
   if (!isMfaSessionPayload(storedPayload)) {
-    throw new UnauthorizedError('errors:mfaInvalidOrExpiredSession');
+    throw invalidMfaSessionError();
   }
 
   return storedPayload;

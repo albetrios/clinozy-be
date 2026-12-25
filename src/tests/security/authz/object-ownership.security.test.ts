@@ -279,9 +279,9 @@ describe('Security: object-ownership BOLA matrix', () => {
         url: testApiPath(`/auth/me/mfa/${victimMfa!.public_id}`),
         token: attacker.token,
       });
-      // step-up is satisfied, so a denial here is the ownership check, not the step-up gate
-      expect(res.statusCode).not.toBe(403);
-      expect([401, 404]).toContain(res.statusCode);
+      // step-up is satisfied, so a denial here is the ownership check, not the step-up gate —
+      // another person's method answers like a gone one: 404, never 401 (the caller is signed in)
+      expect(res.statusCode).toBe(404);
       const [row] = await database
         .select()
         .from(auth_methods)
@@ -319,8 +319,7 @@ describe('Security: object-ownership BOLA matrix', () => {
         url: testApiPath(`/auth/me/auth-methods/${victimMethod!.public_id}`),
         token: attacker.token,
       });
-      expect(res.statusCode).not.toBe(403);
-      expect([401, 404]).toContain(res.statusCode);
+      expect(res.statusCode).toBe(404);
       const [row] = await database
         .select()
         .from(auth_methods)
@@ -360,8 +359,7 @@ describe('Security: object-ownership BOLA matrix', () => {
       });
       // step-up is satisfied, so a denial here is the ownership check (404), not the step-up gate.
       // The attacker's owner-scoped list never contains the victim's row, so it resolves to 404.
-      expect(res.statusCode).not.toBe(403);
-      expect([401, 404]).toContain(res.statusCode);
+      expect(res.statusCode).toBe(404);
       const [row] = await database
         .select()
         .from(webauthn_credentials)

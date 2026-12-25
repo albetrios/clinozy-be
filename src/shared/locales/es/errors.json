@@ -311,7 +311,6 @@
   "onlyOwnerCanTransfer": "Solo el propietario puede transferir la propiedad",
   "onlyOwnerCanDeleteOrganization": "Solo el propietario puede eliminar la organización",
   "onlyOwnerCanChangeOrganizationStatus": "Solo el propietario puede cambiar el estado de la organización",
-  "oauthProviderNotConfigured": "El proveedor OAuth \"{{provider}}\" no está configurado.",
   "googleOAuthNotConfigured": "Credenciales de Google OAuth no configuradas.",
   "oauthProviderUnavailable": "El inicio de sesión con este proveedor no está disponible temporalmente. Vuelve a intentarlo.",
   "googleExchangeFailed": "Error al intercambiar el código de autorización de Google",
@@ -333,7 +332,6 @@
   "mfaInvalidOrExpiredCode": "Código no válido o caducado",
   "mfaInvalidOrExpiredSession": "Sesión MFA no válida o caducada. Por favor, inicia sesión de nuevo.",
   "mfaInvalidOrExpiredRecoveryCode": "Código de recuperación no válido o ya utilizado",
-  "mfaMethodNotFound": "Método MFA no encontrado",
   "mfaNotTotpMethod": "No es un método MFA",
   "mfaOnlyTotpSupported": "Solo se admite MFA_TOTP",
   "mfaEnrollExpired": "La inscripción en MFA ha caducado o no se inició. Reinicia el flujo de inscripción.",
@@ -356,6 +354,11 @@
   "uploadFileSizeExceeded": "El tamaño del archivo {{fileSize}} supera el máximo de {{maxSize}} bytes para el propósito \"{{purpose}}\"",
   "uploadPendingQuotaExceeded": "Demasiadas cargas pendientes ({{pending}} de {{limit}}). Confirma o espera a que el sweeper las reconcilie antes de solicitar otra URL de carga.",
   "uploadNotPending": "La carga no está pendiente de confirmación",
+  "mfaCodeWrong": "Ese código no es correcto. Revisa tu app de autenticación e inténtalo de nuevo.",
+  "mfaLocked": "Demasiados códigos incorrectos. Espera unos minutos y vuelve a intentarlo o usa un código de recuperación.",
+  "emailCodeAlreadyAdded": "Ya tienes el acceso con código por correo.",
+  "uploadInUseAsOrganizationLogo": "Este archivo es el logotipo de la clínica, así que no se puede eliminar. Cambia o quita el logotipo primero.",
+  "uploadInUseAsProfilePhoto": "Este archivo es una foto de perfil, así que no se puede eliminar. Cambia o quita la foto de perfil primero.",
   "uploadChangedDuringConfirm": "El archivo subido cambió mientras se confirmaba. Vuelve a confirmar la subida.",
   "uploadVerificationFailed": "No se pudo verificar el objeto cargado con su tipo y tamaño declarados",
   "webhookUrlInvalid": "Formato de URL de webhook no válido",
@@ -541,6 +544,7 @@
     "Stock item": "el artículo de stock",
     "Stock item movement": "el movimiento de stock",
     "Stock purchase": "la compra de stock",
-    "Stock vendor": "el proveedor de stock"
+    "Stock vendor": "el proveedor de stock",
+    "Two-factor method": "el método de dos factores"
   }
 }

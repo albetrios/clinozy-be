@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { UnauthorizedError } from '@/shared/errors/index.js';
+import { NotFoundError, UnauthorizedError, ValidationError } from '@/shared/errors/index.js';
 import { TOTP_ISSUER } from '@/shared/constants/project-identity.constants.js';
+import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
+import { MFA_VERIFICATION_LOCKOUT_TTL_SECONDS } from '@/shared/constants/ttl.constants.js';
 import { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
@@ -105,11 +107,14 @@ describe('MfaService', () => {
 
   const authSessionService = {
     createSessionForUser: vi.fn().mockResolvedValue({ public_id: 'session_public' }),
+    clearSessionsMfaVerified: vi.fn().mockResolvedValue(0),
+    markSessionMfaVerified: vi.fn().mockResolvedValue(true),
   } as unknown as AuthSessionService;
 
   const redis = {
     set: vi.fn().mockResolvedValue('OK'),
     get: vi.fn().mockResolvedValue(null),
+    ttl: vi.fn().mockResolvedValue(900),
     getdel: vi.fn().mockResolvedValue(null),
     del: vi.fn().mockResolvedValue(1),
     incr: vi.fn().mockResolvedValue(1),
@@ -227,7 +232,7 @@ describe('MfaService', () => {
         body: { mfa_session_token: 'token', totp_code: '123456' },
         ipAddress: '127.0.0.1',
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject({ statusCode: 429, reason: 'mfa_locked' });
 
     // ...but the recovery (break-glass) code still works — the lockout does not gate it.
     const result = await service.verifyLoginMfa({
@@ -331,6 +336,49 @@ describe('MfaService', () => {
     );
   });
 
+  it('a wrong or replayed TOTP code at the sign-in step answers mfa_code_wrong, still 401', async () => {
+    const { verify } = await import('otplib');
+    const signIn = () =>
+      service.verifyLoginMfa({
+        body: { mfa_session_token: 'token', totp_code: '000000' },
+        ipAddress: '127.0.0.1',
+      });
+    const refusal = {
+      statusCode: 401,
+      reason: 'mfa_code_wrong',
+      messageKey: 'errors:mfaCodeWrong',
+    };
+
+    vi.mocked(verify).mockResolvedValueOnce({ valid: false } as never);
+    await expect(signIn()).rejects.toMatchObject(refusal);
+
+    redis.set.mockResolvedValueOnce(null);
+    await expect(signIn()).rejects.toMatchObject(refusal);
+  });
+
+  it("over the limit the sign-in step answers 429 mfa_locked with the counter's remaining time", async () => {
+    const signIn = () =>
+      service.verifyLoginMfa({
+        body: { mfa_session_token: 'token', totp_code: '123456' },
+        ipAddress: '127.0.0.1',
+      });
+    redis.eval.mockResolvedValueOnce(11);
+    redis.ttl.mockResolvedValueOnce(420);
+    await expect(signIn()).rejects.toMatchObject({
+      statusCode: 429,
+      reason: 'mfa_locked',
+      retryAfterSeconds: 420,
+    });
+
+    // Redis cannot say: the full lock time.
+    redis.eval.mockResolvedValueOnce(11);
+    redis.ttl.mockRejectedValueOnce(new Error('redis unavailable'));
+    await expect(signIn()).rejects.toMatchObject({
+      reason: 'mfa_locked',
+      retryAfterSeconds: MFA_VERIFICATION_LOCKOUT_TTL_SECONDS,
+    });
+  });
+
   it('A-8: the sign-in challenge and the step-up count on separate budgets', async () => {
     const { verify } = await import('otplib');
     vi.mocked(verify).mockResolvedValue({ valid: false } as never);
@@ -419,6 +467,7 @@ describe('MfaService', () => {
 
     const result = await service.enrollConfirm({
       userPublicId: 'user_public',
+      sessionPublicId: 'ses_this',
       body: { code: '123456' },
     });
 
@@ -444,24 +493,63 @@ describe('MfaService', () => {
     );
   });
 
-  it('enrollConfirm rejects when no staged secret is present (expired or never started)', async () => {
+  // The person is signed in, so a refused enroll code is a 400 on `code` with its reason — never a 401, which the website reads as "signed out".
+  it('enrollConfirm answers 400 mfa_enroll_expired on `code` when no staged secret is present (expired or never started)', async () => {
     redis.getdel.mockResolvedValueOnce(null);
-    await expect(
-      service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    const error = await service
+      .enrollConfirm({
+        userPublicId: 'user_public',
+        sessionPublicId: 'ses_this',
+        body: { code: '123456' },
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error).not.toBeInstanceOf(UnauthorizedError);
+    expect(error).toMatchObject({
+      statusCode: 400,
+      messageKey: 'errors:mfaEnrollExpired',
+      reason: 'mfa_enroll_expired',
+      errors: [{ field: 'code', messageKey: 'errors:mfaEnrollExpired' }],
+    });
     expect(authMethodService.createAuthMethodRecord).not.toHaveBeenCalled();
     expect(userService.updateMfaEnabled).not.toHaveBeenCalled();
   });
 
-  it('enrollConfirm rejects when the submitted code does not verify against the staged secret', async () => {
+  it('enrollConfirm answers 400 mfa_code_wrong on `code` when the submitted code does not verify against the staged secret', async () => {
     const otp = await import('otplib');
     vi.mocked(otp.verify).mockResolvedValueOnce({ valid: false });
     redis.getdel.mockResolvedValueOnce('TESTSECRET');
-    await expect(
-      service.enrollConfirm({ userPublicId: 'user_public', body: { code: '000000' } }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    const error = await service
+      .enrollConfirm({
+        userPublicId: 'user_public',
+        sessionPublicId: 'ses_this',
+        body: { code: '000000' },
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error).toMatchObject({
+      statusCode: 400,
+      messageKey: 'errors:mfaInvalidOrExpiredCode',
+      reason: 'mfa_code_wrong',
+      errors: [{ field: 'code' }],
+    });
     expect(authMethodService.createAuthMethodRecord).not.toHaveBeenCalled();
     expect(userService.updateMfaEnabled).not.toHaveBeenCalled();
+  });
+
+  it('enrollConfirm answers a replayed (already spent) code 400 mfa_code_wrong, not 401', async () => {
+    redis.getdel.mockResolvedValueOnce('TESTSECRET');
+    redis.set.mockResolvedValueOnce(null);
+    const error = await service
+      .enrollConfirm({
+        userPublicId: 'user_public',
+        sessionPublicId: 'ses_this',
+        body: { code: '123456' },
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error).toMatchObject({ statusCode: 400, reason: 'mfa_code_wrong' });
+    expect(authMethodService.createAuthMethodRecord).not.toHaveBeenCalled();
   });
 
   it('sec-re-04: enrollConfirm revokes existing active TOTP methods and invalidates old recovery codes before inserting the new ones', async () => {
@@ -501,7 +589,11 @@ describe('MfaService', () => {
     });
     redis.getdel.mockResolvedValueOnce('TESTSECRET');
 
-    await service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } });
+    await service.enrollConfirm({
+      userPublicId: 'user_public',
+      sessionPublicId: 'ses_this',
+      body: { code: '123456' },
+    });
 
     // Both existing TOTP rows are revoked.
     expect(authMethodService.revokeAuthMethod).toHaveBeenCalledWith({
@@ -548,7 +640,11 @@ describe('MfaService', () => {
     vi.mocked(authMethodService.listMfaMethodsByUserId).mockResolvedValueOnce([] as never);
     redis.getdel.mockResolvedValueOnce('TESTSECRET');
 
-    await service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } });
+    await service.enrollConfirm({
+      userPublicId: 'user_public',
+      sessionPublicId: 'ses_this',
+      body: { code: '123456' },
+    });
 
     expect(authMethodService.revokeAuthMethod).not.toHaveBeenCalled();
     expect(invalidateAllUnusedRecoveryCodesForUser).toHaveBeenCalledWith(user.id);
@@ -604,6 +700,52 @@ describe('MfaService', () => {
       public_id: 'user_public',
       enabled: false,
     });
+    // No session keeps a 2FA mark once no 2FA method is left.
+    expect(authSessionService.clearSessionsMfaVerified).toHaveBeenCalledTimes(1);
+  });
+
+  // The 2FA mark lands under the lock deleteMfa takes, and only
+  // while a 2FA method remains — a step-up that passed before another tab removed the last method
+  // cannot mark the session afterwards.
+  it('markSessionSecondFactorProved marks the session under the credential lock while 2FA remains', async () => {
+    const callOrder: string[] = [];
+    vi.mocked(authMethodService.acquireCredentialMutationLock).mockImplementationOnce(async () => {
+      callOrder.push('lock');
+    });
+    vi.mocked(authMethodService.listMfaMethodsByUserId).mockImplementationOnce(async () => {
+      callOrder.push('count');
+      return [{ id: 5, method_type: 'MFA_TOTP' }] as never;
+    });
+    vi.mocked(authSessionService.markSessionMfaVerified).mockImplementationOnce(async () => {
+      callOrder.push('mark');
+      return true;
+    });
+
+    const marked = await service.markSessionSecondFactorProved({
+      userPublicId: 'user_public',
+      sessionPublicId: 'session_public',
+    });
+
+    expect(marked).toBe(true);
+    expect(callOrder).toEqual(['lock', 'count', 'mark']);
+    expect(authMethodService.acquireCredentialMutationLock).toHaveBeenCalledWith(user.id);
+    expect(authSessionService.markSessionMfaVerified).toHaveBeenCalledWith({
+      sessionPublicId: 'session_public',
+      owner: { id: user.id, public_id: user.public_id },
+    });
+  });
+
+  it('markSessionSecondFactorProved leaves the session unmarked once no 2FA method remains', async () => {
+    vi.mocked(authMethodService.listMfaMethodsByUserId).mockResolvedValueOnce([] as never);
+
+    const marked = await service.markSessionSecondFactorProved({
+      userPublicId: 'user_public',
+      sessionPublicId: 'session_public',
+    });
+
+    expect(marked).toBe(false);
+    expect(authMethodService.acquireCredentialMutationLock).toHaveBeenCalledWith(user.id);
+    expect(authSessionService.markSessionMfaVerified).not.toHaveBeenCalled();
   });
 
   it('listMfaMethods returns enrolled methods with the opaque public id (route-#10)', async () => {
@@ -648,27 +790,45 @@ describe('MfaService', () => {
       public_id: 'user_public',
       enabled: false,
     });
+    expect(authSessionService.clearSessionsMfaVerified).not.toHaveBeenCalled();
   });
 
-  it('deleteMfa rejects unknown or non-TOTP methods', async () => {
+  // Never a 401 while signed in.
+  it('deleteMfa answers a method that is gone (removed already, unknown or not the caller’s) 404', async () => {
     vi.mocked(authMethodService.findAuthMethodByPublicIdForUser).mockResolvedValue(null);
-    await expect(
-      service.deleteMfa({
+    const error = await service
+      .deleteMfa({
         userPublicId: 'user_public',
         mfaMethodPublicId: 'mfamethodpublicid0001',
-      }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(NotFoundError);
+    expect(error).toMatchObject({
+      statusCode: 404,
+      messageKey: 'errors:notFound',
+      messageParams: { resource: 'Two-factor method' },
+    });
+    expect(authMethodService.revokeAuthMethod).not.toHaveBeenCalled();
+  });
 
+  it('deleteMfa answers an id that is not a 2FA method 400 on `mfa_method_id`', async () => {
     vi.mocked(authMethodService.findAuthMethodByPublicIdForUser).mockResolvedValue({
       id: 5,
       method_type: 'OAUTH',
     } as never);
-    await expect(
-      service.deleteMfa({
+    const error = await service
+      .deleteMfa({
         userPublicId: 'user_public',
         mfaMethodPublicId: 'mfamethodpublicid0001',
-      }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error).toMatchObject({
+      statusCode: 400,
+      messageKey: 'errors:mfaNotTotpMethod',
+      errors: [{ field: 'mfa_method_id', messageKey: 'errors:mfaNotTotpMethod' }],
+    });
+    expect(authMethodService.revokeAuthMethod).not.toHaveBeenCalled();
   });
 
   it('deleteMfa rejects when user record is missing', async () => {
@@ -684,14 +844,14 @@ describe('MfaService', () => {
       method_type: 'MFA_TOTP',
     } as never);
     vi.mocked(authMethodService.revokeAuthMethod).mockRejectedValue(
-      new UnauthorizedError('errors:mfaMethodNotFound'),
+      new Error('database unavailable'),
     );
     await expect(
       service.deleteMfa({
         userPublicId: 'user_public',
         mfaMethodPublicId: 'mfamethodpublicid0001',
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toThrow('database unavailable');
   });
 
   it('sec-new-A4: updateMfaEnabled is called inside the withAppDatabaseContext (user scope) transaction (no TOCTOU window)', async () => {
@@ -765,5 +925,69 @@ describe('MfaService', () => {
     await expect(
       service.verify({ userPublicId: 'user_public', body: { code: '123456' } }),
     ).rejects.toBeInstanceOf(UnauthorizedError);
+  });
+
+  /**
+   * An app added under an email-code or not-settled window — or with no readable window (fail
+   * closed) — is not settled for 72 hours and always on this session; under `password` or `mfa` it
+   * is settled. The helper's own factor matrix is
+   * `provisional-factor.util.unit.test.ts`; this pins that enroll confirm uses it.
+   */
+  describe('the settle rule for authenticator apps', () => {
+    it.each([['email_code'], ['provisional_mfa'], [null]])(
+      'an app enrolled under a %s window is provisional on this session',
+      async (window) => {
+        redis.get.mockResolvedValueOnce(window);
+        redis.getdel.mockResolvedValueOnce('TESTSECRET');
+        const before = Date.now();
+
+        await service.enrollConfirm({
+          userPublicId: 'user_public',
+          sessionPublicId: 'ses_this',
+          body: { code: '123456' },
+        });
+
+        expect(redis.get).toHaveBeenCalledWith('step-up:user_public:ses_this');
+        const created = vi.mocked(authMethodService.createAuthMethodRecord).mock.calls[0]![0] as {
+          provisional_until?: Date;
+          enrolled_on_session_public_id?: string;
+        };
+        expect(created.enrolled_on_session_public_id).toBe('ses_this');
+        const provisionalForMilliseconds = (created.provisional_until?.getTime() ?? 0) - before;
+        expect(provisionalForMilliseconds).toBeGreaterThanOrEqual(
+          PROVISIONAL_FACTOR_PERIOD_SECONDS * 1000 - 1000,
+        );
+        expect(provisionalForMilliseconds).toBeLessThanOrEqual(
+          PROVISIONAL_FACTOR_PERIOD_SECONDS * 1000 + 1000,
+        );
+      },
+    );
+
+    it.each([['password'], ['mfa']])(
+      'an app enrolled under a %s window is settled at once',
+      async (window) => {
+        redis.get.mockResolvedValueOnce(window);
+        redis.getdel.mockResolvedValueOnce('TESTSECRET');
+
+        await service.enrollConfirm({
+          userPublicId: 'user_public',
+          sessionPublicId: 'ses_this',
+          body: { code: '123456' },
+        });
+
+        const created = vi.mocked(authMethodService.createAuthMethodRecord).mock.calls[0]![0];
+        expect(created).not.toHaveProperty('provisional_until');
+        expect(created).not.toHaveProperty('enrolled_on_session_public_id');
+      },
+    );
+
+    it('a token without a session is refused 403 before the staged secret is spent', async () => {
+      // Fails closed; the route's step-up gate already refuses such a token (defence in depth).
+      await expect(
+        service.enrollConfirm({ userPublicId: 'user_public', body: { code: '123456' } }),
+      ).rejects.toMatchObject({ statusCode: 403, message: 'errors:recentStepUpRequired' });
+      expect(redis.getdel).not.toHaveBeenCalled();
+      expect(authMethodService.createAuthMethodRecord).not.toHaveBeenCalled();
+    });
   });
 });

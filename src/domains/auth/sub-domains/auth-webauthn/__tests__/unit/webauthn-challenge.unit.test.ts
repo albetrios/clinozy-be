@@ -8,6 +8,13 @@ import {
   WEBAUTHN_CHALLENGE_KEY_PREFIX,
 } from '@/domains/auth/sub-domains/auth-webauthn/webauthn-challenge.js';
 
+/** A bad registration challenge: a 400 on its field, since the person adding a passkey is signed in. */
+const REGISTRATION_REFUSAL = {
+  statusCode: 400,
+  messageKey: 'errors:webauthnInvalidChallenge',
+  errors: [{ field: 'challenge_token' }],
+};
+
 describe('webauthn-challenge', () => {
   const redis = {
     set: vi.fn(),
@@ -59,7 +66,7 @@ describe('webauthn-challenge', () => {
   it('consumeWebauthnChallenge rejects empty challenge token', async () => {
     await expect(
       consumeWebauthnChallenge({ redis, challengeToken: '', expectedKind: 'registration' }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject(REGISTRATION_REFUSAL);
     expect(redis.getdel).not.toHaveBeenCalled();
   });
 
@@ -71,7 +78,7 @@ describe('webauthn-challenge', () => {
         challengeToken: 'token-abc',
         expectedKind: 'registration',
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject(REGISTRATION_REFUSAL);
   });
 
   it('consumeWebauthnChallenge rejects malformed JSON payload', async () => {
@@ -82,7 +89,7 @@ describe('webauthn-challenge', () => {
         challengeToken: 'token-abc',
         expectedKind: 'registration',
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject(REGISTRATION_REFUSAL);
   });
 
   it.each([
@@ -198,7 +205,7 @@ describe('webauthn-challenge', () => {
         challengeToken: 'token-abc',
         expectedKind: 'registration',
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject(REGISTRATION_REFUSAL);
     // GETDEL already removed the token, so a mismatched kind cannot be reused
     expect(redis.getdel).toHaveBeenCalled();
   });
@@ -248,7 +255,7 @@ describe('webauthn-challenge', () => {
         challengeToken: 'replay-token',
         expectedKind: 'registration',
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject(REGISTRATION_REFUSAL);
   });
 
   it('consumeWebauthnChallenge lets exactly one of two concurrent consumes succeed (atomic GETDEL)', async () => {

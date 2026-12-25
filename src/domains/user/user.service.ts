@@ -34,9 +34,14 @@ import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
 import type { UploadService } from '@/domains/upload/upload.service.js';
 import type { UserDataExportService } from '@/domains/user/sub-domains/user-data-export/user-data-export.service.js';
+import { USER_EMAIL_UNIQUE_INDEX } from '@/domains/user/user.constants.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
-import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import {
+  getPostgresConstraintName,
+  isPostgresUniqueViolation,
+  runInsertWithPublicIdentifierRetry,
+} from '@/shared/utils/infrastructure/postgres-error.util.js';
 import {
   withAppDatabaseContext,
   type UserPrincipalDatabaseScope,
@@ -358,6 +363,31 @@ export class UserService {
     });
   }
 
+  /**
+   * Whether `fileKey` is the person's profile photo — the upload key {@link uploadAvatar} (or
+   * {@link updateMe}) stored in `avatar_url`.
+   *
+   * @remarks
+   * - **Algorithm:** reads the live person by public id and compares `avatar_url` with the key
+   *   exactly: the avatar paths store the confirmed upload's own key, never a URL (an OAuth photo
+   *   is a URL and never equals a key).
+   * - **Failure modes:** none of its own — a person the caller's context cannot see answers `false`.
+   * - **Side effects:** none. Runs in the caller's database context — unlike
+   *   {@link findUserRecordByPublicId} it opens none — so an upload delete asks it inside its own
+   *   unit of work, under the person's own scope (the `users_self_or_admin_access` self arm): the
+   *   check `UploadService.deleteUpload` makes before it tombstones an upload a profile photo uses.
+   */
+  async isAvatarFileKey({
+    userPublicId,
+    fileKey,
+  }: {
+    userPublicId: string;
+    fileKey: string;
+  }): Promise<boolean> {
+    const user = await this.repository.findByPublicId(userPublicId);
+    return user !== null && user.avatar_url === fileKey;
+  }
+
   async requireUserRecordByPublicId(public_id: string): Promise<UserAuthRecord> {
     const user = await withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
@@ -395,8 +425,11 @@ export class UserService {
    * - **Algorithm:** resolve by email via the SECURITY DEFINER resolver ({@link UserService.findByEmail});
    *   return an existing live (non-deleted) user; otherwise mint a bare ACTIVE user with
    *   `is_email_verified=false` and no password/auth method by reusing {@link UserService.createFromOAuth}.
-   * - **Failure modes:** propagates a Postgres email-unique violation on a rare create race; never throws
-   *   `NotFoundError` (find-or-create always resolves to a user).
+   * - **Failure modes:** a create race — two invites of the same new email at once, into one
+   *   organization or two — is no error: the loser's insert hits `idx_users_email_unique` (its own
+   *   transaction rolls back), and it re-reads by email and returns the live user the winner created,
+   *   so both invites land. Any other create error, or a re-read that finds no live user, propagates.
+   *   Never throws `NotFoundError` (find-or-create always resolves to a user).
    * - **Side effects:** may INSERT one `auth.users` row (its own transaction via `createFromOAuth`).
    * - **Notes:** the invitee *claims* the account on first OAuth/email-code login — both already
    *   find-or-create by email, so they reuse this row and attach the auth method, then accept the
@@ -406,10 +439,24 @@ export class UserService {
   async findOrCreateInvitedByEmail(data: { email: string }): Promise<UserAuthRecord> {
     const existing = await this.findByEmail(data.email);
     if (existing && !existing.deleted_at) return existing;
-    return this.createFromOAuth({
-      email: data.email,
-      is_email_verified: false,
-    });
+    try {
+      return await this.createFromOAuth({
+        email: data.email,
+        is_email_verified: false,
+      });
+    } catch (error) {
+      // A concurrent invite of the same new email won the create race; the unique-email index aborted
+      // (and rolled back) this insert. Re-fetch on a fresh connection and converge on the existing
+      // user — the winner created it, so both invites land on the one login.
+      if (
+        isPostgresUniqueViolation(error) &&
+        getPostgresConstraintName(error) === USER_EMAIL_UNIQUE_INDEX
+      ) {
+        const winner = await this.findByEmail(data.email);
+        if (winner && !winner.deleted_at) return winner;
+      }
+      throw error;
+    }
   }
 
   /**
@@ -720,14 +767,16 @@ export class UserService {
     }
     const user = await withAppDatabaseContext({
       scope,
-      callback: () =>
-        this.repository.update(
+      callback: async () => {
+        if (avatarKey) await this.lockConfirmedAvatarUpload({ publicId, avatarKey });
+        return this.repository.update(
           publicId,
           omitUndefined({
             ...profileFields,
             ...(avatarUrl !== undefined ? { avatar_url: avatarUrl } : {}),
           }),
-        ),
+        );
+      },
     });
     if (!user) throw new NotFoundError('User');
     // Reclaim the previous owned avatar object when the avatar changed (storage leak / GDPR).
@@ -774,6 +823,29 @@ export class UserService {
     await this.softDeleteUserWithOffboarding(public_id);
   }
 
+  /**
+   * Re-checks, inside the unit of work that writes `avatar_url`, that `avatarKey` is still the
+   * person's confirmed upload, and holds its row `FOR SHARE` until that write commits: a delete of
+   * the upload (which takes the row `FOR UPDATE` and refuses an upload in use) then either waits
+   * and sees the profile photo, or ran first and this re-check finds the upload gone.
+   * Call it only inside `withAppDatabaseContext`.
+   */
+  private async lockConfirmedAvatarUpload({
+    publicId,
+    avatarKey,
+  }: {
+    publicId: string;
+    avatarKey: string;
+  }): Promise<void> {
+    const owner = await this.repository.findByPublicId(publicId);
+    if (!owner) throw new NotFoundError('User');
+    await this.offboardingUploadService!.assertKeyConfirmedForOwner({
+      fileKey: avatarKey,
+      userInternalId: owner.id,
+      lockForShare: true,
+    });
+  }
+
   async uploadAvatar({ publicId, body }: { publicId: string; body: unknown }): Promise<UserOutput> {
     const { avatar_key: avatarKey } = validateUploadAvatar(body);
     await this.assertAvatarObjectInStorage({ avatarKey, ownerPublicId: publicId });
@@ -783,7 +855,10 @@ export class UserService {
     });
     const user = await withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: publicId }),
-      callback: () => this.repository.update(publicId, { avatar_url: avatarKey }),
+      callback: async () => {
+        await this.lockConfirmedAvatarUpload({ publicId, avatarKey });
+        return this.repository.update(publicId, { avatar_url: avatarKey });
+      },
     });
     if (!user) throw new NotFoundError('User');
     // Reclaim the PREVIOUS owned avatar object now the new one is attached — otherwise replacing an

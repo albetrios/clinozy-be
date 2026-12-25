@@ -24,7 +24,6 @@ import { captureMessage } from '@/infrastructure/observability/sentry/sentry.js'
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { incrementWithExpiryOnFirst } from '@/shared/utils/infrastructure/redis-counter.util.js';
 import type { UserService } from '@/domains/user/user.service.js';
-import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import type { AuthSessionService } from './sub-domains/auth-session/auth-session.service.js';
 import {
   findSessionLapse,
@@ -39,9 +38,9 @@ import {
   findUserActiveOrganizationByPublicId,
   findUserActiveOrganizationPublicIdByInternalId,
   ensurePersonalOrganization,
-  resolvePersonalOrganizationPublicId,
 } from '@/domains/tenancy/sub-domains/organization/resolve-active-organization.js';
 import { organizationRequiresMfa } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-mfa-policy.js';
+import { withoutUnmetOrganizationMfa } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-mfa-active-organization.js';
 import type { UserAuthRecord } from '@/domains/user/user.types.js';
 import {
   PRINCIPAL_SCOPE,
@@ -57,8 +56,8 @@ const IP_FAILED_LOGIN_KEY_PREFIX = 'auth:failed_login:ip:';
  *
  * @remarks
  * - **Algorithm:** the password branch returns `{ access_token, session_public_id }`;
- *   when MFA is required by user opt-in or organization policy, the password is consumed
- *   without issuing a JWT and a Redis-backed MFA session token is returned instead.
+ *   when the user has MFA on, the password is consumed without issuing a JWT and a
+ *   Redis-backed MFA session token is returned instead.
  * - **Failure modes:** consumers should disambiguate via the `mfa_required` field before
  *   reading either union arm.
  * - **Side effects:** none — purely the result shape.
@@ -94,8 +93,7 @@ export interface PasswordResetResult {
  * @remarks
  * - **Algorithm:** lookup user by email, verify password (argon2 with optional rehash),
  *   then either issue a JWT + persisted session or return an `mfa_required` token when MFA
- *   is enabled on the user or required by organization policy via
- *   {@link OrganizationSettingsService.userHasOrganizationRequiringMfa}. The account-lockout
+ *   is enabled on the user ({@link completeFirstFactorAuth}). The account-lockout
  *   window is checked *after* password verification so a correct credential always bypasses
  *   it — the lock only rejects further failed attempts, preventing a victim-account DoS.
  * - **Failure modes:** disposable-email check throws `ValidationError`; bad password,
@@ -117,7 +115,6 @@ export class AuthService {
     private readonly userService: UserService,
     private readonly authSessionService: AuthSessionService,
     private readonly mfaService: MfaService,
-    private readonly organizationSettingsService: OrganizationSettingsService,
     private readonly redis: Redis,
     private readonly authMethodService: AuthMethodService,
   ) {}
@@ -299,7 +296,6 @@ export class AuthService {
       },
       ipAddress,
       userAgent,
-      organizationSettingsService: this.organizationSettingsService,
       mfaService: this.mfaService,
       authSessionService: this.authSessionService,
       // Non-pinned path: self-heal a missing personal organization into the token (item #5).
@@ -348,7 +344,6 @@ export class AuthService {
       },
       ipAddress,
       userAgent,
-      organizationSettingsService: this.organizationSettingsService,
       mfaService: this.mfaService,
       authSessionService: this.authSessionService,
       // Non-pinned path: self-heal a missing personal organization into the token (item #5).
@@ -418,7 +413,7 @@ export class AuthService {
     if (!user) throw new UnauthorizedError('errors:userNotFound');
 
     if (user.status !== 'ACTIVE') {
-      throw new UnauthorizedError('errors:accountNotActive');
+      throw new UnauthorizedError('errors:accountNotActive').withReason('account_not_active');
     }
 
     // audit-#3: preserve the organization the caller switched to. The selected organization is
@@ -435,7 +430,7 @@ export class AuthService {
               organizationInternalId,
             })
           : undefined;
-      const organizationPublicId = await this.withoutUnmetOrganizationMfa({
+      const organizationPublicId = await withoutUnmetOrganizationMfa({
         userId: user.id,
         organizationPublicId:
           persistedOrganizationPublicId ??
@@ -513,7 +508,8 @@ export class AuthService {
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: userPublicId }),
       callback: async () => {
         const record = await this.userService.requireUserRecordByPublicId(userPublicId);
-        if (record.status !== 'ACTIVE') throw new UnauthorizedError('errors:accountNotActive');
+        if (record.status !== 'ACTIVE')
+          throw new UnauthorizedError('errors:accountNotActive').withReason('account_not_active');
         const organization = await findUserActiveOrganizationByPublicId({
           userInternalId: record.id,
           organizationPublicId,
@@ -551,46 +547,14 @@ export class AuthService {
     sessionPublicId: string;
   }): Promise<{ access_token: string; organization_public_id: string }> {
     const user = await this.userService.requireUserRecordByPublicId(userPublicId);
-    if (user.status !== 'ACTIVE') throw new UnauthorizedError('errors:accountNotActive');
+    if (user.status !== 'ACTIVE')
+      throw new UnauthorizedError('errors:accountNotActive').withReason('account_not_active');
     // Self-heal: provision the personal organization on demand when personal is enabled but missing,
     // so this can no longer 404 for a personal-enabled deployment. Returns undefined only when
     // personal organizations are disabled → 404 as before.
     const personal = await ensurePersonalOrganization(user);
     if (!personal) throw new NotFoundError('Personal organization');
     return this.mintForActiveOrganization({ user, sessionPublicId, organization: personal });
-  }
-
-  /**
-   * Refresh must never mint authority over an organization whose security policy requires MFA
-   * for a session that has not proved a second factor — the case of an invitation accepted after
-   * a first-factor login, or a policy turned on later. Such an organization is replaced by the
-   * user's personal organization when that one does not require MFA, otherwise by none; once the
-   * session completes MFA (step-up), the next refresh returns to the persisted organization.
-   */
-  private async withoutUnmetOrganizationMfa(options: {
-    userId: number;
-    organizationPublicId: string | undefined;
-    sessionMfaVerified: boolean;
-  }): Promise<string | undefined> {
-    const { organizationPublicId } = options;
-    if (
-      !organizationPublicId ||
-      options.sessionMfaVerified ||
-      !(await organizationRequiresMfa(organizationPublicId))
-    ) {
-      return organizationPublicId;
-    }
-    const personalOrganizationPublicId = await resolvePersonalOrganizationPublicId({
-      ownerUserInternalId: options.userId,
-    });
-    if (
-      personalOrganizationPublicId &&
-      personalOrganizationPublicId !== organizationPublicId &&
-      !(await organizationRequiresMfa(personalOrganizationPublicId))
-    ) {
-      return personalOrganizationPublicId;
-    }
-    return undefined;
   }
 
   /**

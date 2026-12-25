@@ -92,6 +92,25 @@ Environment:
 
 MFA recovery codes (10 single-use) remain under the MFA sub-domain for TOTP backup.
 
+## Step-up
+
+Sensitive changes need a step-up on **this** session within `RECENT_STEP_UP_TTL_SECONDS` (10 minutes). A refusal is a **403** whose `error.reason` says what is missing — `recent_step_up_required`, `strong_step_up_required` or `second_factor_not_settled`; clients branch on it, never on the translated text.
+
+| Window factor | Opened by | Strength |
+| ------------- | --------- | -------- |
+| `password` | `POST /api/v1/auth/step-up` with the password (an account without MFA) | strong |
+| `mfa` | `POST /api/v1/auth/me/mfa/verify` with a settled authenticator app | strong |
+| `email_code` | `POST /api/v1/auth/step-up` with an emailed code (a passwordless account without MFA) | weak |
+| `provisional_mfa` | `POST /api/v1/auth/me/mfa/verify` with an app that is not settled yet | weak |
+
+A weak window is enough to add an authenticator app or a passkey, not for a destructive change (revoke a session, remove a sign-in way, a passkey or an MFA method, delete or suspend a user).
+
+**Settling a new authenticator app.** An app added under an `email_code` or `provisional_mfa` window — or with no readable window (fail closed) — is not settled: it carries `provisional_until` (now + 72 hours, `PROVISIONAL_FACTOR_PERIOD_SECONDS`) and `enrolled_on_session_public_id`, and stays weak until that time passes, and always on the session that added it. One added under `password` or `mfa` is settled at once.
+
+**Removing the last MFA method** clears `mfa_verified_at` on every session of the person in the same transaction, so no later switch or refresh mints `amr: ['mfa']`.
+
+**An organization that requires MFA** never locks a member without MFA out: they are signed in with that organization left out of the token, and it stays closed (**403** `mfa_required`) until they set MFA up. A person with MFA always gets the MFA step.
+
 ## Related
 
 - [frontend-auth-guide.md](../api/frontend-auth-guide.md) — frontend SPA integration (Bearer + reactive refresh, headers, organization switching)

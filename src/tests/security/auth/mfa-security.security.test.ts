@@ -1,4 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { generate as generateTotpCode, generateSecret } from 'otplib';
+import { auth_methods } from '@/domains/auth/sub-domains/auth-method/auth-method.schema.js';
+import {
+  MAX_MFA_VERIFICATION_ATTEMPTS,
+  MFA_VERIFICATION_LOCKOUT_TTL_SECONDS,
+} from '@/shared/constants/index.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { encryptFieldSecret } from '@/shared/utils/security/field-secret-encryption.util.js';
+import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
@@ -16,6 +25,11 @@ import {
 import { TENANCY_PERMISSIONS } from '@/domains/tenancy/tenancy.permissions.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import type { FastifyInstance } from 'fastify';
+
+/** The error envelope's stable `reason`. */
+function errorReason(response: { json: () => unknown }): string | undefined {
+  return (response.json() as { error?: { reason?: string } }).error?.reason;
+}
 
 /**
  * MFA security tests — verify that the TOTP verify endpoint rejects wrong
@@ -168,6 +182,47 @@ describe('Security: MFA', () => {
 
       // Redis key not found → verifyMfaSession throws → 401
       expect(response.statusCode).toBe(401);
+      expect(errorReason(response)).toBe('mfa_session_invalid');
+    });
+
+    // NEGATIVE — the lock on guessed codes says so, and for how long
+    it('answers 401 mfa_code_wrong per wrong code, then 429 mfa_locked with Retry-After — for the right code too', async () => {
+      const user = await createTestUser({ isEmailVerified: true });
+      const secret = generateSecret();
+      await getOperatorDatabase()
+        .insert(auth_methods)
+        .values({
+          public_id: generatePublicId('authMethod'),
+          user_id: user.id,
+          method_type: 'MFA_TOTP',
+          encrypted_secret: encryptFieldSecret(secret),
+          verified_at: new Date(),
+        });
+      const rightCode = await generateTotpCode({ secret });
+      const wrongCode = rightCode === '000000' ? '111111' : '000000';
+      /** Each try spends its MFA session token, so each gets a fresh one (a new first factor). */
+      const answerChallenge = async (totpCode: string) =>
+        injectUnauthenticated(app, {
+          method: 'POST',
+          url: testApiPath('/auth/mfa/login'),
+          payload: {
+            mfa_session_token: await app.authDomain.mfaService.createMfaSession(user.public_id),
+            totp_code: totpCode,
+          },
+        });
+
+      for (let attempt = 1; attempt <= MAX_MFA_VERIFICATION_ATTEMPTS; attempt += 1) {
+        const wrong = await answerChallenge(wrongCode);
+        expect(wrong.statusCode, wrong.body).toBe(401);
+        expect(errorReason(wrong)).toBe('mfa_code_wrong');
+      }
+
+      const locked = await answerChallenge(rightCode);
+      expect(locked.statusCode, locked.body).toBe(429);
+      expect(errorReason(locked)).toBe('mfa_locked');
+      const retryAfterSeconds = Number(locked.headers['retry-after']);
+      expect(retryAfterSeconds).toBeGreaterThan(0);
+      expect(retryAfterSeconds).toBeLessThanOrEqual(MFA_VERIFICATION_LOCKOUT_TTL_SECONDS);
     });
 
     // NEGATIVE — empty body returns 400

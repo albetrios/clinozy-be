@@ -311,7 +311,6 @@
   "onlyOwnerCanTransfer": "Only the organization owner can transfer ownership",
   "onlyOwnerCanDeleteOrganization": "Only the organization owner can delete the organization",
   "onlyOwnerCanChangeOrganizationStatus": "Only the organization owner can change the organization's status",
-  "oauthProviderNotConfigured": "OAuth provider \"{{provider}}\" is not configured.",
   "googleOAuthNotConfigured": "Google OAuth credentials are not configured.",
   "oauthProviderUnavailable": "Sign-in with this provider is temporarily unavailable. Please try again.",
   "googleExchangeFailed": "Failed to exchange Google authorization code",
@@ -333,7 +332,6 @@
   "mfaInvalidOrExpiredCode": "Invalid or expired code",
   "mfaInvalidOrExpiredSession": "Invalid or expired MFA session. Please log in again.",
   "mfaInvalidOrExpiredRecoveryCode": "Invalid or already-used recovery code",
-  "mfaMethodNotFound": "MFA method not found",
   "mfaNotTotpMethod": "Not an MFA method",
   "mfaOnlyTotpSupported": "Only MFA_TOTP is supported",
   "mfaEnrollExpired": "MFA enrollment has expired or was not started. Please restart the enrollment flow.",
@@ -356,6 +354,11 @@
   "uploadFileSizeExceeded": "File size {{fileSize}} exceeds maximum {{maxSize}} bytes for purpose \"{{purpose}}\"",
   "uploadPendingQuotaExceeded": "Too many pending uploads ({{pending}} of {{limit}}). Confirm or wait for the sweeper to reconcile before requesting another upload URL.",
   "uploadNotPending": "Upload is not awaiting confirmation",
+  "mfaCodeWrong": "That code is not right. Check your authenticator app and try again.",
+  "mfaLocked": "Too many wrong codes. Wait a few minutes, then try again or use a recovery code.",
+  "emailCodeAlreadyAdded": "You already have signing in with an email code.",
+  "uploadInUseAsOrganizationLogo": "This file is the clinic logo, so it cannot be deleted. Change or remove the logo first.",
+  "uploadInUseAsProfilePhoto": "This file is a profile photo, so it cannot be deleted. Change or remove the profile photo first.",
   "uploadChangedDuringConfirm": "The uploaded file changed while it was being confirmed. Confirm the upload again.",
   "uploadVerificationFailed": "Uploaded object could not be verified against its declared type and size",
   "webhookUrlInvalid": "Invalid webhook URL format",
@@ -541,6 +544,7 @@
     "Stock item": "Stock item",
     "Stock item movement": "Stock item movement",
     "Stock purchase": "Stock purchase",
-    "Stock vendor": "Stock vendor"
+    "Stock vendor": "Stock vendor",
+    "Two-factor method": "Two-factor method"
   }
 }

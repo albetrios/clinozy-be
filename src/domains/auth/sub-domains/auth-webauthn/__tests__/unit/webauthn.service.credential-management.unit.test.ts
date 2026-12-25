@@ -63,7 +63,6 @@ describe('WebauthnService — passkey management (sec-r5-M3)', () => {
     credentialRepository,
     {} as never,
     {} as never,
-    {} as never,
     authMethodService,
   );
 

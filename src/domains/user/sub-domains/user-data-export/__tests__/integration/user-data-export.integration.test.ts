@@ -18,6 +18,14 @@ import {
   createMembership,
 } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { TENANCY_PERMISSIONS } from '@/domains/tenancy/tenancy.permissions.js';
+import { provisionOrganizationWithOwner } from '@/domains/tenancy/sub-domains/organization/organization-provisioning.js';
+import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
+import {
+  PRINCIPAL_SCOPE,
+  withAppDatabaseContext,
+} from '@/infrastructure/database/contexts/database-context.js';
+import { createObjectStoragePortMock } from '@/tests/helpers/object-storage-mock.helper.js';
+import { createDomainContainers } from '@/worker-containers.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import type { FastifyInstance } from 'fastify';
 
@@ -61,6 +69,90 @@ describe('User Data Export Sub-Domain — Integration', () => {
   beforeEach(async () => {
     await cleanupDatabase();
     await seedPermissions(TENANCY_PERMISSION_CODES);
+  });
+
+  describe('the export file: each clinic names the role', () => {
+    it('names the main role by name, with the membership status beside it', async () => {
+      const person = await createTestUser();
+      const otherOwner = await createTestUser();
+      const suffix = generatePublicId('organization').slice(4, 14);
+      const { organization: ownClinic } = await provisionOrganizationWithOwner({
+        name: 'Export Own Clinic',
+        slug: `export-own-${suffix}`,
+        type: 'TEAM',
+        ownerUserId: person.id,
+      });
+      const otherClinic = await createTestOrganization({ ownerUserId: otherOwner.id });
+      const role = await createRoleWithPermissions({
+        organizationId: otherClinic.id,
+        name: 'Front Desk',
+        permissionCodes: [TENANCY_PERMISSIONS.MEMBERSHIP_READ],
+      });
+      await createMembership({
+        userId: person.id,
+        organizationId: otherClinic.id,
+        roleId: role.id,
+      });
+      const service = createDomainContainers(createObjectStoragePortMock()).userDomain
+        .userDataExportService;
+
+      // As the worker calls it — no context open: the membership service opens the person's user
+      // scope, where tenancy.roles is behind the organization-only policy, so the role name must
+      // come through the SECURITY DEFINER reader.
+      const exported = await service.buildExportPayload(person.public_id);
+
+      const bySlug = new Map(exported.organizations.map((entry) => [entry.slug, entry]));
+      expect(bySlug.get(ownClinic.slug)).toMatchObject({
+        name: 'Export Own Clinic',
+        role: 'Owner',
+        status: 'active',
+      });
+      expect(bySlug.get(otherClinic.slug)).toMatchObject({ role: 'Front Desk', status: 'active' });
+    });
+
+    it("reads the role of a suspended and of an invited membership, and nobody else's", async () => {
+      const person = await createTestUser();
+      const otherOwner = await createTestUser();
+      /** A clinic where the person holds the Front Desk role with `status`. */
+      const clinicWithRole = async (status: string) => {
+        const organization = await createTestOrganization({ ownerUserId: otherOwner.id });
+        const role = await createRoleWithPermissions({
+          organizationId: organization.id,
+          name: 'Front Desk',
+          permissionCodes: [TENANCY_PERMISSIONS.MEMBERSHIP_READ],
+        });
+        await createMembership({
+          userId: person.id,
+          organizationId: organization.id,
+          roleId: role.id,
+          status,
+        });
+        return organization;
+      };
+      const suspendedClinic = await clinicWithRole(MEMBERSHIP_STATUS.SUSPENDED);
+      const invitedClinic = await clinicWithRole(MEMBERSHIP_STATUS.INVITED);
+      const { organizationService } = createDomainContainers(
+        createObjectStoragePortMock(),
+      ).tenancyDomain;
+
+      const readMainRoles = (userPublicId: string) =>
+        withAppDatabaseContext({
+          scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId }),
+          callback: () =>
+            organizationService.resolveMainRolesForUser({
+              userPublicId,
+              organizationIds: [suspendedClinic.id, invitedClinic.id],
+            }),
+        });
+
+      const roles = await readMainRoles(person.public_id);
+      expect(roles.map((row) => row.role_name)).toEqual(['Front Desk', 'Front Desk']);
+      expect(new Set(roles.map((row) => row.organization_id))).toEqual(
+        new Set([suspendedClinic.id, invitedClinic.id]),
+      );
+      const stranger = await createTestUser();
+      expect(await readMainRoles(stranger.public_id)).toEqual([]);
+    });
   });
 
   describe('POST /api/v1/users/me/data-export', () => {

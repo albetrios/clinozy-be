@@ -217,7 +217,9 @@ read it.
 When the session hasn't proved MFA, you get `403` with `error.reason: "mfa_required"` from:
 
 - `POST /auth/switch-to-organization` — e.g. right after accepting an invitation into a team that
-  requires MFA, when the user logged in without it;
+  requires MFA, when the user logged in without it, or after a person **without 2FA** signed in
+  (sign-in never asks them for a code they do not have: it leaves that clinic out of the token,
+  so the token names their personal organization, or none);
 - any organization route — e.g. the organization turned MFA on after the user logged in.
 
 And `POST /auth/refresh` will not keep that organization in the new token — it falls back to the
@@ -228,7 +230,7 @@ The recovery is the same in every case:
 1. `is_mfa_enabled` true → collect a code and call `POST /auth/me/mfa/verify { code }`.
    `is_mfa_enabled` false → enroll: `POST /auth/me/mfa/enroll` then
    `POST /auth/me/mfa/enroll/confirm { code }`. Both enroll calls need a recent step-up; if they
-   answer `403 errors:recentStepUpRequired`, re-authenticate first.
+   answer `403` with `error.reason: "recent_step_up_required"`, re-authenticate first.
 2. Call `POST /auth/switch-to-organization { organization_id }` again. The new token carries
    `amr: ["mfa"]`, and the same session keeps it for later switches and refreshes.
 3. Retry the request that failed.
@@ -243,18 +245,20 @@ transferring ownership (`POST /tenancy/organization/transfer-ownership`), deleti
 `status` — the owner's alone, like deleting it) need a recent step-up on **this** session, valid for 10 minutes:
 `POST /auth/step-up` with the password (a passwordless account without MFA uses an emailed code), or an
 MFA verification for an MFA user. Without it they answer
-`403 errors:recentStepUpRequired` — ask the user to confirm who they are, then retry. A stolen access
+`403` with `error.reason: "recent_step_up_required"` — ask the user to confirm who they are, then retry. A stolen access
 token alone can therefore not erase an account or an organization.
 
 **Client checklist (clinozy-fe).** Each of the calls above needs the same wrapper:
 
-1. Send the request. On `403` with `errors:recentStepUpRequired`, keep the request and open a
-   "confirm it's you" prompt; any other status is handled as before.
+1. Send the request. On `403` with `error.reason` `recent_step_up_required` or
+   `strong_step_up_required`, keep the request and open a "confirm it's you" prompt; any other
+   status is handled as before. Read the reason, never the `detail` text: it is translated. On
+   `second_factor_not_settled` a new code cannot help — the 2FA app settles 72 hours after it was added.
 2. Step up on the current session, by the account's kind (`GET /auth/me` / `GET /auth/me/context`):
    - MFA enabled → `POST /auth/me/mfa/verify { code }` (TOTP or recovery code). A password here is
-     refused with `403 errors:mfaStepUpRequired`.
+     refused with `403` `mfa_step_up_required`.
    - has a password → `POST /auth/step-up { password }`. A wrong password is `401`; an email code is
-     refused with `403 errors:passwordStepUpRequired`.
+     refused with `403` `password_step_up_required`.
    - passwordless, no MFA → `POST /auth/email/send-code { email }` (one code per 60 s), then
      `POST /auth/step-up { code }`.
 3. Retry the original request once. The window lasts 10 minutes on this session only — a token
@@ -273,7 +277,7 @@ sequenceDiagram
   participant API as clinozy-be
   Note over FE,API: step 1 — obtain an access token (any entry flow below)
   FE->>API: POST /auth/login  [or email verification-code login / oauth callback / passkey verify / refresh]
-  alt user has MFA, or organization policy requires it
+  alt user has MFA
     API-->>FE: 200 { mfa_required: true, mfa_session_token }
     FE->>API: POST /auth/mfa/login { mfa_session_token, totp_code }
   end
@@ -287,7 +291,7 @@ sequenceDiagram
 The first-factor entry points (`login`, `email/send-code`, `email/login`, `oauth/.../callback`, `webauthn/authenticate/verify`, `password/reset`) all return the **same discriminated body** — branch on the field, **not** the HTTP status (every POST here is `200`):
 
 - `{ access_token, session_id }` → logged in; store the token and call `GET /auth/me/context`.
-- `{ mfa_required: true, mfa_session_token }` → collect a TOTP or recovery code and call `POST /auth/mfa/login`, which then returns `{ access_token, session_id }`.
+- `{ mfa_required: true, mfa_session_token }` → collect a TOTP or recovery code and call `POST /auth/mfa/login`, which then returns `{ access_token, session_id }`. A wrong code is `401` `mfa_code_wrong`; after too many wrong TOTP codes it is `429` `mfa_locked` — show the wait from `Retry-After` and offer a recovery code. Either way the token is spent: start again from the first factor. Only a person **with** 2FA gets this; a person without 2FA in a clinic that requires it is signed in, without that clinic in the token ([Organizations that require MFA](#organizations-that-require-mfa)).
 
 | Entry flow | API call sequence (in order) | Terminal success body | Calls to dashboard |
 |------------|------------------------------|-----------------------|--------------------|

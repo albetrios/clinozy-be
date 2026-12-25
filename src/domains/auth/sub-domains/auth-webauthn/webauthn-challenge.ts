@@ -1,7 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import type { Redis } from 'ioredis';
 import { WEBAUTHN_CHALLENGE_TTL_SECONDS } from '@/shared/constants/index.js';
-import { UnauthorizedError } from '@/shared/errors/index.js';
+import {
+  fieldValidationError,
+  UnauthorizedError,
+  type ValidationError,
+} from '@/shared/errors/index.js';
 
 /** Redis key prefix for short-lived WebAuthn challenge handles paired with `simplewebauthn` ceremonies. */
 export const WEBAUTHN_CHALLENGE_KEY_PREFIX = 'webauthn:challenge:';
@@ -56,7 +60,24 @@ export async function createWebauthnChallenge({
   return challengeToken;
 }
 
-/** Single-use lookup of a WebAuthn challenge: atomically reads-and-deletes the Redis entry (`GETDEL`), parses the JSON payload, and verifies the ceremony kind matches; throws `UnauthorizedError` (`errors:webauthnInvalidChallenge`) on any mismatch. The atomic consume guarantees only one of two concurrent verifies can read a non-null value, preventing challenge replay in a GET-then-DEL race. */
+/**
+ * The refusal of a missing, spent, expired or mismatched WebAuthn challenge.
+ *
+ * @remarks
+ * - **Algorithm:** `400` on `challenge_token` for a registration — the person adding a passkey is
+ *   signed in, and the website reads a 401 as "signed out"; `401` for an authentication, which is a
+ *   signed-out sign-in.
+ */
+export function invalidWebauthnChallengeError(
+  kind: WebauthnChallengeKind,
+): UnauthorizedError | ValidationError {
+  const messageKey = 'errors:webauthnInvalidChallenge';
+  return kind === 'registration'
+    ? fieldValidationError({ field: 'challenge_token', messageKey })
+    : new UnauthorizedError(messageKey);
+}
+
+/** Single-use lookup of a WebAuthn challenge: atomically reads-and-deletes the Redis entry (`GETDEL`), parses the JSON payload, and verifies the ceremony kind matches; throws {@link invalidWebauthnChallengeError} on any mismatch. The atomic consume guarantees only one of two concurrent verifies can read a non-null value, preventing challenge replay in a GET-then-DEL race. */
 export async function consumeWebauthnChallenge({
   redis,
   challengeToken,
@@ -67,23 +88,23 @@ export async function consumeWebauthnChallenge({
   expectedKind: WebauthnChallengeKind;
 }): Promise<WebauthnChallengePayload> {
   if (!challengeToken || challengeToken.length === 0) {
-    throw new UnauthorizedError('errors:webauthnInvalidChallenge');
+    throw invalidWebauthnChallengeError(expectedKind);
   }
 
   const storedPayloadRaw = await redis.getdel(`${WEBAUTHN_CHALLENGE_KEY_PREFIX}${challengeToken}`);
   if (!storedPayloadRaw) {
-    throw new UnauthorizedError('errors:webauthnInvalidChallenge');
+    throw invalidWebauthnChallengeError(expectedKind);
   }
 
   let storedPayload: unknown;
   try {
     storedPayload = JSON.parse(storedPayloadRaw);
   } catch {
-    throw new UnauthorizedError('errors:webauthnInvalidChallenge');
+    throw invalidWebauthnChallengeError(expectedKind);
   }
 
   if (!isWebauthnChallengePayload(storedPayload) || storedPayload.kind !== expectedKind) {
-    throw new UnauthorizedError('errors:webauthnInvalidChallenge');
+    throw invalidWebauthnChallengeError(expectedKind);
   }
 
   return storedPayload;

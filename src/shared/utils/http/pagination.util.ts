@@ -158,9 +158,10 @@ export function parseListCursor(after: string | undefined): ParsedListCursor | n
 /**
  * Projects the PostgreSQL timestamp as UTC ISO text without losing microseconds.
  * Select it as `cursor_created_at` alongside public row fields; serializers omit it.
- * The underlying timestamp remains the indexed ORDER BY and comparison column.
+ * The underlying timestamp remains the indexed ORDER BY and comparison column — a column, or a
+ * timestamp expression of a raw query.
  */
-export function cursorTimestampSelection(createdAtColumn: AnyColumn): SQL<string> {
+export function cursorTimestampSelection(createdAtColumn: AnyColumn | SQL): SQL<string> {
   return sql<string>`to_char(${createdAtColumn} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 }
 

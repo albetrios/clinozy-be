@@ -71,14 +71,12 @@ export function createAuthContainer({
     userService,
     authSessionService,
     mfaService,
-    organizationSettingsService,
     redisConnection,
     authMethodService,
   );
   const emailLoginService = new EmailLoginService(
     userService,
     verificationTokenRepository,
-    organizationSettingsService,
     mfaService,
     authSessionService,
     authMethodService,
@@ -90,7 +88,6 @@ export function createAuthContainer({
     authSessionService,
     webauthnCredentialRepository,
     redisConnection,
-    organizationSettingsService,
     mfaService,
     authMethodService,
   );
@@ -99,7 +96,6 @@ export function createAuthContainer({
     authMethodService,
     authSessionService,
     redisConnection,
-    organizationSettingsService,
     mfaService,
   );
 

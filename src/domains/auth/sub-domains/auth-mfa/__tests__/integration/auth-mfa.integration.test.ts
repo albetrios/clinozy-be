@@ -13,10 +13,21 @@ import { seedRecentStepUpForTestUser } from '@/tests/helpers/test-step-up.helper
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { auth_methods } from '@/domains/auth/sub-domains/auth-method/auth-method.schema.js';
+import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import { mail_outbox } from '@/infrastructure/mail/mail-outbox.schema.js';
 import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import { sessions } from '@/domains/auth/sub-domains/auth-session/auth-session.schema.js';
+
+/** The session's "proved a second factor" mark, read past RLS. */
+async function sessionMfaVerifiedAt(sessionPublicId: string): Promise<Date | null | undefined> {
+  const [row] = await getOperatorDatabase()
+    .select({ mfa_verified_at: sessions.mfa_verified_at })
+    .from(sessions)
+    .where(eq(sessions.public_id, sessionPublicId));
+  return row?.mfa_verified_at;
+}
 
 /** Codes each TOTP secret has already spent in this file — the server refuses a replayed code. */
 const spentTotpCodesBySecret = new Map<string, Set<string>>();
@@ -200,12 +211,9 @@ describe('MFA Sub-Domain — Integration', () => {
       expect(response.statusCode, response.body).toBe(400);
     });
 
-    it('refuses a well-formed but unknown method id without revealing whether it exists', async () => {
-      // NOTE: unlike the sibling passkey route (which 404s), `deleteMfa` raises
-      // UnauthorizedError('errors:mfaMethodNotFound') for a method that is unknown OR owned by
-      // someone else, so the observed status is 401. That is an anti-enumeration choice, but it
-      // is also an inconsistency with DELETE /auth/me/webauthn/credentials/:credential_id — this
-      // case pins today's real behaviour so a future alignment is a deliberate, visible change.
+    it('answers a well-formed but unknown method id 404 — never 401, the caller is signed in', async () => {
+      // A method that is unknown, gone or another person's answers the same 404 as the sibling passkey route — no existence leak, and no
+      // 401 that the website would read as "signed out".
       const user = await createTestUser({ isEmailVerified: true });
       const { token, sessionPublicId } = await generateTestTokenAndSession({
         userId: user.public_id,
@@ -217,9 +225,8 @@ describe('MFA Sub-Domain — Integration', () => {
         url: testApiPath(`/auth/me/mfa/${generatePublicId('authMethod')}`),
         token,
       });
-      expect(response.statusCode, response.body).toBe(401);
-      // Whatever the status, it must never be a success — the caller does not own this method.
-      expect(response.statusCode).not.toBe(204);
+      expect(response.statusCode, response.body).toBe(404);
+      expect((response.json() as { error: { code: string } }).error.code).toBe('not_found');
     });
 
     it('returns the declared 204 and the method disappears from GET /me/mfa', async () => {
@@ -248,6 +255,8 @@ describe('MFA Sub-Domain — Integration', () => {
         payload: { code: await generateTotpCode({ secret }) },
       });
       expect(confirm.statusCode, confirm.body).toBe(200);
+      // Confirming marked the session as having proved 2FA.
+      expect(await sessionMfaVerifiedAt(sessionPublicId)).toBeInstanceOf(Date);
 
       const enrolled = await injectAuthenticated(app, {
         method: 'GET',
@@ -265,6 +274,18 @@ describe('MFA Sub-Domain — Integration', () => {
       });
       expect(response.statusCode, response.body).toBe(204);
       expect(response.body).toBe('');
+      // With the last factor gone, no session keeps the 2FA mark (refresh and switch mint `amr`
+      // from it, so a clinic requiring 2FA would still admit it).
+      expect(await sessionMfaVerifiedAt(sessionPublicId)).toBeNull();
+      // A step-up that passed in another tab before the removal and marks only now finds no 2FA
+      // method under the credential lock — the session stays unmarked.
+      expect(
+        await app.authDomain.mfaService.markSessionSecondFactorProved({
+          userPublicId: user.public_id,
+          sessionPublicId,
+        }),
+      ).toBe(false);
+      expect(await sessionMfaVerifiedAt(sessionPublicId)).toBeNull();
 
       const afterDelete = await injectAuthenticated(app, {
         method: 'GET',
@@ -301,6 +322,58 @@ describe('MFA Sub-Domain — Integration', () => {
       });
       expect(response.statusCode, response.body).toBe(401);
     });
+
+    it('a wrong code is a 400 mfa_code_wrong on `code`, a spent stage 400 mfa_enroll_expired — never 401; the session stays', async () => {
+      const user = await createTestUser({ isEmailVerified: true });
+      const { token, sessionPublicId } = await generateTestTokenAndSession({
+        userId: user.public_id,
+      });
+      await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, 'password');
+
+      const enroll = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll'),
+        token,
+        payload: { method_type: 'MFA_TOTP' },
+      });
+      expect(enroll.statusCode, enroll.body).toBe(200);
+      const { secret } = (enroll.json() as { data: { secret: string } }).data;
+      const rightCode = await unspentTotpCode(secret);
+      const wrongCode = rightCode === '000000' ? '111111' : '000000';
+
+      type RefusalBody = {
+        error: { code: string; reason?: string; errors?: Array<{ field: string }> };
+      };
+      const wrong = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll/confirm'),
+        token,
+        payload: { code: wrongCode },
+      });
+      expect(wrong.statusCode, wrong.body).toBe(400);
+      const wrongError = (wrong.json() as RefusalBody).error;
+      expect(wrongError).toMatchObject({ code: 'invalid_field', reason: 'mfa_code_wrong' });
+      expect(wrongError.errors?.map((item) => item.field)).toEqual(['code']);
+
+      // The stage takes one try: the right code now finds nothing staged — still a 400.
+      const expired = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll/confirm'),
+        token,
+        payload: { code: rightCode },
+      });
+      expect(expired.statusCode, expired.body).toBe(400);
+      expect((expired.json() as RefusalBody).error.reason).toBe('mfa_enroll_expired');
+
+      // The session is untouched: the same bearer still reads, and 2FA stayed off.
+      const methods = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/auth/me/mfa'),
+        token,
+      });
+      expect(methods.statusCode, methods.body).toBe(200);
+      expect((methods.json() as { data: unknown[] }).data).toHaveLength(0);
+    });
   });
 
   describe('full TOTP ceremony (enroll → confirm → verify → mfa login)', () => {
@@ -335,15 +408,19 @@ describe('MFA Sub-Domain — Integration', () => {
       });
       expect(confirm.statusCode, confirm.body).toBe(200);
 
-      // The accepted enrollment code is spent: confirm has no staged enrollment left to match it,
-      // and verify treats it as a replay — both refuse with 401.
+      // The accepted enrollment code is spent: confirm has no staged enrollment left to match it
+      // (400 mfa_enroll_expired — the signed-in confirm never answers 401), and verify treats it as a
+      // replay (the step-up keeps its 401).
       const confirmReplay = await injectAuthenticated(app, {
         method: 'POST',
         url: testApiPath('/auth/me/mfa/enroll/confirm'),
         token,
         payload: { code: enrollmentCode },
       });
-      expect(confirmReplay.statusCode, confirmReplay.body).toBe(401);
+      expect(confirmReplay.statusCode, confirmReplay.body).toBe(400);
+      expect((confirmReplay.json() as { error: { reason?: string } }).error.reason).toBe(
+        'mfa_enroll_expired',
+      );
       const verifyReplay = await injectAuthenticated(app, {
         method: 'POST',
         url: testApiPath('/auth/me/mfa/verify'),
@@ -538,6 +615,123 @@ describe('MFA Sub-Domain — Integration', () => {
       const signedOut = await signOutEverywhereElse(token);
       expect(signedOut.statusCode, signedOut.body).toBe(204);
     });
+  });
+
+  /**
+   * An app added during a weak re-sign-in is not settled for 72 hours, and always on the session
+   * that added it. Marking only the email-code window let a 72-hour provisional factor turn into a
+   * settled one in minutes: add app A, verify with it, then add app B.
+   */
+  describe('an app enrolled under a not-settled window is provisional', () => {
+    /** Inits and confirms an authenticator app on `token`'s session; returns its secret. */
+    async function enrollApp(token: string): Promise<string> {
+      const enroll = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll'),
+        token,
+        payload: { method_type: 'MFA_TOTP' },
+      });
+      expect(enroll.statusCode, enroll.body).toBe(200);
+      const { secret } = (enroll.json() as { data: { secret: string } }).data;
+      const confirm = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/enroll/confirm'),
+        token,
+        payload: { code: await unspentTotpCode(secret) },
+      });
+      expect(confirm.statusCode, confirm.body).toBe(200);
+      return secret;
+    }
+
+    /** The live app's two "not settled" marks. */
+    async function liveAppMarks(userId: number) {
+      const [row] = await getOperatorDatabase()
+        .select({
+          provisionalUntil: auth_methods.provisional_until,
+          enrolledOn: auth_methods.enrolled_on_session_public_id,
+        })
+        .from(auth_methods)
+        .where(
+          and(
+            eq(auth_methods.user_id, userId),
+            eq(auth_methods.method_type, 'MFA_TOTP'),
+            isNull(auth_methods.revoked_at),
+          ),
+        );
+      return row;
+    }
+
+    async function verifyTotp(options: { token: string; code: string }) {
+      const verify = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/mfa/verify'),
+        token: options.token,
+        payload: { code: options.code },
+      });
+      expect(verify.statusCode, verify.body).toBe(200);
+    }
+
+    it('regression: app A under email_code → re-sign-in with A (provisional_mfa) → app B is provisional', async () => {
+      const user = await createTestUser({ isEmailVerified: true });
+      const adding = await generateTestTokenAndSession({ userId: user.public_id });
+      await seedRecentStepUpForTestUser(user.public_id, adding.sessionPublicId, 'email_code');
+
+      const secretA = await enrollApp(adding.token);
+      await verifyTotp({ token: adding.token, code: await unspentTotpCode(secretA) });
+      expect(await redisConnection.get(`step-up:${user.public_id}:${adding.sessionPublicId}`)).toBe(
+        'provisional_mfa',
+      );
+
+      // App B, added under the weak provisional_mfa window, replaces A — and is not settled.
+      const secretB = await enrollApp(adding.token);
+      const marks = await liveAppMarks(user.id);
+      expect(marks?.enrolledOn).toBe(adding.sessionPublicId);
+      const provisionalForMilliseconds = (marks?.provisionalUntil?.getTime() ?? 0) - Date.now();
+      expect(provisionalForMilliseconds).toBeGreaterThan(
+        (PROVISIONAL_FACTOR_PERIOD_SECONDS - 60) * 1000,
+      );
+
+      // On another session B's code opens only a weak window, which cannot sign out everywhere.
+      const other = await generateTestTokenAndSession({ userId: user.public_id });
+      await verifyTotp({ token: other.token, code: await unspentTotpCode(secretB) });
+      expect(await redisConnection.get(`step-up:${user.public_id}:${other.sessionPublicId}`)).toBe(
+        'provisional_mfa',
+      );
+      const signOutEverywhereElse = await injectAuthenticated(app, {
+        method: 'DELETE',
+        url: testApiPath('/auth/me/sessions'),
+        token: other.token,
+      });
+      expect(signOutEverywhereElse.statusCode, signOutEverywhereElse.body).toBe(403);
+    });
+
+    it.each(['email_code', 'provisional_mfa'] as const)(
+      'an app enrolled under a %s window carries both marks',
+      async (window) => {
+        const user = await createTestUser({ isEmailVerified: true });
+        const { token, sessionPublicId } = await generateTestTokenAndSession({
+          userId: user.public_id,
+        });
+        await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, window);
+        await enrollApp(token);
+        const marks = await liveAppMarks(user.id);
+        expect(marks?.enrolledOn).toBe(sessionPublicId);
+        expect(marks?.provisionalUntil).toBeInstanceOf(Date);
+      },
+    );
+
+    it.each(['mfa', 'password'] as const)(
+      'an app enrolled under a settled %s window is settled at once',
+      async (window) => {
+        const user = await createTestUser({ isEmailVerified: true });
+        const { token, sessionPublicId } = await generateTestTokenAndSession({
+          userId: user.public_id,
+        });
+        await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, window);
+        await enrollApp(token);
+        expect(await liveAppMarks(user.id)).toEqual({ provisionalUntil: null, enrolledOn: null });
+      },
+    );
   });
 
   describe('pre-hijacking guard: unverified email cannot seed a login factor', () => {

@@ -23,10 +23,6 @@ describe('EmailLoginService.login (one-time-code atomicity — audit-#12)', () =
   const userService = new UserService(userRepository, {} as never);
   const verificationTokenRepository = new VerificationTokenRepository();
 
-  const organizationSettingsServiceStub = {
-    userHasOrganizationRequiringMfa: vi.fn().mockResolvedValue(false),
-  };
-
   const redisStub = {
     eval: vi.fn().mockResolvedValue(1),
     del: vi.fn().mockResolvedValue(0),
@@ -36,7 +32,6 @@ describe('EmailLoginService.login (one-time-code atomicity — audit-#12)', () =
     return new EmailLoginService(
       userService,
       verificationTokenRepository,
-      organizationSettingsServiceStub as never,
       { createMfaSession: vi.fn() } as never,
       authSessionServiceStub as never,
       { isLoginMethodTurnedOff: vi.fn().mockResolvedValue(false) } as never,
