@@ -9,6 +9,7 @@ import {
   fieldValidationError,
   ForbiddenError,
   NotFoundError,
+  RateLimitedError,
   UnauthorizedError,
   type ValidationError,
 } from '@/shared/errors/index.js';
@@ -205,13 +206,16 @@ export class MfaService {
         token: parsed.totp_code,
         epochTolerance: MFA_TOTP_TOLERANCE_STEPS * TOTP_STEP_SECONDS,
       });
+      const codeWrongError = () =>
+        new UnauthorizedError('errors:mfaCodeWrong').withReason(MFA_CODE_WRONG_REASON);
       if (!result.valid) {
         // The attempt was already counted in consumeMfaVerificationAttempt above (route-audit-#4).
-        throw new UnauthorizedError(ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE);
+        throw codeWrongError();
       }
       await this.rejectReplayedTotpCode({
         userPublicId: user.public_id,
         totpCode: parsed.totp_code,
+        refusal: codeWrongError,
       });
       await withAppDatabaseContext({
         scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: user.public_id }),
@@ -234,7 +238,9 @@ export class MfaService {
         // reaudit-#3: a wrong recovery code does NOT increment the TOTP lockout counter,
         // so recovery attempts can never lock the user out of TOTP (or vice versa). Recovery
         // codes are bounded by the route rate limit + their own high entropy + single use.
-        throw new UnauthorizedError('errors:mfaInvalidOrExpiredRecoveryCode');
+        throw new UnauthorizedError('errors:mfaInvalidOrExpiredRecoveryCode').withReason(
+          MFA_CODE_WRONG_REASON,
+        );
       }
       verified = true;
       factor = 'recovery_code';
@@ -289,8 +295,11 @@ export class MfaService {
    * than the budget in one window. Now the `INCR` happens atomically UP FRONT and its returned
    * value gates the attempt, so concurrent requests get distinct counts and everything past the
    * budget is rejected. A successful verification clears the counter (see
-   * {@link clearMfaVerificationFailures}), so legitimate retries never lock out. The response
-   * stays the generic invalid-code error so the lockout is not an oracle; the lockout is logged.
+   * {@link clearMfaVerificationFailures}), so legitimate retries never lock out. Over the
+   * budget the sign-in step answers `429 mfa_locked` with `Retry-After` — before, it was the wrong-code
+   * error, so a person kept typing right codes that could not work; the first factor is already
+   * proved there, so it tells a stranger nothing. The step-up keeps the generic invalid-code `401`.
+   * The lockout is logged.
    */
   private async consumeMfaVerificationAttempt({
     userPublicId,
@@ -309,7 +318,22 @@ export class MfaService {
     });
     if (count > MAX_MFA_VERIFICATION_ATTEMPTS) {
       logger.warn({ userPublicId, flow }, 'auth.mfa.verification_locked_out');
+      if (flow === 'login') {
+        throw new RateLimitedError('errors:mfaLocked')
+          .withReason('mfa_locked')
+          .withRetryAfter(await this.remainingLockSeconds(key));
+      }
       throw new UnauthorizedError(ERROR_KEY_MFA_INVALID_OR_EXPIRED_CODE);
+    }
+  }
+
+  /** Seconds the lock counter at `key` has left; the full lock time when Redis cannot say. */
+  private async remainingLockSeconds(key: string): Promise<number> {
+    try {
+      const ttl = await this.redis.ttl(key);
+      return ttl > 0 ? ttl : MFA_VERIFICATION_LOCKOUT_TTL_SECONDS;
+    } catch {
+      return MFA_VERIFICATION_LOCKOUT_TTL_SECONDS;
     }
   }
 

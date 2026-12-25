@@ -291,7 +291,7 @@ sequenceDiagram
 The first-factor entry points (`login`, `email/send-code`, `email/login`, `oauth/.../callback`, `webauthn/authenticate/verify`, `password/reset`) all return the **same discriminated body** — branch on the field, **not** the HTTP status (every POST here is `200`):
 
 - `{ access_token, session_id }` → logged in; store the token and call `GET /auth/me/context`.
-- `{ mfa_required: true, mfa_session_token }` → collect a TOTP or recovery code and call `POST /auth/mfa/login`, which then returns `{ access_token, session_id }`. Only a person **with** 2FA gets this; a person without 2FA in a clinic that requires it is signed in, without that clinic in the token ([Organizations that require MFA](#organizations-that-require-mfa)).
+- `{ mfa_required: true, mfa_session_token }` → collect a TOTP or recovery code and call `POST /auth/mfa/login`, which then returns `{ access_token, session_id }`. A wrong code is `401` `mfa_code_wrong`; after too many wrong TOTP codes it is `429` `mfa_locked` — show the wait from `Retry-After` and offer a recovery code. Either way the token is spent: start again from the first factor. Only a person **with** 2FA gets this; a person without 2FA in a clinic that requires it is signed in, without that clinic in the token ([Organizations that require MFA](#organizations-that-require-mfa)).
 
 | Entry flow | API call sequence (in order) | Terminal success body | Calls to dashboard |
 |------------|------------------------------|-----------------------|--------------------|

@@ -48,6 +48,7 @@ vi.mock('@/domains/auth/shared/complete-first-factor-auth.js', () => ({
 
 describe('completeOAuthUserSession', () => {
   const userService = {
+    findById: vi.fn(),
     findByEmail: vi.fn().mockResolvedValue(null),
     createFromOAuth: vi.fn().mockResolvedValue({
       id: 1,
@@ -90,6 +91,7 @@ describe('completeOAuthUserSession', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     userService.findByEmail.mockResolvedValue(null);
+    userService.findById.mockResolvedValue(null);
     userService.updateEmailVerified.mockResolvedValue(null);
     authMethodService.findByProviderUserId.mockResolvedValue(null);
     authMethodService.hasActiveLoginCredential.mockResolvedValue(false);
@@ -109,7 +111,10 @@ describe('completeOAuthUserSession', () => {
     const error = await callCompleteOAuthUserSession().catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(ForbiddenError);
-    expect(error).toMatchObject({ messageKey: 'errors:loginMethodTurnedOff' });
+    expect(error).toMatchObject({
+      messageKey: 'errors:loginMethodTurnedOff',
+      reason: 'login_method_turned_off',
+    });
     expect(authMethodService.isLoginMethodTurnedOff).toHaveBeenCalledWith({
       userPublicId: 'owner_public',
       userId: 42,
@@ -121,7 +126,7 @@ describe('completeOAuthUserSession', () => {
   });
 
   it('A-5: an identity that is still linked never consults the removal check', async () => {
-    userService.findByEmail.mockResolvedValue({
+    userService.findById.mockResolvedValue({
       id: 42,
       public_id: 'owner_public',
       email: 'victim@example.com',
@@ -133,6 +138,8 @@ describe('completeOAuthUserSession', () => {
     await callCompleteOAuthUserSession();
 
     expect(authMethodService.isLoginMethodTurnedOff).not.toHaveBeenCalled();
+    // The provider account decides who signs in; the email it carries is not looked up.
+    expect(userService.findByEmail).not.toHaveBeenCalled();
   });
 
   it('blocks OAuth signup when disposable email is not allowed', async () => {
@@ -266,7 +273,7 @@ describe('completeOAuthUserSession', () => {
   });
 
   it('issues a session for a returning OAuth user even if the account email is unverified', async () => {
-    userService.findByEmail.mockResolvedValue({
+    userService.findById.mockResolvedValue({
       id: 42,
       public_id: 'returning_public',
       email: 'victim@example.com',

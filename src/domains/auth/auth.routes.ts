@@ -108,7 +108,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'List available OAuth providers',
         description:
-          'Returns a list of configured OAuth providers (e.g. Google, GitHub) available for login.',
+          'Returns the OAuth providers a person can sign in with here (Google, GitHub) — only those whose credentials are configured; starting another one is a 404.',
         tags: ['OAuth'],
       },
     },
@@ -176,7 +176,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Complete MFA during login',
         description:
-          'Completes the login flow for an MFA-enabled account. Requires the short-lived mfa_session_token issued by POST /auth/login after password verification, plus a valid TOTP or recovery code. Returns access and refresh tokens and sets the session cookie on success.',
+          'Completes the login flow for an MFA-enabled account. Requires the short-lived mfa_session_token issued by POST /auth/login after password verification, plus a valid TOTP or recovery code. Returns access and refresh tokens and sets the session cookie on success. A wrong code is a 401 with reason `mfa_code_wrong`; too many wrong TOTP codes answer 429 `mfa_locked` with `Retry-After` — a recovery code still works then.',
         tags: ['MFA'],
         body: MfaLoginVerifyDto,
       },

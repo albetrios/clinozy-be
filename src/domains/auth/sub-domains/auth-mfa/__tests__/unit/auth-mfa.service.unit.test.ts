@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NotFoundError, UnauthorizedError, ValidationError } from '@/shared/errors/index.js';
 import { TOTP_ISSUER } from '@/shared/constants/project-identity.constants.js';
-import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
+import {
+  MFA_VERIFICATION_LOCKOUT_TTL_SECONDS,
+  PROVISIONAL_FACTOR_PERIOD_SECONDS,
+} from '@/shared/constants/security.constants.js';
 import { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/auth-method.service.js';
@@ -113,6 +116,7 @@ describe('MfaService', () => {
   const redis = {
     set: vi.fn().mockResolvedValue('OK'),
     get: vi.fn().mockResolvedValue(null),
+    ttl: vi.fn().mockResolvedValue(900),
     getdel: vi.fn().mockResolvedValue(null),
     del: vi.fn().mockResolvedValue(1),
     incr: vi.fn().mockResolvedValue(1),
@@ -230,7 +234,7 @@ describe('MfaService', () => {
         body: { mfa_session_token: 'token', totp_code: '123456' },
         ipAddress: '127.0.0.1',
       }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
+    ).rejects.toMatchObject({ statusCode: 429, reason: 'mfa_locked' });
 
     // ...but the recovery (break-glass) code still works — the lockout does not gate it.
     const result = await service.verifyLoginMfa({
@@ -332,6 +336,49 @@ describe('MfaService', () => {
       'mfa:verify:fail:login:user_public',
       expect.any(String),
     );
+  });
+
+  it('a wrong or replayed TOTP code at the sign-in step answers mfa_code_wrong, still 401', async () => {
+    const { verify } = await import('otplib');
+    const signIn = () =>
+      service.verifyLoginMfa({
+        body: { mfa_session_token: 'token', totp_code: '000000' },
+        ipAddress: '127.0.0.1',
+      });
+    const refusal = {
+      statusCode: 401,
+      reason: 'mfa_code_wrong',
+      messageKey: 'errors:mfaCodeWrong',
+    };
+
+    vi.mocked(verify).mockResolvedValueOnce({ valid: false } as never);
+    await expect(signIn()).rejects.toMatchObject(refusal);
+
+    redis.set.mockResolvedValueOnce(null);
+    await expect(signIn()).rejects.toMatchObject(refusal);
+  });
+
+  it("over the limit the sign-in step answers 429 mfa_locked with the counter's remaining time", async () => {
+    const signIn = () =>
+      service.verifyLoginMfa({
+        body: { mfa_session_token: 'token', totp_code: '123456' },
+        ipAddress: '127.0.0.1',
+      });
+    redis.eval.mockResolvedValueOnce(11);
+    redis.ttl.mockResolvedValueOnce(420);
+    await expect(signIn()).rejects.toMatchObject({
+      statusCode: 429,
+      reason: 'mfa_locked',
+      retryAfterSeconds: 420,
+    });
+
+    // Redis cannot say: the full lock time.
+    redis.eval.mockResolvedValueOnce(11);
+    redis.ttl.mockRejectedValueOnce(new Error('redis unavailable'));
+    await expect(signIn()).rejects.toMatchObject({
+      reason: 'mfa_locked',
+      retryAfterSeconds: MFA_VERIFICATION_LOCKOUT_TTL_SECONDS,
+    });
   });
 
   it('A-8: the sign-in challenge and the step-up count on separate budgets', async () => {

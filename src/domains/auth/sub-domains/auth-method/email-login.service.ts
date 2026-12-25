@@ -457,7 +457,9 @@ export class EmailLoginService {
                 methodType: AUTH_METHOD_TYPE.EMAIL_CODE,
               })
             ) {
-              throw new ForbiddenError('errors:loginMethodTurnedOff');
+              throw new ForbiddenError('errors:loginMethodTurnedOff').withReason(
+                'login_method_turned_off',
+              );
             }
             // Completing the code proves the user controls this email, so mark it verified (parity with
             // OAuth, and the natural completion of email-code auto-signup).

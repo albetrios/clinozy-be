@@ -29,7 +29,7 @@ export function isOAuthProviderRejection(error: unknown): boolean {
  *
  * @remarks
  * - **Algorithm:** a 4xx refusing the code or token ({@link isOAuthProviderRejection}) → 401 with
- *   `rejectedMessageKey`; anything else (network, timeout, 5xx, throttling, a body that is not
+ *   `rejectedMessageKey`, reason `oauth_failed`; anything else (network, timeout, 5xx, throttling, a body that is not
  *   JSON) → 503 `errors:oauthProviderUnavailable`, so the client retries instead of telling the
  *   user their sign-in was refused.
  * - **Failure modes:** none — pure mapping; a non-outbound error passes through unchanged.
@@ -41,7 +41,7 @@ export function toOAuthProviderFailure({
   rejectedMessageKey,
 }: ToOAuthProviderFailureOptions): unknown {
   if (isOAuthProviderRejection(error)) {
-    return new UnauthorizedError(rejectedMessageKey);
+    return new UnauthorizedError(rejectedMessageKey).withReason('oauth_failed');
   }
   if (error instanceof ExternalServiceError) {
     return new ServiceUnavailableError('errors:oauthProviderUnavailable');

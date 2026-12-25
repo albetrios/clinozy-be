@@ -34,6 +34,11 @@ type GitHubEmail = {
   verified: boolean;
 };
 
+/** Whether GitHub sign-in can run: both the client id and the client secret are set. */
+export function isGitHubOAuthConfigured(): boolean {
+  return Boolean(env.OAUTH_GITHUB_CLIENT_ID && env.OAUTH_GITHUB_CLIENT_SECRET);
+}
+
 function getGitHubRedirectUri(): string {
   // The redirect URI is the SPA's provider-specific /callback/github page: the browser
   // lands there with `code`+`state`, and the SPA forwards them to this API's
@@ -117,7 +122,7 @@ export async function exchangeGitHubOAuthCode(
       'errors:githubTokenMissing',
       undefined,
       tokenData.error ?? 'GitHub token response missing access_token',
-    );
+    ).withReason('oauth_failed');
   }
 
   const authorizedInit = {
@@ -169,7 +174,7 @@ export async function exchangeGitHubOAuthCode(
     : undefined;
 
   if (!(primaryVerifiedEmail && userInfo.id)) {
-    throw new UnauthorizedError('errors:githubUserMissingVerifiedEmail');
+    throw new UnauthorizedError('errors:githubUserMissingVerifiedEmail').withReason('oauth_failed');
   }
 
   const email = primaryVerifiedEmail;
