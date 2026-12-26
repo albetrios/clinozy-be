@@ -17,6 +17,9 @@ branch. `NODE_ENV` is set by the deploy from that environment, not stored in the
 | ----------- | ------------------ | ---------- |
 | [production.json](production.json) | `production` | Required reviewers (enforced on a private repo only with GitHub Enterprise — otherwise `github:sync` skips them with a notice), deployment branches |
 | [development.json](development.json) | `development` | Deployment branches: the `main` branch only (`protectedBranches`, H-4) |
+| [production-restore-drill.json](production-restore-drill.json) | `production-restore-drill` (scoped) | Protected branches only — no reviewers, so the scheduled restore drills run unattended |
+
+**Scoped environments** (`scopedEnvironments` in [`tooling/setup/setup.config.json`](../../tooling/setup/setup.config.json)) are GitHub Environments that are not deploy targets: each takes a few `keys` from a deploy environment's `.env.<source>` file, which then stops pushing them, so every key lives in exactly one GitHub Environment. They have no `.env.<name>` file and no `NODE_ENV` value. `production-restore-drill` takes `MONTHLY_DATABASE_RESTORE_DRILL_NEON_API_KEY` from `.env.production`, so the restore drills reach the Neon key alone, without `production`'s approval gate or its other secrets. `pnpm github:sync production` syncs it too; `pnpm github:sync production-restore-drill` syncs it alone. See [backup-drills.md](../../docs/process/backup-drills.md#github-environment-secrets-required).
 
 **`development` allows the `main` branch only** (`deploymentBranchPolicy.protectedBranches`,
 H-4): it holds the development deploy's secrets and the release PAT (`RELEASE_PLEASE_TOKEN`), so no
@@ -27,16 +30,15 @@ half (which runs main's copy of its file, on `main`) reads the secret and runs n
 not stop the `release: published` run (its ref is the tag), which probes the development API.
 Pinned by `src/tests/unit/ci/dependabot-auto-merge.policy.unit.test.ts`.
 
-**What `pnpm github:sync` cannot express yet** (set by hand, or not at all):
+**Not done yet** (set by hand, or not at all):
 
 - **`preventSelfReview` stays `false`** on production while it has one reviewer: with it on, the
   only reviewer cannot approve their own deploy (a deadlock `pnpm github:tool:governance-mode`
   refuses). Flip it with `pnpm github:tool:governance-mode team` once there are two owners.
 - **The release PAT in an environment of its own** (only the release-please job, the PAT canary
-  and the Dependabot merge selecting it): `sync-config.ts` requires every GitHub Environment to
-  be a `NODE_ENV` value (`development` / `production`), so a non-deploy environment fails its
-  consistency check. Until then, or until releases move to a GitHub App, the main-only branch
-  policy is what keeps the PAT from a PR.
+  and the Dependabot merge selecting it): a scoped environment can now hold it, but those jobs
+  have not been moved to one. Until then, or until releases move to a GitHub App, the main-only
+  branch policy is what keeps the PAT from a PR.
 
 **API docs uploads** (Postman workspace, Scalar Registry) use the same GitHub Environment on push: `dev` → `development`, `main` → `production`. Set `POSTMAN_API_KEY`, `POSTMAN_WORKSPACE_ID`, `SCALAR_API_KEY`, `SCALAR_NAMESPACE`, and optional `SCALAR_SLUG` per environment (e.g. `clinozy-be-dev` vs `clinozy-be`) so hosted docs do not overwrite each other.
 
