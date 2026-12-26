@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [9.7.0](https://github.com/albetrios/clinozy-be/compare/v9.6.0...v9.7.0) (2026-12-26)
+
+
+### Added
+
+* **observability:** alert when the background worker stops ([#271](https://github.com/albetrios/clinozy-be/issues/271)) ([977f6e0](https://github.com/albetrios/clinozy-be/commit/977f6e0406d424bd8244034e8a7e72c603fbb8ef))
+
+
+### Fixed
+
+* **auth:** email a new code right after the last one was used ([#276](https://github.com/albetrios/clinozy-be/issues/276)) ([381ac6a](https://github.com/albetrios/clinozy-be/commit/381ac6a770b9b08e45b425033a44b3a247df7917))
+* **notify:** seed bulk notifications in each user's own organizations ([#273](https://github.com/albetrios/clinozy-be/issues/273)) ([e84d908](https://github.com/albetrios/clinozy-be/commit/e84d90886647629ef08be80857cf41a71b10f36f))
+
 ## [9.6.0](https://github.com/albetrios/clinozy-be/compare/v9.5.1...v9.6.0) (2026-12-26)
 
 
