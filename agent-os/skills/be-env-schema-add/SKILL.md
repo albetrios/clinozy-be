@@ -222,7 +222,7 @@ self-skip when the value is absent.
    environment** instead: list it under `scopedEnvironments[].keys` in
    `tooling/setup/setup.config.json`. It still lives in `.env.<source>`, but
    `github:sync` pushes it to the scoped GitHub Environment only — see
-   `docs/deployment/runbooks/add-new-environment.md#scoped-environments-not-deploy-targets`.
+   `docs/deployment/runbooks/add-new-environment.md` (Scoped environments).
 
 6. **Update the PR description** with the snippet printed by
    `pnpm tool:sync-env-example` (under "--- Copy below into PR description ---").
