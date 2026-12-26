@@ -21,6 +21,7 @@ Create these in **Sentry → Alerts → Create Alert** (issue or metric alert). 
 | **API error spike** | Issues | Events ≥ 50 in 5m, filter `environment:production`, `level:error` | Email + Slack (Sentry integration) |
 | **Worker final failure** | Issues | New issue, fingerprint contains `worker_final_failure` | Email + Slack |
 | **Unhandled startup** | Issues | Message/tag `server_startup` or `worker_startup` | Email (page on-call manually if needed) |
+| **Worker stopped** | Issues | Message `worker.stopped`, level `error` (each outage is a new issue) | Email + Slack |
 | **DLQ growth signal** | Issues | `captureMessage` from DLQ depth worker at `warning` or `error` | Email |
 | **Idempotency cardinality critical** | Issues | Message contains `idempotency cardinality` and level `error` | Email |
 | **P95 transaction regression** | Metric | `transaction.duration` p95 > 2s for 10m, exclude `/livez` and `/readyz` | Email |

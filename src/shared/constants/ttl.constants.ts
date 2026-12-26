@@ -204,6 +204,15 @@ export const CATALOG_MEMO_TTL_MILLISECONDS = MILLISECONDS_PER_MINUTE;
 export const WORKER_QUEUE_HEARTBEAT_TTL_SECONDS = SECONDS_PER_DAY;
 
 /**
+ * How long no worker queue may finish a job before the API raises `worker.stopped`. Three missed
+ * runs of the five-minute sweeps every worker has: a deploy's restart fits inside it.
+ */
+export const WORKER_SILENCE_ALERT_AFTER_MILLISECONDS = 15 * MILLISECONDS_PER_MINUTE;
+
+/** How long one outage's `worker.stopped` alert holds back the next one (seconds). */
+export const WORKER_SILENCE_ALERT_REPEAT_SECONDS = SECONDS_PER_DAY;
+
+/**
  * Lifetime of the per-notification email-dispatch idempotency marker in Redis (seconds).
  * Must comfortably exceed the notification queue's retry/backoff window so a retried job
  * never re-sends an email that a prior attempt already enqueued.

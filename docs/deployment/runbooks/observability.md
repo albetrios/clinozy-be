@@ -14,9 +14,22 @@ What is **in place today** for production signals, and what is **deferred**. For
 | Idempotency cardinality     | Repeatable BullMQ job `idempotency-cardinality`                     | Bounded Redis SCAN + log / Sentry thresholds (`IDEMPOTENCY_CARDINALITY_*`)                           |
 | DB pool exhaustion          | API process poll (`db-pool-metrics.ts`)                             | Sentry `database.pool.exhaustion.*` — independent of `METRICS_ENABLED`; see [resource-limits.md](resource-limits.md) |
 | Redis memory saturation     | [`redis-saturation.service.ts`](../../../src/infrastructure/observability/redis-saturation/redis-saturation.service.ts) sampled by the dlq-depth worker | `used_memory`/`maxmemory` ratio; warn/critical via `REDIS_MEMORY_WARN_RATIO` / `REDIS_MEMORY_CRITICAL_RATIO` → log + Sentry. Leading indicator for the `noeviction` write-outage mode — see [redis-topology.md](redis-topology.md) |
-| BullMQ waiting depth        | [`redis-saturation.service.ts`](../../../src/infrastructure/observability/redis-saturation/redis-saturation.service.ts) sampled by the dlq-depth worker | `waiting`+`delayed` across source queues; warn via `QUEUE_WAITING_DEPTH_WARN_THRESHOLD` → log + Sentry. Surfaces a worker outage before the backlog fills Redis |
+| BullMQ waiting depth        | [`redis-saturation.service.ts`](../../../src/infrastructure/observability/redis-saturation/redis-saturation.service.ts) sampled by the dlq-depth worker | `waiting`+`delayed` across source queues; warn via `QUEUE_WAITING_DEPTH_WARN_THRESHOLD` → log + Sentry. Surfaces a slow or partly stopped worker before the backlog fills Redis; it is a worker job, so a stopped worker never sends it (next row) |
+| Worker stopped              | [`worker-silence-watch.ts`](../../../src/infrastructure/queue/worker-runtime/worker-silence-watch.ts), a one-minute check in the **API** | No queue finished a job for 15 minutes (`WORKER_SILENCE_ALERT_AFTER_MILLISECONDS`) → error log + Sentry `worker.stopped`, once per outage and again every 24 h while it lasts. Reads the queue heartbeats, so it covers a crashed, removed or hung worker. See [Worker stopped](#worker-stopped) |
 | Queue inspection (optional) | Bull Board at `/admin/queues`                                       | `ENABLE_QUEUE_DASHBOARD=true` + super_admin JWT — see [bull-board.md](../../reference/runtime/bull-board.md) |
 | **Prometheus metrics** | `GET /metrics` on API + worker (`WORKER_HEALTH_PORT`)              | **On by default** (`METRICS_ENABLED` defaults true); bearer auth required — see [Prometheus](#prometheus-opt-in) below |
+
+---
+
+## Worker stopped
+
+`worker.stopped` means emails, notifications, webhooks, Stripe events and the scheduled jobs are waiting. They are kept in Redis and the outbox tables, not lost. `lastJobAt` on the event is the last job any queue finished (`null`: none in the past 24 hours).
+
+1. Open the worker service in Railway: is a deployment running, and what do its last logs say? A boot guard that refuses to start logs `Worker failed to start`.
+2. Restart or redeploy the worker, or roll it back ([rollback-deploy.md](rollback-deploy.md)). The backlog drains on its own.
+3. If the worker runs but finishes nothing, check Redis and Postgres on its `/readyz` ([health-checks.md](../../reference/reliability/health-checks.md)).
+
+Limits: with split worker services it alerts only when **all** of them stop, and with the API down too nothing sends it, which only an uptime check from outside can cover.
 
 ---
 
