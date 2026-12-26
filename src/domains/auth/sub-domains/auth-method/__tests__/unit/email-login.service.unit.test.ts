@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Redis } from 'ioredis';
 import { UnauthorizedError } from '@/shared/errors/index.js';
@@ -433,6 +434,78 @@ describe('EmailLoginService', () => {
     ).rejects.toThrow();
 
     expect(enforceMinimumDuration).toHaveBeenCalledTimes(1);
+  });
+
+  describe('the send cooldown ends once a code is redeemed', () => {
+    const slotOf = (email: string) =>
+      `auth:email_code_send_cooldown:${createHash('sha256').update(email).digest('hex')}`;
+    const passwordlessUser = { ...user, is_mfa_enabled: false, password_hash: null };
+
+    it('sendCode claims one slot per mailbox, however the address was typed', async () => {
+      vi.mocked(userService.findByEmail).mockResolvedValue(user as never);
+
+      await service.sendCode({ body: { email: 'User@Example.com' } });
+
+      expect(vi.mocked(redis.set).mock.calls[0]?.[0]).toBe(slotOf('user@example.com'));
+    });
+
+    it('login frees the slot of the redeemed code', async () => {
+      vi.mocked(userService.findByEmail).mockResolvedValue(user as never);
+      vi.mocked(verificationTokenRepository.consumeOtpForUser).mockResolvedValue({
+        id: 9,
+      } as never);
+
+      await service.login({ body: { email: user.email, code: 'ABCDEF' }, ipAddress: '127.0.0.1' });
+
+      expect(redis.del).toHaveBeenCalledWith(slotOf(user.email));
+    });
+
+    it('a step-up frees the slot of the redeemed code', async () => {
+      vi.mocked(userService.requireUserRecordByPublicId).mockResolvedValue(
+        passwordlessUser as never,
+      );
+      vi.mocked(verificationTokenRepository.consumeOtpForUser).mockResolvedValue({
+        id: 9,
+      } as never);
+
+      await service.verifyCodeForStepUp({ userPublicId: user.public_id, code: 'ABC123' });
+
+      expect(redis.del).toHaveBeenCalledWith(slotOf(user.email));
+    });
+
+    it('a wrong code keeps the slot, at sign-in and at a step-up', async () => {
+      vi.mocked(userService.findByEmail).mockResolvedValue(user as never);
+      vi.mocked(userService.requireUserRecordByPublicId).mockResolvedValue(
+        passwordlessUser as never,
+      );
+      vi.mocked(verificationTokenRepository.consumeOtpForUser).mockResolvedValue(null);
+
+      await expect(
+        service.login({ body: { email: user.email, code: 'ZZZZZZ' }, ipAddress: '127.0.0.1' }),
+      ).rejects.toThrow();
+      await expect(
+        service.verifyCodeForStepUp({ userPublicId: user.public_id, code: 'ZZZZZZ' }),
+      ).rejects.toThrow();
+
+      expect(redis.del).not.toHaveBeenCalledWith(slotOf(user.email));
+    });
+
+    it('login still succeeds when freeing the slot fails (Redis down)', async () => {
+      vi.mocked(userService.findByEmail).mockResolvedValue(user as never);
+      vi.mocked(verificationTokenRepository.consumeOtpForUser).mockResolvedValue({
+        id: 9,
+      } as never);
+      vi.mocked(redis.del)
+        .mockResolvedValueOnce(1)
+        .mockRejectedValueOnce(new Error("Stream isn't writeable"));
+
+      const result = await service.login({
+        body: { email: user.email, code: 'ABCDEF' },
+        ipAddress: '127.0.0.1',
+      });
+
+      expect(result).toHaveProperty('access_token');
+    });
   });
 
   it('login rejects a wrong or expired code', async () => {
