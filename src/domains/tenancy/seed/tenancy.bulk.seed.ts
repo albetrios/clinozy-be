@@ -9,11 +9,12 @@
  * indices beyond those already present are created, so a re-run with the same counts is a no-op.
  */
 import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
-import { and, eq, isNull, like } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, like } from 'drizzle-orm';
 import { env } from '@/shared/config/env.config.js';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { provisionPersonalOrganization } from '@/domains/tenancy/sub-domains/organization/organization-provisioning.js';
+import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { SYSTEM_PERMISSIONS } from '@/domains/tenancy/sub-domains/permission/seed/permission.reference.seed.js';
 import type { SeedContext, SeededUser } from '@/scripts/seed/seed-contract.js';
 import { generateBulkOrganizationName } from './tenancy.faker.js';
@@ -39,6 +40,31 @@ async function seedPersonalOrganizations(pool: readonly SeededUser[]): Promise<v
   }
 }
 
+/** The active members' user ids of each organization, keyed by organization id. */
+async function findActiveMemberIds(
+  organizationIds: readonly number[],
+): Promise<Map<number, number[]>> {
+  const memberIds = new Map<number, number[]>();
+  if (organizationIds.length === 0) return memberIds;
+  const rows = await getRequestDatabase()
+    .select({ organization_id: memberships.organization_id, user_id: memberships.user_id })
+    .from(memberships)
+    .where(
+      and(
+        inArray(memberships.organization_id, [...organizationIds]),
+        eq(memberships.status, MEMBERSHIP_STATUS.ACTIVE),
+        isNull(memberships.deleted_at),
+      ),
+    )
+    .orderBy(asc(memberships.id));
+  for (const row of rows) {
+    const members = memberIds.get(row.organization_id) ?? [];
+    members.push(row.user_id);
+    memberIds.set(row.organization_id, members);
+  }
+  return memberIds;
+}
+
 /**
  * Seeds organizations + roles + memberships and appends each organization to `context.registry`.
  *
@@ -47,7 +73,8 @@ async function seedPersonalOrganizations(pool: readonly SeededUser[]): Promise<v
  * user who has none (`provisionPersonalOrganization`, the signup path), so a seeded user's first
  * profile read does not self-heal one under load; then count existing bulk organizations, create
  * only the missing higher indices (each with an Admin role, full grant, owner membership, and
- * additional members), then re-select all bulk organizations into the registry. Side effects:
+ * additional members), then re-select all bulk organizations, with their active members, into the
+ * registry. Side effects:
  * inserts into organizations / roles / role_permissions / memberships. Failure modes: warns and
  * returns early if the user pool is empty; otherwise propagates DB errors.
  */
@@ -116,11 +143,13 @@ export async function seedOrganizationsBulk(context: SeedContext): Promise<void>
     })
     .from(organizations)
     .where(like(organizations.slug, BULK_SLUG_PATTERN));
+  const memberIds = await findActiveMemberIds(rows.map((row) => row.id));
   for (const row of rows) {
     context.registry.addOrganization({
       id: row.id,
       public_id: row.public_id,
       ownerUserId: row.owner_user_id,
+      memberUserIds: memberIds.get(row.id) ?? [],
     });
   }
   context.logger.info({ organizations: rows.length }, 'seed.bulk.tenancy: organizations seeded');
