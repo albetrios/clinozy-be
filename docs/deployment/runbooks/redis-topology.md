@@ -38,7 +38,7 @@ Isolating BullMQ onto `REDIS_BULLMQ_URL` removes the cross-workload blast radius
 The [dlq-depth worker](../../../src/infrastructure/observability/dlq-depth/dlq-depth.worker.ts) samples two leading indicators on its existing schedule (alongside DLQ depth) via [`redis-saturation.service.ts`](../../../src/infrastructure/observability/redis-saturation/redis-saturation.service.ts):
 
 - **Redis memory saturation** — reads `used_memory` (`INFO memory`) and `maxmemory` (`CONFIG GET maxmemory`) and computes the ratio. Crossing `REDIS_MEMORY_WARN_RATIO` logs a warning; crossing `REDIS_MEMORY_CRITICAL_RATIO` escalates to Sentry. This is the early-warning signal for the `noeviction` write-outage failure mode.
-- **BullMQ waiting depth** — sums `waiting` + `delayed` jobs across source queues. Crossing `QUEUE_WAITING_DEPTH_WARN_THRESHOLD` warns (and escalates to Sentry), surfacing a worker outage *before* the backlog fills Redis.
+- **BullMQ waiting depth** — sums `waiting` + `delayed` jobs across source queues. Crossing `QUEUE_WAITING_DEPTH_WARN_THRESHOLD` warns (and escalates to Sentry), surfacing a slow or partly stopped worker *before* the backlog fills Redis. A worker that stopped entirely cannot run this check: the API raises [`worker.stopped`](observability.md#worker-stopped) for that.
 
 Wire these logs/Sentry events to the on-call alerting channel. See [observability.md](observability.md) for the alert catalogue.
 

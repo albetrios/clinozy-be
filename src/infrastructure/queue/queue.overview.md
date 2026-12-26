@@ -22,7 +22,7 @@ BullMQ + Redis runtime for the platform. Owns connection management, the worker 
 - **Shared job-options policy**: cross-queue defaults that are not queue-specific (e.g. completed/failed job retention count) live in [queue.constants.ts](src/infrastructure/queue/queue.constants.ts) so every event-driven domain producer queue stays consistent; queue-specific options (attempts, backoff, failure caps) remain in each domain's queue file.
 - **Workers must use `runOrganizationScopedWorkerJob` / `runGlobalRetentionWorkerJob` / `runUserScopedWorkerJob`** from [worker-runtime/worker-processor.util.ts](src/infrastructure/queue/worker-runtime/worker-processor.util.ts). Workers never call `getRequestDatabase()`: it throws in worker runtime (the guard in [contexts/database-context-runtime.ts](src/infrastructure/database/contexts/database-context-runtime.ts)), and `no-direct-db-in-services.global.test.ts` scans for it.
 - **One queue catalog**: `WORKER_QUEUE_NAMES` / `WORKER_THROUGHPUT_QUEUE_NAMES` in [queue-catalog.ts](src/infrastructure/queue/queue-catalog.ts) are the only queue lists — depth gauges, the DLQ sampler and trim, the heartbeat read-out and Bull Board all read them, and `queue-catalog.coverage.unit.test.ts` pins them to the worker registry. Five hand-kept lists had drifted: 14 queues had no gauge and 6 DLQs were never sampled.
-- **Heartbeat keys in Redis**: bootstrap attaches a heartbeat to every worker (`worker:queue:<name>:last_job_at`, TTL `WORKER_QUEUE_HEARTBEAT_TTL_SECONDS = 86 400`, written at most every 5 s per queue); worker `/readyz` and the admin worker-readiness script read them. Until bootstrap attached it, no worker wrote one and `/readyz` could never report `stalled`.
+- **Heartbeat keys in Redis**: bootstrap attaches a heartbeat to every worker (`worker:queue:<name>:last_job_at`, TTL `WORKER_QUEUE_HEARTBEAT_TTL_SECONDS = 86 400`, written at most every 5 s per queue); worker `/readyz`, the admin worker-readiness script and the API's worker silence watch (`worker.stopped`) read them. Until bootstrap attached it, no worker wrote one and `/readyz` could never report `stalled`.
 
 ## Operational concerns
 
@@ -42,6 +42,8 @@ BullMQ + Redis runtime for the platform. Owns connection management, the worker 
 - `BULLMQ_WEBHOOK_LOCK_DURATION_MS = 60 000`
 - `BULLMQ_RETENTION_LOCK_DURATION_MS = 120 000`
 - `WORKER_QUEUE_HEARTBEAT_TTL_SECONDS = 86 400`
+- `WORKER_SILENCE_ALERT_AFTER_MILLISECONDS = 900 000`
+- `WORKER_SILENCE_ALERT_REPEAT_SECONDS = 86 400`
 - `DEFAULT_JOB_RETENTION_COUNT = 1 000` — completed/failed jobs kept per event-driven domain producer queue.
 - `WORKER_CONCURRENCY` (env) — per-worker job parallelism.
 

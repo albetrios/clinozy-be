@@ -336,6 +336,8 @@ export function captureMessage({
     | {
         level?: 'fatal' | 'error' | 'warning' | 'log' | 'info' | 'debug';
         extra?: Record<string, unknown>;
+        /** Sentry's issue grouping; by default one issue per message. */
+        fingerprint?: string[];
       }
     | undefined;
 }): void {
@@ -344,6 +346,7 @@ export function captureMessage({
   const captureContext = omitUndefined({
     level: options?.level ?? 'info',
     extra: options?.extra,
+    fingerprint: options?.fingerprint,
   });
   Sentry.captureMessage(message, captureContext);
 }

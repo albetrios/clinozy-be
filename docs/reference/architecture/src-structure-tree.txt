@@ -2537,7 +2537,8 @@ src/
     │   │   │   │   ├── worker-failure-sanitizer.util.unit.test.ts
     │   │   │   │   ├── worker-queue-family.util.unit.test.ts
     │   │   │   │   ├── worker-redis-watch.unit.test.ts
-    │   │   │   │   └── worker-registration.registry.unit.test.ts
+    │   │   │   │   ├── worker-registration.registry.unit.test.ts
+    │   │   │   │   └── worker-silence-watch.unit.test.ts
     │   │   ├── provider-outage-pause.util.ts
     │   │   ├── provider-pause.util.ts
     │   │   ├── scheduler-registry-audit.ts
@@ -2554,7 +2555,8 @@ src/
     │   │   ├── worker-queue-family.util.ts
     │   │   ├── worker-queue-heartbeat.ts
     │   │   ├── worker-redis-watch.ts
-    │   │   └── worker-registration.registry.ts
+    │   │   ├── worker-registration.registry.ts
+    │   │   └── worker-silence-watch.ts
     │   ├── bootstrap.ts
     │   ├── connection.ts
     │   ├── health.ts
