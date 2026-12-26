@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [9.6.0](https://github.com/albetrios/clinozy-be/compare/v9.5.1...v9.6.0) (2026-12-26)
+
+
+### Added
+
+* **billing:** pay an overdue plan and manage cards; protect files on clinic records ([#267](https://github.com/albetrios/clinozy-be/issues/267)) ([4c5a0e5](https://github.com/albetrios/clinozy-be/commit/4c5a0e57932da1df18266c0d1a732bdeb144b618))
+
+
+### Fixed
+
+* **day-closes:** auto-close a day whose expected cash is below zero ([#266](https://github.com/albetrios/clinozy-be/issues/266)) ([08ff1f2](https://github.com/albetrios/clinozy-be/commit/08ff1f27eed8c0f738ce4ab6bbda25fcb96c3ac6))
+* **deps:** clear the image-scan and production-audit advisories; pnpm 12.30.1 ([#254](https://github.com/albetrios/clinozy-be/issues/254)) ([e9d3d97](https://github.com/albetrios/clinozy-be/commit/e9d3d979f3a3126e7759a85a4a8b0308321a12a0))
+* **platform:** bring over the sister project's platform fixes ([#259](https://github.com/albetrios/clinozy-be/issues/259)) ([288ab59](https://github.com/albetrios/clinozy-be/commit/288ab5902ffdd8c04e9ffd5f0a2360cb7f0d8152))
+
 ## [9.5.1](https://github.com/albetrios/clinozy-be/compare/v9.5.0...v9.5.1) (2026-11-07)
 
 
