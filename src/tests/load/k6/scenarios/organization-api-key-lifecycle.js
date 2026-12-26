@@ -3,7 +3,7 @@ import { check, sleep } from 'k6';
 import { Counter } from 'k6/metrics';
 import { API_PREFIX, THRESHOLDS, SCENARIOS } from '../helpers/config.js';
 import { checkOk, checkStatus, requireData } from '../helpers/checks.js';
-import { authHeaders } from '../helpers/auth.js';
+import { authHeaders, stepUpDemoUser } from '../helpers/auth.js';
 import { idempotencyKey } from '../helpers/idempotency.js';
 
 /**
@@ -11,12 +11,15 @@ import { idempotencyKey } from '../helpers/idempotency.js';
  * delete. Each VU holds at most one active key at a time, far under ORGANIZATION_API_KEY_MAX_PER_ORG
  * (25). The key asks only for a scope the demo admin holds (`organization:read`).
  *
- * Requires: TEST_TOKEN, already scoped to TEST_ORG_ID (tool:load-test-credentials).
+ * Requires: TEST_TOKEN, already scoped to TEST_ORG_ID (tool:load-test-credentials), and
+ * DEMO_PASSWORD (the token user's, for the step-up; defaults to the seeded one).
  */
 const completed = new Counter('api_key_journeys_completed');
 
 export function setup() {
   if (!(__ENV.TEST_TOKEN && __ENV.TEST_ORG_ID)) throw new Error('Scoped credentials required');
+  // Creating and rotating a key need a recent step-up on this session.
+  stepUpDemoUser(__ENV.TEST_TOKEN);
 }
 
 export const options = {

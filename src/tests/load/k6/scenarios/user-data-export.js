@@ -2,7 +2,7 @@ import http from 'k6/http';
 import { sleep } from 'k6';
 import { API_PREFIX, THRESHOLDS, SCENARIOS } from '../helpers/config.js';
 import { checkResponseTime, checkStatus } from '../helpers/checks.js';
-import { authHeaders } from '../helpers/auth.js';
+import { authHeaders, stepUpDemoUser } from '../helpers/auth.js';
 
 export const options = {
   scenarios: {
@@ -26,12 +26,7 @@ export function setup() {
   if (!token) return { dataExportId: null };
   // The export carries every piece of personal data, so it needs a recent step-up on this session:
   // re-authenticate as the demo user (TEST_TOKEN's) first, as the client does.
-  const stepUp = http.post(
-    `${API_PREFIX}/auth/step-up`,
-    JSON.stringify({ password: __ENV.DEMO_PASSWORD || 'DemoPassword123!' }),
-    { ...authHeaders(token), tags: { name: 'user-data-export-step-up' } },
-  );
-  if (stepUp.status !== 200) return { dataExportId: null };
+  stepUpDemoUser(token);
   const response = http.post(`${API_PREFIX}/users/me/data-export`, JSON.stringify({}), {
     ...authHeaders(token),
     tags: { name: 'user-data-export-request' },
