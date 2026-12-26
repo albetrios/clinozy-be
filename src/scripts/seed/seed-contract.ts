@@ -41,6 +41,8 @@ export interface SeededOrg {
   public_id: string;
   /** Internal id of the organization owner user. */
   ownerUserId: number;
+  /** Internal ids of the active members, the owner included. */
+  memberUserIds: readonly number[];
 }
 
 /** A created user that downstream domains attach their rows to. */

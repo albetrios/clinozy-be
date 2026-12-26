@@ -1,7 +1,8 @@
 /**
  * Notification bulk seeder — fills each registered user's in-app inbox with
  * `counts.notificationsPerUser` rows spread across notification types and read-state, plus a
- * deliberate unread/read mix. Tagged with a `data.seed = 'bulk'` marker so re-runs resume
+ * deliberate unread/read mix. Each row belongs to an organization the user is a member of, or to
+ * none: the inbox shows only those two, so a row of any other organization is never seen. Tagged with a `data.seed = 'bulk'` marker so re-runs resume
  * idempotently and never touch hand-seeded demo notifications.
  *
  * Idempotency: count-and-resume per user — for each user the seeder counts existing
@@ -12,7 +13,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { notifications } from '@/domains/notify/sub-domains/notification/notification.schema.js';
-import type { SeedContext } from '@/scripts/seed/seed-contract.js';
+import type { SeedContext, SeededOrg } from '@/scripts/seed/seed-contract.js';
 import { generateBulkNotification } from './notification.faker.js';
 
 /** Marker stored in `notifications.data` so bulk rows are countable and resumable. */
@@ -33,6 +34,35 @@ interface NotificationInsert {
   data: typeof BULK_MARKER;
   is_read: boolean;
   read_at: Date | null;
+}
+
+/**
+ * The organization of a user's `index`-th notification: their own organizations in turn, and none
+ * for every third row. That row is unread and shows in every organization the user opens, so each
+ * inbox has an unread notification even for a member of several organizations.
+ */
+function organizationIdFor({
+  organizationIds,
+  index,
+}: {
+  organizationIds: readonly number[];
+  index: number;
+}): number | null {
+  if (index % 3 === 1) return null;
+  return organizationIds[index % organizationIds.length] ?? null;
+}
+
+/** The ids of the seeded organizations each user is an active member of, keyed by user id. */
+function organizationIdsByUser(organizations: readonly SeededOrg[]): Map<number, number[]> {
+  const organizationIds = new Map<number, number[]>();
+  for (const organization of organizations) {
+    for (const userId of organization.memberUserIds) {
+      const ids = organizationIds.get(userId) ?? [];
+      ids.push(organization.id);
+      organizationIds.set(userId, ids);
+    }
+  }
+  return organizationIds;
 }
 
 /**
@@ -65,9 +95,9 @@ function buildNotification({
  * Seeds in-app notifications for every user in `context.registry.users`.
  *
  * @remarks
- * Parents read: `context.registry.users` (each {@link SeededUser}) and the first
- * `context.registry.organizations` entry (used as the notification's organization scope; the
- * column is nullable so an empty organization registry still seeds). Algorithm: per user, count existing
+ * Parents read: `context.registry.users` (each {@link SeededUser}) and the active members of
+ * `context.registry.organizations` (a user in none gets notifications without an organization, so
+ * an empty organization registry still seeds). Algorithm: per user, count existing
  * marker-tagged rows and insert only the remaining `notificationsPerUser` in chunks of
  * {@link INSERT_BATCH_SIZE}. Side effects: inserts into `notify.notifications`. Failure modes:
  * warns and returns early if the user pool is empty; otherwise propagates DB errors.
@@ -81,7 +111,7 @@ export async function seedNotificationsBulk(context: SeedContext): Promise<void>
   }
 
   const target = context.counts.notificationsPerUser;
-  const organizationId = context.registry.organizations[0]?.id ?? null;
+  const organizationIds = organizationIdsByUser(context.registry.organizations);
   let totalInserted = 0;
 
   for (const user of users) {
@@ -93,6 +123,10 @@ export async function seedNotificationsBulk(context: SeedContext): Promise<void>
 
     const pending: NotificationInsert[] = [];
     for (let index = have; index < target; index += 1) {
+      const organizationId = organizationIdFor({
+        organizationIds: organizationIds.get(user.id) ?? [],
+        index,
+      });
       pending.push(
         buildNotification({ context, options: { userId: user.id, organizationId, index } }),
       );

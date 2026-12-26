@@ -32,7 +32,7 @@ Alongside them, **`pnpm db:seed:stripe-catalog`** (`stripe-catalog.ts`, the sync
 - **`composeContributions(...)`** — folds children up the tree (nested sub-domain → sub-domain → domain): runs each part's `seedReference` first, then each part's `seedBulk`.
 - **`orderModules(...)`** — topologically orders domain modules by `dependsOn`.
 - **`SeedContext`** — `{ counts, faker, registry, logger }` handed to every seeder.
-- **`SeedRegistry`** — cross-domain parents. The user and tenancy bulk seeders append created users/organizations; downstream domains (billing, notify, upload, audit) read them. Each domain seeds **only its own tables** — cross-domain wiring lives only here, never inside a domain seeder.
+- **`SeedRegistry`** — cross-domain parents. The user and tenancy bulk seeders append created users/organizations (an organization with its active members' user ids); downstream domains (billing, notify, upload, audit) read them. Each domain seeds **only its own tables** — cross-domain wiring lives only here, never inside a domain seeder.
 
 ## Orchestrator and config
 
