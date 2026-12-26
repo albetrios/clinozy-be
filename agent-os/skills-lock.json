@@ -101,7 +101,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-env-schema-add/SKILL.md",
-      "computedHash": "bbbacf1514d55621fb580854f23df7ce3a3a4808783a5fac4abbca33f88d6b89"
+      "computedHash": "36302609ec8f447aac6942e78a04cce1e3ef7c17a0699ce99697c93810b33dba"
     },
     "be-find-skills": {
       "source": "local",

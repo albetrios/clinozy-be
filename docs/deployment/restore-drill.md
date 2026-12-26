@@ -20,11 +20,11 @@ The restore smoke never deletes anything: every migration applied, every table r
 
 ## GitHub Environment secrets (required)
 
-| Secret | Purpose |
-| --- | --- |
-| `MONTHLY_DATABASE_RESTORE_DRILL_NEON_API_KEY` | Neon API authentication — an **organization** API key preferred (with a personal key the drill looks up the key's only organization) |
+| Secret | GitHub Environment | Purpose |
+| --- | --- | --- |
+| `MONTHLY_DATABASE_RESTORE_DRILL_NEON_API_KEY` | `production-restore-drill` | Neon API authentication — a key limited to the `clinozy-be-production` project preferred (with a personal key the drill looks up the key's only organization) |
 
-Provision in `.env.development` / `.env.production` (GitHub Secrets half) and sync with `pnpm github:sync`. The workflow resolves the GitHub Environment from the git ref (single trunk: `main` → `production`; environment ≠ branch, there is no `dev` branch) and finds that environment's Neon project **`clinozy-be-<environment>`** by name via the Neon API.
+Provision in `.env.production` (GitHub Secrets half) and sync with `pnpm github:sync`, which pushes it to the scoped GitHub Environment **`production-restore-drill`** only — the Neon key alone, no reviewers, protected branches only — so the scheduled drills never wait on `production`'s deploy approval ([backup-drills.md](../process/backup-drills.md#github-environment-secrets-required)). The workflow resolves the environment from the git ref (single trunk: `main` → `production`; environment ≠ branch, there is no `dev` branch) and finds that environment's Neon project **`clinozy-be-<environment>`** by name via the Neon API.
 
 **Parent branch:** that project's only branch, named after the environment (`production`). The drill branch logs in as the roles production uses, never Neon's project owner: `clinozy_be_migrator` over its direct endpoint for migrations, the sequence advance and the smoke's database checks (it bypasses row-level security and owns the tables), and `clinozy_be_app` / `clinozy_be_maintenance` over its pooled one for the app. Every URL comes from the Neon API on every run and are masked in the (public) logs; the Neon API key reaches only the steps that call Neon. See [backup-drills.md](../process/backup-drills.md#what-gets-measured-automated).
 
