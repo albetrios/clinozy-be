@@ -276,7 +276,8 @@ anyway is `403 api_key_creator_outranks_caller`). Rotating an expired key is `40
      refused with `403` `mfa_step_up_required`.
    - has a password → `POST /auth/step-up { password }`. A wrong password is `401`; an email code is
      refused with `403` `password_step_up_required`.
-   - passwordless, no MFA → `POST /auth/email/send-code { email }` (one code per 60 s), then
+   - passwordless, no MFA → `POST /auth/email/send-code { email }` (one code per 60 s while a code is
+     unused; right after one was used, the next is sent at once), then
      `POST /auth/step-up { code }`.
 3. Retry the original request once. The window lasts 10 minutes on this session only — a token
    refresh keeps the session, a new login does not — so a second action inside it needs no prompt.

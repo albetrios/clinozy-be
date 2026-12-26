@@ -86,4 +86,38 @@ describe('POST /auth/step-up by email code — database context', () => {
     expect(getUnscopedDatabaseAccessCount() - unscopedBefore).toBe(0);
     expect(await liveCodeCount(user.id)).toBe(1);
   });
+
+  /** Asks for a code; the answer is the same 200 either way, so TEST_MODE's echo tells if one was issued. */
+  async function askForCode(email: string): Promise<string | undefined> {
+    const sent = await injectUnauthenticated(app, {
+      method: 'POST',
+      url: testApiPath('/auth/email/send-code'),
+      payload: { email },
+    });
+    expect(sent.statusCode, sent.body).toBe(200);
+    const body = sent.json() as { data: { debug_verification_code?: string } };
+    return body.data.debug_verification_code;
+  }
+
+  it('emails a new code as soon as the last one was used, and not before', async () => {
+    const { user, token, code } = await personWithLiveCode();
+    // The code is still in flight: asking again answers 200 and emails nothing.
+    expect(await askForCode(user.email)).toBeUndefined();
+
+    const login = await injectUnauthenticated(app, {
+      method: 'POST',
+      url: testApiPath('/auth/email/login'),
+      payload: { email: user.email, code },
+    });
+    expect(login.statusCode, login.body).toBe(200);
+
+    // "Confirm it's you" right after signing in: a new code, which works.
+    const second = await askForCode(user.email);
+    expect(second).toMatch(/^[A-Z0-9]{6}$/);
+    expect(second).not.toBe(code);
+    expect((await stepUp(token, second ?? '')).statusCode).toBe(200);
+
+    // And again after the step-up spent that one.
+    expect(await askForCode(user.email)).toMatch(/^[A-Z0-9]{6}$/);
+  });
 });

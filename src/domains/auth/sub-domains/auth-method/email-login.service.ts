@@ -75,6 +75,12 @@ const EMAIL_CODE_VERIFY_FLOWS: readonly EmailCodeVerifyFlow[] = ['login', 'step_
 /** Redis key prefix for the per-email verification-code send cooldown (anti-mail-bomb spacing). */
 const EMAIL_CODE_SEND_COOLDOWN_KEY_PREFIX = 'auth:email_code_send_cooldown:';
 
+/** The send-cooldown slot of an address — one per mailbox, however the address was typed. */
+function emailCodeSendCooldownKey(email: string): string {
+  const digest = createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
+  return `${EMAIL_CODE_SEND_COOLDOWN_KEY_PREFIX}${digest}`;
+}
+
 /**
  * Issues and verifies email **verification codes** (alphanumeric) for the unified passwordless
  * login + auto-signup flow (`POST /auth/email/send-code` + `POST /auth/email/login`).
@@ -96,7 +102,9 @@ const EMAIL_CODE_SEND_COOLDOWN_KEY_PREFIX = 'auth:email_code_send_cooldown:';
  * Single live code: each send invalidates the user's prior unused codes, so only the most recently
  * emailed code is redeemable; the per-email send cooldown spaces issuance so a rapid accidental
  * re-request does not invalidate an in-flight code. A successful login additionally invalidates any
- * remaining live codes (defence-in-depth for the rare concurrent-send race).
+ * remaining live codes (defence-in-depth for the rare concurrent-send race). Redeeming a code — at
+ * sign-in or at a step-up — frees the cooldown: no code is in flight any more, so the next request
+ * really emails one instead of answering "sent" for a code that is already spent.
  *
  * Failure modes:
  * - Disposable email → 400 `errors:disposableEmail` from `sendCode`.
@@ -156,9 +164,7 @@ export class EmailLoginService {
     // the auto-signup + issue + email entirely and fall through to the SAME uniform success. The slot
     // is keyed on the requested email regardless of account existence, so it is never an existence
     // oracle, and the constant-time floor below still applies on both paths.
-    const cooldownKey = `${EMAIL_CODE_SEND_COOLDOWN_KEY_PREFIX}${createHash('sha256')
-      .update(parsed.email)
-      .digest('hex')}`;
+    const cooldownKey = emailCodeSendCooldownKey(parsed.email);
     let cooldownClaimed: string | null;
     if (!env.AUTH_EMAIL_CODE_RESEND_COOLDOWN_ENABLED) {
       // Spacing off — allowlisted to the local/development targets by the env schema. Treat the
@@ -370,6 +376,24 @@ export class EmailLoginService {
     }
   }
 
+  /**
+   * Best-effort: frees the per-email send cooldown once a code was redeemed.
+   *
+   * @remarks
+   * The cooldown protects a code in flight and spaces mail to an address. After a redemption there is
+   * nothing in flight, and only the mailbox holder can redeem, so a stranger cannot use this to send
+   * more mail; the per-email and per-IP rate limits still apply. Without it, a person who signs in
+   * with a code and is asked to confirm it's them within the minute is told a code was sent and gets
+   * none. A failed delete is logged, never thrown: the slot expires on its own.
+   */
+  private async releaseSendCooldown(email: string): Promise<void> {
+    try {
+      await this.redis.del(emailCodeSendCooldownKey(email));
+    } catch (error) {
+      logger.warn({ err: error }, 'email_login.send_cooldown_release_failed');
+    }
+  }
+
   /** Verify an email verification code; returns an MFA challenge or an access token + session. */
   async login({
     body,
@@ -495,6 +519,7 @@ export class EmailLoginService {
 
     // Clear the attempt counter so a verified user's later legitimate flows are never pre-throttled.
     await this.clearVerifyAttemptCounter({ userPublicId: user.public_id, flows: ['login'] });
+    await this.releaseSendCooldown(user.email);
 
     // On the first successful login, ensure the personal organization exists — a bare invited
     // placeholder is created WITHOUT one, so an email-code claimer would otherwise have no personal
@@ -531,7 +556,8 @@ export class EmailLoginService {
    * - **Failure modes:** `NotFoundError('User')`; `ForbiddenError('errors:mfaStepUpRequired')` for an
    *   MFA account; `ForbiddenError('errors:passwordStepUpRequired')` for a password account;
    *   `UnauthorizedError('errors:invalidOrExpiredVerificationCode')` for a wrong/expired/spent code.
-   * - **Side effects:** consumes + invalidates verification tokens in one transaction. Mints NO
+   * - **Side effects:** consumes + invalidates verification tokens in one transaction, then frees the
+   *   per-email send cooldown. Mints NO
    *   session (unlike {@link EmailLoginService.login}). The window this authorizes is `email_code`-tagged, so it can
    *   enroll a first factor but never satisfy the strong gate on destructive mutations.
    */
@@ -588,5 +614,6 @@ export class EmailLoginService {
     if (!isRedeemed) throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
     // Clear the step-up attempt counter so a later legitimate step-up is not pre-throttled.
     await this.clearVerifyAttemptCounter({ userPublicId: user.public_id, flows: ['step_up'] });
+    await this.releaseSendCooldown(user.email);
   }
 }

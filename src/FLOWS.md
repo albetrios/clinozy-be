@@ -65,7 +65,7 @@ sequenceDiagram
 
 ### Failure modes
 
-- **Throttle / send cooldown** → uniform success returned to the client (no new code issued, no email). Anti-enumeration: response is identical for known and unknown emails.
+- **Throttle / send cooldown** → uniform success returned to the client (no new code issued, no email). Redeeming a code frees the cooldown, so the step-up right after a sign-in gets its own code. Anti-enumeration: response is identical for known and unknown emails.
 - **Disposable email domain** → 400 `errors:disposableEmail`. Not silent because the user can fix it.
 - **Mail enqueue failure** → does not fail the HTTP request; mail outbox sweeper retries.
 - **Code replay** → atomic `UPDATE ... RETURNING` consumes the code on the first login; the post-consume `invalidateAllForUser` invalidates any other live code, keeping login single-use. Two concurrent `/email/login` requests yield exactly one session.
