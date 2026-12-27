@@ -156,8 +156,8 @@ jobs:
           title: 'Dependabot PR blocked by CI: PR #${{ github.event.workflow_run.pull_requests[0].number }}'
           close-comment: PR CI is green again on this Dependabot pull request — closing automatically.
 
-  closed-pull-request-sweep:
-    name: Close the issues of closed pull requests
+  find-outdated:
+    name: Find the issues of closed pull requests
     # Dependabot replaces a pull request with a newer one, whose own PR CI run lands here: the old one
     # never goes green, so its issue is closed by the state of its pull request.
     if: >-
@@ -171,22 +171,54 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write
+      issues: read
       pull-requests: read
+    outputs:
+      pull-requests: ${{ steps.find.outputs.pull-requests }}
     steps:
-      - name: Close each open issue whose pull request is no longer open
+      - name: List the pull requests with an open issue that are no longer open
+        id: find
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
-          gh issue list --state open --label ci-failure --limit 200 --json number,title \
-            --jq '.[] | (.title | capture("Dependabot PR blocked by CI: PR #(?<pr>[0-9]+)$")) as $match | "\(.number) \($match.pr)"' |
-            while read -r issue_number pr_number; do
-              pr_state="$(gh pr view "$pr_number" --json state --jq '.state')"
-              if [ "$pr_state" != "OPEN" ]; then
-                gh issue close "$issue_number" \
-                  --comment "Pull request #$pr_number is ${pr_state,,}, so its PR CI no longer matters — closing automatically."
-              fi
-            done
+          numbers="$(gh issue list --state open --limit 200 \
+            --search '"Dependabot PR blocked by CI" in:title' --json title \
+            --jq '.[].title | capture("Dependabot PR blocked by CI: PR #(?<number>[0-9]+)$").number')"
+          outdated=()
+          for number in $numbers; do
+            if [ "$(gh pr view "$number" --json state --jq '.state')" != "OPEN" ]; then
+              outdated+=("$number")
+            fi
+          done
+          echo "pull-requests=$(jq -cn '$ARGS.positional' --args -- "${outdated[@]}")" >> "$GITHUB_OUTPUT"
+
+  close-outdated:
+    name: Close the issue of a closed pull request
+    needs: [find-outdated]
+    if: needs.find-outdated.outputs.pull-requests != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        pull-request: ${{ fromJSON(needs.find-outdated.outputs.pull-requests) }}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout the ci-failure-issue action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-failure-issue
+
+      - name: Close the open ci-failure issue
+        uses: ./.github/actions/ci-failure-issue
+        with:
+          mode: close
+          title: 'Dependabot PR blocked by CI: PR #${{ matrix.pull-request }}'
+          close-comment: This Dependabot pull request is closed, so its PR CI no longer matters — closing automatically.
