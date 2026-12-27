@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [9.7.1](https://github.com/albetrios/clinozy-be/compare/v9.7.0...v9.7.1) (2026-12-27)
+
+
+### Fixed
+
+* **billing:** keep a pending credit's settlement inside the caller's branches ([#279](https://github.com/albetrios/clinozy-be/issues/279)) ([93b8d63](https://github.com/albetrios/clinozy-be/commit/93b8d63ff47f4f585fa4c90ef12d85b513f2c18e))
+
 ## [9.7.0](https://github.com/albetrios/clinozy-be/compare/v9.6.0...v9.7.0) (2026-12-26)
 
 
