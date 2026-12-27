@@ -82,9 +82,27 @@ export async function organizationDayOf({
 }
 
 /**
+ * B4, D9: whether the caller may write in a branch — any with `branch:read`, else only one of
+ * their own; without a user (an API key) and without `branch:read`, none.
+ */
+export async function canWriteInBranch(options: {
+  branchId: number;
+  context: BaseRecordWriteContext;
+}): Promise<boolean> {
+  const { branchId, context } = options;
+  if (await context.can(APP_PERMISSIONS.BRANCH_READ)) return true;
+  if (context.userId === null) return false;
+  const mine = await listVisibleBranchIds({
+    organizationId: context.organizationId,
+    userId: context.userId,
+  });
+  return mine.includes(branchId);
+}
+
+/**
  * B4, D9: the branch money moves at — live here and, without `branch:read`, one of the caller's
  * (as on `POST /payments`); a 400 on `field` otherwise. A stock purchase's "Paid" (S11), paying a
- * supplier (MD10).
+ * supplier (MD10), settling a pending credit with money (B24).
  */
 export async function requirePaymentBranchId(options: {
   branchPublicId: string;
@@ -99,15 +117,7 @@ export async function requirePaymentBranchId(options: {
       publicIds: [branchPublicId],
     })
   ).get(branchPublicId);
-  const allBranches = await context.can(APP_PERMISSIONS.BRANCH_READ);
-  const mine =
-    allBranches || context.userId === null
-      ? []
-      : await listVisibleBranchIds({
-          organizationId: context.organizationId,
-          userId: context.userId,
-        });
-  if (branchId === undefined || !(allBranches || mine.includes(branchId))) {
+  if (branchId === undefined || !(await canWriteInBranch({ branchId, context }))) {
     throw new ValidationError('errors:validation.branchNotYours', { field }, undefined, [
       { field: field, messageKey: 'errors:validation.branchNotYours' },
     ]);

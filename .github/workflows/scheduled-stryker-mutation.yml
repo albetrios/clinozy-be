@@ -19,7 +19,8 @@ jobs:
   stryker:
     name: Stryker mutation score
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # 40 minutes on a fast runner; a slow one was cut off at 90 with a third of the mutants left.
+    timeout-minutes: 180
 
     # Stryker's dry run executes the mutated files' unit tests, which boot the
     # app stack and touch Postgres + Redis (e.g. i18n.middleware locale cache).

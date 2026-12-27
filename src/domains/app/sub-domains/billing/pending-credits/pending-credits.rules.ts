@@ -5,7 +5,6 @@ import type {
   BaseRecordRules,
   BaseRecordWriteContext,
 } from '@/domains/app/base-record.types.js';
-import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import { attachBilledContacts } from '@/domains/app/sub-domains/billing/invoices/invoices.rules.js';
 import { InvoicesRepository } from '@/domains/app/sub-domains/billing/invoices/invoices.repository.js';
 import { invoices } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
@@ -16,7 +15,9 @@ import {
   PAYMENT_KIND,
 } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
 import {
+  canWriteInBranch,
   recordPayment,
+  requirePaymentBranchId,
   splitsToColumns,
 } from '@/domains/app/sub-domains/billing/payments/payments.ledger.js';
 import {
@@ -91,30 +92,6 @@ function assertNothingSettled(existing: BaseRecordRow): void {
   }
 }
 
-/** The branch a money settlement is paid at — one of the organization's (a 400 otherwise). */
-async function resolveBranchId({
-  context,
-  publicId,
-}: {
-  context: BaseRecordWriteContext;
-  publicId: string;
-}): Promise<number> {
-  const ids = await resolveRecordIds({
-    table: branches,
-    organizationId: context.organizationId,
-    publicIds: [publicId],
-  });
-  const id = ids.get(publicId);
-  if (id === undefined) {
-    throw fieldValidationError({
-      field: 'branch_id',
-      messageKey: 'errors:validation.recordReferenceNotFound',
-      messageParams: { id: publicId, label: 'branch' },
-    });
-  }
-  return id;
-}
-
 /** `give` + money: a refund — with a credit note when the credit names a live invoice (B24, B16). */
 async function settleByRefund(options: {
   credit: BaseRecordRow;
@@ -122,7 +99,11 @@ async function settleByRefund(options: {
   context: BaseRecordWriteContext;
 }): Promise<void> {
   const { credit, body, context } = options;
-  const branchId = await resolveBranchId({ context, publicId: body.branch_id as string });
+  const branchId = await requirePaymentBranchId({
+    branchPublicId: body.branch_id as string,
+    field: 'branch_id',
+    context,
+  });
   const invoice =
     typeof credit.invoice_id === 'number'
       ? await invoicesRepository.findById(credit.invoice_id)
@@ -175,12 +156,17 @@ async function settleByMoneyBack(options: {
   context: BaseRecordWriteContext;
 }): Promise<void> {
   const { credit, body, context } = options;
+  const branchId = await requirePaymentBranchId({
+    branchPublicId: body.branch_id as string,
+    field: 'branch_id',
+    context,
+  });
   await recordPayment({
     context,
     values: {
       kind: PAYMENT_KIND.MONEY_BACK,
       direction: PAYMENT_DIRECTION.RECEIVED,
-      branch_id: await resolveBranchId({ context, publicId: body.branch_id as string }),
+      branch_id: branchId,
       contact_id: credit.contact_id,
       payee_name: typedPartyName(credit),
       pending_credit_id: credit.id,
@@ -192,7 +178,8 @@ async function settleByMoneyBack(options: {
 
 /**
  * `give` + `use_on_bill`: a receipt on one of the party's invoices with a due, paid by the credit
- * (`credit_amount` — no cash moves, B24). Not the party's, or nothing due, is a 409 `nothing_due`.
+ * (`credit_amount` — no cash moves, B24). Not the party's, nothing due, or at a branch the caller
+ * cannot write in (the receipt lands there — B4, D9), is a 409 `nothing_due`.
  */
 async function settleOnBill(options: {
   credit: BaseRecordRow;
@@ -212,7 +199,8 @@ async function settleOnBill(options: {
     !invoice ||
     typeof credit.contact_id !== 'number' ||
     invoice.contact_id !== credit.contact_id ||
-    paiseOf(invoice.due_amount) <= 0
+    paiseOf(invoice.due_amount) <= 0 ||
+    !(await canWriteInBranch({ branchId: invoice.branch_id as number, context }))
   ) {
     throw new ConflictError('errors:pendingCreditNothingDue').withReason('nothing_due');
   }

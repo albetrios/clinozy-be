@@ -23,6 +23,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -98,7 +99,12 @@ export function workingTreeHash(cwd: string): string | null {
   const index = join(tmpdir(), `${PROJECT_SLUG}-stamp-index-${process.pid}-${Date.now()}`);
   const realIndex = runGit({ cwd, args: ['rev-parse', '--git-path', 'index'] });
   if (realIndex !== null && existsSync(resolve(cwd, realIndex))) {
-    copyFileSync(resolve(cwd, realIndex), index);
+    const source = resolve(cwd, realIndex);
+    const { atime, mtime } = statSync(source);
+    copyFileSync(source, index);
+    // Git trusts a file's cached stat only when it is older than the index, so the copy keeps the
+    // index's own time: a newer one hides a same-size edit made in the second the index was written.
+    utimesSync(index, atime, mtime);
   }
   try {
     if (runGit({ cwd, args: ['add', '--all', '--', '.'], indexFile: index }) === null) return null;

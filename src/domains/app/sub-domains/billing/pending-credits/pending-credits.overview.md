@@ -42,4 +42,6 @@ routes-final 8.D, B23–B24). Table `app.pending_credits`.
 - **A settlement names the party:** the credit's contact, or — a typed party with no contact — its
   `party_name` as the refund's or money back's `payee_name`, so the ledger's FROM / TO, Day-close
   review and `GET /app/payments?q=` show and find it (QA FIN-001).
-- **The organization's (B4):** no branch filter.
+- **The organization's (B4):** no branch filter on the credit itself — but its settlement writes in a
+  branch's ledger, so without `branch:read` that branch must be one of the caller's (D9): another
+  one is a 400 on `branch_id` for money, and a bill there a 409 `nothing_due`.

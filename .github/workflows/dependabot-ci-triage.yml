@@ -1,5 +1,5 @@
 # Opens or updates a ci-failure issue when PR CI fails on a Dependabot pull request, and closes it
-# when that pull request's PR CI is green again — through the shared ci-failure-issue action, the
+# when that pull request's PR CI is green again or the pull request is closed — through the shared ci-failure-issue action, the
 # one way every workflow here reports a failure.
 # Low-risk (npm-non-major) Dependabot PRs auto-merge after approval
 # (dependabot-auto-merge.yml); majors / security / github-actions / docker are manual.
@@ -155,3 +155,70 @@ jobs:
           mode: close
           title: 'Dependabot PR blocked by CI: PR #${{ github.event.workflow_run.pull_requests[0].number }}'
           close-comment: PR CI is green again on this Dependabot pull request — closing automatically.
+
+  find-outdated:
+    name: Find the issues of closed pull requests
+    # Dependabot replaces a pull request with a newer one, whose own PR CI run lands here: the old one
+    # never goes green, so its issue is closed by the state of its pull request.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      (
+        github.event.workflow_run.actor.login == 'dependabot[bot]' ||
+        github.event.workflow_run.actor.login == 'app/dependabot'
+      ) &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      pull-requests: ${{ steps.find.outputs.pull-requests }}
+    steps:
+      - name: List the pull requests with an open issue that are no longer open
+        id: find
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          numbers="$(gh issue list --state open --limit 200 \
+            --search '"Dependabot PR blocked by CI" in:title' --json title \
+            --jq '.[].title | capture("Dependabot PR blocked by CI: PR #(?<number>[0-9]+)$").number')"
+          outdated=()
+          for number in $numbers; do
+            if [ "$(gh pr view "$number" --json state --jq '.state')" != "OPEN" ]; then
+              outdated+=("$number")
+            fi
+          done
+          echo "pull-requests=$(jq -cn '$ARGS.positional' --args -- "${outdated[@]}")" >> "$GITHUB_OUTPUT"
+
+  close-outdated:
+    name: Close the issue of a closed pull request
+    needs: [find-outdated]
+    if: needs.find-outdated.outputs.pull-requests != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        pull-request: ${{ fromJSON(needs.find-outdated.outputs.pull-requests) }}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout the ci-failure-issue action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-failure-issue
+
+      - name: Close the open ci-failure issue
+        uses: ./.github/actions/ci-failure-issue
+        with:
+          mode: close
+          title: 'Dependabot PR blocked by CI: PR #${{ matrix.pull-request }}'
+          close-comment: This Dependabot pull request is closed, so its PR CI no longer matters — closing automatically.

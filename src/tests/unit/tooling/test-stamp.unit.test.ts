@@ -1,4 +1,4 @@
-import { readdirSync, writeFileSync } from 'node:fs';
+import { readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   createTestGitRepository,
@@ -102,6 +102,20 @@ describe('green-run stamps', () => {
     expect(runTestGit({ repositoryRoot: root, gitArguments: ['status', '--porcelain'] })).toBe(
       '?? notes.md',
     );
+  });
+
+  it('sees a same-size edit made in the second the index was written (racily clean)', () => {
+    const root = createTestGitRepository({ prefix: 'stamp-racy-', files: FILES });
+    const file = join(root, 'src/domains/plan/plan.service.ts');
+    const second = new Date('2026-01-01T00:00:00Z');
+    utimesSync(file, second, second);
+    runTestGit({ repositoryRoot: root, gitArguments: ['update-index', '--refresh'] });
+    // The edit, the file and the index share one timestamp: only the index's own time tells git to look.
+    utimesSync(join(root, '.git/index'), second, second);
+    const before = workingTreeHash(root);
+    writeFileSync(file, 'export const plan = 2;\n');
+    utimesSync(file, second, second);
+    expect(workingTreeHash(root)).not.toBe(before);
   });
 
   it('reuses a stamp on the same tree and after a docs-only change; reruns after a code change', () => {
