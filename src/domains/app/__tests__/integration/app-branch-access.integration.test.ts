@@ -181,6 +181,67 @@ describe('Branch access — integration (D9)', () => {
     });
   });
 
+  it('settling a pending credit, which writes in the ledger of a branch', async () => {
+    const contact = await person('Gita');
+    const credit = async (direction: 'give' | 'take') => {
+      await owner.expect(200, `a ${direction} credit`, 'POST', '/app/pending-credits', {
+        direction,
+        amount: 500,
+        reason: 'Advance',
+        contact_id: contact,
+      });
+      return `/app/pending-credits/${owner.last('.data.id')}/settle`;
+    };
+    const money = (branch: string) => ({
+      amount: 100,
+      method: 'money',
+      branch_id: branch,
+      splits: [{ mode: 'cash', amount: 100 }],
+    });
+    const accountant = as('accountant');
+    const give = await credit('give');
+    for (const settle of [give, await credit('take')]) {
+      await accountant.expect(400, 'money at Adajan', 'POST', settle, money(adajan));
+      accountant.expectValue('Adajan: field', FIELDS, 'branch_id');
+      await accountant.expect(200, 'money at Vesu (control)', 'POST', settle, money(vesu));
+    }
+
+    await owner.expect(200, 'a service', 'POST', '/app/offerings', {
+      category: 'treatment',
+      name: `Peel ${T}`,
+      price: 700,
+    });
+    const offering = owner.last('.data.id');
+    const bill = async (branch: string) => {
+      await owner.expect(200, 'a bill', 'POST', '/app/invoices', {
+        contact_id: contact,
+        branch_id: branch,
+        items: [{ offering_id: offering, quantity: 1 }],
+      });
+      return { amount: 100, method: 'use_on_bill', invoice_id: owner.last('.data.id') };
+    };
+    await accountant.expect(409, 'on a bill of Adajan', 'POST', give, await bill(adajan));
+    accountant.expectValue('Adajan bill: why', '.error.reason', 'nothing_due');
+    await accountant.expect(200, 'on a bill of Vesu (control)', 'POST', give, await bill(vesu));
+  });
+
+  it('restoring a live record: a 404 at a branch not theirs, never `record_not_deleted`', async () => {
+    const contact = await person('Isha');
+    const accountant = as('accountant');
+    const receipt = async (branch: string) => {
+      await owner.expect(200, 'a receipt', 'POST', '/app/payments', {
+        kind: 'receipt',
+        branch_id: branch,
+        contact_id: contact,
+        splits: [{ mode: 'cash', amount: 100 }],
+      });
+      return `/app/payments/${owner.last('.data.id')}/restore`;
+    };
+    await accountant.expect(404, 'live at Adajan', 'POST', await receipt(adajan), {});
+    await accountant.expect(409, 'live at Vesu (control)', 'POST', await receipt(vesu), {});
+    accountant.expectValue('Vesu: why', '.error.reason', 'record_not_deleted');
+  });
+
   it('day closes', async () => {
     let daysBack = 5;
     const open = (branch: string) => {

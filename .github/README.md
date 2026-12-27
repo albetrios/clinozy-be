@@ -41,7 +41,7 @@ Workflow **file names** describe *what* runs; the YAML `name:` field is what app
 ## Other config
 
 - [dependabot.yml](dependabot.yml) — dependency update PRs
-- [workflows/dependabot-ci-triage.yml](workflows/dependabot-ci-triage.yml) — GitHub issue when PR CI fails on a Dependabot PR
+- [workflows/dependabot-ci-triage.yml](workflows/dependabot-ci-triage.yml) — GitHub issue when PR CI fails on a Dependabot PR; closed when its CI is green or the PR is closed
 - [labeler.yml](labeler.yml) — path-based PR labels (attached by PR Governance)
 - [labels.yml](labels.yml) — manual reference for label definitions (name + pastel color + description)
 - [release-please/](release-please/) — release-please config + manifest for `main` (single stable channel)

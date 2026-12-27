@@ -1,5 +1,5 @@
 # Opens or updates a ci-failure issue when PR CI fails on a Dependabot pull request, and closes it
-# when that pull request's PR CI is green again — through the shared ci-failure-issue action, the
+# when that pull request's PR CI is green again or the pull request is closed — through the shared ci-failure-issue action, the
 # one way every workflow here reports a failure.
 # Low-risk (npm-non-major) Dependabot PRs auto-merge after approval
 # (dependabot-auto-merge.yml); majors / security / github-actions / docker are manual.
@@ -155,3 +155,38 @@ jobs:
           mode: close
           title: 'Dependabot PR blocked by CI: PR #${{ github.event.workflow_run.pull_requests[0].number }}'
           close-comment: PR CI is green again on this Dependabot pull request — closing automatically.
+
+  closed-pull-request-sweep:
+    name: Close the issues of closed pull requests
+    # Dependabot replaces a pull request with a newer one, whose own PR CI run lands here: the old one
+    # never goes green, so its issue is closed by the state of its pull request.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      (
+        github.event.workflow_run.actor.login == 'dependabot[bot]' ||
+        github.event.workflow_run.actor.login == 'app/dependabot'
+      ) &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Close each open issue whose pull request is no longer open
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          gh issue list --state open --label ci-failure --limit 200 --json number,title \
+            --jq '.[] | (.title | capture("Dependabot PR blocked by CI: PR #(?<pr>[0-9]+)$")) as $match | "\(.number) \($match.pr)"' |
+            while read -r issue_number pr_number; do
+              pr_state="$(gh pr view "$pr_number" --json state --jq '.state')"
+              if [ "$pr_state" != "OPEN" ]; then
+                gh issue close "$issue_number" \
+                  --comment "Pull request #$pr_number is ${pr_state,,}, so its PR CI no longer matters — closing automatically."
+              fi
+            done

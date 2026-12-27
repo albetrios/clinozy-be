@@ -23,6 +23,14 @@ describe('dependabot CI triage policy', () => {
     expect(workflow).not.toContain('--auto');
   });
 
+  it('closes the issue of a pull request that is no longer open', () => {
+    // A superseded Dependabot pull request never goes green, so only its state can close the issue.
+    const workflow = readFileSync(join(ROOT, '.github/workflows/dependabot-ci-triage.yml'), 'utf8');
+    const sweep = workflow.slice(workflow.indexOf('closed-pull-request-sweep:'));
+    expect(sweep).toContain('gh issue list --state open --label ci-failure');
+    expect(sweep).toMatch(/"\$pr_state" != "OPEN"[\s\S]*gh issue close "\$issue_number"/);
+  });
+
   it('files its issue with the dependencies label beside ci-failure', () => {
     // The same line as clinozy-fe's triage: the shared action takes more labels.
     const workflow = readFileSync(join(ROOT, '.github/workflows/dependabot-ci-triage.yml'), 'utf8');

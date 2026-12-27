@@ -787,20 +787,20 @@ export class BaseRecordService<Output> {
           deleted: true,
           forUpdate: true,
         });
-        if (
-          deleted &&
-          !(await this.isRowVisible({
-            organizationId,
-            row: deleted,
-            actingUserPublicId,
-            visibility,
-          }))
-        ) {
-          throw new NotFoundError(this.descriptor.label);
-        }
         const live = deleted ? null : await repository.findByPublicId(publicId, organizationId);
         const found = deleted ?? live;
         if (found) {
+          // A live one too: a record the caller cannot see is a 404, never `record_not_deleted`.
+          if (
+            !(await this.isRowVisible({
+              organizationId,
+              row: found,
+              actingUserPublicId,
+              visibility,
+            }))
+          ) {
+            throw new NotFoundError(this.descriptor.label);
+          }
           await this.assertUnderParent({
             organizationId,
             row: found,

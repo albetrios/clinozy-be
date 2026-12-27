@@ -23,7 +23,8 @@ Configuration: [`stryker.config.json`](../../../stryker.config.json), [`tooling/
 - Security-critical **middleware**: auth, tenant, idempotency, API key auth, error handler, organization RLS transaction, encryption
 
 **Not mutated** (not in `mutate`): other middleware (compress, helmet, CORS, health, etc.) — covered by
-integration tests. The weekly full run takes about 18 minutes.
+integration tests. The weekly full run takes 40 minutes to over 90,
+depending on the runner (December 2026); the job's limit is 180.
 
 **Thresholds:** `break: 70`, `high: 80` (global mutation score).
 
