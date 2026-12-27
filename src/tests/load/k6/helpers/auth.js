@@ -87,3 +87,19 @@ export function authHeaders(token) {
     },
   };
 }
+
+/**
+ * Step up the demo user's session (TEST_TOKEN's) with their password, as a client does before an
+ * action that needs a recent step-up. Call it from setup(): the step-up covers the session for 10
+ * minutes, and a user has 5 password step-ups per 15 minutes. A refusal aborts setup.
+ */
+export function stepUpDemoUser(token) {
+  const response = http.post(
+    `${API_PREFIX}/auth/step-up`,
+    JSON.stringify({ password: __ENV.DEMO_PASSWORD || 'DemoPassword123!' }),
+    { ...authHeaders(token), tags: { name: 'demo-user-step-up' } },
+  );
+  if (response.status !== 200) {
+    throw new Error(`Load step-up failed with HTTP ${response.status}`);
+  }
+}
