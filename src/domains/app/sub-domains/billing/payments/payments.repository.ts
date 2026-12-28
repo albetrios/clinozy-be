@@ -301,6 +301,27 @@ export class PaymentsRepository extends BaseRecordRepository {
     return rows[0] ?? null;
   }
 
+  /** The internal id of who a purchase is owed to, read without a lock; null when it is gone. */
+  async findPurchasePartyId(options: {
+    field: SupplierBillPurchaseField;
+    purchaseId: number;
+  }): Promise<number | null> {
+    const database = getRequestDatabase();
+    const [row] =
+      options.field === 'medical_purchase_order_id'
+        ? await database
+            .select({ id: medical_purchase_orders.supplier_id })
+            .from(medical_purchase_orders)
+            .where(eq(medical_purchase_orders.id, options.purchaseId))
+            .limit(1)
+        : await database
+            .select({ id: stock_purchases.stock_vendor_id })
+            .from(stock_purchases)
+            .where(eq(stock_purchases.id, options.purchaseId))
+            .limit(1);
+    return row?.id ?? null;
+  }
+
   /**
    * S11, MD7: moves a live purchase's paid amount by `delta` in one guarded statement — never
    * below 0 nor above what is owed (a stock purchase's bill; a received medical order's total less

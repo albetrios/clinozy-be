@@ -1059,15 +1059,26 @@ export class BaseRecordRepository {
   /**
    * A live row by its internal id (a reference column's value), or null; `forUpdate` locks it until
    * the unit of work ends — a write that depends on another record's state (a receipt on an
-   * invoice) holds it still while it checks and writes (G2-1).
+   * invoice) holds it still while it checks and writes (G2-1); `forShare` only keeps it from being
+   * changed or deleted meanwhile. `includeDeleted` reads a soft-deleted
+   * one too, for a record that keeps what it names (an invoice line's offering, O13).
    */
-  async findById(id: number, options: { forUpdate?: boolean } = {}): Promise<BaseRecordRow | null> {
+  async findById(
+    id: number,
+    options: { forUpdate?: boolean; forShare?: boolean; includeDeleted?: boolean } = {},
+  ): Promise<BaseRecordRow | null> {
     const query = getRequestDatabase()
       .select()
       .from(this.config.table)
-      .where(and(eq(this.column('id'), id), liveRowFilter(this.config.table)))
+      .where(
+        and(
+          eq(this.column('id'), id),
+          options.includeDeleted ? undefined : liveRowFilter(this.config.table),
+        ),
+      )
       .limit(1);
-    const rows = (await (options.forUpdate ? query.for('update') : query)) as BaseRecordRow[];
+    const shared = options.forShare ? query.for('share') : query;
+    const rows = (await (options.forUpdate ? query.for('update') : shared)) as BaseRecordRow[];
     return rows[0] ?? null;
   }
 

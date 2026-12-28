@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import { listSearchSortSchema } from '@/shared/utils/http/list-query.util.js';
 import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
-import { recordIdSchema, valueListSchema } from '@/shared/utils/validation/record-fields.util.js';
+import {
+  instantSchema,
+  recordIdSchema,
+  valueListSchema,
+} from '@/shared/utils/validation/record-fields.util.js';
 import {
   CONTACT_ACTIVITY_ATTACHMENTS_MAX,
   CONTACT_ACTIVITY_BATCH_CONTACTS_MAX,
@@ -132,8 +136,8 @@ export const listContactActivitiesQueryDto = listSearchSortSchema([
     delivery_status: z.enum(CONTACT_ACTIVITY_DELIVERY_STATUS_VALUES).optional(),
     task_id: recordIdSchema.optional(),
     appointment_id: recordIdSchema.optional(),
-    occurred_at_from: z.iso.datetime({ offset: true }).optional(),
-    occurred_at_to: z.iso.datetime({ offset: true }).optional(),
+    occurred_at_from: instantSchema.optional(),
+    occurred_at_to: instantSchema.optional(),
   })
   .strict();
 

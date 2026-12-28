@@ -5,6 +5,7 @@ import {
   PAYMENT_KIND,
 } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
 import {
+  bringBackOwedParty,
   recordPayment,
   requirePaymentBranchId,
   splitsToColumns,
@@ -292,7 +293,7 @@ async function revertReceived({
  *   lines and the payments.
  * - **Failure modes:** `ValidationError` on `items`, `purchase_date`, `bill_amount`,
  *   `payment.branch_id`; `ConflictError` `more_than_due`, `purchase_received`, `purchase_paid`,
- *   `not_enough_stock`.
+ *   `not_enough_stock`, `record_restore_conflict`.
  */
 export function createStockPurchasesRules(repository: StockPurchasesRepository): BaseRecordRules {
   return {
@@ -319,6 +320,11 @@ export function createStockPurchasesRules(repository: StockPurchasesRepository):
     afterWrite: async (row, change, context) => {
       if (change.kind === 'create') {
         await writePurchase({ row, context, repository });
+        return;
+      }
+      if (change.kind === 'update') {
+        // A higher bill is owed again, perhaps to a vendor deleted since
+        await bringBackOwedParty({ context, field: 'stock_purchase_id', purchase: row });
         return;
       }
       if (change.kind !== 'restore') return;

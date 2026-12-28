@@ -39,9 +39,17 @@ Tables `app.payments` (splits as columns) and `app.payment_edits` (what each cha
 - **Kind fixes direction (B17); splits add up (B18)** — both held by `CHECK`s.
 - **A closed day locks its money (B6):** every write reads the day close `FOR SHARE`; a settled
   payment is undone only by a reversal (once).
+- **A payment and its live reversal cancel out:** while the reversal is live the payment is neither
+  changed nor deleted (`409 already_reversed`); a reversal comes back only onto its payment as it
+  was, and deleting one gives a pending credit the state the payment had given it (B23).
+- **Money goes back only to its payer (B17):** restoring a payment, or deleting a reversal, on a
+  bill that is gone or another contact's now is a `409 record_restore_conflict`.
 - **The invoice's money moves in the same transaction (B21):** receipts add to `paid_amount`,
   refunds move theirs from `paid_amount` to `refunded_amount`, reversals undo either — in one
   guarded statement, neither under 0 nor the two together over the total (launch D93).
+- **Money owed again needs its party (S11, MD7):** taking a supplier-bill payment off a purchase
+  brings its deleted supplier or vendor back; a `409 record_restore_conflict` when a live one took
+  the name.
 - **Changes are recorded (B20):** each `PATCH` writes the changed fields to `app.payment_edits` —
   `changes` is `{ field: { from, to } }`, each value shaped as its field (`splits` a list of
   `{ mode, amount }`, `paid_at` an instant, the links public ids, the texts strings; D81 PAY-M5).

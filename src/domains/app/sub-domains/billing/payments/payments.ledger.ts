@@ -1,5 +1,6 @@
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import {
+  type BaseRecordRepository,
   type BaseRecordRow,
   listVisibleBranchIds,
   resolveRecordIds,
@@ -9,6 +10,7 @@ import { CONTACT_ACTIVITY_TYPE } from '@/domains/app/sub-domains/contacts/contac
 import { ContactActivitiesRepository } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.repository.js';
 import { DAY_CLOSE_STATUS } from '@/domains/app/sub-domains/billing/day-closes/day-closes.constants.js';
 import { ConflictError, ValidationError } from '@/shared/errors/index.js';
+import { isPostgresUniqueViolation } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import {
   calendarDateInTimeZone,
@@ -24,6 +26,8 @@ import {
   SUPPLIER_BILL_PURCHASE_FIELDS,
   type SupplierBillPurchaseField,
 } from './payments.constants.js';
+import { SuppliersRepository } from '@/domains/app/sub-domains/medical/suppliers/suppliers.repository.js';
+import { StockVendorsRepository } from '@/domains/app/sub-domains/stock/stock-vendors/stock-vendors.repository.js';
 import { PAYMENT_MODE_COLUMNS, PaymentsRepository } from './payments.repository.js';
 
 const contactActivitiesRepository = new ContactActivitiesRepository();
@@ -240,9 +244,59 @@ export function purchaseEffect({
   return 0;
 }
 
+/** The party each purchase owes: its column on the purchase, and its records. */
+const PURCHASE_PARTIES = {
+  medical_purchase_order_id: {
+    column: 'supplier_id',
+    resource: 'supplier',
+    repository: new SuppliersRepository(),
+  },
+  stock_purchase_id: {
+    column: 'stock_vendor_id',
+    resource: 'stock_vendor',
+    repository: new StockVendorsRepository(),
+  },
+} as const satisfies Record<
+  SupplierBillPurchaseField,
+  { column: string; resource: string; repository: BaseRecordRepository }
+>;
+
+/**
+ * Money owed needs someone it is owed to: a purchase left with something due brings its supplier or
+ * vendor back when it was deleted (only one with nothing owed can be) — else the dues show in no
+ * total. A live one is kept locked, so a delete at that moment waits and then refuses.
+ *
+ * @remarks
+ * - **Failure modes:** `ConflictError` `record_restore_conflict` when another live one took its name.
+ */
+export async function bringBackOwedParty(options: {
+  context: BaseRecordWriteContext;
+  field: SupplierBillPurchaseField;
+  purchase: BaseRecordRow;
+}): Promise<void> {
+  if ((toAmount(options.purchase.due_amount) ?? 0) <= 0) return;
+  const { column, resource, repository } = PURCHASE_PARTIES[options.field];
+  const partyId = options.purchase[column] as number;
+  if (await repository.findById(partyId, { forShare: true })) return;
+  let party: BaseRecordRow | null;
+  try {
+    party = await repository.restore(partyId, options.context.userId);
+  } catch (error) {
+    if (!isPostgresUniqueViolation(error)) throw error;
+    throw new ConflictError('errors:owedPartyNameTaken').withReason('record_restore_conflict');
+  }
+  if (party) options.context.onBroughtBack({ resource, publicId: party.public_id });
+}
+
 /**
  * S11, MD7: moves the paid amount of the purchase `field` names by `delta` in one guarded
- * statement — over what is due is a 409 `more_than_due`, under nothing a 409 `more_than_paid`.
+ * statement — over what is due is a 409 `more_than_due`, under nothing a 409 `more_than_paid`; money
+ * taken off is owed again ({@link bringBackOwedParty}).
+ *
+ * @remarks
+ * - **Algorithm:** money taken off holds the purchase's party before the purchase — the order paying
+ *   a supplier locks them in, so the two never wait for each other.
+ * - **Failure modes:** `ConflictError` `more_than_due`, `more_than_paid`, `record_restore_conflict`.
  */
 export async function applyPurchasePaid(options: {
   context: BaseRecordWriteContext;
@@ -251,13 +305,30 @@ export async function applyPurchasePaid(options: {
   delta: number;
 }): Promise<void> {
   if (typeof options.purchaseId !== 'number' || options.delta === 0) return;
+  if (options.delta < 0) {
+    const { repository } = PURCHASE_PARTIES[options.field];
+    const partyId = await paymentsRepository.findPurchasePartyId({
+      field: options.field,
+      purchaseId: options.purchaseId,
+    });
+    if (partyId !== null) await repository.findById(partyId, { forShare: true });
+  }
   const moved = await paymentsRepository.adjustPurchasePaid({
     field: options.field,
     purchaseId: options.purchaseId,
     delta: options.delta,
     userId: options.context.userId,
   });
-  if (moved) return;
+  if (moved) {
+    if (options.delta < 0) {
+      await bringBackOwedParty({
+        context: options.context,
+        field: options.field,
+        purchase: moved,
+      });
+    }
+    return;
+  }
   throw options.delta > 0
     ? new ConflictError('errors:paymentMoreThanDue').withReason('more_than_due')
     : new ConflictError('errors:paymentMoreThanPaid').withReason('more_than_paid');
@@ -302,8 +373,12 @@ export function pendingCreditEffect(row: Readonly<Record<string, unknown>>): num
   return row.kind === PAYMENT_KIND.REVERSAL ? -amount : amount;
 }
 
-/** The status a settlement leaves its credit in once nothing is left (B23). */
-function settledStatusOf(row: Readonly<Record<string, unknown>>): string {
+/**
+ * The status a settlement leaves its credit in once nothing is left (B23) — by the settling
+ * payment's kind, never a reversal's: deleting a reversal settles the credit as the payment it
+ * undid had.
+ */
+export function settledStatusOf(row: Readonly<Record<string, unknown>>): string {
   if (row.kind === PAYMENT_KIND.MONEY_BACK) return PENDING_CREDIT_STATUS.GOT_BACK;
   if (row.kind === PAYMENT_KIND.RECEIPT) return PENDING_CREDIT_STATUS.USED;
   return PENDING_CREDIT_STATUS.GIVEN_BACK;
@@ -316,6 +391,7 @@ function settledStatusOf(row: Readonly<Record<string, unknown>>): string {
 async function applyPendingCreditSettled(options: {
   context: BaseRecordWriteContext;
   row: Readonly<Record<string, unknown>>;
+  reversed?: BaseRecordRow | undefined;
   delta: number;
 }): Promise<void> {
   const { row } = options;
@@ -323,7 +399,7 @@ async function applyPendingCreditSettled(options: {
   const moved = await pendingCreditsRepository.adjustSettled({
     id: row.pending_credit_id,
     delta: options.delta,
-    settledStatus: settledStatusOf(row),
+    settledStatus: settledStatusOf(options.reversed ?? row),
     userId: options.context.userId,
   });
   if (!moved) throw new ConflictError('errors:pendingCreditClosed').withReason('credit_closed');
@@ -352,7 +428,12 @@ export async function applyPaymentEffects(options: {
       factor: sign,
     }),
   });
-  await applyPendingCreditSettled({ context, row, delta: sign * pendingCreditEffect(row) });
+  await applyPendingCreditSettled({
+    context,
+    row,
+    reversed: options.reversed,
+    delta: sign * pendingCreditEffect(row),
+  });
   for (const field of SUPPLIER_BILL_PURCHASE_FIELDS) {
     await applyPurchasePaid({
       context,

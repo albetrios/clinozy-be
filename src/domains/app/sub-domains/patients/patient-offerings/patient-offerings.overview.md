@@ -14,7 +14,7 @@ Bought only by invoicing it (sub-domain 8); its sessions are spent only by treat
 
 | File | Role |
 | --- | --- |
-| `patient-offerings.schema.ts` | the table: sessions 1–999 with `0 ≤ used ≤ total`, `valid_until` (none = no expiry), the tab and sessions-left indexes, RLS with the purge arm |
+| `patient-offerings.schema.ts` | the table: sessions 1–999 with `0 ≤ used ≤ total`, `valid_until` (none = no expiry), `validity_days` (what it was sold with), the tab and sessions-left indexes, RLS with the purge arm |
 | `patient-offerings.constants.ts` | the derived statuses, the sessions limit |
 | `patient-offerings.{dto,validator,serializer,types}.ts` | the change body, the list query (`status`, `offering_id`, `is_package`), `sessions_left`, `is_package`, `status` |
 | `patient-offerings.rules.ts` | the change's checks (what was spent, the bill's date), the offering's name, the expired status |

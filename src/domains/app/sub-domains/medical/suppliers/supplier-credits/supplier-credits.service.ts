@@ -52,7 +52,7 @@ export class SupplierCreditsService extends BaseRecordService<SupplierCreditOutp
         { field: 'medicine_batch_id', table: medicine_batches, label: 'medicine batch' },
         memberReference('created_by_membership_id'),
       ],
-      parent: { field: 'supplier_id', table: suppliers, label: 'Supplier' },
+      parent: { field: 'supplier_id', table: suppliers, label: 'Supplier', mustStayLive: true },
       deleteQuery: voidSupplierCreditQueryDto,
       ...createSupplierCreditsRules(repository),
     });

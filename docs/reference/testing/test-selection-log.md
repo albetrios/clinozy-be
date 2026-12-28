@@ -8,3 +8,4 @@ need) becomes a narrower rule. Record each rule change here with its evidence. T
 
 | Date | Iteration | Changed files | Selected / total | Mode — why | Checks (scope, duration) | Misses |
 | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-28 | `fix-lane-one-edge-cases-2026-12-28-vyuz` | 84 | all 1,340 | all — migrations/20261228133200_patient_offerings_validity_days.sql changes audit.logs, a core audit table, so everything runs | tests:fast full 5.6 min · tests:db-bound full 24.5 min · rls-role — · sonar full 2.4 min | none known |

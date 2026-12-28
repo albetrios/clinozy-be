@@ -5,6 +5,7 @@ import {
   calendarDateSchema,
   chipToneSchema,
   expectedUpdatedAtSchema,
+  instantSchema,
   moneySchema,
   recordIdSchema,
 } from '@/shared/utils/validation/record-fields.util.js';
@@ -119,8 +120,8 @@ export const listOffersQueryDto = listSearchSortSchema([
     branch_id: recordIdSchema.optional(),
     starts_on_from: calendarDateSchema.optional(),
     starts_on_to: calendarDateSchema.optional(),
-    created_from: z.iso.datetime({ offset: true }).optional(),
-    created_to: z.iso.datetime({ offset: true }).optional(),
+    created_from: instantSchema.optional(),
+    created_to: instantSchema.optional(),
   })
   .strict();
 

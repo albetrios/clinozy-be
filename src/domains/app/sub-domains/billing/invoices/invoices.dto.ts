@@ -168,8 +168,8 @@ const invoiceChangeFields = {
 };
 
 /**
- * Body of `PATCH /app/invoices/{invoice_id}` (8.A.8 #5): the contact (nothing paid yet), the date
- * (same financial year), the lines by `id` (B12), the team, the overall discount, the remark, the
+ * Body of `PATCH /app/invoices/{invoice_id}` (8.A.8 #5): the contact (no money came in yet,
+ * refunded or not), the date (same financial year), the lines by `id` (B12), the team, the overall discount, the remark, the
  * prescription (at least one); `expected_updated_at` refuses a stale save (D43). The branch and
  * the type never change.
  */

@@ -32,7 +32,7 @@ routes-final 9.E, S13). Table `app.stock_vendors`.
 
 ## Key invariants
 
-- **Delete only with nothing owed** (`409 vendor_has_dues`); its items keep pointing nowhere
+- **Delete only with nothing owed** (`409 vendor_has_dues`), and back when a purchase is owed again; its items keep pointing nowhere
   (`SET NULL` on purge), its purchases keep it (`RESTRICT`).
 - **What is owed (S13, D81):** `payable` is the open dues of its live purchases, `purchase_count`
   its live purchases paid or not; `sort=payable` orders by the same sum (most owed first), and the

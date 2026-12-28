@@ -67,6 +67,21 @@ export class PendingCreditsRepository extends BaseRecordRepository {
   }
 
   /**
+   * B23: the credits that name an invoice stop naming it — it moved to another contact, whose money
+   * their settlement must never touch (a typed party's credit has no contact to compare).
+   */
+  async leaveInvoice(options: { invoiceId: number; userId: number | null }): Promise<void> {
+    await getRequestDatabase()
+      .update(pending_credits)
+      .set({
+        invoice_id: null,
+        updated_at: databaseUpdatedAtTimestamp(pending_credits.created_at),
+        updated_by_user_id: options.userId,
+      } as never)
+      .where(eq(pending_credits.invoice_id, options.invoiceId));
+  }
+
+  /**
    * B24: moves a live credit's settled amount by `delta` — `open` while some is left, else
    * `settledStatus`; null when the credit is gone or the move would leave 0–amount.
    */

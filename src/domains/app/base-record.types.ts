@@ -21,6 +21,12 @@ export interface BaseRecordReference {
    * who is leaving at that moment is refused, or gives this record back too.
    */
   isOwner?: boolean;
+  /**
+   * The record needs this one live (a purchase's supplier — what is owed shows only on it): a write
+   * keeps it `FOR SHARE`, so a delete at that moment waits and then refuses, and a restore under a
+   * deleted one is a 409 `record_restore_conflict`. Left out, a record keeps naming a deleted one.
+   */
+  mustStayLive?: boolean;
 }
 
 /** A body field that names a list of records of another table, kept in a link table. */
@@ -57,6 +63,11 @@ export interface BaseRecordParent {
   table: PgTable;
   /** The 404 name when the parent is not here (e.g. `Patient`). */
   label: string;
+  /**
+   * The record needs its parent live (a supplier's credit — taking it back is owed again): a write
+   * under it keeps it `FOR SHARE` first, so a delete at that moment waits and then refuses.
+   */
+  mustStayLive?: boolean;
 }
 
 /** A lifecycle action (`POST …/{id}/cancel`): which statuses allow it and what it writes. */
@@ -98,6 +109,15 @@ export interface BaseRecordVisibility {
   allBranches: boolean;
   /** Whether the caller holds a permission code — for rules a permission changes (D18). */
   can?: (code: string) => Promise<boolean>;
+  /** Told of another record the write brought back, so the caller audits it too. */
+  onBroughtBack?: (record: BaseRecordBroughtBack) => void;
+}
+
+/** A record a write on another one brought back ({@link BaseRecordWriteContext.onBroughtBack}). */
+export interface BaseRecordBroughtBack {
+  /** Its audit resource (`supplier`). */
+  resource: string;
+  publicId: string;
 }
 
 /** Reads the public ids a row's references point at, for the serializer. */
@@ -238,6 +258,8 @@ export interface BaseRecordWriteContext {
    * call — no request — holds every code.
    */
   can: (code: string) => Promise<boolean>;
+  /** Tells the caller of another record this write brought back, for its own audit row. */
+  onBroughtBack: (record: BaseRecordBroughtBack) => void;
 }
 
 /** What a write did, for {@link BaseRecordRules.afterWrite}. */

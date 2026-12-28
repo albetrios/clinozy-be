@@ -4,6 +4,7 @@ import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.j
 import {
   calendarDateSchema,
   expectedUpdatedAtSchema,
+  instantSchema,
   recordIdSchema,
 } from '@/shared/utils/validation/record-fields.util.js';
 
@@ -50,8 +51,8 @@ export const listBranchHolidaysQueryDto = listSearchSortSchema([
   .extend({
     holiday_date_from: calendarDateSchema.optional(),
     holiday_date_to: calendarDateSchema.optional(),
-    created_from: z.iso.datetime({ offset: true }).optional(),
-    created_to: z.iso.datetime({ offset: true }).optional(),
+    created_from: instantSchema.optional(),
+    created_to: instantSchema.optional(),
   })
   .strict();
 

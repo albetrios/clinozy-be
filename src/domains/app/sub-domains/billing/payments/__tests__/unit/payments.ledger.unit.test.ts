@@ -6,6 +6,7 @@ import {
   pendingCreditEffect,
   purchaseEffect,
   scaleInvoiceMove,
+  settledStatusOf,
   splitsToColumns,
 } from '@/domains/app/sub-domains/billing/payments/payments.ledger.js';
 import type { BaseRecordRow } from '@/domains/app/base-record.repository.js';
@@ -185,5 +186,13 @@ describe('paymentActivityBody (B7)', () => {
   it('writes nothing for the clinic’s own money (an expense, a supplier bill)', () => {
     expect(paymentActivityBody(payment({ kind: 'expense', amount: '10.00' }))).toBeNull();
     expect(paymentActivityBody(payment({ kind: 'supplier_bill', amount: '10.00' }))).toBeNull();
+  });
+});
+
+describe('settledStatusOf (B23)', () => {
+  it('names how the money settled the credit', () => {
+    expect(settledStatusOf({ kind: 'money_back' })).toBe('got_back');
+    expect(settledStatusOf({ kind: 'receipt' })).toBe('used');
+    expect(settledStatusOf({ kind: 'refund' })).toBe('given_back');
   });
 });

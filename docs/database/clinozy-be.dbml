@@ -1201,6 +1201,7 @@ Table app.patient_offerings {
   updated_at timestamptz [not null]
   updated_by_user_id bigint
   valid_until date
+  validity_days int
 }
 
 Note app.patient_offerings {

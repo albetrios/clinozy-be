@@ -462,6 +462,36 @@ describe('App races — integration (A3, S5, MD5, TR7, L5)', () => {
     }
   });
 
+  it('S11: a vendor deleted while its purchase is owed again — never dues under a deleted vendor', async () => {
+    flow.as('owner');
+    for (let round = 0; round < 4; round += 1) {
+      const name = `Vendor ${T} ${round}`;
+      await flow.expect(200, 'a vendor', 'POST', '/app/stock-vendors', { name });
+      const vendor = flow.last('.data.id');
+      await flow.expect(200, 'a purchase', 'POST', '/app/stock-purchases', {
+        stock_vendor_id: vendor,
+        items: [{ new_item: { name: `Item ${name}`, unit: 'roll' }, quantity: 1, rate: 100 }],
+      });
+      await flow.expect(200, 'paid', 'POST', '/app/payments', {
+        kind: 'supplier_bill',
+        branch_id: vesu,
+        payee_name: name,
+        stock_purchase_id: flow.last('.data.id'),
+        splits: [{ mode: 'cash', amount: 100 }],
+      });
+      const payment = flow.last('.data.id');
+      const answers = await atOnce([
+        { as: 'owner', method: 'DELETE', path: `/app/payments/${payment}?reason=mistake` },
+        { as: 'owner', method: 'DELETE', path: `/app/stock-vendors/${vendor}?reason=mistake` },
+      ]);
+
+      expect(answers[0]?.status, 'the payment always goes').toBe(204);
+      expect([204, 409]).toContain(answers[1]?.status);
+      await flow.expect(200, 'the vendor is here', 'GET', `/app/stock-vendors/${vendor}`);
+      flow.expectValue('and owed', '.data.payable', 100);
+    }
+  });
+
   it('keeps the races on today out of the books (a sanity read of the day)', async () => {
     flow.as('owner');
     await flow.expect(

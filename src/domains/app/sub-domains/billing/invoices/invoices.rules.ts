@@ -30,7 +30,7 @@ import {
   PaymentsRepository,
 } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
-import { paiseOf, rupees, toAmount } from '@/shared/utils/validation/record-fields.util.js';
+import { paiseOf, rupees, toAmount, toText } from '@/shared/utils/validation/record-fields.util.js';
 import { INVOICE_TYPE } from './invoices.constants.js';
 import type { InvoiceItemInput, InvoicePaidNowInput } from './invoices.dto.js';
 import { type InvoiceLinePlan, planInvoiceLines, writeInvoiceLines } from './invoices.lines.js';
@@ -43,10 +43,12 @@ import { invoices } from './invoices.schema.js';
 import { serializeInvoiceItem, serializeInvoicePreview } from './invoices.serializer.js';
 import type { BilledContactOutput, InvoicePreviewOutput } from './invoices.types.js';
 import { validatePreviewInvoice, validatePreviewInvoiceChange } from './invoices.validator.js';
+import { PendingCreditsRepository } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.repository.js';
 import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const contactsRepository = new ContactsRepository();
 const paymentsRepository = new PaymentsRepository();
+const pendingCreditsRepository = new PendingCreditsRepository();
 
 /** What a save planned and writes after its invoice row (the lines, the patient, "Paid now"). */
 interface PendingInvoiceSave {
@@ -55,6 +57,8 @@ interface PendingInvoiceSave {
   payment: InvoicePaidNowInput | undefined;
   /** The new patient file when the contact changed (B12). */
   movedToPatientId: number | null;
+  /** The invoice date before and after, when a change moves it (PK4: the packages' end dates follow). */
+  movedDate: { from: string; to: string } | null;
 }
 
 /** The save in flight, by its write context — set by `prepare*`, read by `afterWrite`. */
@@ -192,7 +196,15 @@ async function recordPaidNow(options: {
   });
 }
 
-/** B12, B11: a change is refused once settled, a paid invoice keeps its contact, the date its financial year. */
+/** What came in on an invoice — kept, or refunded against a credit note (B16). */
+function receivedOn(invoice: BaseRecordRow): number {
+  return (toAmount(invoice.paid_amount) ?? 0) + (toAmount(invoice.refunded_amount) ?? 0);
+}
+
+/**
+ * B12, B11: a change is refused once settled, an invoice money came in on keeps its contact, the
+ * date its financial year.
+ */
 async function assertInvoiceChangeable(options: {
   values: Readonly<Record<string, unknown>>;
   existing: BaseRecordRow;
@@ -205,7 +217,8 @@ async function assertInvoiceChangeable(options: {
   ) {
     throw new ConflictError('errors:invoiceSettled').withReason('invoice_settled');
   }
-  if (options.contactChanges && (toAmount(existing.paid_amount) ?? 0) > 0) {
+  // Money paid in and refunded is still the contact's: deleting the refund brings it back (LO6).
+  if (options.contactChanges && receivedOn(existing) > 0) {
     throw fieldValidationError({
       field: 'contact_id',
       messageKey: 'errors:validation.invoiceContactFixedOncePaid',
@@ -250,10 +263,10 @@ async function replanChangedLines(options: {
     },
     items: (values.items as InvoiceItemInput[] | undefined) ?? stored.map(keptLine),
     existing: stored,
+    movesPatient: options.contactChanges,
   });
   // What came in — kept or refunded against a credit note — the total can't drop below (B16).
-  const received =
-    (toAmount(existing.paid_amount) ?? 0) + (toAmount(existing.refunded_amount) ?? 0);
+  const received = receivedOn(existing);
   if (paiseOf(plan.totals.total) < paiseOf(received)) {
     throw new ConflictError('errors:invoiceBelowPaid').withReason('below_paid');
   }
@@ -306,6 +319,7 @@ async function prepareInvoiceCreate({
     patientId,
     payment: values.payment as InvoicePaidNowInput | undefined,
     movedToPatientId: null,
+    movedDate: null,
   });
   delete values.items;
   delete values.payment;
@@ -356,21 +370,24 @@ async function prepareInvoiceUpdate(options: {
   existing: BaseRecordRow;
   context: BaseRecordWriteContext;
 }): Promise<void> {
-  const { values, context } = options;
+  const { values, existing, context } = options;
   const { plan, patientId, contactChanges } = await planInvoiceChange(options);
   if (plan) Object.assign(values, plan.totals);
+  const from = toText(existing.invoice_date);
+  const to = toText(values.invoice_date ?? from);
   pendingSaves.set(context, {
     plan,
     patientId,
     payment: undefined,
     movedToPatientId: contactChanges ? patientId : null,
+    movedDate: from === to ? null : { from, to },
   });
   delete values.items;
 }
 
 /**
- * After a save's row: the moved patient offerings, the lines (B13, B28) and — on a create — "Paid
- * now" and the activity entry (B7); a delete or restore takes the patient offerings with it (B14).
+ * After a save's row: the moved patient offerings and their end dates, the lines (B13, B28) and — on
+ * a create — "Paid now" and the activity entry (B7); a delete or restore takes the patient offerings with it (B14).
  */
 async function afterInvoiceWrite(options: {
   repository: InvoicesRepository;
@@ -402,6 +419,7 @@ async function afterInvoiceWrite(options: {
       patientId: pending.movedToPatientId,
       userId: context.userId,
     });
+    await pendingCreditsRepository.leaveInvoice({ invoiceId: row.id, userId: context.userId });
   }
   if (pending.plan) {
     await writeInvoiceLines({
@@ -410,6 +428,13 @@ async function afterInvoiceWrite(options: {
       plan: pending.plan,
       patientId: pending.patientId,
       context,
+    });
+  }
+  if (pending.movedDate) {
+    await repository.moveOfferingEndDates({
+      invoiceId: row.id,
+      ...pending.movedDate,
+      userId: context.userId,
     });
   }
   if (options.kind !== 'create') return;
@@ -575,7 +600,8 @@ export async function recordInvoice(options: {
  *   offerings, plan links and billed treatments follow ({@link writeInvoiceLines}), then "Paid now"
  *   (B13) and a `system` entry (B7) — one transaction. A change is refused once settled (B12), may
  *   not move the date to another financial year (B11) or the total under what is paid; a contact
- *   change (nothing paid) moves the patient offerings with it. A delete needs nothing paid or
+ *   change (no money came in) moves the patient offerings with it, a date change the end dates nobody
+ *   set by hand (PK4). A delete needs nothing paid or
  *   credited and no spent session (B14); its patient offerings go and come back with it. A
  *   medical sale's invoice is the sale's (MDC18) — changing, deleting or restoring it here is a
  *   409 `invoice_of_sale`; a `medical` bill or a medicine line through `/invoices` is a 400

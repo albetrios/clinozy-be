@@ -98,7 +98,7 @@ export function stockPurchasesRoutes(service: StockPurchasesService): FastifyPlu
         schema: {
           summary: 'Change a stock purchase',
           description:
-            'Changes the bill details: `stock_vendor_id`, `bill_number` (null clears it), `purchase_date` (never in the future), `bill_amount` (never below what is paid — a 400). The lines are fixed once saved — `items` is a 409 `purchase_received`. Send `expected_updated_at` and a save over a newer change is a 409 `record_changed`. Requires stock_item:update.',
+            'Changes the bill details: `stock_vendor_id`, `bill_number` (null clears it), `purchase_date` (never in the future), `bill_amount` (never below what is paid — a 400; owed again to a deleted vendor, it brings them back — a 409 `record_restore_conflict` when another live one took the name). The lines are fixed once saved — `items` is a 409 `purchase_received`. Send `expected_updated_at` and a save over a newer change is a 409 `record_changed`. Requires stock_item:update.',
           tags: ['Stock'],
           params: stockPurchasesIdParamsDto,
           body: UpdateStockPurchaseDto,
@@ -132,7 +132,7 @@ export function stockPurchasesRoutes(service: StockPurchasesService): FastifyPlu
         schema: {
           summary: 'Restore a stock purchase',
           description:
-            "Undoes a purchase's delete and receives its lines again (`received` movements). A live one is a 409 `record_not_deleted`. Requires stock_item:delete.",
+            "Undoes a purchase's delete and receives its lines again (`received` movements). One whose vendor was deleted is a 409 `record_restore_conflict` (restore the vendor first); a live one is a 409 `record_not_deleted`. Requires stock_item:delete.",
           tags: ['Stock'],
           params: stockPurchasesIdParamsDto,
         },

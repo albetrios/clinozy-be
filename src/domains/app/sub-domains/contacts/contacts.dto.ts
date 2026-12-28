@@ -4,6 +4,7 @@ import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.j
 import {
   calendarDateSchema,
   expectedUpdatedAtSchema,
+  instantSchema,
   phoneNumberSchema,
   recordIdListSchemaOf,
   recordIdSchema,
@@ -209,8 +210,8 @@ export const listContactsQueryDto = listSearchSortSchema([
       })
       .optional(),
     ...contactAgeRangeQueryFields,
-    created_from: z.iso.datetime({ offset: true }).optional(),
-    created_to: z.iso.datetime({ offset: true }).optional(),
+    created_from: instantSchema.optional(),
+    created_to: instantSchema.optional(),
   })
   .strict();
 

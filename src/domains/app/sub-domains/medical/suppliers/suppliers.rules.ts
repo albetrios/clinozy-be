@@ -108,11 +108,13 @@ async function assertNothingOwed({
   repository: SuppliersRepository;
   supplier: BaseRecordRow;
 }): Promise<void> {
+  // Waiting first: an order received in between is then seen as payable
+  const hasOrderWaiting = await ordersRepository.hasOrderWaiting(supplier.id);
   const account = (await repository.findAccounts([supplier.id])).get(supplier.id);
   if (
+    hasOrderWaiting ||
     (account?.payable ?? 0) > 0 ||
-    (await repository.hasOpenCredit(supplier.id)) ||
-    (await ordersRepository.hasOrderWaiting(supplier.id))
+    (await repository.hasOpenCredit(supplier.id))
   ) {
     throw new ConflictError('errors:supplierHasDues').withReason('supplier_has_dues');
   }

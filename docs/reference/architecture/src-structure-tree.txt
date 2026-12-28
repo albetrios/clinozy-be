@@ -32,6 +32,8 @@ src/
     │   │   │   ├── app-exports.integration.test.ts
     │   │   │   ├── app-idempotency-replay.integration.test.ts
     │   │   │   ├── app-member-leaving.integration.test.ts
+    │   │   │   ├── app-money-edge-cases.integration.test.ts
+    │   │   │   ├── app-money-repair.integration.test.ts
     │   │   │   ├── app-previous-release-writes.integration.test.ts
     │   │   │   ├── app-races.integration.test.ts
     │   │   │   ├── app-read-only-mode.integration.test.ts
@@ -133,6 +135,7 @@ src/
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── invoices.amounts.property.unit.test.ts
     │   │   │   │   │   │   ├── invoices.amounts.unit.test.ts
+    │   │   │   │   │   │   ├── invoices.lines.unit.test.ts
     │   │   │   │   │   │   ├── invoices.pricing.unit.test.ts
     │   │   │   │   │   │   ├── invoices.service.unit.test.ts
     │   │   │   │   │   │   └── invoices.validator.unit.test.ts
@@ -3555,6 +3558,7 @@ src/
     │   │   ├── cors.middleware.production.unit.test.ts
     │   │   ├── cors.middleware.unit.test.ts
     │   │   ├── encryption.middleware.unit.test.ts
+    │   │   ├── error-handler-field-params.middleware.unit.test.ts
     │   │   ├── error-handler-i18n-fallback.middleware.unit.test.ts
     │   │   ├── error-handler-timeout.middleware.unit.test.ts
     │   │   ├── error-handler.middleware.framework-errors.unit.test.ts
@@ -3781,6 +3785,7 @@ src/
     │   │   │   ├── file-magic.util.unit.test.ts
     │   │   │   ├── parse-with-schema.util.unit.test.ts
     │   │   │   ├── record-fields.calendar-years.unit.test.ts
+    │   │   │   ├── record-fields.date-years.unit.test.ts
     │   │   │   ├── record-fields.money.unit.test.ts
     │   │   │   ├── record-fields.query-instant-range.unit.test.ts
     │   │   │   ├── record-fields.rupees.unit.test.ts

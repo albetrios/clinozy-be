@@ -34,7 +34,8 @@ routes-final 8.D, B23–B24). Table `app.pending_credits`.
 
 ## Key invariants
 
-- **Settled in parts by payments (B24):** a refund (with a credit note on its invoice), money
+- **Settled in parts by payments (B24):** a refund (with a credit note on its invoice — a bill that
+  moved to another contact since is no longer its invoice), money
   back, or a receipt paid by `credit_amount` on one of the party's invoices; each points at the
   credit and moves its settled amount in the same transaction. A use on a bill lands at the
   invoice's branch, dated now, as one `credit` split — that day must be open (`409 day_closed`;

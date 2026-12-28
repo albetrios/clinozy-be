@@ -92,7 +92,10 @@ function assertNothingSettled(existing: BaseRecordRow): void {
   }
 }
 
-/** `give` + money: a refund — with a credit note when the credit names a live invoice (B24, B16). */
+/**
+ * `give` + money: a refund — with a credit note when the credit names a live invoice (B24, B16);
+ * one that moved to another contact since is no longer named.
+ */
 async function settleByRefund(options: {
   credit: BaseRecordRow;
   body: SettlePendingCreditInput;
@@ -104,10 +107,14 @@ async function settleByRefund(options: {
     field: 'branch_id',
     context,
   });
-  const invoice =
+  const named =
     typeof credit.invoice_id === 'number'
       ? await invoicesRepository.findById(credit.invoice_id)
       : null;
+  // A bill that moved to another contact meanwhile (B12) is not this credit's: a plain refund
+  const isAnothers =
+    typeof credit.contact_id === 'number' && named?.contact_id !== credit.contact_id;
+  const invoice = isAnothers ? null : named;
   let creditNoteId: number | null = null;
   if (invoice) {
     await assertCreditNoteRefundable({ invoice, amount: body.amount });
