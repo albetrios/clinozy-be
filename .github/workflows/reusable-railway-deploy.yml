@@ -457,9 +457,10 @@ jobs:
           API_BASE="ghcr.io/${REPOSITORY}/${{ env.API_IMAGE }}"
           WORKER_BASE="ghcr.io/${REPOSITORY}/${{ env.WORKER_IMAGE }}"
           if [ -n "${IMAGE_OVERRIDE:-}" ]; then
-            # A hand-typed image must be this repository's API image, by tag or digest.
-            if ! [[ "$IMAGE_OVERRIDE" =~ ^"${API_BASE}"(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}|@sha256:[0-9a-f]{64})$ ]]; then
-              echo "::error title=Image refused::image_override must be ${API_BASE}:<tag> or ${API_BASE}@sha256:<digest>"
+            # A hand-typed image must be this repository's API image, by tag: the worker's ref takes
+            # the same tag, and a digest names one image only.
+            if ! [[ "$IMAGE_OVERRIDE" =~ ^"${API_BASE}":[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]]; then
+              echo "::error title=Image refused::image_override must be ${API_BASE}:<tag>"
               exit 1
             fi
             api_image="${IMAGE_OVERRIDE}"

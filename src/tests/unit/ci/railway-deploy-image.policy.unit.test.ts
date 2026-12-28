@@ -170,7 +170,7 @@ describe('Railway deploy tooling (policy)', () => {
 
   it.each([
     ['ghcr.io/owner/repository/api:previous', true],
-    [`ghcr.io/owner/repository/api@sha256:${'a'.repeat(64)}`, true],
+    [`ghcr.io/owner/repository/api@sha256:${'a'.repeat(64)}`, false],
     ['ghcr.io/owner/repository/api', false],
     ['ghcr.io/owner/repository/api-other:latest', false],
     ['ghcr.io/someone/else/api:latest', false],
