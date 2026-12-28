@@ -100,6 +100,7 @@ export class BaseRecordService<Output> {
       userId,
       ports: this.ports,
       can: visibility?.can ?? (async () => true),
+      onBroughtBack: visibility?.onBroughtBack ?? (() => undefined),
     };
   }
 
@@ -328,6 +329,7 @@ export class BaseRecordService<Output> {
         const organizationId = await this.organizationId(scope);
         const userId = await this.userId(actingUserPublicId);
         const values: Record<string, unknown> = { ...parsed };
+        await this.holdParent({ organizationId, parentPublicId });
         const { parent } = this.descriptor;
         if (parent && parentPublicId !== undefined) {
           values[parent.field] = await this.requireVisibleParentId({
@@ -391,6 +393,7 @@ export class BaseRecordService<Output> {
       callback: async () => {
         const organizationId = await this.organizationId(scope);
         const userId = await this.userId(actingUserPublicId);
+        await this.holdParent({ organizationId, parentPublicId });
         const existing = await this.requireRow({
           organizationId,
           publicId,
@@ -539,6 +542,7 @@ export class BaseRecordService<Output> {
       callback: async () => {
         const organizationId = await this.organizationId(scope);
         const userId = await this.userId(actingUserPublicId);
+        await this.holdParent({ organizationId, parentPublicId });
         const existing = await this.requireRow({
           organizationId,
           publicId,
@@ -782,6 +786,7 @@ export class BaseRecordService<Output> {
       scope,
       callback: async () => {
         const organizationId = await this.organizationId(scope);
+        await this.holdParent({ organizationId, parentPublicId });
         const { repository } = this.descriptor;
         const deleted = await repository.findByPublicId(publicId, organizationId, {
           deleted: true,
@@ -1219,19 +1224,39 @@ export class BaseRecordService<Output> {
     if (options.row[parent.field] !== parentId) throw new NotFoundError(this.descriptor.label);
   }
 
+  /**
+   * Holds a parent that must stay live before a write locks the record itself — parent first, as
+   * the parent's own actions do (paying a supplier locks it, then its orders).
+   */
+  private async holdParent(options: {
+    organizationId: number;
+    parentPublicId: string | undefined;
+  }): Promise<void> {
+    const { parentPublicId } = options;
+    if (!this.descriptor.parent?.mustStayLive || parentPublicId === undefined) return;
+    await this.requireParentId({
+      organizationId: options.organizationId,
+      parentPublicId,
+      forShare: true,
+    });
+  }
+
   /** The parent record's id; 404 (the parent's name) when it is not here. */
   private async requireParentId({
     organizationId,
     parentPublicId,
+    forShare = false,
   }: {
     organizationId: number;
     parentPublicId: string;
+    forShare?: boolean;
   }): Promise<number> {
     const parent = this.descriptor.parent!;
     const ids = await resolveRecordIds({
       table: parent.table,
       organizationId,
       publicIds: [parentPublicId],
+      forShare,
     });
     const id = ids.get(parentPublicId);
     if (id === undefined) throw new NotFoundError(parent.label);

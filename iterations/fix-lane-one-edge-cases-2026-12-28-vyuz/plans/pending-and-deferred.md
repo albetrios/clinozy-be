@@ -1,9 +1,12 @@
 # Pending and deferred
 
-| Item | Why it waits | Where it goes |
-| --- | --- | --- |
-| Deleting a supplier bill's payment after its supplier or vendor was deleted makes the purchase owed again under a deleted one ([LO27](decisions.md)) | not in the bug list; needs its own rule (refuse, or bring the supplier back) | a later `fix` iteration |
-| A package whose service's validity days changed after the sale keeps its end date when the bill's date moves ([LO10](decisions.md)) | telling it from a hand-set date needs a stored flag | a later `change`, if clinics meet it |
-| Bills whose undone payment was deleted before this fix still show the wrong due amount | out of scope in the brief; a repair needs each clinic's records | the owner's decision |
+No code path is left for later: the three items first deferred are built ([LO29](decisions.md)). Two kinds of old
+record cannot be repaired by the server, because the right value is stored nowhere ([LO35](decisions.md)):
 
-Deploy steps: none. Sibling work: clinozy-fe's iteration of the same name (bug 1 on the ledger row).
+| Old record | Why the server cannot repair it | What a person does |
+| --- | --- | --- |
+| A package whose lowered sessions came back before this fix (bug 2) | the lowered number was overwritten, and the audit log keeps the field's name, not its value | lowers the sessions once more; they now stay |
+| A bill saved with a far-away date, such as the year 9999 (bug 11) | the real date was never sent | the connected app sends the right date |
+
+Deploy steps: none by hand. The two migrations lock the money tables until they commit — deploy off-peak.
+Sibling work: clinozy-fe's iteration of the same name (bug 1 on the ledger row).

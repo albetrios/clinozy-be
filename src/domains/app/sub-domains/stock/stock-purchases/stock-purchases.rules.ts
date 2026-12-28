@@ -293,7 +293,7 @@ async function revertReceived({
  *   lines and the payments.
  * - **Failure modes:** `ValidationError` on `items`, `purchase_date`, `bill_amount`,
  *   `payment.branch_id`; `ConflictError` `more_than_due`, `purchase_received`, `purchase_paid`,
- *   `not_enough_stock`.
+ *   `not_enough_stock`, `record_restore_conflict`.
  */
 export function createStockPurchasesRules(repository: StockPurchasesRepository): BaseRecordRules {
   return {

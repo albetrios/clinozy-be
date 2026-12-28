@@ -47,6 +47,9 @@ Tables `app.payments` (splits as columns) and `app.payment_edits` (what each cha
 - **The invoice's money moves in the same transaction (B21):** receipts add to `paid_amount`,
   refunds move theirs from `paid_amount` to `refunded_amount`, reversals undo either — in one
   guarded statement, neither under 0 nor the two together over the total (launch D93).
+- **Money owed again needs its party (S11, MD7):** taking a supplier-bill payment off a purchase
+  brings its deleted supplier or vendor back; a `409 record_restore_conflict` when a live one took
+  the name.
 - **Changes are recorded (B20):** each `PATCH` writes the changed fields to `app.payment_edits` —
   `changes` is `{ field: { from, to } }`, each value shaped as its field (`splits` a list of
   `{ mode, amount }`, `paid_at` an instant, the links public ids, the texts strings; D81 PAY-M5).

@@ -20,7 +20,8 @@
 
 **Goal.** Bills, packages, credits and purchases stay right after an undo, a move, a delete or a wrong date.
 
-**In scope:** bugs 1, 2, 3, 6, 8, 9, 10, 11, 27, 62 on the server. **Out of scope:** `BRIEF.md` › Out of scope.
+**In scope:** bugs 1, 2, 3, 6, 8, 9, 10, 11, 27, 62 on the server. **Out of scope:** `BRIEF.md` › Out of scope, but the
+repair of old records, added by the user ([LO29](plans/decisions.md)).
 
 ## 3. Locked decisions
 
@@ -41,12 +42,15 @@
 | 4 | Bug 8: the credit's state after an undo entry is deleted (BC2) | feature | 1 | `/be-build-requirement` | A-9 | Claude | done |
 | 5 | Bugs 6, 62: the reference message; a purchase needs its supplier (BC5, BC7) | feature | — | `/be-build-requirement`, `be-i18n-message-guard` | A-10, A-11 | Claude | done |
 | 6 | Acceptance, reviews, gates | flow | 1–5 | `be-kickoff-iteration` › Close | A-1 – A-12 | Claude | done |
+| 7 | Money owed again brings its supplier back; the days a package was sold with (LO33, LO34) | feature | 2, 5 | `be-schema-generator`, `/be-schema-complete` | A-7, A-11 | Claude | done |
+| 8 | Repair of the records the bugs left wrong (LO30–LO32) | feature | 1–5, 7 | `be-db-migration-maintainer` | A-13 | Claude | done |
+| 9 | Every card's steps on the running app; reviews and gates again | flow | 7, 8 | `be-kickoff-iteration` › Close | A-1 – A-13 | Claude | done |
 
 ## 6. Requirements index
 
 | Identifier | File |
 | --- | --- |
-| `data.sessions-kept`, `data.credit-state`, `data.package-end-date` | [requirements/data.md](plans/requirements/data.md) |
+| `data.sessions-kept`, `data.credit-state`, `data.package-end-date`, `data.old-records-repaired` | [requirements/data.md](plans/requirements/data.md) |
 | `operations.undone-payment-locked`, `operations.deleted-service-line`, `operations.reference-message`, `operations.payment-stays-with-payer`, `operations.date-years`, `operations.restore-needs-supplier` | [requirements/operations.md](plans/requirements/operations.md) |
 | `quality.no-server-error-on-input` | [requirements/quality.md](plans/requirements/quality.md) |
 

@@ -246,11 +246,19 @@ export function purchaseEffect({
 
 /** The party each purchase owes: its column on the purchase, and its records. */
 const PURCHASE_PARTIES = {
-  medical_purchase_order_id: { column: 'supplier_id', repository: new SuppliersRepository() },
-  stock_purchase_id: { column: 'stock_vendor_id', repository: new StockVendorsRepository() },
+  medical_purchase_order_id: {
+    column: 'supplier_id',
+    resource: 'supplier',
+    repository: new SuppliersRepository(),
+  },
+  stock_purchase_id: {
+    column: 'stock_vendor_id',
+    resource: 'stock_vendor',
+    repository: new StockVendorsRepository(),
+  },
 } as const satisfies Record<
   SupplierBillPurchaseField,
-  { column: string; repository: BaseRecordRepository }
+  { column: string; resource: string; repository: BaseRecordRepository }
 >;
 
 /**
@@ -267,21 +275,28 @@ export async function bringBackOwedParty(options: {
   purchase: BaseRecordRow;
 }): Promise<void> {
   if ((toAmount(options.purchase.due_amount) ?? 0) <= 0) return;
-  const { column, repository } = PURCHASE_PARTIES[options.field];
+  const { column, resource, repository } = PURCHASE_PARTIES[options.field];
   const partyId = options.purchase[column] as number;
-  if (await repository.findById(partyId, { forUpdate: true })) return;
+  if (await repository.findById(partyId, { forShare: true })) return;
+  let party: BaseRecordRow | null;
   try {
-    await repository.restore(partyId, options.context.userId);
+    party = await repository.restore(partyId, options.context.userId);
   } catch (error) {
     if (!isPostgresUniqueViolation(error)) throw error;
     throw new ConflictError('errors:owedPartyNameTaken').withReason('record_restore_conflict');
   }
+  if (party) options.context.onBroughtBack({ resource, publicId: party.public_id });
 }
 
 /**
  * S11, MD7: moves the paid amount of the purchase `field` names by `delta` in one guarded
  * statement — over what is due is a 409 `more_than_due`, under nothing a 409 `more_than_paid`; money
  * taken off is owed again ({@link bringBackOwedParty}).
+ *
+ * @remarks
+ * - **Algorithm:** money taken off holds the purchase's party before the purchase — the order paying
+ *   a supplier locks them in, so the two never wait for each other.
+ * - **Failure modes:** `ConflictError` `more_than_due`, `more_than_paid`, `record_restore_conflict`.
  */
 export async function applyPurchasePaid(options: {
   context: BaseRecordWriteContext;
@@ -290,6 +305,14 @@ export async function applyPurchasePaid(options: {
   delta: number;
 }): Promise<void> {
   if (typeof options.purchaseId !== 'number' || options.delta === 0) return;
+  if (options.delta < 0) {
+    const { repository } = PURCHASE_PARTIES[options.field];
+    const partyId = await paymentsRepository.findPurchasePartyId({
+      field: options.field,
+      purchaseId: options.purchaseId,
+    });
+    if (partyId !== null) await repository.findById(partyId, { forShare: true });
+  }
   const moved = await paymentsRepository.adjustPurchasePaid({
     field: options.field,
     purchaseId: options.purchaseId,

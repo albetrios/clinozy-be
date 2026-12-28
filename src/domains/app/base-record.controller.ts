@@ -18,7 +18,11 @@ import { requireStrongRecentStepUpPreHandler } from '@/shared/middlewares/core/r
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { withOrganizationExportSlot } from '@/domains/app/app-export-gate.js';
 import type { BaseRecordService } from './base-record.service.js';
-import type { BaseRecordExportOutput, BaseRecordVisibility } from './base-record.types.js';
+import type {
+  BaseRecordBroughtBack,
+  BaseRecordExportOutput,
+  BaseRecordVisibility,
+} from './base-record.types.js';
 import { toCsv } from '@/shared/utils/text/csv.util.js';
 import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
@@ -135,6 +139,9 @@ export interface BaseRecordControllerOptions {
   exportStepUpFields?: readonly string[];
 }
 
+/** The other records a request's write brought back, until its audit rows are written. */
+const broughtBack = new WeakMap<FastifyRequest, BaseRecordBroughtBack[]>();
+
 /**
  * The base of every app record controller — the HTTP handlers a table shares. They coordinate
  * (scope, ids, branch visibility, audit) and leave every rule to the table's
@@ -181,10 +188,16 @@ export class BaseRecordController<Output extends { id: string }> {
         ? await hasOrganizationPermission({ request, permissionCode: APP_PERMISSIONS.BRANCH_READ })
         : true,
       can: (code) => hasOrganizationPermission({ request, permissionCode: code }),
+      onBroughtBack: (record) => {
+        broughtBack.set(request, [...(broughtBack.get(request) ?? []), record]);
+      },
     };
   }
 
-  /** Records the `app.<resource>.<verb>` audit row of a write. */
+  /**
+   * Records the `app.<resource>.<verb>` audit row of a write — and a `restore` row for each other
+   * record the write brought back, naming the record that did.
+   */
   protected async audit({
     request,
     verb,
@@ -207,6 +220,23 @@ export class BaseRecordController<Output extends { id: string }> {
         metadata: { [`${this.options.resource}_public_id`]: publicId, ...metadata },
       },
     });
+    const records = broughtBack.get(request) ?? [];
+    broughtBack.delete(request);
+    for (const record of records) {
+      await recordScopedAuditEvent({
+        request,
+        input: {
+          ...buildAuditActorFields(auth),
+          action: `app.${record.resource}.restore`,
+          resource_type: record.resource,
+          organizationPublicId: requireOrganizationScope(request).organizationPublicId,
+          metadata: {
+            [`${record.resource}_public_id`]: record.publicId,
+            [`${this.options.resource}_public_id`]: publicId,
+          },
+        },
+      });
+    }
   }
 
   /**

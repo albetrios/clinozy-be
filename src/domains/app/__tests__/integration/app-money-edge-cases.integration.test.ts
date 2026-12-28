@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import {
   type AppFixture,
   createAppFixture,
@@ -739,5 +740,48 @@ describe('App — money edge cases (fix-lane-one-edge-cases)', () => {
       `/app/payments/${taken.payment}?reason=mistake`,
     );
     flow.expectValue('name taken: why', REASON, 'record_restore_conflict');
+  });
+
+  it('A-11: a medical order owed again brings its supplier back, with an audit row', async () => {
+    await flow.expect(200, 'a manufacturer', 'POST', '/app/manufacturers', { name: `Cipla ${S}` });
+    const manufacturer = flow.last('.data.id');
+    await flow.expect(200, 'a medicine', 'POST', '/app/medicines', {
+      name: `Dolo ${S}`,
+      manufacturer_id: manufacturer,
+      mrp: 150,
+      gst_percent: 0,
+    });
+    const medicine = flow.last('.data.id');
+    await flow.expect(200, 'a supplier', 'POST', '/app/suppliers', { name: `Shah ${S}` });
+    const supplier = flow.last('.data.id');
+    await flow.expect(200, 'an order', 'POST', '/app/medical-purchase-orders', {
+      supplier_id: supplier,
+      items: [{ medicine_id: medicine, quantity: 1, rate: 250 }],
+    });
+    const order = flow.last('.data.id');
+    const line = flow.last('.data.items[0].id');
+    await flow.expect(200, 'received', 'POST', `/app/medical-purchase-orders/${order}/receive`, {
+      items: [{ id: line, received_quantity: 1, batch_number: 'B-ONE', expiry_month: '2030-01' }],
+    });
+    const due = Number(flow.last('.data.due_amount'));
+    await flow.expect(200, 'paid', 'POST', '/app/payments', {
+      kind: 'supplier_bill',
+      branch_id: branch,
+      payee_name: 'Shah',
+      medical_purchase_order_id: order,
+      splits: [{ mode: 'cash', amount: due }],
+    });
+    const payment = flow.last('.data.id');
+    const gone = `/app/suppliers/${supplier}?reason=mistake`;
+    await flow.expect(204, 'the supplier goes', 'DELETE', gone);
+    await flow.expect(200, 'the payment was lower', 'PATCH', `/app/payments/${payment}`, {
+      splits: [{ mode: 'cash', amount: due - 50 }],
+    });
+    await flow.expect(200, 'the supplier is back', 'GET', `/app/suppliers/${supplier}`);
+    flow.expectValue('owed 50', '.data.payable', 50);
+    const rows = await operatorQuery<{ metadata: Record<string, unknown> }[]>`
+      SELECT metadata FROM audit.outbox WHERE action = 'app.supplier.restore'
+        AND metadata ->> 'supplier_public_id' = ${supplier}`;
+    expect(rows.map((row) => row.metadata.payment_public_id)).toEqual([payment]);
   });
 });

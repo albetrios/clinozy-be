@@ -13,7 +13,8 @@
 | `BRIEF.md:13` | bug 10 | `operations.payment-stays-with-payer` | lane-one-money | A-3, A-4 | covered |
 | `BRIEF.md:14–15` | bugs 11, 27 | `operations.date-years` | lane-one-money | A-8 | covered |
 | `BRIEF.md:16` | bug 62 | `operations.restore-needs-supplier` | lane-one-money | A-11 | covered |
-| `BRIEF.md` › Out of scope | other lanes, repair of old bills | — | — | — | out-of-scope ([LO1](decisions.md)) |
+| `BRIEF.md` › Out of scope | repair of old bills | `data.old-records-repaired` | lane-one-money | A-13 | covered ([LO29](decisions.md)) |
+| `BRIEF.md` › Out of scope | other lanes | — | — | — | out-of-scope ([LO1](decisions.md)) |
 
 ## Reconciliation
 
