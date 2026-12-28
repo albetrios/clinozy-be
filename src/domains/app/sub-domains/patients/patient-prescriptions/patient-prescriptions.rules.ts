@@ -41,7 +41,7 @@ export async function assertLineMedicinesLive(options: {
       throw fieldValidationError({
         field: 'items',
         messageKey: 'errors:validation.prescriptionMedicineNotLive',
-        messageParams: { line: index + 1, id: line.medicine_id },
+        messageParams: { line: index + 1 },
       });
     }
   });

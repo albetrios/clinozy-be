@@ -138,7 +138,7 @@ export function paymentsRoutes(service: PaymentsService): FastifyPluginAsync {
         schema: {
           summary: 'Reverse a settled payment',
           description:
-            "Undoes a payment on a closed day: `reason*` (1–280 — the reversal's note); optional `paid_at` (default now — the reversal's own day must be open, a 409 `day_closed`). Writes a `reversal` entry opposite to it, with its splits and links, and moves the invoice's paid amount and the pending credit's settled amount back. A payment whose day is still open is a 409 `day_open` (delete it instead); one reversed before, or a reversal, a 409 `already_reversed`. Answers with the reversal. Requires payment:delete.",
+            "Undoes a payment on a closed day: `reason*` (1–280 — the reversal's note); optional `paid_at` (default now — the reversal's own day must be open, a 409 `day_closed`). Writes a `reversal` entry opposite to it, with its splits and links, and moves the invoice's paid amount and the pending credit's settled amount back. A payment whose day is still open is a 409 `day_open` (delete it instead); one reversed before (its reversal deleted since or not — reopen the day to change it), or a reversal, a 409 `already_reversed`. Answers with the reversal. Requires payment:delete.",
           tags: ['Payment'],
           params: paymentsIdParamsDto,
           body: ReversePaymentDto,
@@ -155,7 +155,7 @@ export function paymentsRoutes(service: PaymentsService): FastifyPluginAsync {
         schema: {
           summary: 'Delete a payment',
           description:
-            "Deletes a payment on an open day (a 409 `day_closed` — reverse a settled one; a 409 `already_reversed` while a live reversal undoes it; a reversal whose bill is gone or another contact's now, a 409 `record_restore_conflict`), with why: `reason` (mistake, duplicate, not_needed, other) and a `note`, required for other. Its money comes off the invoice, the pending credit and the stock purchase (a 409 `more_than_paid` when a refund already took it); a refund's credit note goes with it. Requires payment:delete.",
+            "Deletes a payment on an open day (a 409 `day_closed` — reverse a settled one; a 409 `already_reversed` while a live reversal undoes it; deleting a reversal puts the money back — a 409 `more_than_due` / `credit_closed` when it no longer fits, a 409 `record_restore_conflict` when the bill is gone or another contact's now), with why: `reason` (mistake, duplicate, not_needed, other) and a `note`, required for other. Its money comes off the invoice, the pending credit and the stock purchase (a 409 `more_than_paid` when a refund already took it); a refund's credit note goes with it. Requires payment:delete.",
           tags: ['Payment'],
           params: paymentsIdParamsDto,
           querystring: recordDeleteQuerySchema,
@@ -172,7 +172,7 @@ export function paymentsRoutes(service: PaymentsService): FastifyPluginAsync {
         schema: {
           summary: 'Restore a payment',
           description:
-            "Undoes a payment's delete on an open day (a 409 `day_closed`); its money goes back on the invoice and the pending credit (a 409 `more_than_due` / `credit_closed`), a refund's credit note with it. A bill that is gone or another contact's now, or a reversal whose payment was deleted or changed meanwhile, is a 409 `record_restore_conflict`. A live payment is a 409 `record_not_deleted`. Requires payment:delete.",
+            "Undoes a payment's delete on an open day (a 409 `day_closed`); its money goes back on the invoice and the pending credit (a 409 `more_than_due` / `credit_closed`), a refund's credit note with it. A bill that is gone or another contact's now, or a reversal whose payment was deleted, or its amount or links changed, is a 409 `record_restore_conflict`. A live payment is a 409 `record_not_deleted`. Requires payment:delete.",
           tags: ['Payment'],
           params: paymentsIdParamsDto,
         },

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ListAuditLogsQueryDto } from '@/domains/audit/audit.dto.js';
 import {
   calendarDateSchema,
   instantSchema,
@@ -25,6 +26,19 @@ describe('the years a date takes', () => {
     expect(verdict(schema.safeParse(`2199-12-31${time}`))).toBe('ok');
     for (const day of ['0000-05-10', '0026-12-28', '1899-12-31', '2200-01-01', '9999-12-31']) {
       expect(verdict(schema.safeParse(`${day}${time}`)), day).toBe(TOO_FAR);
+    }
+  });
+
+  it('holds outside the app domain too — the audit log filter', () => {
+    expect(ListAuditLogsQueryDto.safeParse({ from: '2026-01-01T00:00:00Z' }).success).toBe(true);
+    expect(ListAuditLogsQueryDto.safeParse({ from: '0000-01-01T00:00:00Z' }).success).toBe(false);
+  });
+
+  it('says only that a malformed date is malformed', () => {
+    for (const text of ['', 'abc', '12/05/2026']) {
+      expect(verdict(calendarDateSchema.safeParse(text)), text).not.toContain(TOO_FAR);
+      expect(verdict(instantSchema.safeParse(text)), text).not.toContain(TOO_FAR);
+      expect(verdict(yearMonthSchema.safeParse(text)), text).not.toContain(TOO_FAR);
     }
   });
 

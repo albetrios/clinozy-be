@@ -63,6 +63,7 @@ Unchanged.
 | 1, 2 | 409 `already_reversed` | a live undo entry undoes the payment |
 | 2, 3 | 409 `record_restore_conflict` | the money would go back onto a bill that is gone or another contact's (a receipt restored, its undo entry deleted) |
 | 3 | 409 `record_restore_conflict` | an undo entry whose payment was deleted or changed meanwhile |
+| 4, 5 | 400 `contact_id` | the contact changes on a bill money came in on, refunded or not ([LO21](decisions.md)) |
 | 4, 5 | 400 `items` | a new line, or a line changed to a deleted service — as today |
 
 ### 1.10 Rules worth knowing

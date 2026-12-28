@@ -194,7 +194,15 @@ async function recordPaidNow(options: {
   });
 }
 
-/** B12, B11: a change is refused once settled, a paid invoice keeps its contact, the date its financial year. */
+/** What came in on an invoice — kept, or refunded against a credit note (B16). */
+function receivedOn(invoice: BaseRecordRow): number {
+  return (toAmount(invoice.paid_amount) ?? 0) + (toAmount(invoice.refunded_amount) ?? 0);
+}
+
+/**
+ * B12, B11: a change is refused once settled, an invoice money came in on keeps its contact, the
+ * date its financial year.
+ */
 async function assertInvoiceChangeable(options: {
   values: Readonly<Record<string, unknown>>;
   existing: BaseRecordRow;
@@ -207,7 +215,8 @@ async function assertInvoiceChangeable(options: {
   ) {
     throw new ConflictError('errors:invoiceSettled').withReason('invoice_settled');
   }
-  if (options.contactChanges && (toAmount(existing.paid_amount) ?? 0) > 0) {
+  // Money paid in and refunded is still the contact's: deleting the refund brings it back (LO6).
+  if (options.contactChanges && receivedOn(existing) > 0) {
     throw fieldValidationError({
       field: 'contact_id',
       messageKey: 'errors:validation.invoiceContactFixedOncePaid',
@@ -255,8 +264,7 @@ async function replanChangedLines(options: {
     movesPatient: options.contactChanges,
   });
   // What came in — kept or refunded against a credit note — the total can't drop below (B16).
-  const received =
-    (toAmount(existing.paid_amount) ?? 0) + (toAmount(existing.refunded_amount) ?? 0);
+  const received = receivedOn(existing);
   if (paiseOf(plan.totals.total) < paiseOf(received)) {
     throw new ConflictError('errors:invoiceBelowPaid').withReason('below_paid');
   }
@@ -416,7 +424,6 @@ async function afterInvoiceWrite(options: {
       invoice: row,
       plan: pending.plan,
       patientId: pending.patientId,
-      movesPatient: pending.movedToPatientId !== null,
       context,
     });
   }
@@ -590,7 +597,7 @@ export async function recordInvoice(options: {
  *   offerings, plan links and billed treatments follow ({@link writeInvoiceLines}), then "Paid now"
  *   (B13) and a `system` entry (B7) — one transaction. A change is refused once settled (B12), may
  *   not move the date to another financial year (B11) or the total under what is paid; a contact
- *   change (nothing paid) moves the patient offerings with it, a date change the end dates nobody
+ *   change (no money came in) moves the patient offerings with it, a date change the end dates nobody
  *   set by hand (PK4). A delete needs nothing paid or
  *   credited and no spent session (B14); its patient offerings go and come back with it. A
  *   medical sale's invoice is the sale's (MDC18) — changing, deleting or restoring it here is a

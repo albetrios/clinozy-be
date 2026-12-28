@@ -120,13 +120,13 @@ async function drawSaleLines(options: {
   });
   const rows = await medicinesRepository.findLive([...ids.values()]);
   const lines: InvoiceLineInput[] = [];
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     const medicine = rows.get(ids.get(item.medicine_id) ?? 0);
     if (!medicine) {
       throw fieldValidationError({
         field: 'items',
         messageKey: 'errors:validation.invoiceMedicineNotLive',
-        messageParams: { id: item.medicine_id },
+        messageParams: { line: index + 1 },
       });
     }
     const discount = item.discount_percent ?? toAmount(medicine.near_expiry_discount_percent) ?? 0;

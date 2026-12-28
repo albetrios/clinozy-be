@@ -259,6 +259,80 @@ describe('App — money edge cases (fix-lane-one-edge-cases)', () => {
     await expectMoney('Kiran owes it all', invoice, '0,1000');
   });
 
+  it('A-3: a refunded bill keeps its contact, and a line left out in a move is released', async () => {
+    const riya = await patient('Riya');
+    const kiran = await patient('Kiran');
+    const facial = await offering('Refunded facial');
+    const peel = await offering('Kept peel');
+    const { id: refunded } = await bill(riya.contact, { offering_id: facial });
+    await receipt({ contact: riya.contact, invoice: refunded, amount: 1000 });
+    await flow.expect(200, 'refund it', 'POST', `/app/invoices/${refunded}/credit-notes`, {
+      amount: 1000,
+      reason: 'Not done',
+      splits: [{ mode: 'cash', amount: 1000 }],
+    });
+    await flow.expect(400, 'it stays hers', 'PATCH', `/app/invoices/${refunded}`, {
+      contact_id: kiran.contact,
+    });
+    flow.expectValue('stays hers: field', FIELDS, 'contact_id');
+
+    const rows = `/app/patients/${riya.file}/offering-suggestions`;
+    await flow.expect(200, 'plan it', 'POST', rows, { offering_id: peel });
+    const row = flow.last('.data.id');
+    const { id: moved } = await bill(riya.contact, { offering_id: peel });
+    await flow.expect(200, 'move it, another line instead', 'PATCH', `/app/invoices/${moved}`, {
+      contact_id: kiran.contact,
+      items: [{ offering_id: facial, quantity: 1 }],
+    });
+    await flow.expect(200, "Riya's plan row", 'GET', `${rows}/${row}`);
+    flow.expectValue('open again', '.data.status', 'planned');
+  });
+
+  it("A-3: a credit's refund follows its own contact, and a typed party's comes back", async () => {
+    const riya = await patient('Riya');
+    const kiran = await patient('Kiran');
+    const facial = await offering('Credited facial');
+    const settle = async (credit: string): Promise<string> => {
+      await flow.expect(200, 'give it back', 'POST', `/app/pending-credits/${credit}/settle`, {
+        amount: 300,
+        method: 'money',
+        branch_id: branch,
+        splits: [{ mode: 'cash', amount: 300 }],
+      });
+      return flow.last('.data.payment_ids[0]');
+    };
+    const { id: moved } = await bill(riya.contact, { offering_id: facial });
+    await flow.expect(200, 'owe Riya 300 for her bill', 'POST', '/app/pending-credits', {
+      direction: 'give',
+      amount: 300,
+      reason: 'Goodwill',
+      contact_id: riya.contact,
+      invoice_id: moved,
+    });
+    const credit = flow.last('.data.id');
+    await flow.expect(200, 'the bill moves', 'PATCH', `/app/invoices/${moved}`, {
+      contact_id: kiran.contact,
+    });
+    await receipt({ contact: kiran.contact, invoice: moved, amount: 1000 });
+    await settle(credit);
+    await expectMoney("Kiran's money stays on it", moved, '1000,0');
+
+    const { id: typed } = await bill(kiran.contact, { offering_id: facial });
+    await receipt({ contact: kiran.contact, invoice: typed, amount: 1000 });
+    await flow.expect(200, 'owe his father 300', 'POST', '/app/pending-credits', {
+      direction: 'give',
+      amount: 300,
+      reason: 'Goodwill',
+      party_name: 'Mr Joshi',
+      invoice_id: typed,
+    });
+    const refund = await settle(flow.last('.data.id'));
+    await flow.expect(204, 'delete the refund', 'DELETE', `/app/payments/${refund}?reason=mistake`);
+    await expectMoney('taken back', typed, '1000,0');
+    await flow.expect(200, 'and undo that', 'POST', `/app/payments/${refund}/restore`);
+    await expectMoney('refunded again', typed, '700,0');
+  });
+
   it('A-5: sessions taken off a package stay off when the bill changes', async () => {
     const nisha = await patient('Nisha');
     const pack = await offering('Laser pack', { category: 'package', sessions: 5 });
@@ -335,7 +409,11 @@ describe('App — money edge cases (fix-lane-one-edge-cases)', () => {
     await flow.expect(400, 'never on a new line', 'PATCH', `/app/invoices/${invoice}`, {
       items: [kept, { offering_id: old, quantity: 1 }],
     });
-    flow.expectValue('new line: field', FIELDS, 'items');
+    flow.expectValue(
+      'new line: which, and what to do',
+      '[.error.errors[] | [.field, .message] | join(": ")] | join(",")',
+      'items: Line 2: this service was deleted or switched off. Pick another one.',
+    );
   });
 
   it("A-7: a package's end date follows its bill's date unless set by hand", async () => {

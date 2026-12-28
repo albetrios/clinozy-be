@@ -173,10 +173,27 @@ const DATE_YEARS = { first: 1900, last: 2199 } as const;
 /** The refusal of a date outside {@link DATE_YEARS}. */
 const DATE_YEARS_ISSUE = { message: 'errors:validation.dateYearOutOfRange' };
 
-/** Whether a date text starts with a year of {@link DATE_YEARS}. */
-function isInDateYears(value: string): boolean {
+/**
+ * Whether a date text's year is within `first` and `last` — true for a text without one, which the
+ * format check already refuses (a refinement runs after a failed format too).
+ */
+function isInYears({
+  value,
+  first,
+  last,
+}: {
+  value: string;
+  first: number;
+  last: number;
+}): boolean {
+  if (!/^\d{4}-/.test(value)) return true;
   const year = Number(value.slice(0, 4));
-  return year >= DATE_YEARS.first && year <= DATE_YEARS.last;
+  return year >= first && year <= last;
+}
+
+/** Whether a date text's year is one of {@link DATE_YEARS}. */
+function isInDateYears(value: string): boolean {
+  return isInYears({ value, ...DATE_YEARS });
 }
 
 /** A calendar date as `YYYY-MM-DD` (Postgres `date`), in the years 1900 to 2199. */
@@ -189,7 +206,10 @@ export const calendarDateSchema = z.iso.date().refine(isInDateYears, DATE_YEARS_
 export const yearMonthSchema = z
   .string()
   .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'errors:validation.yearMonthFormat')
-  .refine((value) => Number(value.slice(0, 4)) >= DATE_YEARS.first, DATE_YEARS_ISSUE);
+  .refine(
+    (value) => isInYears({ value, first: DATE_YEARS.first, last: Number.POSITIVE_INFINITY }),
+    DATE_YEARS_ISSUE,
+  );
 
 /**
  * An instant as ISO 8601 with an offset, in the years 1900 to 2199 (the validator turns it into a

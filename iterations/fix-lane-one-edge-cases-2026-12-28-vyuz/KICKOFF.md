@@ -35,12 +35,12 @@
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bugs 1, 10: undone payments locked, a payment stays with its payer (BC1) | feature | — | `/be-build-requirement` | A-1 – A-3 | Claude | open |
-| 2 | Bugs 2, 3, 9, 10: kept bill lines, the package's end date, the plan row (BC3, BC4) | feature | — | `/be-build-requirement` | A-4 – A-7 | Claude | open |
-| 3 | Bugs 11, 27: the years a date takes (BC6) | feature | — | `/be-build-requirement` | A-8 | Claude | open |
-| 4 | Bug 8: the credit's state after an undo entry is deleted (BC2) | feature | 1 | `/be-build-requirement` | A-9 | Claude | open |
-| 5 | Bugs 6, 62: the reference message; a purchase needs its supplier (BC5, BC7) | feature | — | `/be-build-requirement`, `be-i18n-message-guard` | A-10, A-11 | Claude | open |
-| 6 | Acceptance, reviews, gates | flow | 1–5 | `be-kickoff-iteration` › Close | A-1 – A-12 | Claude | open |
+| 1 | Bugs 1, 10: undone payments locked, a payment stays with its payer (BC1) | feature | — | `/be-build-requirement` | A-1 – A-3 | Claude | done |
+| 2 | Bugs 2, 3, 9, 10: kept bill lines, the package's end date, the plan row (BC3, BC4) | feature | — | `/be-build-requirement` | A-4 – A-7 | Claude | done |
+| 3 | Bugs 11, 27: the years a date takes (BC6) | feature | — | `/be-build-requirement` | A-8 | Claude | done |
+| 4 | Bug 8: the credit's state after an undo entry is deleted (BC2) | feature | 1 | `/be-build-requirement` | A-9 | Claude | done |
+| 5 | Bugs 6, 62: the reference message; a purchase needs its supplier (BC5, BC7) | feature | — | `/be-build-requirement`, `be-i18n-message-guard` | A-10, A-11 | Claude | done |
+| 6 | Acceptance, reviews, gates | flow | 1–5 | `be-kickoff-iteration` › Close | A-1 – A-12 | Claude | done |
 
 ## 6. Requirements index
 

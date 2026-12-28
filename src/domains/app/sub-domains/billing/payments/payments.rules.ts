@@ -242,12 +242,15 @@ function paymentRestoreConflict(messageKey: string): ConflictError {
 
 /**
  * B17 on money coming back (LO6): the invoice it lands on is live and still its contact's — an
- * unpaid invoice may have moved to another patient meanwhile (B12).
+ * unpaid invoice may have moved to another patient meanwhile (B12). A typed party's refund names no
+ * contact, so only the live invoice counts.
  */
 async function assertInvoiceStillPayers(payment: BaseRecordRow): Promise<void> {
   if (typeof payment.invoice_id !== 'number') return;
   const invoice = await invoicesRepository.findById(payment.invoice_id, { forUpdate: true });
-  if (invoice?.contact_id !== payment.contact_id) {
+  const isAnothers =
+    typeof payment.contact_id === 'number' && invoice?.contact_id !== payment.contact_id;
+  if (!invoice || isAnothers) {
     throw paymentRestoreConflict('errors:paymentInvoiceMoved');
   }
 }

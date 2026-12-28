@@ -60,7 +60,8 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
 - **Editable until settled (B12):** a payment on a closed day freezes it (`409 invoice_settled`);
   the total never goes under what is paid; the date stays in its financial year.
 - **What moves with a change:** a new date moves the end date of its packages, except one set by
-  hand (one that is not the old date plus the offering's validity days); a new contact takes the
+  hand (one that is not the old date plus the offering's validity days — so also one whose offering's
+  validity changed after the sale); a new contact, only while no money came in, takes the
   patient offerings along and leaves the old patient's plan rows, planned again (PK7).
 - **Deleted only unpaid (B14):** nothing paid and no credit note; its patient offerings go and
   come back with it, none with a spent session.

@@ -164,7 +164,7 @@ async function resolveLines(options: {
     publicIds: items.flatMap((item) => (item.medicine_id === undefined ? [] : [item.medicine_id])),
   });
   const medicineIds: number[] = [];
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     const medicineId =
       item.medicine_id === undefined
         ? await quickMedicineId({
@@ -178,7 +178,7 @@ async function resolveLines(options: {
       throw fieldValidationError({
         field: 'items',
         messageKey: 'errors:validation.invoiceMedicineNotLive',
-        messageParams: { id: String(item.medicine_id) },
+        messageParams: { line: index + 1 },
       });
     }
     medicineIds.push(medicineId);

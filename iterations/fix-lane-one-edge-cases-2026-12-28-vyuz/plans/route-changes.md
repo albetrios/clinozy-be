@@ -11,13 +11,13 @@ Intake hash `610379151a97` · 2026-12-28.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — refuses an undone payment | PATCH | `/api/v1/app/payments/{payment_id}` | payment · update | change a payment | `BRIEF.md:7` | |
-| RC-2 | CHANGED — refuses an undone payment | DELETE | `/api/v1/app/payments/{payment_id}` | payment · delete | delete a payment | `BRIEF.md:7` | |
-| RC-3 | CHANGED — refuses another payer's bill, an undo entry whose payment moved | POST | `/api/v1/app/payments/{payment_id}/restore` | payment · delete | undo a delete | `BRIEF.md:7`, `:13` | |
-| RC-4 | CHANGED — kept lines keep sessions and a deleted service; the end date follows | PATCH | `/api/v1/app/invoices/{invoice_id}` | payment · update | change a bill | `BRIEF.md:8–9`, `:12–13` | |
-| RC-5 | CHANGED — as RC-4, nothing written | POST | `/api/v1/app/invoices/{invoice_id}/preview` | payment · update | preview a change | `BRIEF.md:9` | |
-| RC-6 | CHANGED — refuses a deleted supplier | POST | `/api/v1/app/medical-purchase-orders/{medical_purchase_order_id}/restore` | as today | undo a cancel | `BRIEF.md:16` | |
-| RC-7 | CHANGED — refuses a deleted vendor | POST | `/api/v1/app/stock-purchases/{stock_purchase_id}/restore` | as today | undo a delete | `BRIEF.md:16` | |
+| RC-1 | CHANGED — refuses an undone payment | PATCH | `/api/v1/app/payments/{payment_id}` | payment · update | change a payment | `BRIEF.md:7` | as proposed — `68098ca` ([AS-BUILT](../AS-BUILT.md)) |
+| RC-2 | CHANGED — refuses an undone payment | DELETE | `/api/v1/app/payments/{payment_id}` | payment · delete | delete a payment | `BRIEF.md:7` | as proposed — `68098ca` ([AS-BUILT](../AS-BUILT.md)) |
+| RC-3 | CHANGED — refuses another payer's bill, an undo entry whose payment moved | POST | `/api/v1/app/payments/{payment_id}/restore` | payment · delete | undo a delete | `BRIEF.md:7`, `:13` | as proposed — `68098ca` ([AS-BUILT](../AS-BUILT.md)) |
+| RC-4 | CHANGED — kept lines keep sessions and a deleted service; the end date follows | PATCH | `/api/v1/app/invoices/{invoice_id}` | payment · update | change a bill | `BRIEF.md:8–9`, `:12–13` | as proposed — `68098ca` ([AS-BUILT](../AS-BUILT.md)) |
+| RC-5 | CHANGED — as RC-4, nothing written | POST | `/api/v1/app/invoices/{invoice_id}/preview` | payment · update | preview a change | `BRIEF.md:9` | as proposed — `68098ca` ([AS-BUILT](../AS-BUILT.md)) |
+| RC-6 | CHANGED — refuses a deleted supplier | POST | `/api/v1/app/medical-purchase-orders/{medical_purchase_order_id}/restore` | as today | undo a cancel | `BRIEF.md:16` | as proposed — `68098ca` ([AS-BUILT](../AS-BUILT.md)) |
+| RC-7 | CHANGED — refuses a deleted vendor | POST | `/api/v1/app/stock-purchases/{stock_purchase_id}/restore` | as today | undo a delete | `BRIEF.md:16` | as proposed — `68098ca` ([AS-BUILT](../AS-BUILT.md)) |
 
 ## Before → after
 

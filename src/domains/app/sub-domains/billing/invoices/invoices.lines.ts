@@ -93,6 +93,8 @@ export interface PlannedInvoiceLine {
 export interface InvoiceLinePlan {
   lines: PlannedInvoiceLine[];
   removedIds: number[];
+  /** The plan rows its lines leave when the invoice moves to another patient (LO7). */
+  releasedSuggestionIds: number[];
   totals: Record<string, number>;
 }
 
@@ -139,14 +141,15 @@ async function resolveAll({
 /** B8, O13, O5: a new or changed offering line fits the invoice — active, offered here, the type's kind. */
 async function assertOfferingFits(options: {
   offering: BaseRecordRow;
+  line: number;
   header: InvoiceLineHeader;
   offeredBranches: ReadonlyMap<number, number[]>;
 }): Promise<void> {
   const { offering, header } = options;
   if (offering.is_active !== true) {
     throw itemsError({
-      messageKey: 'errors:validation.offeringNotActive',
-      messageParams: { id: String(offering.public_id) },
+      messageKey: 'errors:validation.invoiceOfferingNotActive',
+      messageParams: { line: options.line },
     });
   }
   const branches = options.offeredBranches.get(offering.id) ?? [];
@@ -355,6 +358,8 @@ interface LineItem {
  */
 function resolveLineItem(options: {
   item: InvoiceItemInput;
+  /** Its place on the bill (1-based), for a refusal. */
+  line: number;
   kept: InvoiceItemWriteRow | undefined;
   ids: InvoiceLineIds;
   type: string;
@@ -372,14 +377,14 @@ function resolveLineItem(options: {
     item.medicine_id === undefined ? undefined : ids.medicines.get(item.medicine_id);
   if (item.offering_id !== undefined && sentOfferingId === undefined) {
     throw itemsError({
-      messageKey: 'errors:validation.offeringNotActive',
-      messageParams: { id: item.offering_id },
+      messageKey: 'errors:validation.invoiceOfferingNotActive',
+      messageParams: { line: options.line },
     });
   }
   if (item.medicine_id !== undefined && sentMedicineId === undefined) {
     throw itemsError({
       messageKey: 'errors:validation.invoiceMedicineNotLive',
-      messageParams: { id: item.medicine_id },
+      messageParams: { line: options.line },
     });
   }
   const itemSent = sentOfferingId !== undefined || sentMedicineId !== undefined;
@@ -462,6 +467,7 @@ export function sessionsOf(options: {
  */
 async function assertLineChangeAllowed(options: {
   item: InvoiceLineInput;
+  line: number;
   kept: InvoiceItemWriteRow | undefined;
   offering: Awaited<ReturnType<LinePlanContext['readOffering']>>;
   changesItem: boolean;
@@ -471,6 +477,7 @@ async function assertLineChangeAllowed(options: {
   if (offering && (!kept || changesItem)) {
     await assertOfferingFits({
       offering,
+      line: options.line,
       header: plan.header,
       offeredBranches: plan.offeredBranches,
     });
@@ -494,14 +501,16 @@ async function planLine(options: {
 }): Promise<Omit<PlannedInvoiceLine, 'amounts'>> {
   const { item, kept, plan } = options;
   const { header } = plan;
+  const line = options.index + 1;
   const { offeringId, medicineId, changesItem } = resolveLineItem({
     item,
+    line,
     kept,
     ids: plan.ids,
     type: header.type,
   });
   const offering = offeringId === null ? null : await plan.readOffering(offeringId);
-  await assertLineChangeAllowed({ item, kept, offering, changesItem, plan });
+  await assertLineChangeAllowed({ item, line, kept, offering, changesItem, plan });
   const spent = kept?.sessions_used ?? 0;
   const keepsItem = kept !== undefined && !changesItem;
   const medicine =
@@ -547,7 +556,7 @@ async function planLine(options: {
       : [],
     values: {
       ...snapshot,
-      line_number: options.index + 1,
+      line_number: line,
       quantity: item.quantity,
       discount_percent: item.discount_percent ?? toAmount(kept?.discount_percent) ?? 0,
       description: item.description === undefined ? (kept?.description ?? null) : item.description,
@@ -675,7 +684,14 @@ export async function planInvoiceLines(options: {
   }
   const { lines, totals } = withAmounts({ pending, overallDiscount: header.overallDiscount });
   await assertNotBelowLowestPrice({ lines, context });
-  return { lines, removedIds: removed.map((row) => row.id), totals };
+  return {
+    lines,
+    removedIds: removed.map((row) => row.id),
+    releasedSuggestionIds: plan.movesPatient
+      ? existing.flatMap((row) => row.patient_offering_suggestion_id ?? [])
+      : [],
+    totals,
+  };
 }
 
 /**
@@ -758,7 +774,6 @@ export async function writeInvoiceLines(options: {
   invoice: BaseRecordRow;
   plan: InvoiceLinePlan;
   patientId: number | null;
-  movesPatient: boolean;
   context: BaseRecordWriteContext;
 }): Promise<void> {
   const { repository, invoice, plan, context } = options;
@@ -795,9 +810,8 @@ export async function writeInvoiceLines(options: {
       );
     }
   }
-  if (!options.movesPatient) return;
   await suggestionsRepository.release({
-    ids: plan.lines.flatMap((line) => line.existing?.patient_offering_suggestion_id ?? []),
+    ids: plan.releasedSuggestionIds,
     userId: context.userId,
   });
 }
@@ -824,7 +838,10 @@ async function syncPatientOffering(options: {
       current,
       {
         offering_id: line.offering?.id,
-        sessions_total: line.sessionsTotal,
+        // An unchanged count is not written: staff may lower it at this moment (PK6)
+        ...(line.sessionsTotal === line.existing?.sessions_total
+          ? {}
+          : { sessions_total: line.sessionsTotal }),
         ...(line.changesItem ? { valid_until: line.validUntil } : {}),
       },
       context.userId,
