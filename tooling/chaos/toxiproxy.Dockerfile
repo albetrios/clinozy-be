@@ -10,27 +10,19 @@
 # The version is pinned to match the ghcr tag used by the CI chaos workflow, and each architecture's
 # binary by the SHA-256 in that release's checksums.txt: a replaced download fails the build. A new
 # version changes both checksums with it.
+FROM scratch AS binaries
 ARG TOXIPROXY_VERSION=2.12.0
-# BuildKit provides TARGETARCH (amd64, arm64) and builds only the stage it names, so the image is
-# native on both Intel and ARM hosts.
-ARG TARGETARCH
-
-FROM scratch AS binary-amd64
-ARG TOXIPROXY_VERSION
 ADD --chmod=755 --checksum=sha256:556d891134a3c582dc1e1a3f7335fd55142e5965769855a00b944e13e48302fc \
   https://github.com/Shopify/toxiproxy/releases/download/v${TOXIPROXY_VERSION}/toxiproxy-server-linux-amd64 \
-  /toxiproxy-server
-
-FROM scratch AS binary-arm64
-ARG TOXIPROXY_VERSION
+  /toxiproxy-server-amd64
 ADD --chmod=755 --checksum=sha256:53e770c1c3035b5a9f1bc629fce537db1f95f62b26f4ebe6e756afd701cf077c \
   https://github.com/Shopify/toxiproxy/releases/download/v${TOXIPROXY_VERSION}/toxiproxy-server-linux-arm64 \
-  /toxiproxy-server
-
-FROM binary-${TARGETARCH} AS binary
+  /toxiproxy-server-arm64
 
 FROM alpine:3.20
-COPY --from=binary /toxiproxy-server /usr/local/bin/toxiproxy-server
+# BuildKit provides TARGETARCH (amd64, arm64), so the image is native on both Intel and ARM hosts.
+ARG TARGETARCH
+COPY --from=binaries /toxiproxy-server-${TARGETARCH} /usr/local/bin/toxiproxy-server
 # Run as a non-root user (Trivy AVD-DS-0002). The proxy binds only high ports (8474 admin API,
 # plus the dynamically-created listener ports >1024), so root is unnecessary.
 RUN addgroup -S toxiproxy && adduser -S -G toxiproxy toxiproxy
