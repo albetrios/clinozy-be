@@ -44,7 +44,7 @@ export class StockPurchasesService extends BaseRecordService<StockPurchaseOutput
           field: 'stock_vendor_id',
           table: stock_vendors,
           label: 'stock vendor',
-          isRequiredOnRestore: true,
+          mustStayLive: true,
         },
       ],
       listMeta: async ({ organizationId, query }) => ({

@@ -33,6 +33,7 @@ src/
     │   │   │   ├── app-idempotency-replay.integration.test.ts
     │   │   │   ├── app-member-leaving.integration.test.ts
     │   │   │   ├── app-money-edge-cases.integration.test.ts
+    │   │   │   ├── app-money-repair.integration.test.ts
     │   │   │   ├── app-previous-release-writes.integration.test.ts
     │   │   │   ├── app-races.integration.test.ts
     │   │   │   ├── app-read-only-mode.integration.test.ts

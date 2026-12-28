@@ -1267,7 +1267,7 @@ export class BaseRecordService<Output> {
         table: reference.table,
         organizationId,
         publicIds: [value],
-        forShare: reference.isOwner,
+        forShare: reference.isOwner === true || reference.mustStayLive === true,
       });
       const id = ids.get(value);
       if (id === undefined) throw referenceNotFound({ reference, publicIds: [value] });
@@ -1276,7 +1276,7 @@ export class BaseRecordService<Output> {
   }
 
   /**
-   * A restore's references that must be live (`isRequiredOnRestore`), kept `FOR SHARE` so a delete
+   * A restore's references that must be live (`mustStayLive`), kept `FOR SHARE` so a delete
    * of one waits for the restore; a deleted one is a 409 `record_restore_conflict` naming it.
    */
   private async assertRestoreReferencesLive({
@@ -1286,9 +1286,9 @@ export class BaseRecordService<Output> {
     organizationId: number;
     deleted: BaseRecordRow;
   }): Promise<void> {
-    for (const { field, table, label, isRequiredOnRestore } of this.descriptor.references ?? []) {
+    for (const { field, table, label, mustStayLive } of this.descriptor.references ?? []) {
       const id = deleted[field];
-      if (!isRequiredOnRestore || typeof id !== 'number') continue;
+      if (!mustStayLive || typeof id !== 'number') continue;
       const publicIds = [...(await resolveRecordPublicIds({ table, ids: [id] })).values()];
       const live = await resolveRecordIds({ table, organizationId, publicIds, forShare: true });
       if (live.size === 0) {

@@ -417,7 +417,8 @@ export class InvoicesRepository extends BaseRecordRepository {
 
   /**
    * PK4: the end dates of an invoice's patient offerings follow its new date — only one still at
-   * the old date plus its offering's validity days; one staff set by hand stays.
+   * the old date plus the days it was sold with (its offering's, for one sold before they were
+   * kept); one staff set by hand stays.
    */
   async moveOfferingEndDates(options: {
     invoiceId: number;
@@ -425,7 +426,7 @@ export class InvoicesRepository extends BaseRecordRepository {
     to: string;
     userId: number | null;
   }): Promise<void> {
-    const validityDays = sql`(select ${offerings.validity_days} from ${offerings} where ${offerings.id} = ${patient_offerings.offering_id} and ${offerings.validity_days} > 0)`;
+    const validityDays = sql`coalesce(${patient_offerings.validity_days}, (select ${offerings.validity_days} from ${offerings} where ${offerings.id} = ${patient_offerings.offering_id} and ${offerings.validity_days} > 0))`;
     await getRequestDatabase()
       .update(patient_offerings)
       .set({

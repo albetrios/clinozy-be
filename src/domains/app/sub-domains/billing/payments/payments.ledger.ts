@@ -1,5 +1,6 @@
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import {
+  type BaseRecordRepository,
   type BaseRecordRow,
   listVisibleBranchIds,
   resolveRecordIds,
@@ -9,6 +10,7 @@ import { CONTACT_ACTIVITY_TYPE } from '@/domains/app/sub-domains/contacts/contac
 import { ContactActivitiesRepository } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.repository.js';
 import { DAY_CLOSE_STATUS } from '@/domains/app/sub-domains/billing/day-closes/day-closes.constants.js';
 import { ConflictError, ValidationError } from '@/shared/errors/index.js';
+import { isPostgresUniqueViolation } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import {
   calendarDateInTimeZone,
@@ -24,6 +26,8 @@ import {
   SUPPLIER_BILL_PURCHASE_FIELDS,
   type SupplierBillPurchaseField,
 } from './payments.constants.js';
+import { SuppliersRepository } from '@/domains/app/sub-domains/medical/suppliers/suppliers.repository.js';
+import { StockVendorsRepository } from '@/domains/app/sub-domains/stock/stock-vendors/stock-vendors.repository.js';
 import { PAYMENT_MODE_COLUMNS, PaymentsRepository } from './payments.repository.js';
 
 const contactActivitiesRepository = new ContactActivitiesRepository();
@@ -240,9 +244,44 @@ export function purchaseEffect({
   return 0;
 }
 
+/** The party each purchase owes: its column on the purchase, and its records. */
+const PURCHASE_PARTIES = {
+  medical_purchase_order_id: { column: 'supplier_id', repository: new SuppliersRepository() },
+  stock_purchase_id: { column: 'stock_vendor_id', repository: new StockVendorsRepository() },
+} as const satisfies Record<
+  SupplierBillPurchaseField,
+  { column: string; repository: BaseRecordRepository }
+>;
+
+/**
+ * Money owed needs someone it is owed to: a purchase left with something due brings its supplier or
+ * vendor back when it was deleted (only one with nothing owed can be) — else the dues show in no
+ * total. A live one is kept locked, so a delete at that moment waits and then refuses.
+ *
+ * @remarks
+ * - **Failure modes:** `ConflictError` `record_restore_conflict` when another live one took its name.
+ */
+export async function bringBackOwedParty(options: {
+  context: BaseRecordWriteContext;
+  field: SupplierBillPurchaseField;
+  purchase: BaseRecordRow;
+}): Promise<void> {
+  if ((toAmount(options.purchase.due_amount) ?? 0) <= 0) return;
+  const { column, repository } = PURCHASE_PARTIES[options.field];
+  const partyId = options.purchase[column] as number;
+  if (await repository.findById(partyId, { forUpdate: true })) return;
+  try {
+    await repository.restore(partyId, options.context.userId);
+  } catch (error) {
+    if (!isPostgresUniqueViolation(error)) throw error;
+    throw new ConflictError('errors:owedPartyNameTaken').withReason('record_restore_conflict');
+  }
+}
+
 /**
  * S11, MD7: moves the paid amount of the purchase `field` names by `delta` in one guarded
- * statement — over what is due is a 409 `more_than_due`, under nothing a 409 `more_than_paid`.
+ * statement — over what is due is a 409 `more_than_due`, under nothing a 409 `more_than_paid`; money
+ * taken off is owed again ({@link bringBackOwedParty}).
  */
 export async function applyPurchasePaid(options: {
   context: BaseRecordWriteContext;
@@ -257,7 +296,16 @@ export async function applyPurchasePaid(options: {
     delta: options.delta,
     userId: options.context.userId,
   });
-  if (moved) return;
+  if (moved) {
+    if (options.delta < 0) {
+      await bringBackOwedParty({
+        context: options.context,
+        field: options.field,
+        purchase: moved,
+      });
+    }
+    return;
+  }
   throw options.delta > 0
     ? new ConflictError('errors:paymentMoreThanDue').withReason('more_than_due')
     : new ConflictError('errors:paymentMoreThanPaid').withReason('more_than_paid');

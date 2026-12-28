@@ -22,10 +22,11 @@ export interface BaseRecordReference {
    */
   isOwner?: boolean;
   /**
-   * A restore needs this record live (a purchase's supplier — what is owed shows only on it); a
+   * The record needs this one live (a purchase's supplier — what is owed shows only on it): a write
+   * keeps it `FOR SHARE`, so a delete at that moment waits and then refuses, and a restore under a
    * deleted one is a 409 `record_restore_conflict`. Left out, a record keeps naming a deleted one.
    */
-  isRequiredOnRestore?: boolean;
+  mustStayLive?: boolean;
 }
 
 /** A body field that names a list of records of another table, kept in a link table. */

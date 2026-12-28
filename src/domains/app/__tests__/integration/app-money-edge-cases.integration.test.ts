@@ -494,6 +494,20 @@ describe('App — money edge cases (fix-lane-one-edge-cases)', () => {
     await expectPackage('stays as set', riya.file, `1,${byHand}`);
   });
 
+  it('A-7: a package keeps the days it was sold with when its service changes', async () => {
+    const riya = await patient('Riya');
+    const month = await offering('Changing pack', { category: 'package', validity_days: 30 });
+    const { id: invoice } = await bill(riya.contact, { offering_id: month });
+    await flow.expect(200, 'the service now lasts 90 days', 'PATCH', `/app/offerings/${month}`, {
+      validity_days: 90,
+    });
+    await flow.expect(200, 'move the date', 'PATCH', `/app/invoices/${invoice}`, {
+      invoice_date: otherDay,
+    });
+    const end = new Date(Date.parse(`${otherDay}T00:00:00Z`) + 30 * 86_400_000);
+    await expectPackage('still 30 days', riya.file, `1,${end.toISOString().slice(0, 10)}`);
+  });
+
   it('A-8: a date with a wrong year is a 400 on its field', async () => {
     const meera = await patient('Meera');
     const pack = await offering('Dated pack', { category: 'package', validity_days: 30 });
@@ -675,5 +689,55 @@ describe('App — money edge cases (fix-lane-one-edge-cases)', () => {
       await flow.expect(200, `${label}: back`, 'POST', `${owner}/restore`);
       await flow.expect(200, `${label}: undo works`, 'POST', `${record}/restore`);
     }
+  });
+
+  it('A-11: money owed again brings its deleted vendor back', async () => {
+    const paidPurchase = async (name: string) => {
+      await flow.expect(200, 'a vendor', 'POST', '/app/stock-vendors', { name });
+      const vendor = flow.last('.data.id');
+      await flow.expect(200, 'a purchase', 'POST', '/app/stock-purchases', {
+        stock_vendor_id: vendor,
+        items: [{ new_item: { name: `Item ${name}`, unit: 'roll' }, quantity: 1, rate: 250 }],
+      });
+      const purchase = flow.last('.data.id');
+      await flow.expect(200, 'paid in full', 'POST', '/app/payments', {
+        kind: 'supplier_bill',
+        branch_id: branch,
+        payee_name: name,
+        stock_purchase_id: purchase,
+        splits: [{ mode: 'cash', amount: 250 }],
+      });
+      const payment = flow.last('.data.id');
+      await flow.expect(204, 'so it goes', 'DELETE', `/app/stock-vendors/${vendor}?reason=mistake`);
+      return { vendor, purchase, payment };
+    };
+    const undone = await paidPurchase(`Undone ${S}`);
+    await flow.expect(
+      204,
+      'the payment goes',
+      'DELETE',
+      `/app/payments/${undone.payment}?reason=mistake`,
+    );
+    await flow.expect(200, 'its vendor is back', 'GET', `/app/stock-vendors/${undone.vendor}`);
+    flow.expectValue('owed 250', '.data.payable', 250);
+
+    const raised = await paidPurchase(`Raised ${S}`);
+    await flow.expect(200, 'a higher bill', 'PATCH', `/app/stock-purchases/${raised.purchase}`, {
+      bill_amount: 300,
+    });
+    await flow.expect(200, 'its vendor is back', 'GET', `/app/stock-vendors/${raised.vendor}`);
+    flow.expectValue('owed 50', '.data.payable', 50);
+
+    const taken = await paidPurchase(`Taken ${S}`);
+    await flow.expect(200, 'the name is used again', 'POST', '/app/stock-vendors', {
+      name: `Taken ${S}`,
+    });
+    await flow.expect(
+      409,
+      'told to rename it',
+      'DELETE',
+      `/app/payments/${taken.payment}?reason=mistake`,
+    );
+    flow.expectValue('name taken: why', REASON, 'record_restore_conflict');
   });
 });

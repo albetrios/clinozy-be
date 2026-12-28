@@ -5,6 +5,7 @@ import {
   check,
   date,
   index,
+  integer,
   pgPolicy,
   smallint,
   timestamp,
@@ -50,6 +51,8 @@ export const patient_offerings = appSchema
       invoice_item_id: bigint('invoice_item_id', { mode: 'number' }).notNull(),
       sessions_total: smallint('sessions_total').notNull(),
       sessions_used: smallint('sessions_used').notNull().default(0),
+      // The days it was sold with, so its end date follows the bill's date (none = no expiry, or unknown)
+      validity_days: integer('validity_days'),
       // None = no expiry
       valid_until: date('valid_until', { mode: 'string' }),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -123,6 +126,10 @@ export const patient_offerings = appSchema
       check(
         'chk_patient_offerings_sessions_used',
         sql`${table.sessions_used} >= 0 AND ${table.sessions_used} <= ${table.sessions_total}`,
+      ),
+      check(
+        'chk_patient_offerings_validity_days',
+        sql`${table.validity_days} IS NULL OR ${table.validity_days} BETWEEN 1 AND 1095`,
       ),
       check('chk_patient_offerings_updated', sql`${table.updated_at} >= ${table.created_at}`),
       check(

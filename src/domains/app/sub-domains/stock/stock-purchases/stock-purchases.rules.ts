@@ -5,6 +5,7 @@ import {
   PAYMENT_KIND,
 } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
 import {
+  bringBackOwedParty,
   recordPayment,
   requirePaymentBranchId,
   splitsToColumns,
@@ -319,6 +320,11 @@ export function createStockPurchasesRules(repository: StockPurchasesRepository):
     afterWrite: async (row, change, context) => {
       if (change.kind === 'create') {
         await writePurchase({ row, context, repository });
+        return;
+      }
+      if (change.kind === 'update') {
+        // A higher bill is owed again, perhaps to a vendor deleted since
+        await bringBackOwedParty({ context, field: 'stock_purchase_id', purchase: row });
         return;
       }
       if (change.kind !== 'restore') return;

@@ -42,7 +42,7 @@ export class MedicalPurchaseOrdersService extends BaseRecordService<MedicalPurch
       parseList: validateListMedicalPurchaseOrdersQuery,
       serialize: serializeMedicalPurchaseOrder,
       references: [
-        { field: 'supplier_id', table: suppliers, label: 'supplier', isRequiredOnRestore: true },
+        { field: 'supplier_id', table: suppliers, label: 'supplier', mustStayLive: true },
       ],
       ...createMedicalPurchaseOrdersRules(repository),
     });

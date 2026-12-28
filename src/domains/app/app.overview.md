@@ -31,7 +31,7 @@ as the launch's ROUTE builds them.
   leaving at that moment is refused with the usual 400, or the leave step gives this record back too.
   The record is locked before the member; if a removal crosses a new claim of the member's own lead,
   Postgres ends one of the two with 409 `errors:resourceBusy`, and a retry succeeds.
-- A restore needs the records marked `isRequiredOnRestore` on its references live (a purchase's supplier
+- A restore needs the records marked `mustStayLive` on its references live (a purchase's supplier
   or vendor — what is owed shows only there), else a 409 `record_restore_conflict`; any other record
   keeps naming a deleted one.
 - Clinical and financial tables are never purged (`APP_RECORD_KEPT_TABLES`, G2-4); the

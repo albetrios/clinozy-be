@@ -79,6 +79,8 @@ export interface PlannedInvoiceLine {
    * (invoice date + validity days, or none).
    */
   validUntil: string | null;
+  /** The days that end date counts from the bill's date; null without one. */
+  validityDays: number | null;
   /** The treatments it now bills (B28). */
   treatmentIds: number[];
   /**
@@ -542,6 +544,7 @@ async function planLine(options: {
       validityDays > 0
         ? addDaysToCalendarDate({ date: header.invoiceDate, days: validityDays })
         : null,
+    validityDays: validityDays > 0 ? validityDays : null,
     treatmentIds: await resolveTreatments({
       item,
       patientId: header.patientId,
@@ -840,7 +843,9 @@ async function syncPatientOffering(options: {
         ...(line.sessionsTotal === line.existing?.sessions_total
           ? {}
           : { sessions_total: line.sessionsTotal }),
-        ...(line.changesItem ? { valid_until: line.validUntil } : {}),
+        ...(line.changesItem
+          ? { valid_until: line.validUntil, validity_days: line.validityDays }
+          : {}),
       },
       context.userId,
     );
@@ -853,6 +858,7 @@ async function syncPatientOffering(options: {
     invoice_item_id: options.itemId,
     sessions_total: line.sessionsTotal,
     valid_until: line.validUntil,
+    validity_days: line.validityDays,
     created_by_user_id: context.userId,
     updated_by_user_id: context.userId,
   });
