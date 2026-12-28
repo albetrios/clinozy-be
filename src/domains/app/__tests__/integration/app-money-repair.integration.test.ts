@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { operatorQuery, withOperatorTransaction } from '@/tests/helpers/operator-database.js';
 import {
   type AppFixture,
@@ -43,9 +44,19 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
         .map((statement) => statement.trim())
         .filter((statement) => statement.length > 0);
       await withOperatorTransaction(async (transaction) => {
+        // As a deploy runs them: a role row-level security applies to
+        await transaction.unsafe('SET LOCAL ROLE clinozy_be_owner');
         for (const statement of statements) await transaction.unsafe(statement);
       });
     }
+  }
+
+  /** An audit row of a change made through the API, as the drain worker files it. */
+  async function audited(action: string, metadata: Record<string, unknown>): Promise<void> {
+    await operatorQuery`
+      INSERT INTO audit.logs (public_id, organization_id, action, resource_type, metadata, created_at)
+      SELECT ${generatePublicId('auditLog')}, id, ${action}, 'test', ${JSON.stringify(metadata)}::text::jsonb, clock_timestamp()
+      FROM tenancy.organizations WHERE public_id = ${fixture.organization.publicId}`;
   }
 
   async function patient(firstName: string): Promise<{ contact: string; file: string }> {
@@ -188,7 +199,7 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
     await flow.expect(200, 'reopen', 'POST', `/app/day-closes/${day}/reopen`, { reason: 'x' });
   });
 
-  it('bug 10: another patient’s payment, plan row and refund leave a moved bill', async () => {
+  it('bug 10: another patient’s payment and plan row leave a moved bill; a refunded bill stays put', async () => {
     const riya = await patient('Riya');
     const kiran = await patient('Kiran');
     const facial = await offering('Moved');
@@ -210,6 +221,8 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
 
     await repair();
 
+    await flow.expect(200, 'the bill moved after a refund', 'GET', `/app/invoices/${refunded}`);
+    flow.expectValue('stays with Kiran', '.data.contact.id', kiran.contact);
     await expectMoney('Kiran owes the moved bill', moved, '0,2000');
     flow.expectValue(
       "it names no row of Riya's",
@@ -220,34 +233,117 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
     flow.expectValue('open again', '.data.status', 'planned');
     await flow.expect(200, "Riya's payment", 'GET', `/app/payments/${paid}`);
     flow.expectValue('hers, on no bill', '.data.invoice_id | tostring', 'null');
-    await flow.expect(200, 'the refunded bill', 'GET', `/app/invoices/${refunded}`);
-    flow.expectValue('back with Riya', '.data.contact.id', riya.contact);
-    await flow.expect(200, 'and its package', 'GET', `/app/patients/${riya.file}/offerings`);
-    flow.expectValue('one package', '.data | length', 1);
+  });
+
+  it('bug 10: a payment by credit stays on a moved bill, and one whose undo is live too', async () => {
+    const riya = await patient('Riya');
+    const kiran = await patient('Kiran');
+    const facial = await offering('By credit');
+    await flow.expect(200, 'the clinic owes her 300', 'POST', '/app/pending-credits', {
+      direction: 'give',
+      amount: 300,
+      reason: 'Advance',
+      contact_id: riya.contact,
+    });
+    const credit = flow.last('.data.id');
+    const byCredit = await bill(riya.contact, facial);
+    await flow.expect(200, 'used', 'POST', `/app/pending-credits/${credit}/settle`, {
+      amount: 300,
+      method: 'use_on_bill',
+      invoice_id: byCredit,
+    });
+    const undoneOn = await bill(riya.contact, facial);
+    const cash = await pay(
+      {
+        kind: 'receipt',
+        contact_id: riya.contact,
+        invoice_id: undoneOn,
+        paid_at: `${yesterday}T06:00:00.000Z`,
+      },
+      1000,
+    );
+    await undo(cash);
+    await operatorQuery`UPDATE app.payments SET deleted_at = now(), delete_reason = 'mistake' WHERE public_id = ${cash}`;
+    await operatorQuery`UPDATE app.payments SET paid_at = ${`${yesterday}T07:00:00.000Z`} WHERE reverses_payment_id = (SELECT id FROM app.payments WHERE public_id = ${cash})`;
+    await operatorQuery`UPDATE app.invoices SET contact_id = (SELECT id FROM app.contacts WHERE public_id = ${kiran.contact}) WHERE public_id IN (${byCredit}, ${undoneOn})`;
+
+    await repair();
+
+    await expectMoney('the credit still pays it', byCredit, '300,1700');
+    await flow.expect(200, 'the credit', 'GET', `/app/pending-credits/${credit}`);
+    flow.expectValue('used', '.data.status', 'used');
+    await expectMoney("none of Riya's cash on Kiran's bill", undoneOn, '0,2000');
+  });
+
+  it('bug 1: a payment moved to another bill after its undo counts on neither', async () => {
+    const asha = await patient('Asha');
+    const facial = await offering('Moved payment');
+    const [first, second] = [await bill(asha.contact, facial), await bill(asha.contact, facial)];
+    const cash = await pay(
+      {
+        kind: 'receipt',
+        contact_id: asha.contact,
+        invoice_id: first,
+        paid_at: `${yesterday}T06:00:00.000Z`,
+      },
+      1000,
+    );
+    await undo(cash);
+    await operatorQuery`UPDATE app.payments SET invoice_id = (SELECT id FROM app.invoices WHERE public_id = ${second}) WHERE public_id = ${cash}`;
+    await operatorQuery`UPDATE app.invoices SET paid_amount = 1000 WHERE public_id = ${second}`;
+    await repair();
+    await expectMoney('the first', first, '0,2000');
+    await expectMoney('the second', second, '0,2000');
   });
 
   it('bugs 3 and 9: a lost package comes back, and a left-behind end date follows its bill', async () => {
     const nisha = await patient('Nisha');
-    const old = await offering('Old pack', { category: 'package', sessions: 5, validity_days: 30 });
+    const pack = { category: 'package', sessions: 5, validity_days: 30 };
+    const old = await offering('Old pack', pack);
     const lost = await bill(nisha.contact, old, 2);
-    await operatorQuery`DELETE FROM app.patient_offerings WHERE invoice_item_id IN (SELECT i.id FROM app.invoice_items i JOIN app.invoices v ON v.id = i.invoice_id WHERE v.public_id = ${lost})`;
-    await flow.expect(204, 'its service goes', 'DELETE', `/app/offerings/${old}?reason=mistake`);
-    const month = await offering('Month pack', { category: 'package', validity_days: 30 });
-    await bill(nisha.contact, month);
-    const bought = `(SELECT p.id FROM app.patient_offerings p JOIN app.offerings o ON o.id = p.offering_id WHERE o.public_id = '${month}')`;
-    await operatorQuery.unsafe(
-      `UPDATE app.patient_offerings SET valid_until = current_date - 30, validity_days = NULL WHERE id = ${bought}`,
-    );
+    const never = await offering('Never a pack', pack);
+    const without = await bill(nisha.contact, never);
+    await operatorQuery`DELETE FROM app.patient_offerings WHERE invoice_item_id IN (SELECT i.id FROM app.invoice_items i JOIN app.invoices v ON v.id = i.invoice_id WHERE v.public_id IN (${lost}, ${without}))`;
+    for (const gone of [old, never]) {
+      await flow.expect(204, 'its service goes', 'DELETE', `/app/offerings/${gone}?reason=mistake`);
+      await audited('app.offering.delete', { offering_public_id: gone });
+    }
+    const discount = { changed_fields: ['overall_discount'] };
+    await audited('app.invoice.update', { invoice_public_id: lost, ...discount });
+
+    const ends = async (name: string): Promise<{ bill: string; service: string; id: string }> => {
+      const service = await offering(name, pack);
+      const billed = await bill(nisha.contact, service);
+      const [row] = await operatorQuery<{ id: string }[]>`
+        UPDATE app.patient_offerings SET valid_until = current_date - 3, validity_days = NULL
+        WHERE offering_id = (SELECT id FROM app.offerings WHERE public_id = ${service})
+        RETURNING public_id AS id`;
+      const moved = { changed_fields: ['invoice_date'] };
+      await audited('app.invoice.update', { invoice_public_id: billed, ...moved });
+      return { bill: billed, service, id: row!.id };
+    };
+    const left = await ends('Left behind');
+    const byHand = await ends('By hand');
+    const hand = { changed_fields: ['valid_until'] };
+    await audited('app.patient_offering.update', {
+      patient_offering_public_id: byHand.id,
+      ...hand,
+    });
+    const changed = await ends('Changed service');
+    const validity = { changed_fields: ['validity_days'] };
+    await audited('app.offering.update', { offering_public_id: changed.service, ...validity });
 
     await repair();
 
     await flow.expect(200, 'her packages', 'GET', `/app/patients/${nisha.file}/offerings`);
-    flow.expectValue(
-      'ten sessions back',
-      `[.data[] | select(.offering_id == "${old}") | [.sessions_total, .sessions_used] | map(tostring) | join("/")] | join(",")`,
-      '10/0',
-    );
-    flow.expectValue('none expired', '[.data[].status] | unique | join(",")', 'active');
+    const read = (service: string, field: string) =>
+      `[.data[] | select(.offering_id == "${service}") | .${field} | tostring] | join(",")`;
+    flow.expectValue('ten sessions back', read(old, 'sessions_total'), '10');
+    flow.expectValue('none used', read(old, 'sessions_used'), '0');
+    flow.expectValue('no proof, no package', read(never, 'id'), '');
+    flow.expectValue('its bill date + 30', read(left.service, 'status'), 'active');
+    flow.expectValue('set by hand: stays', read(byHand.service, 'status'), 'expired');
+    flow.expectValue('service changed: stays', read(changed.service, 'status'), 'expired');
   });
 
   it('bug 8: money the clinic got back reads "got back"', async () => {
@@ -271,7 +367,7 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
     flow.expectValue('received', '.data.status', 'got_back');
   });
 
-  it('bug 62: a deleted vendor who is owed money comes back, or its live namesake is owed', async () => {
+  it('bug 62: a deleted vendor who is owed money comes back, under another name when it is taken', async () => {
     const purchaseOf = async (name: string): Promise<{ vendor: string; purchase: string }> => {
       await flow.expect(200, 'a vendor', 'POST', '/app/stock-vendors', { name });
       const vendor = flow.last('.data.id');
@@ -292,7 +388,14 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
     await flow.expect(200, 'Mehta is back', 'GET', `/app/stock-vendors/${mehta.vendor}`);
     flow.expectValue('owed 250', '.data.payable', 250);
     await flow.expect(200, 'the new Shah', 'GET', `/app/stock-vendors/${again}`);
+    flow.expectValue('owed nothing: maybe another company', '.data.payable', 0);
+    await flow.expect(200, 'the old Shah', 'GET', `/app/stock-vendors/${shah.vendor}`);
     flow.expectValue('owed the old purchase', '.data.payable', 250);
+    flow.expectValue(
+      'told apart by name',
+      '.data.name',
+      `Shah ${S} (old ${shah.vendor.slice(-4).toUpperCase()})`,
+    );
   });
 
   it('bug 27: a two-digit birth year gets its century', async () => {
@@ -307,6 +410,10 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
       await flow.expect(200, want, 'GET', `/app/contacts/${who.contact}`);
       flow.expectValue(want, '.data.date_of_birth', want);
     }
+    const [found] = await operatorQuery<{ phones: number }[]>`
+      SELECT count(*)::int AS phones FROM app.contacts c JOIN app.contact_phones p ON p.contact_id = c.id
+      WHERE c.public_id IN (${young.contact}, ${old.contact}) AND c.search_text LIKE '%' || right(p.phone, 10) || '%'`;
+    expect(found?.phones, 'both still found by phone').toBe(2);
   });
 
   it('a re-run changes nothing', async () => {

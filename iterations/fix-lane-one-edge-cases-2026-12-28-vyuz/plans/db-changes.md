@@ -19,8 +19,8 @@ Two migrations ([LO30](decisions.md)), each between `NO FORCE` and `FORCE ROW LE
 
 | Migration | Repairs |
 | --- | --- |
-| `20261228133200_patient_offerings_validity_days.sql` | bug 3: a package lost with a price change · bug 9: an end date left behind by its bill · fills DB-1 |
-| `20261228133300_repair_undone_and_moved_money.sql` | bug 1: orphan undo entries, paid and refunded amounts · bug 10: another contact's payment, plan row and credit on a bill · bug 8: a credit's state · bug 62: a deleted supplier or vendor who is owed · bug 27: two-digit years |
+| `20261228133200_patient_offerings_validity_days.sql` | bug 3: a package lost with a price change, where the audit log shows it · bug 9: an end date left behind by its bill · fills DB-1 |
+| `20261228133300_repair_undone_and_moved_money.sql` | bug 1: orphan undo entries, paid and refunded amounts · bug 10: another contact's payment, plan row and credit on a bill · bug 8: a credit's state · bug 62: a deleted supplier or vendor who is owed · bug 27: two-digit years · reports what needs a person |
 
 ## Overview
 

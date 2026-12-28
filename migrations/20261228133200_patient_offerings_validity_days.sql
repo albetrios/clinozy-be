@@ -7,11 +7,12 @@
 -- the sale; the package now keeps the days it was sold with. Then the packages the two bugs left wrong:
 --
 -- 1. A package that vanished: a price change on a bill whose service was deleted hard-deleted the
---    package (its service read as gone). Each such line gets it back — its service's sessions x the
---    quantity, none used, also when the service is back since (one with a used session could not be deleted: the treatment's RESTRICT key).
--- 2. An end date left behind by a moved bill: before the bill's own date (staff can never set that),
---    or, on a bill the audit log says was changed, on a package it says nobody set by hand while its
---    service kept its validity. Each becomes the bill's date + the service's days, or none.
+--    package (its service read as gone). A line gets it back when the audit log shows the service's
+--    delete and then a change that re-planned the bill, and the service still sells what it sold: its
+--    sessions x the quantity, none used (one with a used session could not be deleted).
+-- 2. An end date left behind by a moved bill: where the audit log says the bill was changed, nobody set
+--    the date by hand and the service kept its validity. It becomes the bill's date + the service's
+--    days, or none.
 -- 3. The new column, for each package whose end date is the bill's date + its service's days.
 --
 -- A re-run changes nothing. The tables are FORCE RLS and the migrator is RLS-subject: the statements run
@@ -29,10 +30,6 @@ ALTER TABLE app.patient_offerings VALIDATE CONSTRAINT chk_patient_offerings_vali
 --> statement-breakpoint
 
 ALTER TABLE audit.logs NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE tenancy.organizations NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.contacts NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.patients NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
@@ -66,13 +63,23 @@ JOIN LATERAL (
   ORDER BY file.deleted_at IS NOT NULL, file.id DESC
   LIMIT 1
 ) AS patient ON true
-WHERE (
-    offering.deleted_at IS NOT NULL
-    OR offering.public_id IN (
-      SELECT logs.metadata ->> 'offering_public_id' FROM audit.logs AS logs
-      WHERE logs.action = 'app.offering.restore'
-        AND logs.metadata ->> 'offering_public_id' IS NOT NULL
-    )
+WHERE EXISTS (
+    SELECT 1 FROM audit.logs AS bill_change, audit.logs AS service_delete
+    WHERE bill_change.action = 'app.invoice.update'
+      AND bill_change.metadata ->> 'invoice_public_id' = invoice.public_id
+      AND bill_change.metadata -> 'changed_fields'
+        ?| ARRAY['items', 'overall_discount', 'contact_id']
+      AND service_delete.action = 'app.offering.delete'
+      AND service_delete.metadata ->> 'offering_public_id' = offering.public_id
+      AND service_delete.created_at >= item.created_at
+      AND bill_change.created_at >= service_delete.created_at
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM audit.logs AS entry
+    WHERE entry.action = 'app.offering.update'
+      AND entry.metadata ->> 'offering_public_id' = offering.public_id
+      AND entry.metadata -> 'changed_fields' ?| ARRAY['category', 'sessions']
+      AND entry.created_at >= item.created_at
   )
   AND offering.category IN ('treatment', 'package', 'lhr')
   AND invoice.type <> 'medical'
@@ -124,10 +131,7 @@ WHERE bought.id = package.id
   AND package.valid_until IS DISTINCT FROM CASE
       WHEN package.validity_days > 0 THEN package.invoice_date + package.validity_days
     END
-  AND (
-    package.valid_until < package.invoice_date
-    OR (package.bill_changed AND NOT package.set_by_hand AND NOT package.service_changed)
-  );
+  AND package.bill_changed AND NOT package.set_by_hand AND NOT package.service_changed;
 --> statement-breakpoint
 
 UPDATE app.patient_offerings AS bought
@@ -142,10 +146,6 @@ WHERE item.id = bought.invoice_item_id
 --> statement-breakpoint
 
 ALTER TABLE audit.logs FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE tenancy.organizations FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.contacts FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.patients FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
