@@ -123,8 +123,7 @@ export const accessTokenSchema = {
 };
 
 export const accessTokenExample = {
-  access_token:
-    'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3Jfazd4OW0ycHFyNHc4bjF2M2EiLCJpYXQiOjE3Mzk1MjAwMDAsImV4cCI6MTczOTUyMzYwMH0.abc123',
+  access_token: '<signed-access-token>',
   session_id: 'ses_m7n2p5q8w1r4x9k3a1b2c',
 };
 

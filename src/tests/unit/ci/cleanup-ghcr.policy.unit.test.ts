@@ -42,6 +42,14 @@ describe('GHCR cleanup protects every tag a deploy or rollback reads', () => {
   );
 });
 
+describe('GHCR cleanup checks the hand-typed retention before it deletes', () => {
+  it('refuses anything but a count of at least one', () => {
+    const accepted = new RegExp(/"\$RETAIN" =~ (\S+) \]\]/.exec(workflow)?.[1] ?? '$^');
+    expect(accepted.test('30')).toBe(true);
+    for (const value of ['0', '-1', '1; rm', '']) expect(accepted.test(value), value).toBe(false);
+  });
+});
+
 /**
  * Policy: the cleanup addresses the packages the build pushes, and a run is green only when it pruned.
  *

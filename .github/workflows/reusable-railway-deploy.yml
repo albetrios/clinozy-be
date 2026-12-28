@@ -216,6 +216,10 @@ jobs:
       - name: Install Railway CLI (pinned, before any secret)
         run: sudo bash tooling/ci/install-railway-cli.sh
 
+      # Before any secret, like the Railway CLI above; "Verify the image signatures" uses it.
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Derive NODE_ENV from the deploy environment
         # NODE_ENV is the deploy TARGET, so it comes from the resolved environment — the
         # same way clinozy-fe derives VITE_APP_ENV — and is never a hand-set value. Both
@@ -228,7 +232,7 @@ jobs:
         #
         # Both mirrors also set HOSTED_DEPLOYMENT=true (A-4): the hosted-deploy marker under which
         # the env schema refuses every test-only switch (TEST_MODE, relaxed rate caps, captcha
-        # bypass, the committed CI JWT keypair, …) on development as well as production. Only this
+        # bypass, the test JWT keypair the git history holds, …) on development as well as production. Only this
         # workflow sets it — never the image (CI runs the image with TEST_MODE for clinozy-fe's
         # e2e) — and the literal wins over any GitHub Environment value. Pinned by
         # src/tests/unit/ci/hosted-deployment-marker.policy.unit.test.ts.
@@ -453,6 +457,11 @@ jobs:
           API_BASE="ghcr.io/${REPOSITORY}/${{ env.API_IMAGE }}"
           WORKER_BASE="ghcr.io/${REPOSITORY}/${{ env.WORKER_IMAGE }}"
           if [ -n "${IMAGE_OVERRIDE:-}" ]; then
+            # A hand-typed image must be this repository's API image, by tag or digest.
+            if ! [[ "$IMAGE_OVERRIDE" =~ ^"${API_BASE}"(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}|@sha256:[0-9a-f]{64})$ ]]; then
+              echo "::error title=Image refused::image_override must be ${API_BASE}:<tag> or ${API_BASE}@sha256:<digest>"
+              exit 1
+            fi
             api_image="${IMAGE_OVERRIDE}"
             worker_image="${IMAGE_OVERRIDE/${{ env.API_IMAGE }}/${{ env.WORKER_IMAGE }}}"
           elif [ -n "${GHCR_API_IMAGE:-}" ]; then
@@ -510,6 +519,23 @@ jobs:
 
           wait_for_image "${API_IMAGE_REF}" "api"
           wait_for_image "${WORKER_IMAGE_REF}" "worker"
+
+      # Every deploy, not only a release (release-deploy.yml checks the attestations too): a manual
+      # dispatch and a rollback name their image themselves, and the environment's approval does not
+      # say who built it. Before the database step, so an unsigned image changes nothing.
+      - name: Verify the image signatures (built by this repository's main)
+        env:
+          API_IMAGE_REF: ${{ steps.ghcr_images.outputs.api_image }}
+          WORKER_IMAGE_REF: ${{ steps.ghcr_images.outputs.worker_image }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          identity="^https://github\.com/${REPOSITORY}/\.github/workflows/reusable-docker-build-trivy\.yml@refs/(heads/main|tags/v.+)$"
+          for ref in "${API_IMAGE_REF}" "${WORKER_IMAGE_REF}"; do
+            cosign verify --certificate-identity-regexp "${identity}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "${ref}" > /dev/null
+            echo "  ✓ signed by this repository's image build: ${ref}"
+          done
 
       - name: Prepare the database (migrations, then the reference rows)
         # `pnpm db:seed` is the one database step (`src/scripts/ops/db-prepare.ts`): it applies the

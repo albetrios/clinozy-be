@@ -24,7 +24,7 @@ replay) against **live Postgres + Redis**, with failures injected by
 
 On profile `chaos`, `docker-compose.yml` **builds** the Toxiproxy image locally from the official
 release binary ([`tooling/chaos/toxiproxy.Dockerfile`](../../../tooling/chaos/toxiproxy.Dockerfile),
-version pinned to match CI) and publishes ports `8474` (admin API), `25432` (Postgres proxy),
+version pinned to match CI, download checked against its SHA-256) and publishes ports `8474` (admin API), `25432` (Postgres proxy),
 `26379` (Redis proxy). We build rather than pull `ghcr.io/shopify/toxiproxy` because that image's
 blob CDN (`pkg-containers.githubusercontent.com`) is unreachable from some restricted dev networks
 (HTTP 403), while `github.com` release assets are reachable. CI uses the `ghcr.io` image directly
