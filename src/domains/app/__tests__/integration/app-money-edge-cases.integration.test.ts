@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -333,6 +333,45 @@ describe('App — money edge cases (fix-lane-one-edge-cases)', () => {
     await expectMoney('refunded again', typed, '700,0');
   });
 
+  it("A-3: a typed party's credit leaves a bill that moves", async () => {
+    const riya = await patient('Riya');
+    const kiran = await patient('Kiran');
+    const { id: invoice } = await bill(riya.contact, { offering_id: await offering('Typed') });
+    const owe = async (): Promise<string> => {
+      await flow.expect(200, 'owe her father 300', 'POST', '/app/pending-credits', {
+        direction: 'give',
+        amount: 300,
+        reason: 'Goodwill',
+        party_name: 'Mr Shah',
+        invoice_id: invoice,
+      });
+      return `/app/pending-credits/${flow.last('.data.id')}`;
+    };
+    const money = {
+      amount: 300,
+      method: 'money',
+      branch_id: branch,
+      splits: [{ mode: 'cash', amount: 300 }],
+    };
+    const [refunded, open] = [await owe(), await owe()];
+    const paid = await receipt({ contact: riya.contact, invoice, amount: 1000 });
+    await flow.expect(200, 'refund the first', 'POST', `${refunded}/settle`, money);
+    const refund = flow.last('.data.payment_ids[0]');
+    await flow.expect(204, 'delete the refund', 'DELETE', `/app/payments/${refund}?reason=mistake`);
+    await flow.expect(204, 'and the receipt', 'DELETE', `/app/payments/${paid}?reason=mistake`);
+
+    await flow.expect(200, 'the bill moves', 'PATCH', `/app/invoices/${invoice}`, {
+      contact_id: kiran.contact,
+    });
+    await receipt({ contact: kiran.contact, invoice, amount: 1000 });
+    await flow.expect(409, 'the refund stays out', 'POST', `/app/payments/${refund}/restore`);
+    flow.expectValue('refund: why', REASON, 'record_restore_conflict');
+    await flow.expect(200, 'its credit still changes', 'PATCH', open, { note: 'call first' });
+    flow.expectValue('names no bill', '.data.invoice_id | tostring', 'null');
+    await flow.expect(200, 'refund the second', 'POST', `${open}/settle`, money);
+    await expectMoney("Kiran's money stays on it", invoice, '1000,0');
+  });
+
   it('A-5: sessions taken off a package stay off when the bill changes', async () => {
     const nisha = await patient('Nisha');
     const pack = await offering('Laser pack', { category: 'package', sessions: 5 });
@@ -567,6 +606,19 @@ describe('App — money edge cases (fix-lane-one-edge-cases)', () => {
       '[.error.errors[] | [.field, .message] | join(": ")] | join(",")',
       'contact_id: This contact was not found — it may have been deleted. Pick another one.',
     );
+    const spanish = await flow.call(
+      'POST',
+      '/app/payments',
+      {
+        kind: 'receipt',
+        branch_id: branch,
+        contact_id: ravi.contact,
+        splits: [{ mode: 'cash', amount: 500 }],
+      },
+      { language: 'es' },
+    );
+    expect(JSON.stringify(spanish.body)).toContain('No se encontró este registro (contact)');
+    expect(JSON.stringify(spanish.body)).not.toContain('{{');
     flow.as('front_desk');
     await flow.expect(400, "at a branch not the caller's", 'POST', '/app/payments', {
       kind: 'money_back',

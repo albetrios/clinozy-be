@@ -132,7 +132,7 @@
     "invoiceMedicineNotLive": "Line {{line}}: this medicine was not found — it may have been deleted. Pick another one.",
     "invoiceOfferingNotActive": "Line {{line}}: this service was deleted or switched off. Pick another one.",
     "invoiceOfferingLinesOnly": "This invoice takes offerings only",
-    "invoiceOfferingNotAtBranch": "{{id}} is not offered at this branch",
+    "invoiceOfferingNotAtBranch": "Line {{line}}: this service is not offered at this branch. Pick another one.",
     "invoiceOverallDiscountTooHigh": "The overall discount is more than the lines come to",
     "invoicePatientFileRequired": "The billed contact needs a patient file for this invoice",
     "invoiceSuggestionNotThePatients": "{{id}} is not this patient's plan row for that offering",

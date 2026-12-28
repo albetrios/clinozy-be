@@ -6,6 +6,7 @@ Intake hash `610379151a97` · 2026-12-28.
 | Area | NEW | CHANGED | REMOVED |
 | --- | --- | --- | --- |
 | Payments | 0 | 3 | 0 |
+| Pending credits | 0 | 1 | 0 |
 | Invoices | 0 | 2 | 0 |
 | Purchases | 0 | 2 | 0 |
 
@@ -18,6 +19,7 @@ Intake hash `610379151a97` · 2026-12-28.
 | RC-5 | CHANGED — as RC-4, nothing written | POST | `/api/v1/app/invoices/{invoice_id}/preview` | payment · update | preview a change | `BRIEF.md:9` | as proposed — `68098ca` ([AS-BUILT](../AS-BUILT.md)) |
 | RC-6 | CHANGED — refuses a deleted supplier | POST | `/api/v1/app/medical-purchase-orders/{medical_purchase_order_id}/restore` | as today | undo a cancel | `BRIEF.md:16` | as proposed — `68098ca` ([AS-BUILT](../AS-BUILT.md)) |
 | RC-7 | CHANGED — refuses a deleted vendor | POST | `/api/v1/app/stock-purchases/{stock_purchase_id}/restore` | as today | undo a delete | `BRIEF.md:16` | as proposed — `68098ca` ([AS-BUILT](../AS-BUILT.md)) |
+| RC-8 | CHANGED — a bill moved to another contact since is a plain refund | POST | `/api/v1/app/pending-credits/{pending_credit_id}/settle` | as today | settle a credit | `BRIEF.md:13` | with the review fixes ([AS-BUILT](../AS-BUILT.md), LO28) |
 
 ## Before → after
 

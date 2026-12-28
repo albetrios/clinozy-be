@@ -9,7 +9,7 @@ Started from `main` at `ae0cd3b` on branch `fix/lane-one-edge-cases`. Shaped by
 
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Billing — payments, invoices | `billing/payments/`, `billing/invoices/` | 0 new, 5 changed | pending credits, patient offerings, plan rows | **final (rev 1, confirmed 2026-12-28)** |
+| 1 | Billing — payments, invoices | `billing/payments/`, `billing/invoices/` | 0 new, 6 changed | pending credits, patient offerings, plan rows | **final (rev 1, confirmed 2026-12-28)** |
 | 2 | Shared record rules — purchases, dates, messages | `../base-record.*`, `medical/medical-purchase-orders/`, `stock/stock-purchases/` | 0 new, 2 changed | — | **final (rev 1, confirmed 2026-12-28)** |
 
 App total: **0 routes added, 0 removed**; no field, permission or success answer changes.
@@ -51,6 +51,7 @@ Unchanged.
 | 3 | POST | `/payments/{payment_id}/restore` | Undo a delete **(changed: refusal)** | as today | as today |
 | 4 | PATCH | `/invoices/{invoice_id}` | Change a bill **(changed: kept lines)** | `payment:update` | as today |
 | 5 | POST | `/invoices/{invoice_id}/preview` | Preview a change **(changed: kept lines)** | as today | |
+| 6 | POST | `/pending-credits/{pending_credit_id}/settle` | Settle **(changed: a moved bill is not named)** | as today | as today |
 
 ### 1.8 Request details
 

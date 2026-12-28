@@ -132,7 +132,7 @@
     "invoiceMedicineNotLive": "Línea {{line}}: no se encontró este medicamento; es posible que se haya eliminado. Elige otro.",
     "invoiceOfferingNotActive": "Línea {{line}}: este servicio se eliminó o se desactivó. Elige otro.",
     "invoiceOfferingLinesOnly": "Esta factura solo admite servicios",
-    "invoiceOfferingNotAtBranch": "{{id}} no se ofrece en esta sucursal",
+    "invoiceOfferingNotAtBranch": "Línea {{line}}: este servicio no se ofrece en esta sucursal. Elige otro.",
     "invoiceOverallDiscountTooHigh": "El descuento general es mayor que el importe de las líneas",
     "invoicePatientFileRequired": "El contacto facturado necesita una ficha de paciente para esta factura",
     "invoiceSuggestionNotThePatients": "{{id}} no es una fila del plan de este paciente para ese servicio",

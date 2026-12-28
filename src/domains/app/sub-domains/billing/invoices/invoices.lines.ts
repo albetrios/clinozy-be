@@ -156,9 +156,7 @@ async function assertOfferingFits(options: {
   if (branches.length > 0 && !branches.includes(header.branchId)) {
     throw itemsError({
       messageKey: 'errors:validation.invoiceOfferingNotAtBranch',
-      messageParams: {
-        id: String(offering.public_id),
-      },
+      messageParams: { line: options.line },
     });
   }
   if (header.type === INVOICE_TYPE.CONSULTATION && offering.category !== CONSULTATION_CATEGORY) {

@@ -92,7 +92,10 @@ function assertNothingSettled(existing: BaseRecordRow): void {
   }
 }
 
-/** `give` + money: a refund — with a credit note when the credit names a live invoice (B24, B16). */
+/**
+ * `give` + money: a refund — with a credit note when the credit names a live invoice (B24, B16);
+ * one that moved to another contact since is no longer named.
+ */
 async function settleByRefund(options: {
   credit: BaseRecordRow;
   body: SettlePendingCreditInput;

@@ -11,7 +11,7 @@ OpenAPI document and `plans/routes-final.md`. Write sections 1, 2 and 4 by hand.
 - No route, field, permission or success answer changes.
 - A date takes the years 1900 to 2199 (a month: 1900 on); another year is a `400` on its field.
 - A deleted linked record's field message is a plain sentence without an id; a bill's, an order's, a sale's and a prescription's line message names the line. A list of services still names the id.
-- New refusals: a payment's change and delete `409 already_reversed`; a payment's and both purchases' restore, and a reversal's delete, `409 record_restore_conflict`.
+- New refusals: a payment's change and delete `409 already_reversed`; a payment's and both purchases' restore, and a reversal's delete, `409 record_restore_conflict`; a new contact on a bill money came in on, refunded or not, `400 contact_id`.
 
 ## 2. Each design operation → its route
 
@@ -397,7 +397,7 @@ or `204` for a `DELETE`. **What it does** is the OpenAPI summary.
 | PATCH | `/app/pending-credits/:pending_credit_id` | `payment:update` |  |  |  | Change a pending credit |
 | DELETE | `/app/pending-credits/:pending_credit_id` | `payment:delete` |  |  |  | Delete a pending credit |
 | POST | `/app/pending-credits/:pending_credit_id/restore` | `payment:delete` | req |  |  | Restore a pending credit |
-| POST | `/app/pending-credits/:pending_credit_id/settle` | `payment:create` | req |  |  | Settle a pending credit |
+| POST | `/app/pending-credits/:pending_credit_id/settle` | `payment:create` | req |  | 1.6 | Settle a pending credit |
 
 ### Clinic stock
 

@@ -17,6 +17,7 @@ import { stock_purchases } from '@/domains/app/sub-domains/stock/stock-purchases
 import { medical_purchase_orders } from '@/domains/app/sub-domains/medical/medical-purchase-orders/medical-purchase-orders.schema.js';
 import { InvoicesRepository } from '@/domains/app/sub-domains/billing/invoices/invoices.repository.js';
 import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.repository.js';
+import { PendingCreditsRepository } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.repository.js';
 import { DAY_CLOSE_STATUS } from '@/domains/app/sub-domains/billing/day-closes/day-closes.constants.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
@@ -53,6 +54,7 @@ import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const invoicesRepository = new InvoicesRepository();
 const creditNotesRepository = new InvoiceCreditNotesRepository();
+const pendingCreditsRepository = new PendingCreditsRepository();
 
 /** The direction a kind fixes (B17). */
 function directionOf(kind: string): string {
@@ -240,17 +242,29 @@ function paymentRestoreConflict(messageKey: string): ConflictError {
   return new ConflictError(messageKey).withReason('record_restore_conflict');
 }
 
+/** Whether an invoice is still the payment's contact's — or, for a typed party, its credit's. */
+async function isStillPayers({
+  payment,
+  invoice,
+}: {
+  payment: BaseRecordRow;
+  invoice: BaseRecordRow;
+}): Promise<boolean> {
+  if (typeof payment.contact_id === 'number') return invoice.contact_id === payment.contact_id;
+  if (typeof payment.pending_credit_id !== 'number') return true;
+  const credit = await pendingCreditsRepository.findById(payment.pending_credit_id);
+  return credit?.invoice_id === invoice.id;
+}
+
 /**
  * B17 on money coming back (LO6): the invoice it lands on is live and still its contact's — an
  * unpaid invoice may have moved to another patient meanwhile (B12). A typed party's refund names no
- * contact, so only the live invoice counts.
+ * contact: its pending credit still naming the invoice says the same (a move clears it, B23).
  */
 async function assertInvoiceStillPayers(payment: BaseRecordRow): Promise<void> {
   if (typeof payment.invoice_id !== 'number') return;
   const invoice = await invoicesRepository.findById(payment.invoice_id, { forUpdate: true });
-  const isAnothers =
-    typeof payment.contact_id === 'number' && invoice?.contact_id !== payment.contact_id;
-  if (!invoice || isAnothers) {
+  if (!(invoice && (await isStillPayers({ payment, invoice })))) {
     throw paymentRestoreConflict('errors:paymentInvoiceMoved');
   }
 }

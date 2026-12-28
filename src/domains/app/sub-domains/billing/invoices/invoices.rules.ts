@@ -43,10 +43,12 @@ import { invoices } from './invoices.schema.js';
 import { serializeInvoiceItem, serializeInvoicePreview } from './invoices.serializer.js';
 import type { BilledContactOutput, InvoicePreviewOutput } from './invoices.types.js';
 import { validatePreviewInvoice, validatePreviewInvoiceChange } from './invoices.validator.js';
+import { PendingCreditsRepository } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.repository.js';
 import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const contactsRepository = new ContactsRepository();
 const paymentsRepository = new PaymentsRepository();
+const pendingCreditsRepository = new PendingCreditsRepository();
 
 /** What a save planned and writes after its invoice row (the lines, the patient, "Paid now"). */
 interface PendingInvoiceSave {
@@ -417,6 +419,7 @@ async function afterInvoiceWrite(options: {
       patientId: pending.movedToPatientId,
       userId: context.userId,
     });
+    await pendingCreditsRepository.leaveInvoice({ invoiceId: row.id, userId: context.userId });
   }
   if (pending.plan) {
     await writeInvoiceLines({
