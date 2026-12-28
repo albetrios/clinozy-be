@@ -1656,22 +1656,29 @@ describe('env-schema', () => {
   });
 
   describe('audit-#L1: committed test JWT keypair rejection', () => {
-    // Read the ACTUAL committed test key so this test self-updates if the key is ever rotated.
-    const readCommittedTestKey = (marker: string): string => {
-      const source = readFileSync(join(process.cwd(), 'src/tests/setup.ts'), 'utf8');
-      const match = source.match(
-        new RegExp(`-----BEGIN ${marker}-----[\\s\\S]*?-----END ${marker}-----`),
-      );
-      if (!match) throw new Error(`test ${marker} not found in src/tests/setup.ts`);
-      return `${match[0]}\n`;
-    };
-    const COMMITTED_TEST_PRIVATE_KEY = readCommittedTestKey('PRIVATE KEY');
-    const COMMITTED_TEST_PUBLIC_KEY = readCommittedTestKey('PUBLIC KEY');
+    // The public half of the keypair committed until 28 December 2026. Its private half is still in
+    // the git history, so the refusal stays for good; a public key alone signs nothing.
+    const COMMITTED_TEST_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyad90pH6K4o9G3G+Yj5L
+mOyHk8Pl+jbippGnaAku2kWkIJKJ/bv7NS49ObUbmU4MNFan2IiG7nds9T1ibZeJ
+4kshvHIzXYJaVJDVtX+6GgwvWKBn7qebXpZmcubyuSFYnk9H5+Xjy0XZZGzJDn9n
+x3Mf60X+FZfn3/RPQVy5mINcqpCj8RwQcGT3KpkNg1twJ+wxFEv2Q8PABFCAR0bq
+xUDmGdcc6L/8NtWtJfqk/ddcpOUySpfn33nkEObcIogzEBEEKCQyiTl6N1LLhcnH
+0oJCVdip8yvULB6x2KzOOHA9PMiHLX9fyN2d8cFZrPAaH+qb9Kvei7nodQ/hAnXe
+AQIDAQAB
+-----END PUBLIC KEY-----
+`;
 
-    it('rejects the committed test keypair in production', () => {
+    it('still refuses the private half, by the fingerprint it had when it was committed', () => {
+      const source = readFileSync(join(process.cwd(), 'src/shared/config/env-schema.ts'), 'utf8');
+      expect(source).toContain(
+        "'68cfe10636b1315e7c1eb340d593f2b46408cf0a56263adc816c119e9c05a854', // test JWT_PRIVATE_KEY",
+      );
+    });
+
+    it('rejects the committed test public key in production', () => {
       const parsed = envSchema.safeParse({
         ...productionRequiredBase,
-        JWT_PRIVATE_KEY: COMMITTED_TEST_PRIVATE_KEY,
         JWT_PUBLIC_KEY: COMMITTED_TEST_PUBLIC_KEY,
       });
       expect(parsed.success).toBe(false);
@@ -1686,7 +1693,6 @@ describe('env-schema', () => {
       const parsed = envSchema.safeParse({
         ...commonRequiredBase,
         NODE_ENV: 'development',
-        JWT_PRIVATE_KEY: COMMITTED_TEST_PRIVATE_KEY,
         JWT_PUBLIC_KEY: COMMITTED_TEST_PUBLIC_KEY,
       });
       expect(parsed.success).toBe(true);
@@ -1697,14 +1703,13 @@ describe('env-schema', () => {
       expect(parsed.success).toBe(true);
     });
 
-    it('rejects the committed test keypair on a hosted development deploy (H-10)', () => {
+    it('rejects the committed test public key on a hosted development deploy (H-10)', () => {
       const parsed = envSchema.safeParse({
         ...commonRequiredBase,
         NODE_ENV: 'development',
         HOSTED_DEPLOYMENT: 'true',
         CAPTCHA_PROVIDER: 'turnstile',
         CAPTCHA_SECRET: 'turnstile-secret',
-        JWT_PRIVATE_KEY: COMMITTED_TEST_PRIVATE_KEY,
         JWT_PUBLIC_KEY: COMMITTED_TEST_PUBLIC_KEY,
       });
       expect(parsed.success).toBe(false);

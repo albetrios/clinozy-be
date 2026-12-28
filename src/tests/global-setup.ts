@@ -14,6 +14,7 @@ import {
   localTestDatabaseUrl,
   pointHarnessAtLocalTestDatabase,
 } from '@/tests/helpers/local-test-database.js';
+import { ensureTestJwtKeypair } from '@/tests/helpers/test-jwt-keypair.js';
 
 /**
  * Vitest global setup: prepares the test database the one way every database is set up. Skipped
@@ -40,6 +41,8 @@ export default async function globalSetup(project: TestProject): Promise<() => v
   // machine-local env file on top. The test forks run as `development` (src/tests/setup.ts); so
   // does this process, whose permission seed parses the env schema.
   process.env.NODE_ENV = 'development';
+  // Here, so every worker inherits one pair.
+  ensureTestJwtKeypair();
   pointHarnessAtLocalTestDatabase();
 
   /** Contract tests mock outbound HTTP — skip Postgres churn (offline CI slice). See `pnpm test:contract`. */

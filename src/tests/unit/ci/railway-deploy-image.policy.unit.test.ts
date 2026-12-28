@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -141,6 +142,50 @@ describe('Railway deploy tooling (policy)', () => {
     // stays on the runner (H-13, pinned in restore-drill.policy.unit.test.ts), hence `--silent`.
     expect(deployWorkflow).toMatch(/^\s+if ! pnpm --silent db:seed 2> /m);
     expect(deployWorkflow).not.toMatch(/pnpm (?:--silent )?db:migrate\b/);
+  });
+
+  it('deploys only images this repository built and signed, checked before the database step', () => {
+    // A manual dispatch and a rollback name their image themselves; only release-deploy.yml used to
+    // check the signature.
+    const at = (text: string) => {
+      const index = deployWorkflow.indexOf(text);
+      expect(index, text).toBeGreaterThan(-1);
+      return index;
+    };
+    const install = at('- name: Install Cosign');
+    const secrets = at('- name: Export GitHub Environment to runner');
+    const login = at('docker login ghcr.io');
+    const verify = at('- name: Verify the image signatures');
+    const database = at('- name: Prepare the database');
+    expect(install).toBeLessThan(secrets);
+    expect(login).toBeLessThan(verify);
+    expect(verify).toBeLessThan(database);
+    const step = deployWorkflow.slice(verify, database);
+    expect(step).toContain('for ref in "${API_IMAGE_REF}" "${WORKER_IMAGE_REF}"; do');
+    // The same signer as the release's own check.
+    const signer = /reusable-docker-build-trivy\\\.yml@refs\/\(heads\/main\|tags\/v\.\+\)\$/;
+    expect(step).toMatch(signer);
+    expect(readFileSync('.github/workflows/release-deploy.yml', 'utf8')).toMatch(signer);
+  });
+
+  it.each([
+    ['ghcr.io/owner/repository/api:previous', true],
+    [`ghcr.io/owner/repository/api@sha256:${'a'.repeat(64)}`, false],
+    ['ghcr.io/owner/repository/api', false],
+    ['ghcr.io/owner/repository/api-other:latest', false],
+    ['ghcr.io/someone/else/api:latest', false],
+    ['ghcr.io/owner/repository/api:latest\napi_image=other', false],
+  ])('a hand-typed image %j is accepted: %s', (image, accepted) => {
+    const condition = /if ! (\[\[ "\$IMAGE_OVERRIDE" =~ .+ \]\]); then/.exec(deployWorkflow)?.[1];
+    expect(condition).toBeTruthy();
+    const { status } = spawnSync('bash', ['-c', condition ?? ''], {
+      env: {
+        ...process.env,
+        API_BASE: 'ghcr.io/owner/repository/api',
+        IMAGE_OVERRIDE: image,
+      },
+    });
+    expect(status === 0).toBe(accepted);
   });
 
   it('declares no dead target_branch input (single-trunk keeps one branch control)', () => {
