@@ -30,7 +30,7 @@ import {
   PaymentsRepository,
 } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
-import { paiseOf, rupees, toAmount } from '@/shared/utils/validation/record-fields.util.js';
+import { paiseOf, rupees, toAmount, toText } from '@/shared/utils/validation/record-fields.util.js';
 import { INVOICE_TYPE } from './invoices.constants.js';
 import type { InvoiceItemInput, InvoicePaidNowInput } from './invoices.dto.js';
 import { type InvoiceLinePlan, planInvoiceLines, writeInvoiceLines } from './invoices.lines.js';
@@ -373,8 +373,8 @@ async function prepareInvoiceUpdate(options: {
   const { values, existing, context } = options;
   const { plan, patientId, contactChanges } = await planInvoiceChange(options);
   if (plan) Object.assign(values, plan.totals);
-  const from = String(existing.invoice_date);
-  const to = String(values.invoice_date ?? from);
+  const from = toText(existing.invoice_date);
+  const to = toText(values.invoice_date ?? from);
   pendingSaves.set(context, {
     plan,
     patientId,
