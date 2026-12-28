@@ -19,7 +19,7 @@ export function turnDirectory(session) {
 export function turnOnce({ session, key }) {
   try {
     mkdirSync(turnDirectory(session), { recursive: true });
-    const marker = join(turnDirectory(session), `once.${createHash("sha1").update(key).digest("hex")}`);
+    const marker = join(turnDirectory(session), `once.${createHash("sha256").update(key).digest("hex")}`);
     writeFileSync(marker, "", { flag: "wx" });
   } catch (error) {
     if (error?.code === "EEXIST") return false;

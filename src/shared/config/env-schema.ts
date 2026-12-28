@@ -40,9 +40,10 @@ const isStrongRsaPem = ({ pem, kind }: { pem: string; kind: 'private' | 'public'
 };
 
 /**
- * SHA-256 fingerprints of the committed test RSA keypair's base64 bodies (`src/tests/setup.ts`),
- * used by the production refine so the well-known test key can never sign or verify real tokens
- * (audit-#L1). Recompute with the snippet in that refine's message if the test key is ever rotated.
+ * SHA-256 fingerprints of the base64 bodies of the test RSA keypair that was committed until
+ * 28 December 2026, used by the production refine so that well-known key can never sign or verify
+ * real tokens (audit-#L1). Tests now generate their keys, but the git history keeps this one, so
+ * these entries are never removed.
  */
 const FORBIDDEN_TEST_JWT_KEY_FINGERPRINTS = new Set<string>([
   '68cfe10636b1315e7c1eb340d593f2b46408cf0a56263adc816c119e9c05a854', // test JWT_PRIVATE_KEY
@@ -1978,12 +1979,10 @@ export const envSchema = envSchemaBase
   )
   .refine(
     (data) => {
-      // audit-#L1: the suite ships a static, PUBLICLY-COMMITTED RSA keypair (src/tests/setup.ts).
-      // It must never sign or verify real tokens — reject it by base64-body fingerprint so a stray
-      // copy-paste of the test key into a production secret fails closed at boot instead of silently
-      // issuing forgeable tokens. Non-production (incl. the test harness running as `development`)
-      // is unaffected. Rotate: recompute fingerprints via
-      //   node -e "require('crypto');..." over src/tests/setup.ts and update FORBIDDEN_TEST_JWT_KEY_FINGERPRINTS.
+      // audit-#L1: the git history holds a static, PUBLICLY-COMMITTED RSA keypair (the suite's until
+      // 28 December 2026). It must never sign or verify real tokens — reject it by base64-body
+      // fingerprint so a stray copy-paste of that key into a production secret fails closed at boot
+      // instead of silently issuing forgeable tokens. Non-production is unaffected.
       // H-10: refused on every hosted deploy (HOSTED_DEPLOYMENT), not only production — a hosted
       // development API signing with a public key mints tokens anyone can forge for it.
       if (!refusesTestSwitches(data)) {
@@ -1996,7 +1995,7 @@ export const envSchema = envSchemaBase
     },
     {
       message:
-        'JWT_PRIVATE_KEY / JWT_PUBLIC_KEY must not be the committed test keypair (src/tests/setup.ts) in production or on any hosted deploy — generate a fresh RSA keypair for the environment.',
+        'JWT_PRIVATE_KEY / JWT_PUBLIC_KEY must not be the test keypair kept in the git history, in production or on any hosted deploy — generate a fresh RSA keypair for the environment.',
       path: ['JWT_PRIVATE_KEY'],
     },
   )

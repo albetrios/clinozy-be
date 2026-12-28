@@ -81,7 +81,7 @@ function changedFiles() {
 
 /** Changes the tree's uncommitted state: the diff against HEAD and each untracked file's size and time. */
 function fingerprint(files) {
-  const hash = createHash("sha1").update(git(["diff", "HEAD"]));
+  const hash = createHash("sha256").update(git(["diff", "HEAD"]));
   for (const file of files) {
     const { size, mtimeMs } = statSync(join(repositoryRoot, file));
     hash.update(`${file}:${size}:${mtimeMs}\n`);

@@ -110,6 +110,10 @@ jobs:
               ;;
             workflow_dispatch)
               if [ -n "${DISPATCH_REF:-}" ]; then
+                if ! [[ "$DISPATCH_REF" =~ ^refs/(heads|tags|pull)/[A-Za-z0-9._/-]+$ ]]; then
+                  echo "::error title=Input refused::ref must be a full git ref, such as refs/heads/main"
+                  exit 1
+                fi
                 ref="$DISPATCH_REF"
               else
                 ref="$DEFAULT_REF"
