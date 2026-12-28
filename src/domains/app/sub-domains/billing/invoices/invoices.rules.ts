@@ -55,6 +55,8 @@ interface PendingInvoiceSave {
   payment: InvoicePaidNowInput | undefined;
   /** The new patient file when the contact changed (B12). */
   movedToPatientId: number | null;
+  /** The invoice date before and after, when a change moves it (PK4: the packages' end dates follow). */
+  movedDate: { from: string; to: string } | null;
 }
 
 /** The save in flight, by its write context — set by `prepare*`, read by `afterWrite`. */
@@ -250,6 +252,7 @@ async function replanChangedLines(options: {
     },
     items: (values.items as InvoiceItemInput[] | undefined) ?? stored.map(keptLine),
     existing: stored,
+    movesPatient: options.contactChanges,
   });
   // What came in — kept or refunded against a credit note — the total can't drop below (B16).
   const received =
@@ -306,6 +309,7 @@ async function prepareInvoiceCreate({
     patientId,
     payment: values.payment as InvoicePaidNowInput | undefined,
     movedToPatientId: null,
+    movedDate: null,
   });
   delete values.items;
   delete values.payment;
@@ -356,21 +360,24 @@ async function prepareInvoiceUpdate(options: {
   existing: BaseRecordRow;
   context: BaseRecordWriteContext;
 }): Promise<void> {
-  const { values, context } = options;
+  const { values, existing, context } = options;
   const { plan, patientId, contactChanges } = await planInvoiceChange(options);
   if (plan) Object.assign(values, plan.totals);
+  const from = String(existing.invoice_date);
+  const to = String(values.invoice_date ?? from);
   pendingSaves.set(context, {
     plan,
     patientId,
     payment: undefined,
     movedToPatientId: contactChanges ? patientId : null,
+    movedDate: from === to ? null : { from, to },
   });
   delete values.items;
 }
 
 /**
- * After a save's row: the moved patient offerings, the lines (B13, B28) and — on a create — "Paid
- * now" and the activity entry (B7); a delete or restore takes the patient offerings with it (B14).
+ * After a save's row: the moved patient offerings and their end dates, the lines (B13, B28) and — on
+ * a create — "Paid now" and the activity entry (B7); a delete or restore takes the patient offerings with it (B14).
  */
 async function afterInvoiceWrite(options: {
   repository: InvoicesRepository;
@@ -409,7 +416,15 @@ async function afterInvoiceWrite(options: {
       invoice: row,
       plan: pending.plan,
       patientId: pending.patientId,
+      movesPatient: pending.movedToPatientId !== null,
       context,
+    });
+  }
+  if (pending.movedDate) {
+    await repository.moveOfferingEndDates({
+      invoiceId: row.id,
+      ...pending.movedDate,
+      userId: context.userId,
     });
   }
   if (options.kind !== 'create') return;
@@ -575,7 +590,8 @@ export async function recordInvoice(options: {
  *   offerings, plan links and billed treatments follow ({@link writeInvoiceLines}), then "Paid now"
  *   (B13) and a `system` entry (B7) — one transaction. A change is refused once settled (B12), may
  *   not move the date to another financial year (B11) or the total under what is paid; a contact
- *   change (nothing paid) moves the patient offerings with it. A delete needs nothing paid or
+ *   change (nothing paid) moves the patient offerings with it, a date change the end dates nobody
+ *   set by hand (PK4). A delete needs nothing paid or
  *   credited and no spent session (B14); its patient offerings go and come back with it. A
  *   medical sale's invoice is the sale's (MDC18) — changing, deleting or restoring it here is a
  *   409 `invoice_of_sale`; a `medical` bill or a medicine line through `/invoices` is a 400

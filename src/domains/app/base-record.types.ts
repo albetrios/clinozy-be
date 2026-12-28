@@ -21,6 +21,11 @@ export interface BaseRecordReference {
    * who is leaving at that moment is refused, or gives this record back too.
    */
   isOwner?: boolean;
+  /**
+   * A restore needs this record live (a purchase's supplier — what is owed shows only on it); a
+   * deleted one is a 409 `record_restore_conflict`. Left out, a record keeps naming a deleted one.
+   */
+  isRequiredOnRestore?: boolean;
 }
 
 /** A body field that names a list of records of another table, kept in a link table. */

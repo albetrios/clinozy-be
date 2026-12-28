@@ -50,7 +50,8 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
 - **Billed at the live offer (M26):** a new or changed offering line's rate is the lowest of its
   live percent, amount-off and fixed-price offers on the offer price (else the list price) at the
   invoice's branch on its date, raised to the lowest price; a session line adds the most free
-  sessions a live extra-sessions offer gives. A kept line keeps its rate and its sessions per unit.
+  sessions a live extra-sessions offer gives. A kept line keeps its rate, its offering
+  (deleted since or not, O13) and its sessions — another quantity adds or takes the changed units'.
 - **A preview writes nothing (D81, Q2):** it plans exactly as the save does and refuses what the
   save would (a bill's contact may wait until the patient is picked).
 - **A line's description (feat-bill-line-description BD4):** optional free text (1–280), printed
@@ -58,6 +59,9 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
   moves an amount. Medical sale lines show it too (taken on `POST /app/medical-sales`).
 - **Editable until settled (B12):** a payment on a closed day freezes it (`409 invoice_settled`);
   the total never goes under what is paid; the date stays in its financial year.
+- **What moves with a change:** a new date moves the end date of its packages, except one set by
+  hand (one that is not the old date plus the offering's validity days); a new contact takes the
+  patient offerings along and leaves the old patient's plan rows, planned again (PK7).
 - **Deleted only unpaid (B14):** nothing paid and no credit note; its patient offerings go and
   come back with it, none with a spent session.
 - **Tenant isolation:** ENABLE + FORCE RLS on the organization GUC on all three tables.

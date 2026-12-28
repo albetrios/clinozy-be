@@ -3,6 +3,7 @@ import { listSearchSortSchema } from '@/shared/utils/http/list-query.util.js';
 import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 import {
   expectedUpdatedAtSchema,
+  instantSchema,
   recordIdSchema,
 } from '@/shared/utils/validation/record-fields.util.js';
 
@@ -45,8 +46,8 @@ export const UpdateBranchRoomDto = z
 export const listBranchRoomsQueryDto = listSearchSortSchema(['created_at', 'name'] as const)
   .extend({
     is_active: z.enum(['true', 'false']).optional(),
-    created_from: z.iso.datetime({ offset: true }).optional(),
-    created_to: z.iso.datetime({ offset: true }).optional(),
+    created_from: instantSchema.optional(),
+    created_to: instantSchema.optional(),
   })
   .strict();
 

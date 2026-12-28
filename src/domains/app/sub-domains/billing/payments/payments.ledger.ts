@@ -302,8 +302,12 @@ export function pendingCreditEffect(row: Readonly<Record<string, unknown>>): num
   return row.kind === PAYMENT_KIND.REVERSAL ? -amount : amount;
 }
 
-/** The status a settlement leaves its credit in once nothing is left (B23). */
-function settledStatusOf(row: Readonly<Record<string, unknown>>): string {
+/**
+ * The status a settlement leaves its credit in once nothing is left (B23) — by the settling
+ * payment's kind, never a reversal's: deleting a reversal settles the credit as the payment it
+ * undid had.
+ */
+export function settledStatusOf(row: Readonly<Record<string, unknown>>): string {
   if (row.kind === PAYMENT_KIND.MONEY_BACK) return PENDING_CREDIT_STATUS.GOT_BACK;
   if (row.kind === PAYMENT_KIND.RECEIPT) return PENDING_CREDIT_STATUS.USED;
   return PENDING_CREDIT_STATUS.GIVEN_BACK;
@@ -316,6 +320,7 @@ function settledStatusOf(row: Readonly<Record<string, unknown>>): string {
 async function applyPendingCreditSettled(options: {
   context: BaseRecordWriteContext;
   row: Readonly<Record<string, unknown>>;
+  reversed?: BaseRecordRow | undefined;
   delta: number;
 }): Promise<void> {
   const { row } = options;
@@ -323,7 +328,7 @@ async function applyPendingCreditSettled(options: {
   const moved = await pendingCreditsRepository.adjustSettled({
     id: row.pending_credit_id,
     delta: options.delta,
-    settledStatus: settledStatusOf(row),
+    settledStatus: settledStatusOf(options.reversed ?? row),
     userId: options.context.userId,
   });
   if (!moved) throw new ConflictError('errors:pendingCreditClosed').withReason('credit_closed');
@@ -352,7 +357,12 @@ export async function applyPaymentEffects(options: {
       factor: sign,
     }),
   });
-  await applyPendingCreditSettled({ context, row, delta: sign * pendingCreditEffect(row) });
+  await applyPendingCreditSettled({
+    context,
+    row,
+    reversed: options.reversed,
+    delta: sign * pendingCreditEffect(row),
+  });
   for (const field of SUPPLIER_BILL_PURCHASE_FIELDS) {
     await applyPurchasePaid({
       context,

@@ -132,7 +132,7 @@ export function stockPurchasesRoutes(service: StockPurchasesService): FastifyPlu
         schema: {
           summary: 'Restore a stock purchase',
           description:
-            "Undoes a purchase's delete and receives its lines again (`received` movements). A live one is a 409 `record_not_deleted`. Requires stock_item:delete.",
+            "Undoes a purchase's delete and receives its lines again (`received` movements). One whose vendor was deleted is a 409 `record_restore_conflict` (restore the vendor first); a live one is a 409 `record_not_deleted`. Requires stock_item:delete.",
           tags: ['Stock'],
           params: stockPurchasesIdParamsDto,
         },

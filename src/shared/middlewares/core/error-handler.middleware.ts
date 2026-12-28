@@ -163,6 +163,23 @@ function mapFastifyValidationField({
 }
 
 /**
+ * A field entry with the words its message needs: one that repeats the error's own message key
+ * and brings no params takes the error's, so no `{{…}}` reaches a reader.
+ */
+function withErrorParams({
+  error,
+  item,
+}: {
+  error: ValidationError;
+  item: ValidationErrorItem;
+}): ValidationErrorItem {
+  if (item.messageParams || !error.messageParams || item.messageKey !== error.messageKey) {
+    return item;
+  }
+  return { ...item, messageParams: error.messageParams };
+}
+
+/**
  * One `errors[]` message in the request's language: a translation key goes through the same
  * resolver as `detail` (per-request t -> i18next singleton -> fallback), so a field message never
  * leaks a raw `errors:*` key; a message already rendered per language is picked.
@@ -345,7 +362,7 @@ function handleAppErrorResponse({
     isValidation && error.errors
       ? error.errors.map((item) => ({
           field: item.field,
-          message: renderFieldMessage({ request, item }),
+          message: renderFieldMessage({ request, item: withErrorParams({ error, item }) }),
         }))
       : undefined;
   return {

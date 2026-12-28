@@ -178,7 +178,7 @@ export function medicalPurchaseOrdersRoutes(
         schema: {
           summary: 'Undo a medical purchase order cancel',
           description:
-            "Undoes an order's cancel — it is `ordered` again. A live one is a 409 `record_not_deleted`. Requires medicine:delete.",
+            "Undoes an order's cancel — it is `ordered` again. One whose supplier was deleted is a 409 `record_restore_conflict` (restore the supplier first); a live one is a 409 `record_not_deleted`. Requires medicine:delete.",
           tags: ['Medical store'],
           params: medicalPurchaseOrdersIdParamsDto,
         },

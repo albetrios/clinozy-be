@@ -167,16 +167,37 @@ export function httpsLinkSchema(maxLength: number): z.ZodType<string> {
     );
 }
 
-/** A calendar date as `YYYY-MM-DD` (Postgres `date`). */
-export const calendarDateSchema = z.iso.date();
+/** The first and last year a date takes — a mistyped `0026` or `9999` is no date of a clinic. */
+const DATE_YEARS = { first: 1900, last: 2199 } as const;
 
-/** A calendar month as `YYYY-MM` — a batch's expiry, a report's month. */
+/** The refusal of a date outside {@link DATE_YEARS}. */
+const DATE_YEARS_ISSUE = { message: 'errors:validation.dateYearOutOfRange' };
+
+/** Whether a date text starts with a year of {@link DATE_YEARS}. */
+function isInDateYears(value: string): boolean {
+  const year = Number(value.slice(0, 4));
+  return year >= DATE_YEARS.first && year <= DATE_YEARS.last;
+}
+
+/** A calendar date as `YYYY-MM-DD` (Postgres `date`), in the years 1900 to 2199. */
+export const calendarDateSchema = z.iso.date().refine(isInDateYears, DATE_YEARS_ISSUE);
+
+/**
+ * A calendar month as `YYYY-MM`, from the year 1900 — a batch's expiry, a report's month. No last
+ * year: a report refuses a month to come itself, and a far expiry is a batch that never expires.
+ */
 export const yearMonthSchema = z
   .string()
-  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'errors:validation.yearMonthFormat');
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'errors:validation.yearMonthFormat')
+  .refine((value) => Number(value.slice(0, 4)) >= DATE_YEARS.first, DATE_YEARS_ISSUE);
 
-/** An instant as ISO 8601 with an offset (the validator turns it into a `Date` for `timestamptz`). */
-export const instantSchema = z.iso.datetime({ offset: true });
+/**
+ * An instant as ISO 8601 with an offset, in the years 1900 to 2199 (the validator turns it into a
+ * `Date` for `timestamptz`).
+ */
+export const instantSchema = z.iso
+  .datetime({ offset: true })
+  .refine(isInDateYears, DATE_YEARS_ISSUE);
 
 /** A referenced record's public id (`pat_…`); the service resolves it inside the organization. */
 export const recordIdSchema = trimmedStringMinMax({ min: 1, max: 28 });

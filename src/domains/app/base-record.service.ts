@@ -816,6 +816,7 @@ export class BaseRecordService<Output> {
           throw new NotFoundError(this.descriptor.label);
         }
         const userId = await this.userId(actingUserPublicId);
+        await this.assertRestoreReferencesLive({ organizationId, deleted });
         await this.descriptor.prepareRestore?.(
           deleted,
           this.writeContext({ scope, organizationId, userId, visibility }),
@@ -1271,6 +1272,30 @@ export class BaseRecordService<Output> {
       const id = ids.get(value);
       if (id === undefined) throw referenceNotFound({ reference, publicIds: [value] });
       values[reference.field] = id;
+    }
+  }
+
+  /**
+   * A restore's references that must be live (`isRequiredOnRestore`), kept `FOR SHARE` so a delete
+   * of one waits for the restore; a deleted one is a 409 `record_restore_conflict` naming it.
+   */
+  private async assertRestoreReferencesLive({
+    organizationId,
+    deleted,
+  }: {
+    organizationId: number;
+    deleted: BaseRecordRow;
+  }): Promise<void> {
+    for (const { field, table, label, isRequiredOnRestore } of this.descriptor.references ?? []) {
+      const id = deleted[field];
+      if (!isRequiredOnRestore || typeof id !== 'number') continue;
+      const publicIds = [...(await resolveRecordPublicIds({ table, ids: [id] })).values()];
+      const live = await resolveRecordIds({ table, organizationId, publicIds, forShare: true });
+      if (live.size === 0) {
+        throw new ConflictError('errors:recordRestoreReferenceDeleted', { label }).withReason(
+          'record_restore_conflict',
+        );
+      }
     }
   }
 

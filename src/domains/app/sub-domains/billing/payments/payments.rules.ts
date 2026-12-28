@@ -218,6 +218,67 @@ async function reversedOf({
   return (await repository.findById(row.reverses_payment_id)) ?? undefined;
 }
 
+/**
+ * Bug 1 (fix-lane-one-edge-cases LO4): a payment a live reversal undoes is locked — its reversal
+ * already took its money off, so a change or a delete would count it twice. Delete the reversal
+ * first; a 409 `already_reversed` until then.
+ */
+async function assertNotReversed({
+  repository,
+  payment,
+}: {
+  repository: PaymentsRepository;
+  payment: BaseRecordRow;
+}): Promise<void> {
+  if ((await repository.findReversals([payment.id])).has(payment.id)) {
+    throw new ConflictError('errors:paymentUndoneLocked').withReason('already_reversed');
+  }
+}
+
+/** The 409 of money that can no longer go back where it was (LO5, LO6). */
+function paymentRestoreConflict(messageKey: string): ConflictError {
+  return new ConflictError(messageKey).withReason('record_restore_conflict');
+}
+
+/**
+ * B17 on money coming back (LO6): the invoice it lands on is live and still its contact's — an
+ * unpaid invoice may have moved to another patient meanwhile (B12).
+ */
+async function assertInvoiceStillPayers(payment: BaseRecordRow): Promise<void> {
+  if (typeof payment.invoice_id !== 'number') return;
+  const invoice = await invoicesRepository.findById(payment.invoice_id, { forUpdate: true });
+  if (invoice?.contact_id !== payment.contact_id) {
+    throw paymentRestoreConflict('errors:paymentInvoiceMoved');
+  }
+}
+
+/** What a payment and its reversal must share to cancel out: the money and what it points at. */
+const REVERSED_FIELDS = [
+  'contact_id',
+  'invoice_id',
+  'pending_credit_id',
+  ...SUPPLIER_BILL_PURCHASE_FIELDS,
+] as const;
+
+/** LO5: a reversal comes back only onto the payment it undid — live, with the same money and links. */
+async function assertReversalStillFits({
+  repository,
+  reversal,
+}: {
+  repository: PaymentsRepository;
+  reversal: BaseRecordRow;
+}): Promise<void> {
+  if (typeof reversal.reverses_payment_id !== 'number') return;
+  const payment = await repository.findById(reversal.reverses_payment_id, { forUpdate: true });
+  if (
+    !payment ||
+    paiseOf(payment.amount) !== paiseOf(reversal.amount) ||
+    REVERSED_FIELDS.some((field) => payment[field] !== reversal[field])
+  ) {
+    throw paymentRestoreConflict('errors:paymentReversalOutdated');
+  }
+}
+
 /** The referenced fields a change records as public ids, with the table each names. */
 const RECORDED_REFERENCES = {
   contact_id: contacts,
@@ -477,12 +538,13 @@ async function attachLinkNumbers({
  *   its old and new `paid_at`) keeps a refund's, reversal's or settlement's money and links, moves
  *   the invoice's and the purchase's paid amount by the difference and records the changed fields
  *   (B20). A delete or restore (open day) takes the money out or
- *   puts it back — a refund's credit note goes and comes back with it (B16). The reverse action
- *   undoes a settled payment (B21). A page reads who recorded each row and the numbers of what it
+ *   puts it back — a refund's credit note goes and comes back with it (B16) — onto an invoice that
+ *   is still its contact's. The reverse action undoes a settled payment (B21); while its reversal
+ *   is live the payment is neither changed nor deleted. A page reads who recorded each row and the numbers of what it
  *   points at (D81).
  * - **Failure modes:** `ValidationError` on `splits`, `contact_id`, `invoice_id`, `payee_name`,
  *   `expense_category`, `attachment_keys`; `ConflictError` `day_closed`, `more_than_due`,
- *   `more_than_paid`, `credit_closed`, `day_open`, `already_reversed`.
+ *   `more_than_paid`, `credit_closed`, `day_open`, `already_reversed`, `record_restore_conflict`.
  */
 export function createPaymentsRules(repository: PaymentsRepository): BaseRecordRules {
   return {
@@ -509,6 +571,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
         branchId: existing.branch_id as number,
         paidAt: existing.paid_at as Date,
       });
+      await assertNotReversed({ repository, payment: existing });
       if (values.paid_at instanceof Date) {
         await assertPaymentDayOpen({
           context,
@@ -533,6 +596,9 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
         branchId: existing.branch_id as number,
         paidAt: existing.paid_at as Date,
       });
+      await assertNotReversed({ repository, payment: existing });
+      // Deleting a reversal puts the payment's money back on its invoice (LO6)
+      if (existing.kind === PAYMENT_KIND.REVERSAL) await assertInvoiceStillPayers(existing);
     },
     prepareRestore: async (deleted, context) => {
       await assertPaymentDayOpen({
@@ -540,6 +606,8 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
         branchId: deleted.branch_id as number,
         paidAt: deleted.paid_at as Date,
       });
+      await assertReversalStillFits({ repository, reversal: deleted });
+      await assertInvoiceStillPayers(deleted);
     },
     afterWrite: async (row, change, context) => {
       if (change.kind === 'transition') return;

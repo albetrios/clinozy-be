@@ -414,4 +414,30 @@ export class InvoicesRepository extends BaseRecordRepository {
         sql`${patient_offerings.invoice_item_id} in (select ${invoice_items.id} from ${invoice_items} where ${invoice_items.invoice_id} = ${options.invoiceId})`,
       );
   }
+
+  /**
+   * PK4: the end dates of an invoice's patient offerings follow its new date — only one still at
+   * the old date plus its offering's validity days; one staff set by hand stays.
+   */
+  async moveOfferingEndDates(options: {
+    invoiceId: number;
+    from: string;
+    to: string;
+    userId: number | null;
+  }): Promise<void> {
+    const validityDays = sql`(select ${offerings.validity_days} from ${offerings} where ${offerings.id} = ${patient_offerings.offering_id} and ${offerings.validity_days} > 0)`;
+    await getRequestDatabase()
+      .update(patient_offerings)
+      .set({
+        valid_until: sql`${options.to}::date + ${validityDays}`,
+        updated_at: databaseUpdatedAtTimestamp(patient_offerings.created_at),
+        updated_by_user_id: options.userId,
+      } as never)
+      .where(
+        and(
+          sql`${patient_offerings.invoice_item_id} in (select ${invoice_items.id} from ${invoice_items} where ${invoice_items.invoice_id} = ${options.invoiceId})`,
+          sql`${patient_offerings.valid_until} = ${options.from}::date + ${validityDays}`,
+        ),
+      );
+  }
 }

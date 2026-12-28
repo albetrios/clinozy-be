@@ -39,7 +39,14 @@ export class StockPurchasesService extends BaseRecordService<StockPurchaseOutput
       parseUpdate: validateUpdateStockPurchase,
       parseList: validateListStockPurchasesQuery,
       serialize: serializeStockPurchase,
-      references: [{ field: 'stock_vendor_id', table: stock_vendors, label: 'stock vendor' }],
+      references: [
+        {
+          field: 'stock_vendor_id',
+          table: stock_vendors,
+          label: 'stock vendor',
+          isRequiredOnRestore: true,
+        },
+      ],
       listMeta: async ({ organizationId, query }) => ({
         due_total: await repository.sumOver({ organizationId, query, column: 'due_amount' }),
       }),

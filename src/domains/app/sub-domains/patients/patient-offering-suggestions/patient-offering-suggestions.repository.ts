@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { toAmount } from '@/shared/utils/validation/record-fields.util.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { BaseRecordRepository } from '@/domains/app/base-record.repository.js';
 import { appointments } from '@/domains/app/sub-domains/appointments/appointments.schema.js';
 import { offerings } from '@/domains/app/sub-domains/offerings/offerings.schema.js';
@@ -142,6 +143,29 @@ export class PatientOfferingSuggestionsRepository extends BaseRecordRepository {
       checkInDates: new Map(checkIns.map((row) => [row.public_id, row.check_in_date])),
       visits: new Map(visits.map(({ public_id, ...visit }) => [public_id, visit])),
     };
+  }
+
+  /**
+   * PK7: plan rows an invoice line left (its invoice moved to another patient) are planned again —
+   * an accepted one no live invoice's line names any more.
+   */
+  async release(options: { ids: readonly number[]; userId: number | null }): Promise<void> {
+    if (options.ids.length === 0) return;
+    await getRequestDatabase()
+      .update(patient_offering_suggestions)
+      .set({
+        status: PATIENT_OFFERING_SUGGESTION_STATUS.PLANNED,
+        updated_at: databaseUpdatedAtTimestamp(patient_offering_suggestions.created_at),
+        updated_by_user_id: options.userId,
+      } as never)
+      .where(
+        and(
+          inArray(patient_offering_suggestions.id, [...options.ids]),
+          eq(patient_offering_suggestions.status, PATIENT_OFFERING_SUGGESTION_STATUS.ACCEPTED),
+          isNull(patient_offering_suggestions.deleted_at),
+          sql`${INVOICED_QUANTITY} = 0`,
+        ),
+      );
   }
 
   /**

@@ -1,4 +1,8 @@
-import { resolveRecordIds, type BaseRecordRow } from '@/domains/app/base-record.repository.js';
+import {
+  resolveRecordIds,
+  resolveRecordPublicIds,
+  type BaseRecordRow,
+} from '@/domains/app/base-record.repository.js';
 import type { BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { medicines } from '@/domains/app/sub-domains/medical/medicines/medicines.schema.js';
@@ -63,12 +67,17 @@ export interface PlannedInvoiceLine {
   /** Its place in the save's `items` (0-based) — the line a refusal names (`items/2`). */
   index: number;
   existing: InvoiceItemWriteRow | undefined;
+  /** Whether it is a kept line whose offering or medicine this save changes. */
+  changesItem: boolean;
   offering: BaseRecordRow | null;
   /** The columns the line row is written with. */
   values: Record<string, unknown>;
   /** The sessions its patient offering holds, when it sells sessions (PK4); null otherwise. */
   sessionsTotal: number | null;
-  /** The patient offering's `valid_until` for a new one (invoice date + validity days, or none). */
+  /**
+   * The patient offering's `valid_until` for a new one, or a line changed to another offering
+   * (invoice date + validity days, or none).
+   */
   validUntil: string | null;
   /** The treatments it now bills (B28). */
   treatmentIds: number[];
@@ -287,6 +296,8 @@ function snapshotOf(options: {
 /** The internal ids of what a save's lines name — one read per kind of id. */
 interface InvoiceLineIds {
   offerings: Map<string, number>;
+  /** The public id of each offering the stored lines sell — deleted ones too (O13). */
+  keptOfferings: Map<number, string>;
   medicines: Map<string, number>;
   suggestions: Map<string, number>;
   treatments: Map<string, number>;
@@ -296,11 +307,17 @@ interface InvoiceLineIds {
 async function resolveLineIds({
   organizationId,
   items,
+  existing,
 }: {
   organizationId: number;
   items: readonly InvoiceItemInput[];
+  existing: readonly InvoiceItemWriteRow[];
 }): Promise<InvoiceLineIds> {
   return {
+    keptOfferings: await resolveRecordPublicIds({
+      table: offerings,
+      ids: existing.flatMap((row) => (row.offering_id === null ? [] : [row.offering_id])),
+    }),
     offerings: await resolveAll({
       table: offerings,
       organizationId,
@@ -332,8 +349,9 @@ interface LineItem {
 }
 
 /**
- * B8: a line's item — the offering or medicine it sends (live here, a 400 otherwise), else the
- * kept line's — of the kind the invoice's type takes.
+ * B8: a line's item — the offering or medicine it sends (live here, or the one the kept line
+ * already sells, deleted since or not — O13; a 400 otherwise), else the kept line's — of the kind
+ * the invoice's type takes.
  */
 function resolveLineItem(options: {
   item: InvoiceItemInput;
@@ -342,8 +360,14 @@ function resolveLineItem(options: {
   type: string;
 }): LineItem {
   const { item, kept, ids } = options;
-  const sentOfferingId =
+  const keptOfferingId = kept?.offering_id ?? null;
+  const sendsKeptOffering =
+    item.offering_id !== undefined &&
+    keptOfferingId !== null &&
+    ids.keptOfferings.get(keptOfferingId) === item.offering_id;
+  const liveOfferingId =
     item.offering_id === undefined ? undefined : ids.offerings.get(item.offering_id);
+  const sentOfferingId = sendsKeptOffering ? keptOfferingId : liveOfferingId;
   const sentMedicineId =
     item.medicine_id === undefined ? undefined : ids.medicines.get(item.medicine_id);
   if (item.offering_id !== undefined && sentOfferingId === undefined) {
@@ -399,17 +423,25 @@ interface LinePlanContext {
   offeredBranches: Map<number, number[]>;
   /** The offers that name each offering and run at the invoice's branch (M26). */
   offers: Map<number, InvoiceOfferCandidate[]>;
+  /** The invoice moves to another patient: its lines leave the old one's plan rows (LO7). */
+  movesPatient: boolean;
   readOffering: (id: number) => Promise<BaseRecordRow | null>;
 }
 
 /**
- * PK4: the sessions a line sells — a kept line keeps its own per unit (what it was sold with,
- * free sessions included, B12); a new or changed one the offering's sessions plus the best live
- * extra-sessions offer's (M26), per unit. Null for an offering that sells no sessions.
+ * PK4: the sessions a line sells — a kept line keeps its own (what it was sold with, free sessions
+ * included, B12, less what staff took off, PK6); another quantity adds or takes the changed units'
+ * sessions, at least one left. A new or changed line sells the offering's sessions plus the best
+ * live extra-sessions offer's (M26), per unit. Null for an offering that sells no sessions.
+ *
+ * @remarks
+ * - **Algorithm:** a unit of a kept line is its stored sessions over its quantity, rounded, at
+ *   least one.
+ * - **Failure modes:** none.
  */
-function sessionsOf(options: {
+export function sessionsOf(options: {
   offering: BaseRecordRow | null;
-  kept: InvoiceItemWriteRow | undefined;
+  kept: Pick<InvoiceItemWriteRow, 'quantity' | 'sessions_total'> | undefined;
   keepsItem: boolean;
   quantity: number;
   extraSessions: number;
@@ -418,7 +450,8 @@ function sessionsOf(options: {
   if (!sellsSessions(offering)) return null;
   const stored = kept?.sessions_total;
   if (options.keepsItem && kept && typeof stored === 'number' && kept.quantity > 0) {
-    return Math.round(stored / kept.quantity) * options.quantity;
+    const perUnit = Math.max(1, Math.round(stored / kept.quantity));
+    return Math.max(1, stored + (options.quantity - kept.quantity) * perUnit);
   }
   return (Number(offering?.sessions ?? 1) + options.extraSessions) * options.quantity;
 }
@@ -495,6 +528,7 @@ async function planLine(options: {
   return {
     index: options.index,
     existing: kept,
+    changesItem: kept !== undefined && changesItem,
     offering,
     sessionsTotal,
     validUntil:
@@ -524,7 +558,7 @@ async function planLine(options: {
         : { medicine_batch_id: item.medicine_batch_id }),
       patient_offering_suggestion_id: await resolveSuggestion({
         item,
-        existing: changesItem ? undefined : kept,
+        existing: changesItem || plan.movesPatient ? undefined : kept,
         offeringId,
         patientId: header.patientId,
         suggestionIds: plan.ids.suggestions,
@@ -579,7 +613,9 @@ function withAmounts({
  *   changes), without one a new line; a stored line left out is removed. A new or changed
  *   offering line bills the best live offer on the invoice's day at its branch, never below the
  *   lowest price, and a session line adds the best extra-sessions offer's free sessions (M26,
- *   routes-final §3.10). One read per kind of id; the amounts from {@link computeInvoiceAmounts}.
+ *   routes-final §3.10). A kept line keeps an offering deleted since (O13); on an invoice moving
+ *   to another patient (`movesPatient`) it links that patient's plan row, as a new line does. One
+ *   read per kind of id; the amounts from {@link computeInvoiceAmounts}.
  * - **Failure modes:** `ValidationError` on `items` (a line of another invoice, the wrong kind for
  *   the type, an inactive offering or one not offered here, another patient's plan row),
  *   `patient_treatment_ids`, `overall_discount` (more than the lines come to), and
@@ -591,9 +627,14 @@ export async function planInvoiceLines(options: {
   header: InvoiceLineHeader;
   items: readonly InvoiceLineInput[];
   existing: readonly InvoiceItemWriteRow[];
+  movesPatient?: boolean;
 }): Promise<InvoiceLinePlan> {
   const { context, header, items, existing } = options;
-  const ids = await resolveLineIds({ organizationId: context.organizationId, items });
+  const ids = await resolveLineIds({
+    organizationId: context.organizationId,
+    items,
+    existing,
+  });
   const existingByPublicId = new Map(existing.map((row) => [row.public_id, row]));
   const offeringRows = new Map<number, BaseRecordRow>();
   const plan: LinePlanContext = {
@@ -605,9 +646,11 @@ export async function planInvoiceLines(options: {
       offeringIds: [...ids.offerings.values()],
       branchId: header.branchId,
     }),
+    movesPatient: options.movesPatient === true,
     readOffering: async (id) => {
       if (!offeringRows.has(id)) {
-        const row = await offeringsRepository.findById(id);
+        // A kept line's offering may be deleted since — it still sells what it sold (O13)
+        const row = await offeringsRepository.findById(id, { includeDeleted: true });
         if (row) offeringRows.set(id, row);
       }
       return offeringRows.get(id) ?? null;
@@ -707,14 +750,15 @@ async function billTreatments(options: {
 /**
  * Writes a planned save's lines (B12, B13, PK4, PK7, B28): removes the left-out lines (their
  * unspent patient offerings with them), changes the kept ones and adds the new ones; keeps each
- * session line's patient offering in step; marks the plan rows it invoices accepted; bills the
- * treatments named.
+ * session line's patient offering in step; marks the plan rows it invoices accepted — and, when the
+ * invoice moved to another patient, the old one's planned again; bills the treatments named.
  */
 export async function writeInvoiceLines(options: {
   repository: InvoicesRepository;
   invoice: BaseRecordRow;
   plan: InvoiceLinePlan;
   patientId: number | null;
+  movesPatient: boolean;
   context: BaseRecordWriteContext;
 }): Promise<void> {
   const { repository, invoice, plan, context } = options;
@@ -751,11 +795,16 @@ export async function writeInvoiceLines(options: {
       );
     }
   }
+  if (!options.movesPatient) return;
+  await suggestionsRepository.release({
+    ids: plan.lines.flatMap((line) => line.existing?.patient_offering_suggestion_id ?? []),
+    userId: context.userId,
+  });
 }
 
 /**
  * PK4: a session line's patient offering — created for a new one, kept in step with a changed one
- * (its offering and sessions, while nothing is spent), removed when the line no longer sells
+ * (its offering and sessions, while nothing is spent, and another offering's end date), removed when the line no longer sells
  * sessions; returns its id, or null.
  */
 async function syncPatientOffering(options: {
@@ -773,7 +822,11 @@ async function syncPatientOffering(options: {
   if (current !== null) {
     await patientOfferingsRepository.update(
       current,
-      { offering_id: line.offering?.id, sessions_total: line.sessionsTotal },
+      {
+        offering_id: line.offering?.id,
+        sessions_total: line.sessionsTotal,
+        ...(line.changesItem ? { valid_until: line.validUntil } : {}),
+      },
       context.userId,
     );
     return current;
