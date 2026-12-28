@@ -36,7 +36,7 @@ The later rows had their own two reviews: the first version of the repair had tw
 
 - Planned, not built: none.
 - Built, not planned: LO20–LO26, LO28; rows 7–9 (LO29–LO38, the user's rules for fixing).
-- Follow-ups for the next iteration: none; three kinds of old record need a person ([pending-and-deferred](plans/pending-and-deferred.md)).
+- Follow-ups for the next iteration: none; four kinds of old record need a person ([pending-and-deferred](plans/pending-and-deferred.md)).
 
 ## Standing deviations
 

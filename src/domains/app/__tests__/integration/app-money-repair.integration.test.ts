@@ -275,6 +275,28 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
     await expectMoney("none of Riya's cash on Kiran's bill", undoneOn, '0,2000');
   });
 
+  it('bug 10: a payment stays on a moved bill once part of it was refunded there', async () => {
+    const riya = await patient('Riya');
+    const kiran = await patient('Kiran');
+    const moved = await bill(kiran.contact, await offering('Part refunded'));
+    await pay({ kind: 'receipt', contact_id: kiran.contact, invoice_id: moved }, 1000);
+    await flow.expect(200, 'part of it back', 'POST', `/app/invoices/${moved}/credit-notes`, {
+      amount: 400,
+      reason: 'Not done',
+      splits: [{ mode: 'cash', amount: 400 }],
+    });
+    // The receipt is Riya's, restored by the old code after the bill moved to Kiran
+    await operatorQuery`UPDATE app.payments SET contact_id = (SELECT id FROM app.contacts WHERE public_id = ${riya.contact}) WHERE kind = 'receipt' AND invoice_id = (SELECT id FROM app.invoices WHERE public_id = ${moved})`;
+    await flow.expect(200, 'before', 'GET', `/app/invoices/${moved}`);
+    const before = flow.last(MONEY);
+    await repair();
+    await expectMoney('unchanged', moved, before);
+    const [row] = await operatorQuery<{ linked: number }[]>`
+      SELECT count(*)::int AS linked FROM app.payments p JOIN app.invoices i ON i.id = p.invoice_id
+      WHERE i.public_id = ${moved} AND p.kind = 'receipt'`;
+    expect(row?.linked).toBe(1);
+  });
+
   it('bug 1: a payment moved to another bill after its undo counts on neither', async () => {
     const asha = await patient('Asha');
     const facial = await offering('Moved payment');
@@ -402,6 +424,13 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
     const [young, old] = [await patient('Young'), await patient('Old')];
     await operatorQuery`UPDATE app.contacts SET date_of_birth = '0012-05-10' WHERE public_id = ${young.contact}`;
     await operatorQuery`UPDATE app.contacts SET date_of_birth = '0085-05-10' WHERE public_id = ${old.contact}`;
+    await flow.expect(200, 'a vendor', 'POST', '/app/stock-vendors', { name: `Dated ${S}` });
+    await flow.expect(200, 'a purchase', 'POST', '/app/stock-purchases', {
+      stock_vendor_id: flow.last('.data.id'),
+      items: [{ new_item: { name: `Dated ${S}`, unit: 'roll' }, quantity: 1, rate: 10 }],
+    });
+    const purchase = `/app/stock-purchases/${flow.last('.data.id')}`;
+    await operatorQuery`UPDATE app.stock_purchases SET purchase_date = '0026-02-03' WHERE public_id = ${purchase.split('/').at(-1)!}`;
     await repair();
     for (const [who, want] of [
       [young, '2012-05-10'],
@@ -410,6 +439,8 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
       await flow.expect(200, want, 'GET', `/app/contacts/${who.contact}`);
       flow.expectValue(want, '.data.date_of_birth', want);
     }
+    await flow.expect(200, 'the purchase', 'GET', purchase);
+    flow.expectValue('this century', '.data.purchase_date', '2026-02-03');
     const [found] = await operatorQuery<{ phones: number }[]>`
       SELECT count(*)::int AS phones FROM app.contacts c JOIN app.contact_phones p ON p.contact_id = c.id
       WHERE c.public_id IN (${young.contact}, ${old.contact}) AND c.search_text LIKE '%' || right(p.phone, 10) || '%'`;

@@ -13,7 +13,7 @@
 --    counted) the two stay as they are, and only the totals below are corrected. An undo entry whose
 --    payment was moved since follows it.
 -- 2. Bug 10 — a receipt of another contact leaves the bill and stays theirs, unless it was paid with a
---    credit or the bill holds that contact's refund (reported: pay, refund, move is also how staff
+--    credit or the bill holds a refund (reported: pay, refund, move is also how staff
 --    correct a bill made for the wrong patient); lines leave the plan rows of another patient, which
 --    are planned again; open pending credits of another contact stop naming the bill.
 -- 3. Bug 1 — the paid and refunded amounts of bills, stock purchases and medical orders, and the
@@ -29,6 +29,18 @@
 -- between NO FORCE and FORCE, one transaction, ACCESS EXCLUSIVE on them until commit — deploy off-peak.
 
 ALTER TABLE tenancy.organizations NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.patient_treatments NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.medical_rep_visits NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.offers NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.branch_holidays NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.medicine_batches NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.medical_purchase_order_items NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.contact_phones NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
@@ -141,7 +153,6 @@ WHERE invoice.id = payment.invoice_id
   AND NOT EXISTS (
     SELECT 1 FROM app.payments AS refund
     WHERE refund.invoice_id = invoice.id AND refund.kind = 'refund' AND refund.deleted_at IS NULL
-      AND refund.contact_id IS DISTINCT FROM invoice.contact_id
   );
 --> statement-breakpoint
 
@@ -408,6 +419,82 @@ SET follow_up_date = (record.follow_up_date + INTERVAL '2000 years')::date,
 WHERE record.follow_up_date < DATE '0100-01-01';
 --> statement-breakpoint
 
+UPDATE app.patient_treatments AS record
+SET performed_at = CASE
+      WHEN record.performed_at + INTERVAL '2000 years' <= now()
+        THEN (record.performed_at + INTERVAL '2000 years')
+      ELSE (record.performed_at + INTERVAL '1900 years')
+    END,
+    updated_at = GREATEST(now(), record.created_at)
+WHERE record.performed_at < TIMESTAMPTZ '0100-01-01 00:00:00+00';
+--> statement-breakpoint
+
+UPDATE app.stock_purchases AS record
+SET purchase_date = CASE
+      WHEN record.purchase_date + INTERVAL '2000 years' <= now()
+        THEN (record.purchase_date + INTERVAL '2000 years')::date
+      ELSE (record.purchase_date + INTERVAL '1900 years')::date
+    END,
+    updated_at = GREATEST(now(), record.created_at)
+WHERE record.purchase_date < DATE '0100-01-01';
+--> statement-breakpoint
+
+UPDATE app.medical_purchase_orders AS record
+SET order_date = CASE
+      WHEN record.order_date + INTERVAL '2000 years' <= now()
+        THEN (record.order_date + INTERVAL '2000 years')::date
+      ELSE (record.order_date + INTERVAL '1900 years')::date
+    END,
+    updated_at = GREATEST(now(), record.created_at)
+WHERE record.order_date < DATE '0100-01-01';
+--> statement-breakpoint
+
+UPDATE app.medical_rep_visits AS record
+SET visit_date = (record.visit_date + INTERVAL '2000 years')::date,
+    next_visit_on = (record.next_visit_on + INTERVAL '2000 years')::date,
+    updated_at = GREATEST(now(), record.created_at)
+WHERE record.visit_date < DATE '0100-01-01'
+  AND (record.next_visit_on IS NULL OR record.next_visit_on < DATE '0100-01-01');
+--> statement-breakpoint
+
+UPDATE app.pending_credits AS record
+SET settle_by = (record.settle_by + INTERVAL '2000 years')::date,
+    updated_at = GREATEST(now(), record.created_at)
+WHERE record.settle_by < DATE '0100-01-01';
+--> statement-breakpoint
+
+UPDATE app.offers AS record
+SET starts_on = (record.starts_on + INTERVAL '2000 years')::date,
+    ends_on = (record.ends_on + INTERVAL '2000 years')::date,
+    updated_at = GREATEST(now(), record.created_at)
+WHERE (record.starts_on < DATE '0100-01-01' OR record.starts_on IS NULL)
+  AND (record.ends_on < DATE '0100-01-01' OR record.ends_on IS NULL)
+  AND COALESCE(record.starts_on, record.ends_on) IS NOT NULL;
+--> statement-breakpoint
+
+UPDATE app.branch_holidays AS record
+SET holiday_date = (record.holiday_date + INTERVAL '2000 years')::date,
+    updated_at = GREATEST(now(), record.created_at)
+WHERE record.holiday_date < DATE '0100-01-01'
+  AND NOT EXISTS (
+    SELECT 1 FROM app.branch_holidays AS same_day
+    WHERE same_day.branch_id = record.branch_id AND same_day.deleted_at IS NULL
+      AND same_day.holiday_date = (record.holiday_date + INTERVAL '2000 years')::date
+  );
+--> statement-breakpoint
+
+UPDATE app.medicine_batches AS record
+SET expiry_month = (record.expiry_month + INTERVAL '2000 years')::date,
+    updated_at = GREATEST(now(), record.created_at)
+WHERE record.expiry_month < DATE '0100-01-01';
+--> statement-breakpoint
+
+UPDATE app.medical_purchase_order_items AS record
+SET expiry_month = (record.expiry_month + INTERVAL '2000 years')::date,
+    updated_at = GREATEST(now(), record.created_at)
+WHERE record.expiry_month < DATE '0100-01-01';
+--> statement-breakpoint
+
 DO $$
 DECLARE
   finding RECORD;
@@ -431,13 +518,63 @@ BEGIN
     FROM app.invoices AS invoice
     WHERE invoice.deleted_at IS NULL
       AND invoice.invoice_date NOT BETWEEN DATE '1900-01-01' AND DATE '2199-12-31'
+    UNION ALL
+    SELECT invoice.public_id, 'was paid more than its total'
+    FROM app.invoices AS invoice
+    WHERE invoice.deleted_at IS NULL AND invoice.total < (
+      SELECT sum(payment.amount) FROM app.payments AS payment
+      WHERE payment.invoice_id = invoice.id AND payment.kind = 'receipt'
+        AND payment.deleted_at IS NULL AND NOT EXISTS (
+          SELECT 1 FROM app.payments AS undo
+          WHERE undo.reverses_payment_id = payment.id AND undo.deleted_at IS NULL
+        )
+    )
+    UNION ALL
+    SELECT COALESCE(purchase.public_id, medical_order.public_id), 'was paid more than its bill'
+    FROM app.payments AS payment
+    LEFT JOIN app.stock_purchases AS purchase
+      ON purchase.id = payment.stock_purchase_id AND purchase.deleted_at IS NULL
+    LEFT JOIN app.medical_purchase_orders AS medical_order
+      ON medical_order.id = payment.medical_purchase_order_id AND medical_order.deleted_at IS NULL
+    WHERE payment.kind = 'supplier_bill' AND payment.deleted_at IS NULL
+      AND COALESCE(purchase.id, medical_order.id) IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM app.payments AS undo
+        WHERE undo.reverses_payment_id = payment.id AND undo.deleted_at IS NULL
+      )
+    GROUP BY purchase.id, medical_order.id
+    HAVING sum(payment.amount)
+      > COALESCE(purchase.bill_amount, medical_order.total - medical_order.credited_amount)
+    UNION ALL
+    SELECT credit.public_id, 'was settled for more than its amount'
+    FROM app.pending_credits AS credit
+    WHERE credit.deleted_at IS NULL AND credit.amount < (
+      SELECT sum(payment.amount) FROM app.payments AS payment
+      WHERE payment.pending_credit_id = credit.id AND payment.kind <> 'reversal'
+        AND payment.deleted_at IS NULL AND NOT EXISTS (
+          SELECT 1 FROM app.payments AS undo
+          WHERE undo.reverses_payment_id = payment.id AND undo.deleted_at IS NULL
+        )
+    )
   LOOP
-    RAISE NOTICE 'left for a person: bill % %', finding.public_id, finding.why;
+    RAISE NOTICE 'left for a person: % %', finding.public_id, finding.why;
   END LOOP;
 END $$;
 --> statement-breakpoint
 
 ALTER TABLE tenancy.organizations FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.patient_treatments FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.medical_rep_visits FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.offers FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.branch_holidays FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.medicine_batches FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.medical_purchase_order_items FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.contact_phones FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint

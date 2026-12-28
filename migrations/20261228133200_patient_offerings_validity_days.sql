@@ -42,6 +42,18 @@ ALTER TABLE app.invoice_items NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.patient_offerings NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 
+WITH bill_change AS MATERIALIZED (
+  SELECT logs.metadata ->> 'invoice_public_id' AS public_id, max(logs.created_at) AS changed_at
+  FROM audit.logs AS logs
+  WHERE logs.action = 'app.invoice.update'
+    AND logs.metadata -> 'changed_fields' ?| ARRAY['items', 'overall_discount', 'contact_id']
+  GROUP BY 1
+),
+service_delete AS MATERIALIZED (
+  SELECT logs.metadata ->> 'offering_public_id' AS public_id, logs.created_at
+  FROM audit.logs AS logs
+  WHERE logs.action = 'app.offering.delete'
+)
 INSERT INTO app.patient_offerings (
   public_id, organization_id, patient_id, offering_id, invoice_item_id,
   sessions_total, sessions_used, valid_until, created_at, updated_at,
@@ -57,6 +69,7 @@ SELECT
 FROM app.invoice_items AS item
 JOIN app.invoices AS invoice ON invoice.id = item.invoice_id
 JOIN app.offerings AS offering ON offering.id = item.offering_id
+JOIN bill_change ON bill_change.public_id = invoice.public_id
 JOIN LATERAL (
   SELECT file.id FROM app.patients AS file
   WHERE file.contact_id = invoice.contact_id AND file.organization_id = invoice.organization_id
@@ -64,15 +77,9 @@ JOIN LATERAL (
   LIMIT 1
 ) AS patient ON true
 WHERE EXISTS (
-    SELECT 1 FROM audit.logs AS bill_change, audit.logs AS service_delete
-    WHERE bill_change.action = 'app.invoice.update'
-      AND bill_change.metadata ->> 'invoice_public_id' = invoice.public_id
-      AND bill_change.metadata -> 'changed_fields'
-        ?| ARRAY['items', 'overall_discount', 'contact_id']
-      AND service_delete.action = 'app.offering.delete'
-      AND service_delete.metadata ->> 'offering_public_id' = offering.public_id
-      AND service_delete.created_at >= item.created_at
-      AND bill_change.created_at >= service_delete.created_at
+    SELECT 1 FROM service_delete
+    WHERE service_delete.public_id = offering.public_id
+      AND service_delete.created_at BETWEEN item.created_at AND bill_change.changed_at
   )
   AND NOT EXISTS (
     SELECT 1 FROM audit.logs AS entry
