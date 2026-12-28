@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [9.7.2](https://github.com/albetrios/clinozy-be/compare/v9.7.1...v9.7.2) (2026-12-28)
+
+
+### Fixed
+
+* **security:** generate test keys per run and verify image signatures on every deploy ([#283](https://github.com/albetrios/clinozy-be/issues/283)) ([577cbf9](https://github.com/albetrios/clinozy-be/commit/577cbf9dad77e80dbaefedd5f6d3b34790432867))
+
 ## [9.7.1](https://github.com/albetrios/clinozy-be/compare/v9.7.0...v9.7.1) (2026-12-27)
 
 
