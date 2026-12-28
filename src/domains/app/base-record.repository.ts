@@ -1077,8 +1077,8 @@ export class BaseRecordRepository {
         ),
       )
       .limit(1);
-    const lock = options.forUpdate ? 'update' : options.forShare ? 'share' : undefined;
-    const rows = (await (lock ? query.for(lock) : query)) as BaseRecordRow[];
+    const shared = options.forShare ? query.for('share') : query;
+    const rows = (await (options.forUpdate ? query.for('update') : shared)) as BaseRecordRow[];
     return rows[0] ?? null;
   }
 

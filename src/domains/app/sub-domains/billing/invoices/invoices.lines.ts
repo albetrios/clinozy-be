@@ -488,6 +488,19 @@ async function assertLineChangeAllowed(options: {
   }
 }
 
+/** PK4: how long what a line sells lasts — its offering's days, counted from the bill's date. */
+function validityOf({
+  offering,
+  invoiceDate,
+}: {
+  offering: Awaited<ReturnType<LinePlanContext['readOffering']>>;
+  invoiceDate: string;
+}): Pick<PlannedInvoiceLine, 'validUntil' | 'validityDays'> {
+  const days = Number(offering?.validity_days ?? 0);
+  if (days <= 0) return { validUntil: null, validityDays: null };
+  return { validUntil: addDaysToCalendarDate({ date: invoiceDate, days }), validityDays: days };
+}
+
 /**
  * Plans one line (B8–B13, B28): its item, the fit, the spent-session guard, the snapshot (a new or
  * changed offering line at its billed price — the best live offer, M26), the sessions and validity
@@ -533,18 +546,13 @@ async function planLine(options: {
     quantity: item.quantity,
     extraSessions: billed?.extraSessions ?? 0,
   });
-  const validityDays = Number(offering?.validity_days ?? 0);
   return {
     index: options.index,
     existing: kept,
     changesItem: kept !== undefined && changesItem,
     offering,
     sessionsTotal,
-    validUntil:
-      validityDays > 0
-        ? addDaysToCalendarDate({ date: header.invoiceDate, days: validityDays })
-        : null,
-    validityDays: validityDays > 0 ? validityDays : null,
+    ...validityOf({ offering, invoiceDate: header.invoiceDate }),
     treatmentIds: await resolveTreatments({
       item,
       patientId: header.patientId,
