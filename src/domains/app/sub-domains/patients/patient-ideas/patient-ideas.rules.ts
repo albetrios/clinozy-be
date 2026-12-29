@@ -29,13 +29,21 @@ function isDenied(before: string): boolean {
   return false;
 }
 
-/** Whether a text says one of `words` — in a place where it is not denied. */
+/** Whether a text says `word` — in a place where it is not denied; a denied one, the next is read. */
+function saysWord({ text, word }: { text: string; word: RegExp }): boolean {
+  let from = 0;
+  for (;;) {
+    const match = word.exec(text.slice(from));
+    if (!match) return false;
+    const at = from + match.index;
+    if (!isDenied(text.slice(0, at))) return true;
+    from = at + match[0].length;
+  }
+}
+
+/** Whether a text says one of `words` ({@link saysWord}). */
 function says({ text, words }: { text: string; words: readonly RegExp[] }): boolean {
-  return words.some((word) =>
-    [...text.matchAll(new RegExp(word, 'gi'))].some(
-      (match) => !isDenied(text.slice(0, match.index)),
-    ),
-  );
+  return words.some((word) => saysWord({ text, word }));
 }
 
 /** The words that name a concern of {@link PATIENT_IDEAS_CONCERN_LABELS}. */
