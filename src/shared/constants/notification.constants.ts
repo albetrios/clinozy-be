@@ -13,6 +13,17 @@ export const NOTIFICATION_CHANNELS = ['EMAIL', 'SMS', 'WEB_PUSH', 'IN_APP'] as c
 export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 
 /**
+ * Whether a channel is on for a person who never chose, with no rule of the organization. Desktop
+ * messages (`WEB_PUSH`) need the person's own yes in their browser; no text message is ever sent.
+ */
+export const NOTIFICATION_CHANNEL_DEFAULTS: Readonly<Record<NotificationChannel, boolean>> = {
+  EMAIL: true,
+  IN_APP: true,
+  WEB_PUSH: false,
+  SMS: false,
+};
+
+/**
  * Canonical notification-type vocabulary — a single source of truth shared by the surfaces that
  * key notifications: user notification preferences, organization notification policies, and the
  * emitted notifications.

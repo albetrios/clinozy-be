@@ -1,8 +1,11 @@
-import { NotFoundError, ValidationError } from '@/shared/errors/index.js';
+import { ConfigurationError, NotFoundError, ValidationError } from '@/shared/errors/index.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { UserNotificationPreferencesRepository } from './user-notification-preferences.repository.js';
 import { serializeUserNotificationPreferenceList } from './user-notification-preferences.serializer.js';
-import type { NotificationPreferenceOutput } from './user-notification-preferences.types.js';
+import type {
+  NotificationPreferenceOutput,
+  NotificationSwitchesPort,
+} from './user-notification-preferences.types.js';
 import { validatePutUserNotificationPreferences } from './user-notification-preferences.validator.js';
 import {
   withAppDatabaseContext,
@@ -10,7 +13,8 @@ import {
 } from '@/infrastructure/database/contexts/database-context.js';
 
 /**
- * Read and replace the authenticated user's notification opt-ins per `(type, channel, organization?)`.
+ * Read and replace the authenticated user's notification choices per `(type, channel)`; both answer
+ * every switch with what is really sent in the open organization, not only the saved choices.
  *
  * @remarks
  * - **Algorithm:** resolve the user via {@link UserService.findUserRecordByPublicId}, then run the
@@ -32,6 +36,32 @@ export class UserNotificationPreferencesService {
     private readonly repository: UserNotificationPreferencesRepository,
   ) {}
 
+  private notificationSwitches: NotificationSwitchesPort | null = null;
+
+  /** Late-wires notify's rule for what is sent; see {@link NotificationSwitchesPort}. */
+  wireNotificationSwitches(notificationSwitches: NotificationSwitchesPort): void {
+    this.notificationSwitches = notificationSwitches;
+  }
+
+  /** The switches as they are in the open organization. MUST run inside the caller's context. */
+  private async describeSwitches({
+    scope,
+    choices,
+  }: {
+    scope: UserPrincipalDatabaseScope;
+    choices: readonly { notification_type: string; channel: string; is_enabled: boolean }[];
+  }): Promise<NotificationPreferenceOutput[]> {
+    if (!this.notificationSwitches) {
+      throw new ConfigurationError(
+        'UserNotificationPreferencesService needs notify’s switches (domain-containers.plugin).',
+      );
+    }
+    return this.notificationSwitches.describeSwitches({
+      organizationPublicId: scope.organizationPublicId ?? undefined,
+      choices,
+    });
+  }
+
   /**
    * Resolves the owner's internal id. MUST be called inside the caller's database context — it
    * joins that transaction rather than opening a second one just to turn a public id the request
@@ -48,7 +78,12 @@ export class UserNotificationPreferencesService {
     const rows = await withAppDatabaseContext({
       scope,
       callback: async () =>
-        this.repository.listByUserId(await this.requireUserIdInContext(user_public_id)),
+        this.describeSwitches({
+          scope,
+          choices: await this.repository.listByUserId(
+            await this.requireUserIdInContext(user_public_id),
+          ),
+        }),
     });
     return serializeUserNotificationPreferenceList(rows);
   }
@@ -66,7 +101,7 @@ export class UserNotificationPreferencesService {
       scope,
       callback: async () => {
         const userId = await this.requireUserIdInContext(user_public_id);
-        return this.repository.replaceAll(
+        const saved = await this.repository.replaceAll(
           userId,
           parsed.preferences.map((preference) => ({
             notification_type: preference.notification_type,
@@ -75,6 +110,7 @@ export class UserNotificationPreferencesService {
           })),
           userId,
         );
+        return this.describeSwitches({ scope, choices: saved });
       },
     });
     return serializeUserNotificationPreferenceList(rows);

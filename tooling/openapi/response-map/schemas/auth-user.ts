@@ -88,7 +88,17 @@ export const notificationPreferenceSchema = {
       description: 'Possible values: EMAIL | SMS | WEB_PUSH | IN_APP',
       example: 'EMAIL',
     },
-    is_enabled: { type: 'boolean' },
+    is_enabled: {
+      type: 'boolean',
+      description:
+        'Whether it is sent in the open organization (WEB_PUSH: whether the website may show it on the desktop)',
+    },
+    is_saved: { type: 'boolean', description: 'Whether the person chose it' },
+    is_locked: {
+      type: 'boolean',
+      description:
+        'Whether a choice changes nothing: always sent, forced or muted by the organization, or never sent',
+    },
   },
 };
 
@@ -96,12 +106,16 @@ export const notificationPreferenceExamples = [
   {
     notification_type: 'subscription.updated',
     channel: 'EMAIL',
-    is_enabled: true,
+    is_enabled: false,
+    is_saved: true,
+    is_locked: false,
   },
   {
-    notification_type: 'member.invited',
-    channel: 'WEB_PUSH',
-    is_enabled: false,
+    notification_type: 'security.alert',
+    channel: 'EMAIL',
+    is_enabled: true,
+    is_saved: false,
+    is_locked: true,
   },
 ];
 

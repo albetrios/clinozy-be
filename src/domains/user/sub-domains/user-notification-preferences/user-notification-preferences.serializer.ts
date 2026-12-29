@@ -1,14 +1,7 @@
 import type { NotificationPreferenceOutput } from './user-notification-preferences.types.js';
 
-/** Minimal row projection accepted by the preference serializers (database row → API output). */
-export interface UserNotificationPreferenceRow {
-  notification_type: string;
-  channel: string;
-  is_enabled: boolean;
-}
-
 /**
- * Project a single preference row into the public {@link NotificationPreferenceOutput} shape.
+ * Project a single switch into the public {@link NotificationPreferenceOutput} shape.
  *
  * @remarks
  * sec-T finding #17: drops the internal bigserial `id` from the API response. Preferences are
@@ -17,18 +10,20 @@ export interface UserNotificationPreferenceRow {
  * internal id enumeration and platform preference volume to any authenticated caller.
  */
 export function serializeUserNotificationPreference(
-  row: UserNotificationPreferenceRow,
+  row: NotificationPreferenceOutput,
 ): NotificationPreferenceOutput {
   return {
     notification_type: row.notification_type,
     channel: row.channel,
     is_enabled: row.is_enabled,
+    is_saved: row.is_saved,
+    is_locked: row.is_locked,
   };
 }
 
 /** Project a list of preference rows by mapping {@link serializeUserNotificationPreference}. */
 export function serializeUserNotificationPreferenceList(
-  rows: UserNotificationPreferenceRow[],
+  rows: NotificationPreferenceOutput[],
 ): NotificationPreferenceOutput[] {
   return rows.map(serializeUserNotificationPreference);
 }

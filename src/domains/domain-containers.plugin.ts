@@ -65,6 +65,11 @@ async function registerDomainContainers(application: FastifyInstance): Promise<v
     application.billingDomain.subscriptionService,
   );
 
+  // Lane ten (bug 41): the notification switches show what notify's own rule sends.
+  application.userDomain.userNotificationPreferencesService.wireNotificationSwitches(
+    application.notifyDomain.notificationService,
+  );
+
   application.userDomain.userDataExportService.wireCrossDomainServices({
     authSessionService: application.authDomain.authSessionService,
     membershipService: application.tenancyDomain.membershipService,
