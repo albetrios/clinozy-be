@@ -1578,10 +1578,10 @@ export class MembershipService {
    * @remarks
    * - **Algorithm:** inside the organization context, find the soft-deleted membership (404 when
    *   none; 409 when it is live), refuse an end that is not a manager's removal (B2-6: the person
-   *   left, deleted their account or declined, or the invite expired or was revoked) or a role
-   *   deleted since, run role
+   *   left, deleted their account or declined, or the invite expired or was revoked), run role
    *   ordering and the grant guard over the roles the row would bring back (B2-2), re-check the
-   *   plan's seat limit when the row takes a seat, clear `deleted_at` and the removal reason; after
+   *   plan's seat limit when the row takes a seat, clear `deleted_at` and the removal reason, refuse
+   *   (undoing that) when a role the row holds was deleted since; after
    *   commit, drop the person's cached permissions and reconcile the seat count.
    * - **Failure modes:** `NotFoundError('Membership')`; `ConflictError` (`membership_not_deleted`)
    *   for a live row, (`membership_not_restorable`) for an end only the person (or their invite)
@@ -1633,11 +1633,6 @@ export class MembershipService {
           deleted.role_id,
           ...(await this.membershipAdditionalRolesRepository.listRoleIdsForMembership(deleted.id)),
         ];
-        // A role may have been deleted since the removal: nobody comes back holding one.
-        await this.memberRoleService.assertRolesLiveForRestore({
-          organization_id: organization.id,
-          role_ids: roleIds,
-        });
         // B2-2: restoring hands the roles back, so it passes the same guards as giving them —
         // role ordering over the member and the grant guard over every role the row holds.
         await this.assertCallerHoldsMemberPermissions({
@@ -1672,6 +1667,17 @@ export class MembershipService {
           throw error;
         }
         if (!restored) throw new NotFoundError('Membership');
+        // Nobody comes back holding a role deleted since the removal. Asked of the row as it came
+        // back, now held, not of the one read above: an invite may have changed its roles meanwhile.
+        await this.memberRoleService.assertRolesLiveForRestore({
+          organization_id: organization.id,
+          role_ids: [
+            restored.role_id,
+            ...(await this.membershipAdditionalRolesRepository.listRoleIdsForMembership(
+              restored.id,
+            )),
+          ],
+        });
         restoredUserInternalId = restored.user_id;
         return this.resolveAndSerializeMembership({ membership: restored, organization });
       },
@@ -2126,6 +2132,12 @@ export class MembershipService {
             organization,
           });
         }
+        // Their account may be on its way out: they are then no one to hand an organization to.
+        const mayOwn = await this.organizationService.holdForNewOwner({
+          userInternalId: newOwnerUserId,
+          userPublicId: parsed.new_owner_user_id,
+        });
+        if (!mayOwn) throw new ConflictError('errors:ownershipTransferTargetNotActive');
         const formerOwnerMembership = await this.membershipRepository.findByUserAndOrganization(
           currentUserId,
           organization.id,
@@ -2430,9 +2442,9 @@ export class MembershipService {
    *   organization's own context (API keys revoked, the app's part released, `membership.deleted`
    *   emitted), its permissions purged after the commit and its seat count reconciled. The personal
    *   organization is tombstoned whole by the organization service.
-   * - **Failure modes:** propagates; account deletion is re-runnable and every step is idempotent.
-   *   `ConflictError` (`errors:userOwnsOrganizations`) when the person was made the owner of one of
-   *   them after the deletion's own check.
+   * - **Failure modes:** propagates; account deletion is re-runnable and every step is idempotent. A
+   *   membership the owner guard refuses is skipped (account deletion already refuses an owner, and
+   *   nobody is made one once it has started — {@link OrganizationService.holdForNewOwner}).
    * - **Side effects:** see {@link MembershipService} `endMembershipInContext`.
    */
   async removeAllForDepartingUser(
@@ -2457,10 +2469,6 @@ export class MembershipService {
           const organization = await this.organizationService.requireOrganizationRecordByPublicId(
             row.organization_public_id,
           );
-          if (organization.owner_user_id === userInternalId) {
-            // Made the owner since the deletion checked: the account stays, as for any owner.
-            throw new ConflictError('errors:userOwnsOrganizations');
-          }
           return this.endMembershipInContext({
             organization,
             membershipPublicId: row.membership_public_id,

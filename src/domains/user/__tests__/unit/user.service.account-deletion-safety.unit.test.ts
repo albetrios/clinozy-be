@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ConflictError } from '@/shared/errors/index.js';
 import { UserService } from '@/domains/user/user.service.js';
 import type { UserRepository } from '@/domains/user/user.repository.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
@@ -67,7 +66,6 @@ describe('UserService.softDeleteUserWithOffboarding — sec-U1 + sec-U8', () => 
     findByPublicId: vi.fn().mockResolvedValue(userRow),
     softDelete: vi.fn().mockResolvedValue(userRow),
     markDeletionStarted: vi.fn().mockResolvedValue(userRow),
-    clearDeletionStarted: vi.fn().mockResolvedValue(undefined),
     update: vi.fn().mockResolvedValue(userRow),
   } as unknown as UserRepository;
 
@@ -168,26 +166,6 @@ describe('UserService.softDeleteUserWithOffboarding — sec-U1 + sec-U8', () => 
     expect(invalidateIndex).toBeGreaterThanOrEqual(0);
     expect(softDeleteIndex).toBeGreaterThanOrEqual(0);
     expect(invalidateIndex).toBeLessThan(softDeleteIndex);
-  });
-
-  it('takes the deletion back, with nothing revoked, for a person made an owner meanwhile (lane ten, bug 13)', async () => {
-    service.wireOffboardingServices({
-      authSessionService: offboarding.authSessionService as never,
-      authMethodService: offboarding.authMethodService as never,
-      uploadService: offboarding.uploadService as never,
-      userDataExportService: offboarding.userDataExportService as never,
-      tenancyDeparture: {
-        removeAllForDepartingUser: vi
-          .fn()
-          .mockRejectedValue(new ConflictError('errors:userOwnsOrganizations')),
-        offboardPersonalOrganization: vi.fn(),
-      },
-    });
-
-    await expect(service.deleteMe(userRow.public_id)).rejects.toBeInstanceOf(ConflictError);
-
-    expect(repository.clearDeletionStarted).toHaveBeenCalledWith(userRow.public_id);
-    expect(callOrder).toEqual([]);
   });
 
   it('still soft-deletes the user as the final DB step (existing contract preserved)', async () => {

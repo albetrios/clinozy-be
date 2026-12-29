@@ -1,4 +1,4 @@
-import { database } from '@/infrastructure/database/connection.js';
+import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { organization_notification_policies } from '@/domains/tenancy/sub-domains/organization/organization-notification-policy/organization-notification-policy.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 
@@ -12,11 +12,12 @@ export interface CreateNotificationPolicyOptions {
 }
 
 /**
- * Create a test notification policy for `organizationId` (tenancy.organization_notification_policies).
+ * Create a test notification policy for `organizationId` (tenancy.organization_notification_policies),
+ * on the operator connection: the table is FORCE RLS and a fixture has no organization context.
  */
 export async function createTestNotificationPolicy(options: CreateNotificationPolicyOptions) {
   const publicId = generatePublicId('organizationNotificationPolicy');
-  const [policy] = await database
+  const [policy] = await getOperatorDatabase()
     .insert(organization_notification_policies)
     .values({
       public_id: publicId,

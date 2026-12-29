@@ -77,6 +77,7 @@ const asScope = (organizationPublicId: string) =>
 describe('MembershipService', () => {
   const organizationService = {
     lockOrganizationForOwnerChange: vi.fn().mockResolvedValue(undefined),
+    holdForNewOwner: vi.fn().mockResolvedValue(true),
     requireOrganizationRecordByPublicId: vi.fn().mockResolvedValue(organization),
     resolveUserInternalIdByPublicId: vi.fn().mockResolvedValue(10),
     resolveUserPublicIdByInternalId: vi.fn().mockResolvedValue('user_public'),
@@ -791,6 +792,7 @@ describe('MembershipService', () => {
     const organizationServiceWithTransfer = {
       ...organizationService,
       lockOrganizationForOwnerChange: vi.fn().mockResolvedValue(undefined),
+      holdForNewOwner: vi.fn().mockResolvedValue(true),
       requireOrganizationRecordByPublicId: vi.fn().mockResolvedValue({
         ...organization,
         owner_user_id: 99,

@@ -136,7 +136,7 @@ Unchanged: `preferences` replaces every saved choice; a type and channel left ou
 | --- | --- |
 | BC5 | `notification-decision.util.ts` (new, notify): the rule, used by the dispatch and by the switches |
 | BC6 | `user-notification-preferences.*`: the full list, through a port to notify's rules |
-| BC7 | `user.service.ts`: memberships end before anything is revoked |
+| BC7 | `user.service.ts`, `organization.service.ts`: counting what a person owns and marking their deletion hold one lock, which making them an owner holds too ([LT18](decisions.md)) |
 
 ### 2.12 Nested sub-domains
 

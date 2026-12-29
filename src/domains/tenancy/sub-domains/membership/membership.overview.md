@@ -79,7 +79,10 @@ from the row; other rows have `invitation: null`. Status values are lowercase (T
   away — suspend, remove, leave, an account deleted, the seat check after a downgrade — hold the
   organization's row first (`lockOrganizationForOwnerChange`), then read the owner. Of two sent at
   once the second is refused. A guard inside one statement is not enough: after waiting for a row
-  Postgres re-reads that row only, and every other table as it was before the wait.
+  Postgres re-reads that row only, and every other table as it was before the wait. Nor is anybody
+  made an owner once their account deletion has started: a transfer and a new organization take the
+  person's ownership lock and read the mark (`holdForNewOwner`), and the deletion counts what they own
+  and sets the mark under the same lock.
 - **A live member never holds a deleted role**: giving a role (invite, change, restore, the former
   owner's at a transfer) holds it `FOR SHARE`, deleting it holds it `FOR UPDATE` before looking for
   members — see [member-roles](../member-roles/member-roles.overview.md).

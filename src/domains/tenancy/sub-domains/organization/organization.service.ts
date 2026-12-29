@@ -287,6 +287,10 @@ export class OrganizationService {
    * Counts the active organizations owned by a user (route-audit-#2 follow-up). Runs in the user's
    * discovery context so the `organizations_user_discovery` RLS policy resolves the owned rows; used
    * by user offboarding to block deleting a user who still owns organizations.
+   *
+   * It holds the person's ownership lock until the CALLER's unit of work ends, the one
+   * {@link OrganizationService.holdForNewOwner} takes: a deletion that counts and marks the account in
+   * one unit never misses an organization being created for, or handed to, the person.
    */
   async countOrganizationsOwnedByUser({
     userPublicId,
@@ -297,7 +301,32 @@ export class OrganizationService {
   }): Promise<number> {
     return withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: userPublicId }),
-      callback: () => this.repository.countActiveOwnedByUser(userInternalId),
+      callback: async () => {
+        await this.repository.acquireOwnedOrganizationQuotaLock(userInternalId);
+        return this.repository.countActiveOwnedByUser(userInternalId);
+      },
+    });
+  }
+
+  /**
+   * Call it before making a person the owner of an organization, in the unit of work that does: it
+   * holds the person's ownership lock and answers whether they may own one. The lock serializes the
+   * owned-organization cap (TEN-02 / audit-#8 / audit-R12) and takes turns with the start of their
+   * account deletion, so nobody becomes the owner of an organization with an account that is going.
+   *
+   * @returns `false` when their account deletion has started.
+   */
+  async holdForNewOwner(options: {
+    userInternalId: number;
+    userPublicId: string;
+  }): Promise<boolean> {
+    return withAppDatabaseContext({
+      // The person's own scope on the caller's transaction: their row is theirs alone to read.
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: options.userPublicId }),
+      callback: async () => {
+        await this.repository.acquireOwnedOrganizationQuotaLock(options.userInternalId);
+        return !(await this.repository.isAccountDeletionStarted(options.userInternalId));
+      },
     });
   }
 
@@ -679,7 +708,11 @@ export class OrganizationService {
         // concurrent creates by the same owner cannot both pass the same count and overshoot the cap.
         // Previously this path ALSO took a second, redundant lock from the parallel resource-cap-lock
         // module (now removed) — either lock alone fully serializes, so the second was dead weight.
-        await this.repository.acquireOwnedOrganizationQuotaLock(ownerId);
+        const mayOwn = await this.holdForNewOwner({
+          userInternalId: ownerId,
+          userPublicId: owner_user_public_id,
+        });
+        if (!mayOwn) throw new NotFoundError('User');
         const ownedTeamCount = await this.repository.countActiveOwnedByUser(ownerId);
         if (ownedTeamCount >= env.MAX_TEAM_ORGANIZATIONS_PER_OWNER) {
           throw new ConflictError(

@@ -54,6 +54,7 @@ describe('MembershipService — permission cache invalidation', () => {
     }),
     resolveUserInternalIdByPublicId: vi.fn().mockResolvedValue(5),
     resolveUserPublicIdByInternalId: vi.fn().mockResolvedValue('user_public_affected'),
+    holdForNewOwner: vi.fn().mockResolvedValue(true),
     transferOrganizationOwnership: vi.fn().mockResolvedValue(undefined),
   };
 

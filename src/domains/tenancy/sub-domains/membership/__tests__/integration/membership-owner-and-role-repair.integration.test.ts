@@ -139,6 +139,29 @@ describe('Repair of locked-out owners and held roles (fix-lane-ten-edge-cases)',
     expect(await everything()).toEqual(once);
   });
 
+  it('gives an owner a colleague has invited back the Owner role again, not the invite’s', async () => {
+    const { organization, ownerRole, membership } = await clinicWithOwner();
+    await getOperatorDatabase()
+      .update(roles)
+      .set({ name: 'Owner', is_system: true })
+      .where(eq(roles.id, ownerRole.id));
+    const invitedWith = await role(organization.id);
+    await getOperatorDatabase()
+      .update(memberships)
+      .set({ status: MEMBERSHIP_STATUS.INVITED, joined_at: null, role_id: invitedWith.id })
+      .where(eq(memberships.id, membership.id));
+
+    await repair();
+
+    expect(await membershipState(membership.id)).toEqual(active);
+    const [row] = await getOperatorDatabase()
+      .select({ role_id: memberships.role_id, joined_at: memberships.joined_at })
+      .from(memberships)
+      .where(eq(memberships.id, membership.id));
+    expect(row!.role_id).toBe(ownerRole.id);
+    expect(row!.joined_at).not.toBeNull();
+  });
+
   it('keeps an owner’s live membership and leaves their older ended one ended', async () => {
     const { owner, organization, ownerRole, membership } = await clinicWithOwner(ended);
     const again = await createMembership({

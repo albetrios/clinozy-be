@@ -192,6 +192,9 @@ rotation); the previously held token immediately fails `verifyActiveAccessToken`
 
 `countActiveOwnedByUser` counts only `type='TEAM'` organizations — owning a team organization blocks
 account deletion (transfer or delete the team first); the personal organization cascades with the account.
+The count and the deletion mark are one unit under the person's ownership lock; a transfer to them or a
+new organization of theirs takes the same lock and is refused once the mark is set, so no organization is
+left with an owner whose account is going.
 
 ## Operational
 

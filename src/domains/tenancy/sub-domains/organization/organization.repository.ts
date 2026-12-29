@@ -649,6 +649,19 @@ export class OrganizationRepository {
     });
   }
 
+  /**
+   * Whether the person's account deletion has started. Reads the person's own row, so it needs their
+   * user scope (`auth.users` is owner-only under RLS); an unknown or deleted person answers `true`.
+   */
+  async isAccountDeletionStarted(user_id: number): Promise<boolean> {
+    const rows = await getRequestDatabase()
+      .select({ deletion_started_at: authUsers.deletion_started_at })
+      .from(authUsers)
+      .where(and(eq(authUsers.id, user_id), isNull(authUsers.deleted_at)))
+      .limit(1);
+    return rows[0] === undefined || rows[0].deletion_started_at !== null;
+  }
+
   async updateStripeCustomerId(
     organization_id: number,
     stripe_customer_id: string,

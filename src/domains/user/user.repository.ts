@@ -354,23 +354,6 @@ export class UserRepository {
     return rows[0] ?? null;
   }
 
-  /** Takes back {@link markDeletionStarted} for a deletion refused before the account was touched. */
-  async clearDeletionStarted(public_id: string): Promise<void> {
-    await getRequestDatabase()
-      .update(users)
-      .set({
-        deletion_started_at: null,
-        updated_at: databaseUpdatedAtTimestamp(users.created_at),
-      })
-      .where(
-        and(
-          eq(users.public_id, public_id),
-          isNull(users.deleted_at),
-          isNotNull(users.deletion_started_at),
-        ),
-      );
-  }
-
   async softDelete(public_id: string) {
     const rows = await getRequestDatabase()
       .update(users)

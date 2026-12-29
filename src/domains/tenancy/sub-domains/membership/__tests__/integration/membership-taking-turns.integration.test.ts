@@ -225,20 +225,69 @@ describe('Membership writes take turns', () => {
       }
     });
 
-    it('leaves the account of a person made owner usable when its deletion is refused', async () => {
+    it('leaves the whole account of a person made owner as it was when its deletion is refused', async () => {
       const fixture = await clinic();
-      expect(succeeded(await transfer(fixture))).toBe(true);
-      const refused = await send({
-        token: fixture.successor.token,
-        method: 'DELETE',
-        path: '/users/me',
+      const elsewhere = await clinic();
+      const colleague = await createMembership({
+        userId: fixture.successor.user.id,
+        organizationId: elsewhere.organization.id,
+        roleId: elsewhere.adminRole.id,
       });
-      expect(refused.statusCode).toBe(409);
+      const [handedOver, refused] = await Promise.all([
+        transfer(fixture),
+        send({ token: fixture.successor.token, method: 'DELETE', path: '/users/me' }),
+      ]);
+      // Whichever came first, the other left nothing half done.
+      expect([handedOver, refused].filter(succeeded)).toHaveLength(1);
       const [account] = await getOperatorDatabase()
         .select({ started: users.deletion_started_at })
         .from(users)
         .where(eq(users.id, fixture.successor.user.id));
-      expect(account).toEqual({ started: null });
+      const [stillThere] = await getOperatorDatabase()
+        .select({ ended: memberships.deleted_at })
+        .from(memberships)
+        .where(eq(memberships.id, colleague.id));
+      expect(account!.started === null).toBe(succeeded(handedOver));
+      expect(stillThere!.ended === null).toBe(succeeded(handedOver));
+      await expectOwnerCanOpen(fixture.organization.id);
+    });
+
+    it('lets one of the two through: a person creating a clinic and deleting their account', async () => {
+      for (let round = 0; round < ROUNDS; round += 1) {
+        const person = await createTestUser({ email: `alone-${randomUUID()}@test.com` });
+        const token = await generateTestToken({ userId: person.public_id });
+        const create = () =>
+          send({
+            token,
+            method: 'POST',
+            path: '/tenancy/organizations',
+            payload: { name: `Alone ${round}` },
+          });
+        const remove = () => send({ token, method: 'DELETE', path: '/users/me' });
+        const answers = await Promise.all(
+          round % 2 === 0 ? [create(), remove()] : [remove(), create()],
+        );
+        const owned = await getOperatorDatabase()
+          .select({ account_deleted: users.deleted_at, started: users.deletion_started_at })
+          .from(organizations)
+          .innerJoin(users, eq(users.id, organizations.owner_user_id))
+          .where(and(eq(organizations.owner_user_id, person.id), eq(organizations.type, 'TEAM')));
+        expect(
+          owned.filter((row) => row.account_deleted !== null || row.started !== null),
+          JSON.stringify(answers.map((answer) => [answer.statusCode, answer.body])),
+        ).toEqual([]);
+      }
+    });
+
+    it('refuses to hand a clinic to a person whose account deletion has started', async () => {
+      const fixture = await clinic();
+      await getOperatorDatabase()
+        .update(users)
+        .set({ deletion_started_at: new Date() })
+        .where(eq(users.id, fixture.successor.user.id));
+      const refused = await transfer(fixture);
+      expect(refused.statusCode, refused.body).toBe(409);
+      await expectOwnerCanOpen(fixture.organization.id);
     });
   });
 
