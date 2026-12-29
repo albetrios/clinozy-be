@@ -165,6 +165,55 @@ describe('A package stays a package — integration (PK4, A-4 – A-6)', () => {
     await expectPackage('cut to 1', asha.bought, '1,true,active');
   });
 
+  it('A-4: a package cut to 1 stays a package on the next file, and its session numbers stay apart', async () => {
+    const asha = await patient('Asha');
+    const pack = await offering('Followed pack', 4);
+    await bill(asha.contact, pack);
+    const id = await boughtId(asha.bought);
+    const treatments = asha.bought.replace(/offerings$/, 'treatments');
+    const session = async (path: string): Promise<number> => {
+      const body = { name: 'Peel', patient_offering_id: id };
+      await flow.expect(200, 'a session', 'POST', path, body);
+      return Number(flow.last('.data.session_number'));
+    };
+    expect(await session(treatments)).toBe(1);
+    const first = flow.last('.data.id');
+    expect(await session(treatments)).toBe(2);
+    await flow.expect(200, 'undo the first', 'POST', `${treatments}/${first}/reverse`, {
+      reason: 'Wrong day',
+    });
+    await setSessions(asha.bought, 1, '1,true,used_up');
+    await setSessions(asha.bought, 2, '2,true,active');
+
+    const file = asha.bought.split('/').at(-2);
+    await flow.expect(204, 'the file goes', 'DELETE', `/app/patients/${file}?reason=mistake`);
+    await flow.expect(200, 'the next one', 'POST', '/app/patients', {
+      contact_id: asha.contact,
+      home_branch_id: branch,
+    });
+    const next = `/app/patients/${flow.last('.data.id')}/offerings`;
+    await expectPackage('followed', next, '2,true,active');
+    await expectRenewal(next, pack);
+    expect(await session(next.replace(/offerings$/, 'treatments')), 'the free number').toBe(1);
+    await expectPackage('used up', next, '2,true,used_up');
+
+    const bela = await patient('Bela');
+    const cut = await bill(bela.contact, pack);
+    await setSessions(bela.bought, 1, '1,true,active');
+    const old = bela.bought.split('/').at(-2);
+    await flow.expect(204, 'her file goes', 'DELETE', `/app/patients/${old}?reason=mistake`);
+    await flow.expect(200, 'her next one', 'POST', '/app/patients', {
+      contact_id: bela.contact,
+      home_branch_id: branch,
+    });
+    const hers = `/app/patients/${flow.last('.data.id')}/offerings`;
+    await expectPackage('cut and followed', hers, '1,true,active');
+    await flow.expect(200, 'one more unit', 'PATCH', `/app/invoices/${cut.id}`, {
+      items: [{ id: cut.line, quantity: 2 }],
+    });
+    await expectPackage('what a unit was sold with', hers, '5,true,active');
+  });
+
   it('A-5: a single treatment is not a package, whatever its item or its quantity becomes', async () => {
     const bela = await patient('Bela');
     const peel = await offering('Peel', 1);

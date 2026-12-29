@@ -586,10 +586,15 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       return row?.row ?? '';
     }
 
+    /** Whether the deploy log names the bill as one that got its package back. */
+    const namedRestored = (sold: Erased): boolean =>
+      left.includes(`package restored: ${sold.invoice} ${sold.line}`);
+
     /** Not restored, and listed for exactly this. */
     async function expectListed(sold: Erased, why: string): Promise<void> {
       expect.soft(await packageOf(sold), `${why}: no package`).toBe('');
       expect.soft(reasons(sold), why).toEqual([why]);
+      expect.soft(namedRestored(sold), `${why}: not named as restored`).toBe(false);
     }
 
     /** Neither restored nor listed. */
@@ -638,6 +643,9 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       for (const sold of [discount, moved, repriced, swapped, paid]) {
         expect.soft(await packageOf(sold)).toBe('5,0,5,30,30,live');
         expect.soft(reasons(sold)).toEqual([]);
+      }
+      for (const sold of [discount, moved, repriced, swapped, paid, grew, consultation, deleted]) {
+        expect.soft(namedRestored(sold), 'its bill is named').toBe(true);
       }
       expect.soft(await packageOf(grew)).toBe('10,0,5,30,30,live');
       expect.soft(await packageOf(consultation)).toBe('10,0,5,no end,-,live');
@@ -781,6 +789,54 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       await restore();
 
       for (const [why, sold] of doubts) await expectListed(sold, why);
+    });
+
+    it('lists a package that may have been made good, or whose erasing save is not on record', async () => {
+      await startClinic();
+      const replaced = await erased('Replaced by another pack');
+      await bill(replaced.contact, await offering('The other pack', { sessions: 6 }));
+      const creamed = await erased('Bought a cream since');
+      await bill(creamed.contact, await offering('A cream', { category: 'product', sessions: 1 }));
+      const unsaved = await erased('Its save lost');
+      const alone = await erased('Its save lost, sold to nobody else', { soldToOthers: false });
+      const back = await erased('Its save lost, a package again');
+      await itemChanged(back.offeringId, { category: 'package' });
+      await operatorQuery`
+        DELETE FROM audit.outbox WHERE action = 'app.invoice.update'
+          AND metadata ->> 'invoice_public_id' = ANY(${[unsaved.invoice, alone.invoice, back.invoice]})`;
+
+      // A session done since on the file the person had then, deleted for a new one
+      const refiled = await erased('Done on a deleted file');
+      await flow.expect(200, 'done', 'POST', `/app/patients/${refiled.file}/treatments`, {
+        name: 'Session',
+      });
+      await operatorQuery`
+        UPDATE app.patient_treatments
+        SET offering_id = (SELECT id FROM app.offerings WHERE public_id = ${refiled.offeringId})
+        WHERE public_id = ${flow.last('.data.id')}`;
+      const moved = await erased('On a new file');
+      for (const sold of [refiled, moved]) {
+        const old = `/app/patients/${sold.file}?reason=mistake`;
+        await flow.expect(204, 'its file goes', 'DELETE', old);
+        await flow.expect(200, 'a new one', 'POST', '/app/patients', {
+          contact_id: sold.contact,
+          home_branch_id: branch,
+        });
+        sold.file = flow.last('.data.id');
+      }
+
+      await restore();
+
+      await expectListed(replaced, 'the patient bought sessions of another item since');
+      expect.soft(await packageOf(creamed), 'a cream replaces nothing').toBe('5,0,5,30,30,live');
+      const lost = 'no save on record explains its missing package';
+      await expectListed(unsaved, lost);
+      await expectListed(alone, lost);
+      await expectListed(back, 'its item sells sessions again');
+      await expectListed(refiled, 'the patient had it done since, on no package');
+      expect.soft(await packageOf(moved)).toBe('5,0,5,30,30,live');
+      await flow.expect(200, 'the new file', 'GET', `/app/patients/${moved.file}/offerings`);
+      flow.expectValue('holds it', '[.data[].sessions_left] | map(tostring) | join(",")', '5');
     });
 
     it('neither restores nor lists a line that never had a package', async () => {

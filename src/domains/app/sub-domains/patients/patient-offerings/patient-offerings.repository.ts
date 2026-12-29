@@ -1,4 +1,4 @@
-import { and, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
   BaseRecordRepository,
@@ -95,6 +95,8 @@ export class PatientOfferingsRepository extends BaseRecordRepository {
   /**
    * What a person bought follows them: their deleted files' offerings — used, unused or deleted with
    * their bill — move to `patientId`, the file just opened or brought back (P1 — the only live one).
+   * They are held in id order first, as a change or a delete of a bill holds them, so the two wait for
+   * each other and never deadlock.
    */
   async followPerson(options: {
     organizationId: number;
@@ -107,6 +109,16 @@ export class PatientOfferingsRepository extends BaseRecordRepository {
       .select({ id: patients.id })
       .from(patients)
       .where(and(eq(patients.contact_id, options.contactId), ne(patients.id, options.patientId)));
+    const theirs = and(
+      eq(patient_offerings.organization_id, options.organizationId),
+      inArray(patient_offerings.patient_id, otherFiles),
+    );
+    await database
+      .select({ id: patient_offerings.id })
+      .from(patient_offerings)
+      .where(theirs)
+      .orderBy(asc(patient_offerings.id))
+      .for('update');
     await database
       .update(patient_offerings)
       .set({
@@ -114,12 +126,7 @@ export class PatientOfferingsRepository extends BaseRecordRepository {
         updated_at: databaseUpdatedAtTimestamp(patient_offerings.created_at),
         updated_by_user_id: options.userId,
       } as never)
-      .where(
-        and(
-          eq(patient_offerings.organization_id, options.organizationId),
-          inArray(patient_offerings.patient_id, otherFiles),
-        ),
-      );
+      .where(theirs);
   }
 
   /** Whether the person still has sessions to use — on a deleted file too. */
