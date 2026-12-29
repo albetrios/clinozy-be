@@ -276,6 +276,42 @@ describe('Bills keep the package they sold — integration (PK4, B12, B14, A-1 �
     }
   });
 
+  it('A-15: a bill deleted as a session of its package is spent: one is refused, always', async () => {
+    const pack = await offering('Deleted');
+    const asha = await patient('Asha');
+    const race = async (order: 'spend' | 'delete' | 'together') => {
+      const { id, line } = await bill(asha.contact, pack);
+      const [row] = await operatorQuery<{ id: string }[]>`
+        SELECT o.public_id AS id FROM app.patient_offerings o
+          JOIN app.invoice_items i ON i.id = o.invoice_item_id WHERE i.public_id = ${line}`;
+      const bought = row!.id;
+      const spend: RaceWrite = {
+        method: 'POST',
+        path: `/app/patients/${asha.file}/treatments`,
+        body: { name: 'Session', patient_offering_id: bought },
+      };
+      const remove: RaceWrite = { method: 'DELETE', path: `/app/invoices/${id}?reason=mistake` };
+      const answers =
+        order === 'together'
+          ? await atOnce([spend, remove])
+          : await queuedOn(bought, order === 'spend' ? [spend, remove] : [remove, spend]);
+      const [spent, removed] = order === 'delete' ? [...answers].reverse() : answers;
+      const [left] = await operatorQuery<{ used: number; deleted: boolean }[]>`
+        SELECT sessions_used AS used, deleted_at IS NOT NULL AS deleted
+        FROM app.patient_offerings WHERE public_id = ${bought}`;
+      if (spent === 200) {
+        expect([spent, removed, left], order).toEqual([200, 409, { used: 1, deleted: false }]);
+      } else {
+        expect([400, 409], order).toContain(spent);
+        expect([removed, left], order).toEqual([204, { used: 0, deleted: true }]);
+      }
+      return spent;
+    };
+    expect(await race('spend'), 'the session came first').toBe(200);
+    expect(await race('delete'), 'the delete came first').not.toBe(200);
+    for (let round = 0; round < 16; round += 1) await race('together');
+  });
+
   it('A-6: a discount and the item’s change to Product at once lose neither', async () => {
     const asha = await patient('Asha');
     for (let round = 1; round <= 4; round += 1) {

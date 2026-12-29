@@ -180,24 +180,31 @@ export class InvoicesRepository extends BaseRecordRepository {
   }
 
   /**
+   * Holds an invoice's patient offerings `FOR UPDATE` until the transaction ends, in id order — before
+   * a change or a delete reads what was spent, so a treatment spending a session at that moment is
+   * read here or waits, and then finds what this write left.
+   */
+  async holdOfferings(invoiceId: number): Promise<void> {
+    await getRequestDatabase()
+      .select({ id: patient_offerings.id })
+      .from(patient_offerings)
+      .where(
+        sql`${patient_offerings.invoice_item_id} in (select ${invoice_items.id} from ${invoice_items} where ${invoice_items.invoice_id} = ${invoiceId})`,
+      )
+      .orderBy(asc(patient_offerings.id))
+      .for('update');
+  }
+
+  /**
    * An invoice's lines for a save — internal ids and each line's patient offering spend (B12).
-   * `forUpdate` first holds the patient offerings until the transaction ends: a change plans from
-   * their sessions, so staff lowering them or a treatment spending one waits, or is read here.
+   * `forUpdate` first holds the patient offerings ({@link holdOfferings}): a change plans from their
+   * sessions.
    */
   async findItemsForWrite(
     invoiceId: number,
     options: { forUpdate: boolean },
   ): Promise<InvoiceItemWriteRow[]> {
-    if (options.forUpdate) {
-      await getRequestDatabase()
-        .select({ id: patient_offerings.id })
-        .from(patient_offerings)
-        .where(
-          sql`${patient_offerings.invoice_item_id} in (select ${invoice_items.id} from ${invoice_items} where ${invoice_items.invoice_id} = ${invoiceId})`,
-        )
-        .orderBy(asc(patient_offerings.id))
-        .for('update');
-    }
+    if (options.forUpdate) await this.holdOfferings(invoiceId);
     return getRequestDatabase()
       .select({
         id: invoice_items.id,

@@ -634,6 +634,7 @@ export function createInvoicesRules(repository: InvoicesRepository): BaseRecordR
       ) {
         throw new ConflictError('errors:invoicePaid').withReason('invoice_paid');
       }
+      await repository.holdOfferings(existing.id);
       if (await repository.hasSpentOffering(existing.id)) {
         throw new ConflictError('errors:invoiceOfferingInUse').withReason('offering_in_use');
       }
