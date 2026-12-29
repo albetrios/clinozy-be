@@ -36,10 +36,10 @@
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bug 39: repeats of one browser (BC1, BC2, BC4) | feature | — | `/be-build-requirement`, `be-db-migration-maintainer` | A-1 – A-3 | Claude | not started |
-| 2 | Bug 49: the reasons (BC3) | feature | — | `/be-build-requirement`, `be-api-contract-guard` | A-14 | Claude | not started |
-| 3 | Bug 45: a blank first name (BC5) | feature | — | `/be-build-requirement` | A-9 | Claude | not started |
-| 4 | Every card's steps on the running app; reviews, gates | flow | 1–3 | `be-kickoff-iteration` › Close | A-1 – A-3, A-9, A-14 | Claude | not started |
+| 1 | Bug 39: repeats of one browser (BC1, BC2, BC4) | feature | — | `/be-build-requirement`, `be-db-migration-maintainer` | A-1 – A-3 | Claude | done |
+| 2 | Bug 49: the reasons (BC3) | feature | — | `/be-build-requirement`, `be-api-contract-guard` | A-14 | Claude | done |
+| 3 | Bug 45: a blank first name (BC5) | feature | — | `/be-build-requirement` | A-9 | Claude | done |
+| 4 | Every card's steps on the running app; reviews, gates | flow | 1–3 | `be-kickoff-iteration` › Close | A-1 – A-3, A-9, A-14 | Claude | done |
 
 ## 6. Requirements index
 
