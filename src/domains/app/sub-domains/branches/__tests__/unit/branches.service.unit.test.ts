@@ -13,7 +13,14 @@ const SCOPE = {
  * service is built with no repositories, so a case that reached one would fail.
  */
 describe('BranchesService', () => {
-  const service = new BranchesService({} as never, {} as never, {} as never, {} as never);
+  const service = new BranchesService(
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
 
   it('refuses a create body with an unknown field (400)', async () => {
     await expect(

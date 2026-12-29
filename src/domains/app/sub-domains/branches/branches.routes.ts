@@ -91,7 +91,7 @@ export function branchesRoutes(service: BranchesService): FastifyPluginAsync {
         schema: {
           summary: 'Update branch',
           description:
-            'Changes any of a branch’s fields (retire it with `is_active=false` — a branch is never deleted); null clears an optional one. Each default-staff member must be one of the branch’s members, else a 400 (D10). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 naming who changed it (D43). A name already used here, or a second main branch, is a 409. Requires branch:update.',
+            'Changes any of a branch’s fields (close it with `is_active=false` — a branch is never deleted); null clears an optional one. `membership_ids` is the exact list of who works there, saved with the branch or not at all: an id that is no member here is a 400, a stored default who is not on it is cleared, and absent leaves the team alone (LS11). Each default-staff member must be one of the branch’s members — of that list when it is sent — else a 400 (D10). Closing an open branch while scheduled or confirmed visits are still to come (from the organization’s today on) is a 409 `branch_has_coming_visits` with the number; closing or reopening takes the branch out of every member’s saved branch filter. Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 naming who changed it (D43). A name already used here, or a second main branch, is a 409. Any refusal changes nothing. Requires branch:update.',
           tags: ['Branch'],
           params: branchIdParamsDto,
           body: UpdateBranchDto,

@@ -21,7 +21,7 @@ at the folder root.
 | `branches.repository.ts` | reads (full rows with default staff as `mem_` ids; summaries for `/my` — the allow-list in `branchSummaryColumns`), writes, and the default-staff clean-up |
 | `branches.service.ts` | `listMine`, `list`, `get`, `create`, `update` — the rules below |
 | `branches.controller.ts` / `branches.routes.ts` | the five `/app/branches` routes |
-| [`branch-members/`](branch-members/) | `app.branch_members` + `GET`/`PUT /app/branches/{branch_id}/members`; `resolveMembershipIds` (`memberships/memberships.rules.ts`) resolves `membership_ids` for both writers |
+| [`branch-members/`](branch-members/) | `app.branch_members` + `GET`/`PUT /app/branches/{branch_id}/members`; `resolveMembershipIds` (`memberships/memberships.rules.ts`) resolves `membership_ids` for every writer |
 | [`branch-rooms/`](branch-rooms/branch-rooms.overview.md) | `app.branch_rooms` + `/app/branches/{branch_id}/rooms…` |
 | [`branch-machines/`](branch-machines/branch-machines.overview.md) | `app.branch_machines` + `/app/branches/{branch_id}/machines…` |
 | [`branch-holidays/`](branch-holidays/branch-holidays.overview.md) | `app.branch_holidays` + `/app/branches/{branch_id}/holidays…` |
@@ -37,7 +37,7 @@ One set of permission codes for the whole sub-domain (D12): `branch:read|create|
 | `GET /app/branches` | `branch:read` | all active, `include_inactive=true` for retired ones too |
 | `GET /app/branches/{branch_id}` | `branch:read` | |
 | `POST /app/branches` | `branch:create` | `membership_ids` = who works there (D13); without it the creator does |
-| `PATCH /app/branches/{branch_id}` | `branch:update` | any field, `null` clears an optional one; `expected_updated_at` (C12); `is_active=false` retires |
+| `PATCH /app/branches/{branch_id}` | `branch:update` | any field, `null` clears an optional one; `membership_ids` sets the team in the same save (LS11); `expected_updated_at` (C12); `is_active=false` closes it |
 | `GET`/`PUT /app/branches/{branch_id}/members` | `branch:update` | PUT sets the exact list |
 
 ## Key invariants
@@ -54,9 +54,19 @@ One set of permission codes for the whole sub-domain (D12): `branch:read|create|
 - **Closing after opening:** checked by the DTO when both come in a body, by the service against the
   stored row on a partial update, and by `chk_branches_hours`.
 - **Default staff work there (D10, D14):** each default-staff field names one of the branch's live
-  members, else a 400; a members `PUT` and the membership leave step clear a field whose member no
-  longer works there. The keys are `(organization_id, default_<role>_membership_id)` →
+  members, else a 400; a members `PUT`, a `PATCH` with `membership_ids` and the membership leave
+  step clear a field whose member no longer works there. The keys are `(organization_id, default_<role>_membership_id)` →
   `memberships (organization_id, id)` (K8), `ON DELETE SET NULL` on the staff column only.
+- **A branch and its team save together (LS11):** `PATCH` with `membership_ids` writes both in one
+  transaction; a taken name, a stale save, a default who is not on the new team or a close with
+  coming visits leaves the team, the defaults and every field as they were.
+- **A branch with coming visits does not close (LS5, LS6):** `is_active: false` on an open branch
+  with live scheduled or confirmed visits from the organization's today on is a 409
+  `branch_has_coming_visits` naming the branch and the number. The save holds the branch row while
+  it counts and a booking holds it shared, so neither slips past the other (LS9). Lock order, for
+  every writer: memberships → `branch_members` → the branch → the saved filters.
+- **A closed branch leaves every saved choice (LS10):** a close or a reopen deletes the branch from
+  every member's preferences filter.
 - **Members are memberships of this organization (K8):** `app.branch_members` keys
   `(organization_id, membership_id)` → `memberships (organization_id, id)`, `ON DELETE CASCADE`.
   An ended membership's rows stay but are hidden from the members list and `/my` (D57); a restored

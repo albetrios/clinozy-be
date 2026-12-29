@@ -1,3 +1,4 @@
+import { assertMoneyBranch } from '@/domains/app/sub-domains/billing/payments/payments.ledger.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
 import {
@@ -326,6 +327,8 @@ async function returnSale(input: BaseRecordActionInput): Promise<BaseRecordRow> 
   const { existing: sale, context } = input;
   const repository = input.repository as MedicalSalesRepository;
   const body = parseWithSchema({ schema: ReturnMedicalSaleDto, data: input.input });
+  // Here, not left to the refund: free packs alone give no money back, and still move stock
+  await assertMoneyBranch({ branchId: sale.branch_id as number, context });
   // One return at a time per sale: what is left of each line is read under the invoice's lock.
   await invoicesRepository.lockPaidAmount(sale.invoice_id as number);
   const invoice = await invoicesRepository.findById(sale.invoice_id as number);
@@ -571,11 +574,14 @@ export function createMedicalSalesRules(repository: MedicalSalesRepository): Bas
   return {
     prepareCreate: (values, context) => prepareSale({ values, context }),
     prepareRemove: async (existing, context) => {
+      await assertMoneyBranch({ branchId: existing.branch_id as number, context });
       await assertVoidable({ repository, sale: existing });
       await moveSaleStock({ repository, sale: existing, sign: 1, context });
     },
-    prepareRestore: (deleted, context) =>
-      moveSaleStock({ repository, sale: deleted, sign: -1, context }),
+    prepareRestore: async (deleted, context) => {
+      await assertMoneyBranch({ branchId: deleted.branch_id as number, context });
+      await moveSaleStock({ repository, sale: deleted, sign: -1, context });
+    },
     actions: { returns: returnSale },
     decorate: (outputs, context) => decorateSales({ repository, outputs, context }),
     collectionViews: { dues: (collection) => listDues({ repository, collection }) },

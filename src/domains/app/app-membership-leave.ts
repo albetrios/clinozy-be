@@ -88,7 +88,8 @@ export function createAppMembershipLeaveStep(): AppMembershipLeaveStep {
         organization_id: organizationId,
         membership_id: membershipId,
       }),
-    ({ organizationId, membershipId }) =>
-      tasksRepository.releaseForMembership({ organizationId, membershipId }),
+    async ({ organizationId, membershipId }) => {
+      await tasksRepository.releaseForMembership({ organizationId, membershipId });
+    },
   ]);
 }
