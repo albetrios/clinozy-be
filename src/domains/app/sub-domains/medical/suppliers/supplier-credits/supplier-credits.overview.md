@@ -35,6 +35,11 @@ sit under `/suppliers/{supplier_id}/credits`, with the flat list for the Credits
 
 ## Key invariants
 
+- **The price of a return (fix-medicine-stock-returns MS8, MS9):** the batch's rate, else this
+  supplier's price, else the `pack_rate` sent — a `400 pack_rate` without any, never ₹0 in silence.
+  `expected_amount`, the credit the form showed, refuses another one (`409 record_changed`).
+- **Units per pack (MS12):** a credit keeps the medicine's `units_per_pack` of its day, so its
+  `quantity` reads as packs and loose units whatever the medicine sells later.
 - **Applied at once:** the oldest open credit to the oldest received order still due, moving the
   order's `credited_amount` and the credit's `applied_amount` together; what is left waits for an
   order received later (receiving applies it).

@@ -394,6 +394,24 @@ export class MedicinesRepository extends BaseRecordRepository {
     );
   }
 
+  /** What one supplier charges for a pack of a medicine, or null when it has no price (MS8). */
+  async findSupplierRate(options: {
+    medicineId: number;
+    supplierId: number;
+  }): Promise<string | null> {
+    const rows = await getRequestDatabase()
+      .select({ rate: medicine_supplier_prices.rate })
+      .from(medicine_supplier_prices)
+      .where(
+        and(
+          eq(medicine_supplier_prices.medicine_id, options.medicineId),
+          eq(medicine_supplier_prices.supplier_id, options.supplierId),
+        ),
+      )
+      .limit(1);
+    return rows[0]?.rate ?? null;
+  }
+
   /** MD16: a received line refreshes what its supplier charges for the medicine. */
   async upsertPrice(options: {
     medicineId: number;

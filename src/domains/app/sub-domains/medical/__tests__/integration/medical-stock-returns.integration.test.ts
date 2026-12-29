@@ -21,6 +21,7 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
   const S = String(Date.now());
   const T = `r${S}`;
   const REASON = '.error.reason';
+  const FIELDS = '[.error.errors[].field] | join(",")';
   const ORDERS = '/app/medical-purchase-orders';
 
   let app: FastifyInstance;
@@ -46,6 +47,31 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       ...body,
     });
     return flow.last('.data.id');
+  }
+
+  /** A medicine with one batch of `quantity`, and what its suppliers charge. */
+  async function stocked(options: {
+    quantity: number;
+    rate?: number | null | undefined;
+    prices?: Record<string, number>;
+    more?: Record<string, unknown>;
+  }): Promise<{ id: string; batch: string }> {
+    const id = await medicine({
+      batches: [
+        {
+          batch_number: 'B1',
+          expiry_month: soon,
+          quantity: options.quantity,
+          ...(options.rate === undefined ? {} : { purchase_rate: options.rate }),
+        },
+      ],
+      supplier_prices: Object.entries(options.prices ?? {}).map(([supplier_id, rate]) => ({
+        supplier_id,
+        rate,
+      })),
+      ...options.more,
+    });
+    return { id, batch: flow.last('.data.batches[0].id') };
   }
 
   async function order(
@@ -116,6 +142,118 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
 
   afterAll(async () => {
     await app.close();
+  });
+
+  describe('the price of a return (bug 6)', () => {
+    it('A-1: a batch without a rate is credited at the chosen supplier’s price', async () => {
+      const [om, mehta] = [await supplier(), await supplier()];
+      for (const rate of [undefined, null, 0]) {
+        const { batch } = await stocked({ quantity: 5, rate, prices: { [om]: 200, [mehta]: 150 } });
+        await flow.expect(200, 'return all', 'POST', `/app/suppliers/${om}/credits`, {
+          medicine_batch_id: batch,
+          quantity: 5,
+          expected_amount: 1000,
+        });
+        flow.expectValue(
+          `rate ${rate}: owed`,
+          '[.data.rate, .data.amount, .data.status] | map(tostring) | join(",")',
+          '200,1000,open',
+        );
+      }
+      const { batch } = await stocked({ quantity: 5, prices: { [om]: 200, [mehta]: 150 } });
+      await flow.expect(200, 'to the other one', 'POST', `/app/suppliers/${mehta}/credits`, {
+        medicine_batch_id: batch,
+        quantity: 5,
+      });
+      flow.expectValue('at its own price', '.data.amount', 750);
+    });
+
+    it('A-2: the batch’s rate wins; a loose unit has its own; a void puts everything back', async () => {
+      const om = await supplier();
+      const credits = `/app/suppliers/${om}/credits`;
+      const rated = await stocked({ quantity: 5, rate: 200, prices: { [om]: 170 } });
+      await flow.expect(200, 'return all', 'POST', credits, {
+        medicine_batch_id: rated.batch,
+        quantity: 5,
+        pack_rate: 5,
+      });
+      flow.expectValue('at the batch’s 200', '.data.amount', 1000);
+      const credit = flow.last('.data.id');
+      expect(await stock(rated.id)).toBe('0');
+      await flow.expect(204, 'void it', 'DELETE', `${credits}/${credit}?reason=mistake`);
+      expect(await stock(rated.id), 'the packs are back').toBe('5');
+
+      const loose = await stocked({
+        quantity: 60,
+        prices: { [om]: 100 },
+        more: { units_per_pack: 10 },
+      });
+      await flow.expect(200, 'return tablets', 'POST', credits, {
+        medicine_batch_id: loose.batch,
+        quantity: 25,
+        expected_amount: 250,
+      });
+      flow.expectValue(
+        'one tablet’s rate, ten to a pack (A-15)',
+        '[.data.rate, .data.amount, .data.quantity, .data.units_per_pack] | map(tostring) | join(",")',
+        '10,250,25,10',
+      );
+    });
+
+    it('A-3: a credit that is not the amount shown is refused, and nothing moves', async () => {
+      const om = await supplier();
+      const { id, batch } = await stocked({ quantity: 5, prices: { [om]: 200 } });
+      await flow.expect(200, 'the price goes up', 'PATCH', `/app/medicines/${id}`, {
+        supplier_prices: [{ supplier_id: om, rate: 250 }],
+      });
+      const body = { medicine_batch_id: batch, quantity: 5 };
+      const credits = `/app/suppliers/${om}/credits`;
+      await flow.expect(409, 'the old form', 'POST', credits, { ...body, expected_amount: 1000 });
+      flow.expectValue('why', REASON, 'record_changed');
+      expect(await stock(id), 'nothing left the stock').toBe('5');
+      await flow.expect(200, 'after Reload', 'POST', credits, { ...body, expected_amount: 1250 });
+      flow.expectValue('the amount shown', '.data.amount', 1250);
+    });
+
+    it('A-4: no price anywhere is refused until one is sent', async () => {
+      const om = await supplier();
+      const { id, batch } = await stocked({ quantity: 3 });
+      const credits = `/app/suppliers/${om}/credits`;
+      const body = { medicine_batch_id: batch, quantity: 3 };
+      await flow.expect(400, 'no price', 'POST', credits, body);
+      flow.expectValue('asks for it', FIELDS, 'pack_rate');
+      await flow.expect(400, 'nor zero', 'POST', credits, { ...body, pack_rate: 0 });
+      expect(await stock(id)).toBe('3');
+      await flow.expect(200, 'with a price', 'POST', credits, { ...body, pack_rate: 80.5 });
+      flow.expectValue('credited', '.data.amount', 241.5);
+    });
+
+    it('two people return the same batch at once: never more than it holds', async () => {
+      const om = await supplier();
+      const { id, batch } = await stocked({ quantity: 5, prices: { [om]: 200 } });
+      const path = `/app/suppliers/${om}/credits`;
+      const body = { medicine_batch_id: batch, quantity: 5, expected_amount: 1000 };
+      expect(
+        await atOnce([
+          { as: 'owner', path, body },
+          { as: 'pharmacist', path, body },
+        ]),
+      ).toEqual(['200', '409 not_enough_stock']);
+      expect(await stock(id)).toBe('0');
+      await flow.expect(200, 'its credits', 'GET', path);
+      flow.expectValue('one credit', '[.data[].amount] | map(tostring) | join(",")', '1000');
+    });
+
+    it('a member who may not change medicines returns nothing', async () => {
+      const om = await supplier();
+      const { batch } = await stocked({ quantity: 5, prices: { [om]: 200 } });
+      flow.as('therapist');
+      await flow.expect(403, 'a therapist', 'POST', `/app/suppliers/${om}/credits`, {
+        medicine_batch_id: batch,
+        quantity: 1,
+      });
+      flow.as('owner');
+    });
   });
 
   describe('what a pack cost (bug 7)', () => {
