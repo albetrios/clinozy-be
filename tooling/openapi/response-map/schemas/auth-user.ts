@@ -159,6 +159,7 @@ export const mfaEnrollSchema = {
 };
 
 export const mfaEnrollExample = {
+  // pragma: allowlist nextline secret — documentation example
   secret: 'JBSWY3DPEHPK3PXP',
   provisioning_uri: `otpauth://totp/${TOTP_ISSUER_EXAMPLE}:john.doe%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=${TOTP_ISSUER_EXAMPLE}`,
 };
@@ -317,6 +318,7 @@ export const webauthnCeremonyOptionsSchema = {
 
 export const webauthnRegistrationOptionsExample = {
   options: {
+    // pragma: allowlist nextline secret — documentation example
     challenge: 'Ik4oIon-oq81WEaTanMl-okW-pDuD02n34lm70GVO_E',
     rp: { name: BRAND_EXAMPLE, id: 'localhost' },
     user: { id: 'dXNyX2V4YW1wbGU', name: 'user@example.com', displayName: 'user@example.com' },
@@ -332,16 +334,19 @@ export const webauthnRegistrationOptionsExample = {
       requireResidentKey: true,
     },
   },
+  // pragma: allowlist nextline secret — documentation example
   challenge_token: 'opaque-registration-challenge-token',
 };
 
 export const webauthnAuthenticationOptionsExample = {
   options: {
     rpId: 'localhost',
+    // pragma: allowlist nextline secret — documentation example
     challenge: 'R1i538VsjTay-HR5E7BnBTncygO1KRomuA_mVat31KI',
     timeout: 60000,
     userVerification: 'required',
   },
+  // pragma: allowlist nextline secret — documentation example
   challenge_token: 'opaque-authentication-challenge-token',
 };
 

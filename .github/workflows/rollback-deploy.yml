@@ -22,6 +22,7 @@ name: Rollback deploy (previous image)
 on:
   workflow_dispatch:
     inputs:
+      # checkov:skip=CKV_GHA_7: a fixed choice of environment; nothing is built
       target:
         description: GitHub Environment to roll back
         required: true

@@ -25,7 +25,7 @@ export function patientIdeasRoutes(service: PatientIdeasService): FastifyPluginA
         schema: {
           summary: "A patient's ideas from history",
           description:
-            "Returns at most 4 offering ideas for the patient's plan, each with `offering_id`, `offering_name`, `category`, `sessions`, `price`, `reason` and `source`. From the patient's history, by rule: the doctor's treatment suggestions (`note`), complaints and diagnoses (`history`), two or more visits → a package (`consistency`), a package almost used up → renew (`renew`), no visit → a consultation (`first`). Never an inactive offering or one already in the plan (any status but declined). A removed or unknown patient is a 404. Requires patient:read.",
+            "Returns at most 4 offering ideas for the patient's plan, each with `offering_id`, `offering_name`, `category`, `sessions`, `price`, `reason` and `source`. From the patient's history, by rule: the doctor's treatment suggestions (`note`), complaints and diagnoses (`history`), two or more visits → a package (`consistency`), a package almost used up → renew (`renew`), no visit → a consultation (`first`). Never an inactive offering or one already in the plan (any status but declined). A `reason` quotes the clinical note it comes from only to a caller who holds patient:clinical_record:read; anyone else reads \"From the doctor's notes\". A removed or unknown patient is a 404. Requires patient:read.",
           tags: ['Patient file'],
           params: patientIdeasParamsDto,
         },

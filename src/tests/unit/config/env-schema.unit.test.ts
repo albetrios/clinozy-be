@@ -1672,6 +1672,7 @@ AQIDAQAB
     it('still refuses the private half, by the fingerprint it had when it was committed', () => {
       const source = readFileSync(join(process.cwd(), 'src/shared/config/env-schema.ts'), 'utf8');
       expect(source).toContain(
+        // pragma: allowlist nextline secret — a fingerprint, not a key
         "'68cfe10636b1315e7c1eb340d593f2b46408cf0a56263adc816c119e9c05a854', // test JWT_PRIVATE_KEY",
       );
     });

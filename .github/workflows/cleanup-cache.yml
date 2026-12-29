@@ -37,6 +37,7 @@ on: # zizmor: ignore[dangerous-triggers]
     - cron: '15 4 * * *'
   workflow_dispatch:
     inputs:
+      # checkov:skip=CKV_GHA_7: names the caches to delete, checked below; nothing is built
       ref:
         description: "Git ref to clean (e.g. refs/heads/main or refs/pull/123/merge). Defaults to the dispatching ref."
         required: false
