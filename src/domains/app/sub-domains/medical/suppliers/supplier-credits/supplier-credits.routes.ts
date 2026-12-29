@@ -21,7 +21,7 @@ type SupplierCreditParams = { Params: { supplier_id: string; supplier_credit_id:
 
 /** What every credit answer carries. */
 const CREDIT_TEXT =
-  "the supplier, medicine and batch names and `status` (`open` until fully applied to the supplier's dues, then `adjusted`)";
+  "the supplier, medicine and batch names, `quantity` in units with `units_per_pack` of them to a pack, and `status` (`open` until fully applied to the supplier's dues, then `adjusted`)";
 /** What the lists say about the query. */
 const LIST_QUERY_TEXT =
   'Filters `medicine_id`, `status`, the created range (`created_from`, `created_to` — the latter exclusive); sorted newest first.';
@@ -76,7 +76,7 @@ export function supplierCreditsRoutes(service: SupplierCreditsService): FastifyP
         schema: {
           summary: 'Return stock to a supplier',
           description:
-            "\"Return expiring stock\" to the path's supplier (a live one — a 404 otherwise): `medicine_batch_id*` and `quantity*` (1–9999) take the packs out of the batch — more than it holds is a 409 `not_enough_stock` — and record what the supplier owes back at the batch's purchase rate (`amount` = quantity × rate). The credit is applied at once to the supplier's received orders still due, oldest first; what is left stays open for orders received later. A credit is never changed — void it and return the stock again. Requires medicine:update.",
+            "\"Return expiring stock\" to the path's supplier (a live one — a 404 otherwise): `medicine_batch_id*` and `quantity*` (1–9999) take the units out of the batch — more than it holds is a 409 `not_enough_stock` — and record what the supplier owes back (`amount` = the units' share of a pack's price, rounded once): at the batch's purchase rate, else this supplier's price, else `pack_rate` (one pack's price with GST, above 0); none of them is a 400 `pack_rate`. Send `expected_amount`, the credit shown, and another one is a 409 `record_changed`. The credit is applied at once to the supplier's received orders still due, oldest first; what is left stays open for orders received later. A credit is never changed — void it and return the stock again. Requires medicine:update.",
           tags: ['Medical store'],
           params: supplierCreditsParentParamsDto,
           body: CreateSupplierCreditDto,

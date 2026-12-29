@@ -47,5 +47,8 @@ ROUTE #153 — routes-final 11.D, MD12–MD14). Tables `app.medicines`, `app.med
   (`409 medicine_has_stock`, D7).
 - **Batch MRP (D8):** a batch keeps the MRP printed on it (`mrp`, null = the medicine's); a sale
   charges it, per unit and rounded down to the paisa (D2, D6).
+- **A rate is a pack's cost, GST included (fix-medicine-stock-returns MS7):** a batch's
+  `purchase_rate` and a supplier's `rate` alike — margin, best rate, a return and the next order
+  read them as they are. `packCost` adds the GST of an order line that has it on top.
 - **HSN and pack (D3):** `hsn_code` (4, 6 or 8 digits) and `pack_label` are snapshotted on every bill
   line as `hsn_code` and `pack_size`.
