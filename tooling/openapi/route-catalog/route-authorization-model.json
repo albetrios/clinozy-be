@@ -196,6 +196,9 @@
     "model": "organization",
     "verifyNoMutation": true
   },
+  "GET /api/v1/app/branches/:branch_id/contact": {
+    "model": "organization"
+  },
   "GET /api/v1/app/branches/:branch_id/members": {
     "model": "organization"
   },

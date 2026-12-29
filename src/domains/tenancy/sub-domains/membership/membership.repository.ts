@@ -399,6 +399,37 @@ export class MembershipRepository {
   }
 
   /**
+   * The internal user id of one ACTIVE member whose main or extra role grants the permission code
+   * (e.g. the new owner of a lead, when they may open it), or null.
+   *
+   * @remarks Runs under the organization RLS context, as {@link findUserIdsWithPermission}.
+   */
+  async findUserIdOfMemberWithPermission({
+    organizationId,
+    membershipId,
+    permissionCode,
+  }: {
+    organizationId: number;
+    membershipId: number;
+    permissionCode: string;
+  }): Promise<number | null> {
+    const rows = await getRequestDatabase()
+      .select({ user_id: memberships.user_id })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.organization_id, organizationId),
+          eq(memberships.id, membershipId),
+          eq(memberships.status, MEMBERSHIP_STATUS.ACTIVE),
+          isNull(memberships.deleted_at),
+          membershipHoldsPermission(permissionCode),
+        ),
+      )
+      .limit(1);
+    return rows[0]?.user_id ?? null;
+  }
+
+  /**
    * Maps internal membership ids to their live (pending — not accepted, not revoked) invitation, so
    * the serializer can embed an `invitation` ref on `INVITED` rows (the frontend drives Resend /
    * Revoke from the members table). Runs under the organization RLS context (`membership_invitations` is scoped

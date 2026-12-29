@@ -19,6 +19,7 @@
   "DELETE /api/v1/users/me/avatar": "both",
   "GET /api/v1/app/branches": "both",
   "GET /api/v1/app/branches/:branch_id": "both",
+  "GET /api/v1/app/branches/:branch_id/contact": "both",
   "GET /api/v1/app/branches/:branch_id/members": "both",
   "GET /api/v1/app/branches/my": "both",
   "GET /api/v1/audit/logs": "both",

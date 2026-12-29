@@ -1,3 +1,6 @@
+import { buildDomainEvent, eventBus } from '@/core/events/event-bus.js';
+import { withSavepoint } from '@/infrastructure/database/transaction.js';
+import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import { findMembershipIdOfUser } from '@/domains/app/base-record.repository.js';
 import type { BaseRecordRow } from '@/domains/app/base-record.repository.js';
@@ -17,7 +20,9 @@ import {
   LEAD_OPEN_STATUS_VALUES,
   LEAD_STATUS,
 } from './leads.constants.js';
+import { LEAD_EVENT, type LeadAssignedPayload } from './events/leads.events.js';
 import type { LeadsRepository } from './leads.repository.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { serverDate, serverNow } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const contactsRepository = new ContactsRepository();
@@ -221,6 +226,53 @@ async function decorateLeads({
 }
 
 /**
+ * Tells a member that a lead was given to them: a new owner — on create or `PATCH` — other than the
+ * caller, who is active and may open leads. It never fails the write it follows.
+ */
+async function tellNewOwner({
+  row,
+  before,
+  context,
+}: {
+  row: BaseRecordRow;
+  before: BaseRecordRow | undefined;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const owner = row.owner_membership_id as number | null;
+  if (owner === null || owner === before?.owner_membership_id) return;
+  try {
+    // A savepoint: a failed read would otherwise abort the write itself.
+    await withSavepoint(async () => {
+      const notice = await context.ports.memberNotice({
+        scope: context.scope,
+        organizationId: context.organizationId,
+        membershipId: owner,
+        permissionCode: APP_PERMISSIONS.LEAD_READ,
+      });
+      if (notice === null || notice.recipientUserId === context.userId) return;
+      const contact = await contactsRepository.findById(row.contact_id as number);
+      await eventBus.emit(
+        buildDomainEvent({
+          type: LEAD_EVENT.ASSIGNED,
+          payload: {
+            recipient_user_id: notice.recipientUserId,
+            organization_id: context.organizationId,
+            organization_slug: notice.organizationSlug,
+            lead_public_id: row.public_id,
+            lead_number: row.lead_number as number,
+            assigned_at: row.updated_at.toISOString(),
+            person_name: [contact?.first_name, contact?.last_name].filter(Boolean).join(' '),
+            locale: notice.locale,
+          } satisfies LeadAssignedPayload,
+        }),
+      );
+    });
+  } catch (error) {
+    logger.error({ err: error, leadPublicId: row.public_id }, 'app.lead.assigned.notify_failed');
+  }
+}
+
+/**
  * The leads rules (launch ROUTE #131, routes-final 5): one open lead per contact, the bookings'
  * `appointment_scheduled`, the `clinic_visited` end state, the owner's hold, claim and release,
  * and what a lead reads of its contact.
@@ -236,7 +288,8 @@ async function decorateLeads({
  *   status (LF4): entering a closing status stamps it, a reopen empties it. A new owner — on create,
  *   `PATCH` or claim — starts a hold of `lead_hold_days`; no owner, no hold. The owner a `PATCH`
  *   or claim replaces stays involved (L9); the owner is never also involved. After every
- *   write the owner and involved members handle the contact (CT11). `claim` (a member; an open
+ *   write the owner and involved members handle the contact (CT11), and a new owner someone else chose
+ *   is told ({@link LEAD_EVENT}). `claim` (a member; an open
  *   lead nobody else holds) and `release` (its owner; an open lead) — D40, L9. `decorate` adds the
  *   contact summary, the contact's activity fields and the patient file — one read each per page.
  * - **Failure modes:** `ConflictError` `lead_open_exists`, `lead_closed`, `lead_held`,
@@ -353,6 +406,7 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
     afterWrite: async (row, change, context) => {
       if (change.kind === 'delete') return;
       await settleTeam({ row, before: change.before, context });
+      if (change.kind !== 'restore') await tellNewOwner({ row, before: change.before, context });
       const statusSet =
         change.kind === 'create' ||
         change.kind === 'restore' ||

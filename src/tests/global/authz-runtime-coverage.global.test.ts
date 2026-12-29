@@ -121,6 +121,7 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
   //    (app-cross-organization.security.test.ts) ─────────────────────────────
   'GET /api/v1/app/branches/:branch_id': 'app-cross-organization: branches',
   'PATCH /api/v1/app/branches/:branch_id': 'app-cross-organization: branches',
+  'GET /api/v1/app/branches/:branch_id/contact': 'app-cross-organization: branches',
   'GET /api/v1/app/branches/:branch_id/members': 'app-cross-organization: branches',
   'PUT /api/v1/app/branches/:branch_id/members': 'app-cross-organization: branches',
   'GET /api/v1/app/offering-groups/:offering_group_id': 'app-cross-organization: offering-groups',

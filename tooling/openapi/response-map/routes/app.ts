@@ -89,6 +89,11 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     example: null,
   },
   'GET /api/v1/app/branches/{branch_id}': branchResponse,
+  'GET /api/v1/app/branches/{branch_id}/contact': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.branchContactSchema, schemas.branchContactExample),
+    example: null,
+  },
   'POST /api/v1/app/branches': branchResponse,
   'PATCH /api/v1/app/branches/{branch_id}': branchResponse,
   // ── Onboarding setup (feat-clinic-setup) ──

@@ -17,7 +17,9 @@
     "invitationAcceptedTitle": "Invitación aceptada",
     "invitationAcceptedMessage": "{{inviteeName}} aceptó tu invitación para unirse a {{organizationName}}.",
     "invitationDeclinedTitle": "Invitación rechazada",
-    "invitationDeclinedMessage": "{{inviteeName}} rechazó tu invitación para unirse a {{organizationName}}."
+    "invitationDeclinedMessage": "{{inviteeName}} rechazó tu invitación para unirse a {{organizationName}}.",
+    "leadAssignedTitle": "Nuevo cliente potencial para ti",
+    "leadAssignedMessage": "{{personName}} (cliente potencial n.º {{leadNumber}}) ahora está a tu cargo."
   },
   "teamAlerts": {
     "deadLetterJobsSubject": "{{count}} tareas en segundo plano llegaron a la cola de mensajes fallidos",

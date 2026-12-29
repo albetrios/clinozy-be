@@ -38,6 +38,9 @@ ROUTE #133 — routes-final 7.C, P15, P16, P27). Table `app.patient_prescription
   needs a line and records the caller's membership.
 - **Lines name live medicines (P15):** a line's `medicine_id` that is no live medicine is a 400 on
   `items`.
+- **Days are a number (`days`, 1–365):** apart from `remarks`, whose 200 letters are the note's own.
+  A line written before has none and may start its remarks with them, in the writer's language
+  ("7 days · with water", "7 दिन"); it is returned as it was written — the website reads both.
 - **Live patients only:** a deleted patient's prescriptions leave the pharmacy queue with the file and
   come back with it.
 - **The path's patient wins** over `?patient_id=` on the nested list (TR3, the kernel).

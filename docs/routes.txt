@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Clinozy Backend
-  Total routes: 454
+  Total routes: 455
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 314
+  Routes: 315
 ================================================================================
 
   — Sub Domains —
@@ -41,6 +41,7 @@ Legend:
   POST   /api/v1/app/branches                                     200  req  both  PERM: branch:create
   GET    /api/v1/app/branches/:branch_id                          200  -    both  PERM: branch:read
   PATCH  /api/v1/app/branches/:branch_id                          200  -    both  PERM: branch:update
+  GET    /api/v1/app/branches/:branch_id/contact                  200  -    both  PERM: organization:read
   GET    /api/v1/app/branches/:branch_id/holidays                 200  -    both  PERM: organization:read
   POST   /api/v1/app/branches/:branch_id/holidays                 200  req  both  PERM: branch:create
   GET    /api/v1/app/branches/:branch_id/holidays/:branch_holiday_id  200  -    both  PERM: organization:read
@@ -545,11 +546,11 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 454
+  Total routes    : 455
   Public          : 16
   Authenticated   : 54
   Role-guarded    : 9
-  Perm-guarded    : 370
+  Perm-guarded    : 371
   Token-guarded   : 5
   Team-only (O)   : 16
 

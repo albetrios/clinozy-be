@@ -9,6 +9,7 @@ import {
 } from '@/shared/utils/validation/record-fields.util.js';
 import {
   PATIENT_PRESCRIPTION_ITEMS_MAX,
+  PATIENT_PRESCRIPTION_LINE_DAYS_MAX,
   PATIENT_PRESCRIPTION_PRINT_LANGUAGE_VALUES,
   PATIENT_PRESCRIPTION_STATUS_VALUES,
   PATIENT_PRESCRIPTION_TEXT_MAX,
@@ -46,7 +47,8 @@ const doseSchema = z.number().int().min(0).max(2);
 /**
  * One prescription line (routes-final 7.C.6) — a prescription's and a kit's (P16, P17):
  * `medicine_name*` (1–120), `medicine_id` (a live medicine, P15), doses, SOS, meal, timing, body
- * part, quantity, remarks.
+ * part, days, quantity, remarks. The days are a number of their own; an older line has none and may
+ * start its remarks with them ("7 days · with water").
  */
 export const PatientPrescriptionLineDto = z
   .object({
@@ -61,6 +63,7 @@ export const PatientPrescriptionLineDto = z
     timing_text: trimmedStringMinMax({ min: 1, max: 40 }).nullable().optional(),
     body_part: z.enum(LINE_BODY_PART_VALUES).nullable().optional(),
     body_part_text: trimmedStringMinMax({ min: 1, max: 40 }).nullable().optional(),
+    days: z.number().int().min(1).max(PATIENT_PRESCRIPTION_LINE_DAYS_MAX).nullable().optional(),
     quantity: z.number().int().min(1).max(999).optional(),
     remarks: trimmedStringMinMax({ min: 1, max: 200 }).nullable().optional(),
   })

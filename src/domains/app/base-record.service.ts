@@ -1530,6 +1530,9 @@ const UNWIRED_PORTS: BaseRecordPorts = {
   organizationSettings: () => {
     throw new Error('BaseRecordService ports are not wired (app.container.ts → usePorts)');
   },
+  memberNotice: () => {
+    throw new Error('BaseRecordService ports are not wired (app.container.ts → usePorts)');
+  },
   findConfirmedUpload: () => {
     throw new Error('BaseRecordService ports are not wired (app.container.ts → usePorts)');
   },

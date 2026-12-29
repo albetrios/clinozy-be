@@ -142,6 +142,33 @@ export class BranchesService {
     });
   }
 
+  /**
+   * What a printed paper says of a branch — its phone and GSTIN — for any member: the branch they
+   * work at or not, open or closed, so a patient's paper is the same whoever prints it.
+   */
+  async getContact({
+    scope,
+    branchPublicId,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    branchPublicId: string;
+  }) {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization = await this.organizationService.requireOrganizationByPublicId(
+          scope.organizationPublicId,
+        );
+        const branch = await this.branchesRepository.findContactByPublicId(
+          branchPublicId,
+          organization.id,
+        );
+        if (!branch) throw new NotFoundError('Branch');
+        return BranchesSerializer.contact(branch);
+      },
+    });
+  }
+
   async create({
     scope,
     body,
