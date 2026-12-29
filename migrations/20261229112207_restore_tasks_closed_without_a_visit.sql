@@ -9,16 +9,21 @@
 -- Such a task is open again when the records prove the visit was never booked:
 -- - a person closed it with that answer, in any of the website's languages, and it is the rule's last
 --   task for that visit or person (none is open);
+-- - the person got no other visit since the task was made, whatever became of it: one that was booked,
+--   then missed or cancelled, was booked;
 -- - the visit it is about was at most 30 days ago;
 -- - what the rule itself asks still holds (task-rule-conditions.repository.ts). `rebook`: the visit is a
 --   no-show, nothing newer is booked and the person has no open lead. `next_visit`: the patient file is
 --   live with no follow-up date, and nothing is booked from today on.
--- Its note stays. The rules close it by themselves once a visit is booked, as any open task of theirs.
+-- Its note stays; an owner who left the clinic leaves it to the front desk's queue, as their open tasks
+-- were when they left. The rules close it by themselves once a visit is booked, as any open task of theirs.
 --
--- A re-run changes nothing. The tables are FORCE RLS and the migrator is RLS-subject: the statement runs
+-- A second run changes nothing. The tables are FORCE RLS and the migrator is RLS-subject: the statement runs
 -- between NO FORCE and FORCE, one transaction, ACCESS EXCLUSIVE on them until commit — deploy off-peak.
 
 ALTER TABLE tenancy.organizations NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE tenancy.memberships NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.appointments NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
@@ -32,7 +37,7 @@ ALTER TABLE app.tasks NO FORCE ROW LEVEL SECURITY;
 WITH last_task AS (
   SELECT DISTINCT ON (organization_id, rule_key, source_key)
     id AS task_id, organization_id, rule_key, status, is_resolved_automatically, is_handled_by_clinozy,
-    result_text, contact_id, appointment_id
+    result_text, contact_id, appointment_id, created_at
   FROM app.tasks
   WHERE rule_key IN ('rebook', 'next_visit') AND deleted_at IS NULL
   ORDER BY organization_id, rule_key, source_key, (status <> 'done') DESC, id DESC
@@ -54,6 +59,12 @@ closed AS (
         'Reservar la próxima visita', 'Réserver la prochaine visite', 'अगली विज़िट बुक करें',
         'Prenota la prossima visita', '次回来院を予約', '다음 방문 예약', 'Agendar próxima visita', '预约下次到访'
       ))
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM app.appointments AS since
+      WHERE since.contact_id = last_task.contact_id
+        AND since.id IS DISTINCT FROM last_task.appointment_id
+        AND since.created_at >= last_task.created_at
     )
 ),
 missed AS (
@@ -99,10 +110,16 @@ unbooked AS (
         AND booked.status IN ('scheduled', 'confirmed', 'checked_in')
         AND booked.appointment_date >= closed.today
     )
+),
+working AS (
+  SELECT id AS membership_id FROM tenancy.memberships WHERE status = 'active' AND deleted_at IS NULL
 )
 UPDATE app.tasks
 SET status = 'open', outcome = NULL, result_text = NULL, resolved_at = NULL,
-    resolved_by_membership_id = NULL, updated_at = GREATEST(now(), created_at)
+    resolved_by_membership_id = NULL, updated_at = GREATEST(now(), created_at),
+    owner_role = CASE WHEN owner_membership_id IN (SELECT membership_id FROM working) THEN owner_role
+      ELSE COALESCE(owner_role, 'front_desk') END,
+    owner_membership_id = CASE WHEN owner_membership_id IN (SELECT membership_id FROM working) THEN owner_membership_id END
 WHERE id IN (SELECT task_id FROM missed UNION ALL SELECT task_id FROM unbooked);
 --> statement-breakpoint
 
@@ -113,5 +130,7 @@ ALTER TABLE app.leads FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.patients FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.appointments FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE tenancy.memberships FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE tenancy.organizations FORCE ROW LEVEL SECURITY;

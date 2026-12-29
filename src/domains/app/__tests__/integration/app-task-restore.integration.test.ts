@@ -15,7 +15,7 @@ import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 const REPAIR = '20261229112207_restore_tasks_closed_without_a_visit.sql';
 
 /** One visit of a person: days from today (− is past) and its status. */
-type Visit = readonly [offset: number, status: string];
+type Visit = readonly [offset: number, status: string, booked?: 'before' | 'since'];
 
 /** A closed task and what the records say around it. */
 interface Case {
@@ -29,6 +29,8 @@ interface Case {
   lead?: string;
   /** A follow-up date on the patient file. */
   followUp?: boolean;
+  /** The task's owner has left the clinic. */
+  ownerLeft?: boolean;
   /** The patient file is deleted. */
   gone?: boolean;
   /** A later task of the same rule for the same visit or person. */
@@ -62,13 +64,13 @@ describe('App — repair of tasks closed without a visit (fix-uploads-search-and
   }
 
   /** A visit written as it stands today; its internal id. */
-  async function visit(contact: string, [offset, status]: Visit): Promise<string> {
+  async function visit(contact: string, [offset, status, booked]: Visit): Promise<string> {
     // Half an hour each, so no two share the doctor's time
     visits += 1;
     const rows = await operatorQuery<{ id: string }[]>`
       INSERT INTO app.appointments (public_id, organization_id, contact_id, branch_id, service_label,
         doctor_membership_id, appointment_date, start_time, status, checked_in_at,
-        completed_at, cancel_reason)
+        completed_at, cancel_reason, created_at)
       SELECT ${generatePublicId('appointment')}, contact.organization_id, contact.id,
         (SELECT id FROM app.branches WHERE organization_id = contact.organization_id ORDER BY id LIMIT 1), 'Peel',
         (SELECT id FROM tenancy.memberships WHERE organization_id = contact.organization_id ORDER BY id LIMIT 1),
@@ -76,7 +78,8 @@ describe('App — repair of tasks closed without a visit (fix-uploads-search-and
         '00:00'::time + make_interval(mins => 30 * ${visits}::int), ${status},
         CASE WHEN ${status} = 'completed' THEN now() + make_interval(days => ${offset}::int) END,
         CASE WHEN ${status} = 'completed' THEN now() + make_interval(days => ${offset}::int) END,
-        CASE WHEN ${status} = 'cancelled' THEN 'patient_asked' END
+        CASE WHEN ${status} = 'cancelled' THEN 'patient_asked' END,
+        CASE WHEN ${booked === 'since'} THEN now() ELSE now() - interval '40 days' END
       FROM app.contacts AS contact
       JOIN tenancy.organizations AS organization ON organization.id = contact.organization_id
       WHERE contact.public_id = ${contact}
@@ -98,12 +101,13 @@ describe('App — repair of tasks closed without a visit (fix-uploads-search-and
     await operatorQuery`
       INSERT INTO app.tasks (public_id, organization_id, kind, rule_key, title, owner_role, contact_id,
         appointment_id, due_at, status, outcome, result_text, note, resolved_at, is_resolved_automatically,
-        resolved_by_membership_id)
+        resolved_by_membership_id, created_at)
       SELECT ${id}, contact.organization_id, 'rule', ${options.rule}, 'Call them', 'front_desk', contact.id,
         ${options.appointment}::bigint, now(), ${options.status}, ${isDone ? 'done' : null}, ${options.text},
         'She asked for a morning', ${isDone ? new Date().toISOString() : null}::timestamptz, ${options.automatic},
         CASE WHEN ${isDone && !options.automatic} THEN
-          (SELECT id FROM tenancy.memberships WHERE organization_id = contact.organization_id ORDER BY id LIMIT 1) END
+          (SELECT id FROM tenancy.memberships WHERE organization_id = contact.organization_id ORDER BY id LIMIT 1) END,
+        now() - interval '1 day'
       FROM app.contacts AS contact WHERE contact.public_id = ${options.contact}`;
     return id;
   }
@@ -147,6 +151,12 @@ describe('App — repair of tasks closed without a visit (fix-uploads-search-and
       text: options.text,
       automatic: options.automatic ?? false,
     });
+    if (options.ownerLeft) {
+      await operatorQuery`
+        UPDATE app.tasks SET owner_role = NULL, owner_membership_id = (
+          SELECT id FROM tenancy.memberships WHERE public_id = ${fixture.members.therapist.membershipPublicId})
+        WHERE public_id = ${id}`;
+    }
     if (options.then) await task({ ...of, ...options.then, automatic: false });
     return id;
   }
@@ -177,7 +187,11 @@ describe('App — repair of tasks closed without a visit (fix-uploads-search-and
   const comesBack: Record<string, Case> = {
     'Rebooked, nothing booked since': { ...rebooked, visits: [missed] },
     'Rebooked, in Hindi': { ...rebooked, text: 'दोबारा बुक हुआ', visits: [missed] },
-    'Rebooked, the new visit cancelled': { ...rebooked, visits: [missed, [2, 'cancelled']] },
+    'Rebooked, a visit booked long ago cancelled': {
+      ...rebooked,
+      visits: [missed, [2, 'cancelled', 'before']],
+    },
+    'Rebooked, its owner gone since': { ...rebooked, visits: [missed], ownerLeft: true },
     'Rebooked, 30 days ago': { ...rebooked, visits: [[-30, 'no_show']] },
     'Rebooked, the lead lost': { ...rebooked, visits: [missed], lead: 'lost' },
     'Book next visit, nothing booked': { ...nextVisit, visits: [seen] },
@@ -186,6 +200,22 @@ describe('App — repair of tasks closed without a visit (fix-uploads-search-and
   const staysDone: Record<string, Case> = {
     'Rebooked and booked': { ...rebooked, visits: [missed, [2, 'scheduled']] },
     'Rebooked and seen since': { ...rebooked, visits: [missed, [-1, 'completed']] },
+    'Rebooked, booked and missed again': {
+      ...rebooked,
+      visits: [missed, [-1, 'no_show', 'since']],
+    },
+    'Rebooked, booked and cancelled': {
+      ...rebooked,
+      visits: [missed, [2, 'cancelled', 'since']],
+    },
+    'Book next visit, booked and missed': {
+      ...nextVisit,
+      visits: [seen, [-1, 'no_show', 'since']],
+    },
+    'Book next visit, booked and seen': {
+      ...nextVisit,
+      visits: [seen, [0, 'completed', 'since']],
+    },
     'Rebooked, 31 days ago': { ...rebooked, visits: [[-31, 'no_show']] },
     'Rebooked, followed up by an open lead': { ...rebooked, visits: [missed], lead: 'follow_up' },
     'Rebooked, no longer a no-show': { ...rebooked, visits: [[-3, 'cancelled']] },
@@ -217,6 +247,9 @@ describe('App — repair of tasks closed without a visit (fix-uploads-search-and
       Object.fromEntries(
         await Promise.all(Object.entries(ids).map(async ([name, id]) => [name, await stateOf(id)])),
       ) as Record<string, string>;
+    await operatorQuery`
+      UPDATE tenancy.memberships SET deleted_at = now()
+      WHERE public_id = ${fixture.members.therapist.membershipPublicId}`;
     const before = await all();
     await repair();
     const after = await all();
@@ -232,6 +265,11 @@ describe('App — repair of tasks closed without a visit (fix-uploads-search-and
     await repair();
     expect(await stamp()).toEqual(stamped);
     expect(await all()).toEqual(after);
+
+    const owner = await operatorQuery<{ owner: string }[]>`
+      SELECT concat_ws(' ', owner_role, owner_membership_id) AS owner FROM app.tasks
+      WHERE public_id = ${ids['Rebooked, its owner gone since']!}`;
+    expect(owner[0]?.owner).toBe('front_desk');
 
     // The desk finds it in To do and closes it as any other
     const id = ids['Rebooked, nothing booked since']!;
@@ -252,7 +290,8 @@ describe('App — repair of tasks closed without a visit (fix-uploads-search-and
     const rows = await operatorQuery<{ relname: string }[]>`
       SELECT relname FROM pg_class
       WHERE oid IN ('app.tasks'::regclass, 'app.leads'::regclass, 'app.patients'::regclass,
-        'app.appointments'::regclass, 'tenancy.organizations'::regclass)
+        'app.appointments'::regclass, 'tenancy.organizations'::regclass,
+        'tenancy.memberships'::regclass)
         AND NOT (relrowsecurity AND relforcerowsecurity)`;
     expect(rows).toEqual([]);
   });
