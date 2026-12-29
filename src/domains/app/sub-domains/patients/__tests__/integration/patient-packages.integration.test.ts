@@ -157,6 +157,14 @@ describe('A package stays a package — integration (PK4, A-4 – A-6)', () => {
     await expectPackage('one unit', asha.bought, '1,true,active');
   });
 
+  it('A-4: three single treatments bought at once and cut to 1 stay a package', async () => {
+    const asha = await patient('Asha');
+    await bill(asha.contact, await offering('Three peels', 1), 3);
+    await expectPackage('as sold', asha.bought, '3,true,active');
+    await setSessions(asha.bought, 1, '1,true,active');
+    await expectPackage('cut to 1', asha.bought, '1,true,active');
+  });
+
   it('A-5: a single treatment is not a package, whatever its item or its quantity becomes', async () => {
     const bela = await patient('Bela');
     const peel = await offering('Peel', 1);

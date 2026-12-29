@@ -10,7 +10,7 @@ import {
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import {
-  insertAuditRow,
+  drainAuditOutbox,
   runRepairMigrations,
 } from '@/domains/app/__tests__/factories/app-repair.factory.js';
 
@@ -31,10 +31,8 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
   let flow: AppFlow;
   let branch = '';
   let people = 0;
-
-  /** An audit row of a change made through the API. */
-  const audited = (action: string, metadata: Record<string, unknown>): Promise<void> =>
-    insertAuditRow({ organizationPublicId: fixture.organization.publicId, action, metadata });
+  let asha = { contact: '', file: '' };
+  let others = '';
 
   async function patient(firstName: string): Promise<{ contact: string; file: string }> {
     people += 1;
@@ -75,12 +73,21 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
     return { id: flow.last('.data.id'), line: flow.last('.data.items[0].id') };
   }
 
-  beforeAll(async () => {
-    ({ app } = await createTestApp());
-    await cleanupDatabase();
+  /** A clinic of its own — each member may write only so often a minute — whose audit log has begun. */
+  async function startClinic(): Promise<void> {
     fixture = await createAppFixture(app);
     flow = new AppFlow(app, fixture).as('owner');
     branch = fixture.branches.vesu;
+    asha = await patient('Asha');
+    others = (await patient('Others')).contact;
+    // The audit log reaches back past every sale here
+    await drainAuditOutbox();
+  }
+
+  beforeAll(async () => {
+    ({ app } = await createTestApp());
+    await cleanupDatabase();
+    await startClinic();
   });
 
   afterAll(async () => {
@@ -88,131 +95,294 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
   });
 
   describe('bug 13: the sessions a unit was sold with, for what was bought before', () => {
-    /** What each bought offering must read once filled: the sessions of one unit, by its name here. */
-    const want = new Map<string, { id: string; perUnit: number; isPackage: boolean }>();
-    let file = '';
+    /** One bought offering as the test sold it. */
+    interface Sold {
+      id: string;
+      path: string;
+      invoice: string;
+      line: string;
+      offeringId: string;
+    }
 
-    /** Sells a unit (or more) of an offering, then leaves it with `left` sessions. */
-    async function sold(options: {
-      name: string;
-      contact: string;
-      sessions: number;
-      quantity?: number;
-      left: number;
-      perUnit: number;
-      isPackage: boolean;
-    }): Promise<{ id: string; offeringId: string }> {
-      const offeringId = await offering(options.name, {
+    /** What each must read once filled — the sessions of one unit, and whether it is a package. */
+    const want = new Map<string, { sold: Sold; perUnit: number; isPackage: boolean }>();
+
+    /** Sells units of an item of `sessions` sessions, and what it must be filled with. */
+    async function sell(
+      name: string,
+      options: { sessions: number; quantity?: number },
+      filled: { perUnit: number; isPackage: boolean },
+    ): Promise<Sold> {
+      const offeringId = await offering(name, {
         sessions: options.sessions,
         category: options.sessions > 1 ? 'package' : 'treatment',
       });
-      await bill(options.contact, offeringId, options.quantity);
+      const { id: invoice, line } = await bill(asha.contact, offeringId, options.quantity);
       const [row] = await operatorQuery<{ id: string }[]>`
-        UPDATE app.patient_offerings SET sessions_total = ${options.left}
-        WHERE offering_id = (SELECT id FROM app.offerings WHERE public_id = ${offeringId})
-        RETURNING public_id AS id`;
+        SELECT o.public_id AS id FROM app.patient_offerings o
+          JOIN app.invoice_items i ON i.id = o.invoice_item_id WHERE i.public_id = ${line}`;
       const id = row!.id;
-      want.set(options.name, { id, perUnit: options.perUnit, isPackage: options.isPackage });
-      return { id, offeringId };
+      const sold = {
+        id,
+        path: `/app/patients/${asha.file}/offerings/${id}`,
+        invoice,
+        line,
+        offeringId,
+      };
+      want.set(name, { sold, ...filled });
+      return sold;
     }
 
-    /** Changes an item on the price list; the audit row, when one is kept, is the test's to add. */
-    async function changedSince(offeringId: string, body: Record<string, unknown>): Promise<void> {
-      await flow.expect(200, 'its item changes', 'PATCH', `/app/offerings/${offeringId}`, body);
+    const single = { sessions: 1 };
+    const pack = { sessions: 5 };
+    const asSingle = { perUnit: 1, isPackage: false };
+
+    async function setSessions(sold: Sold, sessions: number): Promise<void> {
+      await flow.expect(200, `${sessions} sessions`, 'PATCH', sold.path, {
+        sessions_total: sessions,
+      });
+    }
+
+    async function setLine(sold: Sold, body: Record<string, unknown>): Promise<void> {
+      await flow.expect(200, 'its line changes', 'PATCH', `/app/invoices/${sold.invoice}`, {
+        items: [{ id: sold.line, quantity: 1, ...body }],
+      });
+    }
+
+    async function setItem(sold: Sold, body: Record<string, unknown>): Promise<void> {
+      await flow.expect(
+        200,
+        'its item changes',
+        'PATCH',
+        `/app/offerings/${sold.offeringId}`,
+        body,
+      );
+    }
+
+    /** Sold before what the audit log still holds: nothing of it is there. */
+    async function longAgo(sold: Sold): Promise<void> {
+      await operatorQuery`
+        WITH line AS (
+          UPDATE app.invoice_items SET created_at = now() - interval '200 days'
+          WHERE public_id = ${sold.line} RETURNING id
+        )
+        UPDATE app.patient_offerings SET created_at = now() - interval '200 days'
+        WHERE invoice_item_id = (SELECT id FROM line)`;
+      await operatorQuery`
+        DELETE FROM audit.outbox
+        WHERE metadata ->> 'patient_offering_public_id' = ${sold.id}
+          OR metadata ->> 'offering_public_id' = ${sold.offeringId}`;
     }
 
     async function perUnits(): Promise<Record<string, number>> {
       const rows = await operatorQuery<{ id: string; per_unit: number }[]>`
         SELECT public_id AS id, sessions_per_unit AS per_unit FROM app.patient_offerings`;
       const byId = new Map(rows.map((row) => [row.id, row.per_unit]));
-      return Object.fromEntries([...want].map(([name, { id }]) => [name, byId.get(id) ?? 0]));
+      return Object.fromEntries(
+        [...want].map(([name, { sold }]) => [name, byId.get(sold.id) ?? 0]),
+      );
     }
 
-    it('fills every one from its bill, the audit log and the price list', async () => {
-      const asha = await patient('Asha');
-      file = asha.file;
-      const { contact } = asha;
-      const pack = { contact, sessions: 5, perUnit: 5, isPackage: true };
-      await sold({ ...pack, name: 'untouched pair', quantity: 2, left: 10 });
-      await sold({ ...pack, name: 'cut to 1, its item as it was', left: 1 });
-      await sold({ ...pack, name: 'pair cut to 1, its item as it was', quantity: 2, left: 1 });
-      const single = { contact, sessions: 1, left: 1, perUnit: 1, isPackage: false };
-      await sold({ ...single, name: 'a single treatment' });
+    const wanted = () =>
+      Object.fromEntries([...want].map(([name, { perUnit }]) => [name, perUnit]));
 
-      // No audit row is as old as these sales: a change of the item since then cannot be ruled out
-      const lost = await sold({
-        ...pack,
-        name: 'cut to 1, nothing shows it (BF6)',
-        left: 1,
-        perUnit: 1,
-        isPackage: false,
-      });
-      await changedSince(lost.offeringId, { price: 2500 });
-      const grown = await sold({ ...single, name: 'single, its item grew unseen' });
-      await changedSince(grown.offeringId, { category: 'package', sessions: 6 });
-
-      await audited('app.contact.update', { changed_fields: ['first_name'] });
-      const cut = await sold({
-        ...pack,
-        name: 'cut to 1 in the audit log, its item now a product',
-        left: 1,
-        perUnit: 2,
-      });
-      await audited('app.patient_offering.update', {
-        patient_offering_public_id: cut.id,
-        changed_fields: ['sessions_total', 'expected_updated_at'],
-      });
-      await changedSince(cut.offeringId, { category: 'product', sessions: 1 });
-      await audited('app.offering.update', {
-        offering_public_id: cut.offeringId,
-        changed_fields: ['category', 'sessions'],
-      });
-      const extended = await sold({ ...single, name: 'single, only its end date changed' });
-      await audited('app.patient_offering.update', {
-        patient_offering_public_id: extended.id,
-        changed_fields: ['valid_until'],
-      });
-      const repriced = await sold({ ...pack, name: 'cut to 1, its item only repriced', left: 1 });
-      await changedSince(repriced.offeringId, { price: 2500 });
-      await audited('app.offering.update', {
-        offering_public_id: repriced.offeringId,
-        changed_fields: ['price'],
-      });
-      const later = await sold({ ...single, name: 'single, its item became a package' });
-      await changedSince(later.offeringId, { category: 'package', sessions: 6 });
-      await audited('app.offering.update', {
-        offering_public_id: later.offeringId,
-        changed_fields: ['category', 'sessions'],
-      });
-
+    /** Runs the fill on every row, as the deploy did, and checks each. */
+    async function fill(): Promise<void> {
       await runRepairMigrations({
         files: [SESSIONS_PER_UNIT],
         rewind: ['ALTER TABLE app.patient_offerings DROP COLUMN sessions_per_unit'],
       });
+      expect(await perUnits()).toEqual(wanted());
+    }
 
-      expect(await perUnits()).toEqual(
-        Object.fromEntries([...want].map(([name, { perUnit }]) => [name, perUnit])),
+    it('brings a package cut to 1 back where its sale is known', async () => {
+      await sell('untouched pair', { ...pack, quantity: 2 }, { perUnit: 5, isPackage: true });
+      const asItWas = await sell('cut, its item as it was', pack, { perUnit: 5, isPackage: true });
+      await setSessions(asItWas, 1);
+      const pair = await sell(
+        'pair cut to 1',
+        { ...pack, quantity: 2 },
+        { perUnit: 5, isPackage: true },
       );
-      const bought = `/app/patients/${file}/offerings?limit=50`;
+      await setSessions(pair, 1);
+      const repriced = await sell('cut, its item repriced', pack, { perUnit: 5, isPackage: true });
+      await setSessions(repriced, 1);
+      await setItem(repriced, { price: 2500 });
+      const changed = await sell('cut, its item now a product', pack, {
+        perUnit: 2,
+        isPackage: true,
+      });
+      await setSessions(changed, 1);
+      await setItem(changed, { category: 'product', sessions: 1 });
+      const whole = await sell('never cut, its item now one session', pack, {
+        perUnit: 5,
+        isPackage: true,
+      });
+      await setItem(whole, { sessions: 1 });
+      const old = await sell('sold long ago, its item never written', pack, {
+        perUnit: 5,
+        isPackage: true,
+      });
+      await setSessions(old, 1);
+      await longAgo(old);
+      await operatorQuery`
+        UPDATE app.offerings SET created_at = now() - interval '300 days',
+          updated_at = now() - interval '300 days' WHERE public_id = ${old.offeringId}`;
+      const oldWhole = await sell('sold long ago and whole, its item repriced', pack, {
+        perUnit: 5,
+        isPackage: true,
+      });
+      await setItem(oldWhole, { price: 2500 });
+      await longAgo(oldWhole);
+      await drainAuditOutbox();
+      await fill();
+    });
+
+    it('never makes a package of a single treatment', async () => {
+      await sell('single', single, asSingle);
+      await sell(
+        'single, three of it',
+        { ...single, quantity: 3 },
+        { perUnit: 1, isPackage: true },
+      );
+      const grown = await sell('single, its item became a package', single, asSingle);
+      await setItem(grown, { category: 'package', sessions: 6 });
+      const extended = await sell('single, only its end date changed', single, asSingle);
+      await flow.expect(200, 'its end date', 'PATCH', extended.path, { valid_until: '2099-01-01' });
+
+      const swapped = await sell('package cut, then its line a single', pack, asSingle);
+      await setSessions(swapped, 1);
+      await setLine(swapped, { offering_id: await plainSingle() });
+      const corrected = await sell(
+        'two singles cut, then one',
+        { ...single, quantity: 2 },
+        asSingle,
+      );
+      await setSessions(corrected, 1);
+      await setLine(corrected, { quantity: 1 });
+      const raised = await sell('single raised, then set back', single, asSingle);
+      await setSessions(raised, 3);
+      await setSessions(raised, 1);
+      const standing = await sell('single standing at 3', single, { perUnit: 1, isPackage: true });
+      await setSessions(standing, 3);
+
+      // The same four, their item changed since: nothing says any more what it sold
+      const swappedChanged = await sell('as swapped, item changed', pack, asSingle);
+      await setSessions(swappedChanged, 1);
+      const other = await plainSingle();
+      await setLine(swappedChanged, { offering_id: other });
+      await flow.expect(200, 'that item grows', 'PATCH', `/app/offerings/${other}`, {
+        sessions: 6,
+      });
+      const correctedChanged = await sell(
+        'as corrected, item changed',
+        { ...single, quantity: 2 },
+        asSingle,
+      );
+      await setSessions(correctedChanged, 1);
+      await setLine(correctedChanged, { quantity: 1 });
+      await setItem(correctedChanged, { sessions: 6 });
+      const raisedChanged = await sell('as raised, item changed', single, asSingle);
+      await setSessions(raisedChanged, 3);
+      await setSessions(raisedChanged, 1);
+      await setItem(raisedChanged, { sessions: 6 });
+      const standingChanged = await sell('as standing, item changed', single, {
+        perUnit: 1,
+        isPackage: true,
+      });
+      await setSessions(standingChanged, 3);
+      await setItem(standingChanged, { sessions: 6 });
+
+      await drainAuditOutbox();
+      await fill();
+
+      for (const sold of [standing, standingChanged]) {
+        await setSessions(sold, 1);
+        flow.expectValue('back at 1: a single treatment', '.data.is_package', false);
+        await setSessions(sold, 3);
+      }
+    });
+
+    it('hides what the records leave unclear', async () => {
+      const lost = await sell('sold and cut long ago, its item repriced since', pack, asSingle);
+      await setSessions(lost, 1);
+      await setItem(lost, { price: 2500 });
+      await longAgo(lost);
+      const grown = await sell('single long ago, its item grew unseen', single, asSingle);
+      await setItem(grown, { category: 'package', sessions: 6 });
+      await longAgo(grown);
+      const oldRaised = await sell('at 3 long ago, its item one session', single, {
+        perUnit: 1,
+        isPackage: true,
+      });
+      await setSessions(oldRaised, 3);
+      await setItem(oldRaised, { price: 2500 });
+      await longAgo(oldRaised);
+      const unlogged = await sell('single, its item changed outside the log', single, asSingle);
+      await operatorQuery`
+        UPDATE app.offerings SET sessions = 6, category = 'package', updated_at = now()
+        WHERE public_id = ${unlogged.offeringId}`;
+      const contradicts = await sell('at 1 with no change on record', pack, asSingle);
+      await operatorQuery`
+        UPDATE app.patient_offerings SET sessions_total = 1 WHERE public_id = ${contradicts.id}`;
+      const byKey = await sell('set to 1 by an API key, item changed', single, asSingle);
+      await setSessions(byKey, 1);
+      await operatorQuery`
+        UPDATE audit.outbox SET actor_user_public_id = NULL, actor_api_key_public_id = 'key_test'
+        WHERE metadata ->> 'patient_offering_public_id' = ${byKey.id}`;
+      await setItem(byKey, { sessions: 6 });
+      await drainAuditOutbox();
+      await fill();
+    });
+
+    it('reads the changes still waiting in the audit outbox, and those that failed', async () => {
+      const waiting = await sell('single, its item’s change waiting', single, asSingle);
+      await setItem(waiting, { category: 'package', sessions: 6 });
+      const failed = await sell('single, its item’s change failed', single, asSingle);
+      await setItem(failed, { category: 'package', sessions: 6 });
+      const cut = await sell('cut and its item changed, all waiting', pack, {
+        perUnit: 2,
+        isPackage: true,
+      });
+      await setSessions(cut, 1);
+      await setItem(cut, { sessions: 1 });
+      const corrected = await sell(
+        'two singles cut, then one, waiting',
+        { ...single, quantity: 2 },
+        asSingle,
+      );
+      await setSessions(corrected, 1);
+      await setLine(corrected, { quantity: 1 });
+      await setItem(corrected, { sessions: 6 });
+      await operatorQuery`
+        UPDATE audit.outbox SET status = 'FAILED'
+        WHERE metadata ->> 'offering_public_id' = ${failed.offeringId}`;
+      await fill();
+      await drainAuditOutbox();
+    });
+
+    it('the list, its filter and every row agree; a re-run changes nothing', async () => {
+      const bought = `/app/patients/${asha.file}/offerings?limit=100`;
       for (const isPackage of [true, false]) {
         await flow.expect(200, 'the list', 'GET', `${bought}&is_package=${isPackage}`);
         const listed = (flow.lastBody() as { data: { id: string; is_package: boolean }[] }).data;
         expect(listed.every((row) => row.is_package === isPackage)).toBe(true);
         expect(new Set(listed.map((row) => row.id))).toEqual(
-          new Set([...want.values()].flatMap((row) => (row.isPackage === isPackage ? row.id : []))),
+          new Set(
+            [...want.values()].flatMap((row) => (row.isPackage === isPackage ? row.sold.id : [])),
+          ),
         );
       }
+      await setSessions(want.get('untouched pair')!.sold, 1);
+      await runRepairMigrations({ files: [SESSIONS_PER_UNIT] });
+      expect(await perUnits(), 'what staff cut since stays what it was sold as').toEqual(wanted());
     });
 
-    it('a re-run changes nothing', async () => {
-      const before = await perUnits();
-      // What staff cut since stays what it was sold as
-      await operatorQuery`
-        UPDATE app.patient_offerings SET sessions_total = 1
-        WHERE public_id = ${want.get('untouched pair')!.id}`;
-      await runRepairMigrations({ files: [SESSIONS_PER_UNIT] });
-      expect(await perUnits()).toEqual(before);
-    });
+    /** A treatment of one session, sold to nobody yet. */
+    function plainSingle(): Promise<string> {
+      people += 1;
+      return offering(`Plain ${people}`, { sessions: 1, category: 'treatment' });
+    }
   });
 
   describe('bug 12: a package erased because its item became something else', () => {
@@ -236,21 +406,18 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
           : [],
       );
 
-    async function restore(): Promise<void> {
+    /** Runs the repair — with what the API staged already in the log, unless `waiting`. */
+    async function restore({ waiting = false } = {}): Promise<void> {
+      if (!waiting) await drainAuditOutbox();
       left = await runRepairMigrations({ files: [RESTORE] });
     }
 
     async function itemChanged(offeringId: string, body: Record<string, unknown>): Promise<void> {
       await flow.expect(200, 'its item changes', 'PATCH', `/app/offerings/${offeringId}`, body);
-      await audited('app.offering.update', {
-        offering_public_id: offeringId,
-        changed_fields: Object.keys(body),
-      });
     }
 
-    async function billSaved(invoice: string, fields: readonly string[]): Promise<void> {
-      await operatorQuery`UPDATE app.invoices SET updated_at = now() WHERE public_id = ${invoice}`;
-      await audited('app.invoice.update', { invoice_public_id: invoice, changed_fields: fields });
+    async function billSaved(invoice: string, body: Record<string, unknown>): Promise<void> {
+      await flow.expect(200, 'the bill is saved', 'PATCH', `/app/invoices/${invoice}`, body);
     }
 
     async function erase(line: string): Promise<void> {
@@ -259,7 +426,28 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
         WHERE invoice_item_id = (SELECT id FROM app.invoice_items WHERE public_id = ${line})`;
     }
 
-    /** Sells `item`, runs `between`, makes the item a product, and saves a discount as the old code did. */
+    /** Changes a package as staff do. */
+    async function packageChanged(sold: Erased, body: Record<string, unknown>): Promise<void> {
+      const bought = `/app/patients/${sold.file}/offerings`;
+      await flow.expect(200, 'their package', 'GET', bought);
+      await flow.expect(200, 'it changes', 'PATCH', `${bought}/${flow.last('.data[0].id')}`, body);
+    }
+
+    async function soldLine(name: string, item: Record<string, unknown>, quantity = 1) {
+      const offeringId = await offering(name, item);
+      return soldOf(offeringId, quantity);
+    }
+
+    async function soldOf(offeringId: string, quantity = 1): Promise<Erased> {
+      const { contact, file } = await patient('Nisha');
+      const { id: invoice, line } = await bill(contact, offeringId, quantity);
+      return { file, contact, invoice, line, offeringId };
+    }
+
+    /**
+     * Sells `item` — to someone else too, whose package stays: what shows it sold sessions — runs
+     * `between`, makes the item a product, and saves the bill as the old code did: package gone.
+     */
     async function erased(
       name: string,
       options: {
@@ -267,17 +455,16 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
         quantity?: number;
         between?: (sold: Erased) => Promise<void>;
         category?: string;
-        fields?: readonly string[];
+        save?: (sold: Erased) => Record<string, unknown>;
+        soldToOthers?: boolean;
       } = {},
     ): Promise<Erased> {
-      const { contact, file } = await patient('Nisha');
-      const offeringId = await offering(name, { validity_days: 30, ...options.item });
-      const { id: invoice, line } = await bill(contact, offeringId, options.quantity);
-      const sold = { file, contact, invoice, line, offeringId };
+      const sold = await soldLine(name, { validity_days: 30, ...options.item }, options.quantity);
+      if (options.soldToOthers !== false) await bill(others, sold.offeringId);
       await options.between?.(sold);
-      await itemChanged(offeringId, { category: options.category ?? 'product' });
-      await erase(line);
-      await billSaved(invoice, options.fields ?? ['overall_discount', 'expected_updated_at']);
+      await itemChanged(sold.offeringId, { category: options.category ?? 'product' });
+      await erase(sold.line);
+      await billSaved(sold.invoice, options.save?.(sold) ?? { overall_discount: 100 });
       return sold;
     }
 
@@ -306,24 +493,31 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       expect.soft(reasons(sold), `${label}: not listed`).toEqual([]);
     }
 
-    beforeAll(async () => {
-      // The audit log reaches back past every sale here
-      await audited('app.contact.update', { changed_fields: ['first_name'] });
-    });
-
     it('brings back what the records prove, on the patient’s page and on a deleted bill', async () => {
+      await startClinic();
       const discount = await erased('Discounted');
       const consultation = await erased('Now a consultation', {
         category: 'consultation',
         quantity: 2,
         item: { validity_days: 0 },
       });
-      const moved = await erased('Moved', { fields: ['contact_id', 'expected_updated_at'] });
+      const next = await patient('Next');
+      const moved = await erased('Moved', { save: () => ({ contact_id: next.contact }) });
       const deleted = await erased('Deleted bill');
       const reason = 'reason=duplicate';
       await flow.expect(204, 'delete it', 'DELETE', `/app/invoices/${deleted.invoice}?${reason}`);
       const repriced = await erased('Repriced', {
         between: (sold) => itemChanged(sold.offeringId, { price: 2100 }),
+      });
+      const grew = await erased('Two of it since', {
+        between: ({ invoice, line }) => billSaved(invoice, { items: [{ id: line, quantity: 2 }] }),
+      });
+      const bigger = await offering('Bigger pack', { sessions: 8 });
+      const swapped = await erased('Its item since', {
+        between: async ({ invoice, line, offeringId }) => {
+          await billSaved(invoice, { items: [{ id: line, offering_id: bigger, quantity: 1 }] });
+          await billSaved(invoice, { items: [{ id: line, offering_id: offeringId, quantity: 1 }] });
+        },
       });
       const paid = await erased('Paid');
       await flow.expect(200, 'pay it', 'POST', '/app/payments', {
@@ -336,10 +530,11 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
 
       await restore();
 
-      for (const sold of [discount, moved, repriced, paid]) {
+      for (const sold of [discount, moved, repriced, swapped, paid]) {
         expect.soft(await packageOf(sold)).toBe('5,0,5,30,30,live');
         expect.soft(reasons(sold)).toEqual([]);
       }
+      expect.soft(await packageOf(grew)).toBe('10,0,5,30,30,live');
       expect.soft(await packageOf(consultation)).toBe('10,0,5,no end,-,live');
       expect.soft(await packageOf(deleted)).toBe('5,0,5,30,30,duplicate');
       const bought = `/app/patients/${discount.file}/offerings?is_package=true`;
@@ -366,6 +561,7 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
     });
 
     it('lists what one record makes doubtful', async () => {
+      await startClinic();
       const doubts: [string, Erased][] = [
         [
           'its item changed category more than once',
@@ -375,7 +571,9 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
         ],
         [
           'its lines were changed after its item changed category',
-          await erased('Lines sent', { fields: ['items', 'overall_discount'] }),
+          await erased('Lines sent', {
+            save: ({ line }) => ({ items: [{ id: line, quantity: 2 }] }),
+          }),
         ],
         [
           'its item is down as one session',
@@ -430,12 +628,11 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
           'sessions of another purchase of the patient were changed since',
           await erased('Made good', {
             between: async ({ contact, file }) => {
-              await bill(contact, await offering('Other pack'));
-              await flow.expect(200, 'bought', 'GET', `/app/patients/${file}/offerings`);
-              await audited('app.patient_offering.update', {
-                patient_offering_public_id: flow.last('.data[0].id'),
-                changed_fields: ['sessions_total'],
-              });
+              const { id, line } = await bill(contact, await offering('Other pack'));
+              await packageChanged(
+                { file, contact, invoice: id, line, offeringId: '' },
+                { sessions_total: 9 },
+              );
             },
           }),
         ],
@@ -443,6 +640,33 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       const back = await erased('Back to a package');
       await itemChanged(back.offeringId, { category: 'package' });
       doubts.push(['its item sells sessions again', back]);
+      const product = await erased('Always a product', {
+        item: { category: 'product' },
+        category: 'consultation',
+      });
+      const again = await offering('A package before this sale', { category: 'package' });
+      await bill(others, again);
+      await itemChanged(again, { category: 'product' });
+      const asProduct = await soldOf(again);
+      await itemChanged(again, { category: 'consultation' });
+      await billSaved(asProduct.invoice, { overall_discount: 100 });
+      const alone = await erased('Sold to nobody else', { soldToOthers: false });
+      for (const sold of [product, asProduct, alone]) {
+        doubts.push(['nothing shows its item sold sessions before its category changed', sold]);
+      }
+      const put = await soldLine('Sold as another package', { sessions: 8 });
+      const became = await offering('Put on the line as a product');
+      await bill(others, became);
+      await itemChanged(became, { category: 'product' });
+      await billSaved(put.invoice, {
+        items: [{ id: put.line, offering_id: became, quantity: 1 }],
+      });
+      await billSaved(put.invoice, { overall_discount: 100 });
+      doubts.push(['its lines were changed after its item changed category', put]);
+      const unlogged = await erased('Changed outside the log');
+      await operatorQuery`
+        UPDATE app.offerings SET updated_at = clock_timestamp() WHERE public_id = ${unlogged.offeringId}`;
+      doubts.push(['its item was changed in a way the audit log does not show', unlogged]);
       const old = await erased('Before the audit log');
       await operatorQuery`
         UPDATE app.invoice_items SET created_at = now() - interval '200 days'
@@ -456,27 +680,21 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
 
     it('neither restores nor lists a line that never had a package', async () => {
       const product = { category: 'product' };
-      const sell = async (name: string, item: Record<string, unknown>): Promise<Erased> => {
-        const { contact, file } = await patient('Om');
-        const offeringId = await offering(name, item);
-        const { id: invoice, line } = await bill(contact, offeringId);
-        return { file, contact, invoice, line, offeringId };
-      };
-      const cream = await sell('Cream', product);
+      const cream = await soldLine('Cream', product);
       await itemChanged(cream.offeringId, { price: 1900 });
-      await billSaved(cream.invoice, ['overall_discount']);
-      const became = await sell('Became a package', product);
+      await billSaved(cream.invoice, { overall_discount: 100 });
+      const became = await soldLine('Became a package', product);
       await itemChanged(became.offeringId, { category: 'package' });
-      await billSaved(became.invoice, ['overall_discount']);
-      const unsaved = await sell('Bill not changed since', product);
+      await billSaved(became.invoice, { overall_discount: 100 });
+      const unsaved = await soldLine('Bill not changed since', product);
       await itemChanged(unsaved.offeringId, { category: 'consultation' });
-      await billSaved(unsaved.invoice, ['invoice_date', 'member_ids', 'remark']);
+      await billSaved(unsaved.invoice, { remark: 'Call first' });
       const visit = await erased('A consultation bill', {
         item: { category: 'package', sessions: 3 },
       });
       await operatorQuery`
         UPDATE app.invoices SET type = 'consultation' WHERE public_id = ${visit.invoice}`;
-      const treated = await sell('Still a package', {});
+      const treated = await soldLine('Still a package', {});
 
       await restore();
 
@@ -510,11 +728,7 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
 
     it('lists every package sold before an unexplained change of sessions or of an offer', async () => {
       const cut = await erased('Maybe cut first', {
-        between: () =>
-          audited('app.patient_offering.update', {
-            patient_offering_public_id: generatePublicId('patientOffering'),
-            changed_fields: ['sessions_total'],
-          }),
+        between: (sold) => packageChanged(sold, { sessions_total: 3 }),
       });
       const offerDoubt = 'an extra-sessions offer may have applied';
       const free = await offering('With free sessions', { validity_days: 30 });
@@ -524,11 +738,12 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
         value: 2,
         offering_ids: [free],
       });
+      const offer = `/app/offers/${flow.last('.data.id')}`;
       const nisha = await patient('Nisha');
       const billed = await bill(nisha.contact, free);
       await itemChanged(free, { category: 'product' });
       await erase(billed.line);
-      await billSaved(billed.id, ['overall_discount']);
+      await billSaved(billed.id, { overall_discount: 100 });
       const offered = {
         ...nisha,
         invoice: billed.id,
@@ -540,22 +755,37 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       await expectListed(offered, offerDoubt);
 
       const reworked = await erased('Offer reworked', {
-        between: () =>
-          audited('app.offer.update', {
-            offer_public_id: generatePublicId('offer'),
-            changed_fields: ['offering_ids'],
-          }),
+        between: async () => {
+          const other = await offering('Named by the offer instead');
+          await flow.expect(200, 'it names another', 'PATCH', offer, { offering_ids: [other] });
+        },
       });
       const handDate = await erased('End date by hand', {
-        between: () =>
-          audited('app.patient_offering.update', {
-            patient_offering_public_id: generatePublicId('patientOffering'),
-            changed_fields: ['valid_until'],
-          }),
+        between: (sold) => packageChanged(sold, { valid_until: '2099-01-01' }),
       });
       await restore();
       await expectListed(reworked, offerDoubt);
       expect(await packageOf(handDate)).toBe('5,0,5,no end,-,live');
+    });
+
+    it('reads the changes still waiting in the audit outbox, and those that failed', async () => {
+      await startClinic();
+      const proven = await erased('All waiting');
+      const twice = await erased('Changed twice, waiting');
+      await itemChanged(twice.offeringId, { category: 'consultation' });
+      const resized = await erased('Sessions changed, failed');
+      await itemChanged(resized.offeringId, { sessions: 9 });
+      const lines = await erased('Lines changed, failed');
+      await billSaved(lines.invoice, { items: [{ id: lines.line, quantity: 2 }] });
+      await operatorQuery`
+        UPDATE audit.outbox SET status = 'FAILED'
+        WHERE status = 'PENDING' AND (metadata ->> 'offering_public_id' = ${resized.offeringId}
+          OR metadata ->> 'invoice_public_id' = ${lines.invoice})`;
+      await restore({ waiting: true });
+      expect.soft(await packageOf(proven)).toBe('5,0,5,30,30,live');
+      await expectListed(twice, 'its item changed category more than once');
+      await expectListed(resized, "its item's sessions changed since the sale");
+      await expectListed(lines, 'its lines were changed after its item changed category');
     });
 
     it('a re-run changes nothing', async () => {
@@ -568,7 +798,7 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       const before = await stamp();
       await restore();
       expect(await stamp()).toBe(before);
-      expect(left.join('\n'), 'public ids only').not.toMatch(/Nisha|Om\b|\+91/);
+      expect(left.join('\n'), 'public ids only').not.toMatch(/Nisha|Next|Others|Om\b|\+91/);
     });
   });
 });

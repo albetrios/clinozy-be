@@ -6,9 +6,10 @@
 -- bill hard-deleted an unused package whose item had become a product or a consultation since the sale.
 --
 -- A line with an item and no package gets it back only when the records prove all of this:
--- - its item sells no sessions today, and the audit log, which reaches back past the sale, shows one
---   change of its category since and then a new discount or contact on the bill — the save that erased
---   it. Changed lines (`items`) after that category change prove nothing: they may have put the item,
+-- - its item sells no sessions today, and the audit log, which reaches back past the sale and holds the
+--   item's last write, shows one change of its category since and then a new discount or contact on the
+--   bill — the save that erased it. The log holds names of fields, not values, so another purchase of
+--   the item, with no change of its category between the two, shows that it sold sessions. Changed lines (`items`) after that category change prove nothing: they may have put the item,
 --   already a product, on a line that sold something else;
 -- - its sessions are known: the item has more than one and they did not change since the sale, no
 --   extra-sessions offer may have applied, and no package that is gone had its sessions changed;
@@ -23,11 +24,17 @@
 -- category: the same bug gave them to lines that sold none. A line whose item never sold sessions while
 -- it was on the bill is neither restored nor reported; a consultation bill never sells any.
 --
+-- The audit log is read with what still waits in the audit outbox, or failed there.
+--
 -- A re-run restores nothing twice. The tables are FORCE RLS and the migrator is RLS-subject: the
 -- statement runs between NO FORCE and FORCE, one transaction, ACCESS EXCLUSIVE on them until commit —
 -- deploy off-peak.
 
+ALTER TABLE audit.outbox NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
 ALTER TABLE audit.logs NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE tenancy.organizations NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.patients NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
@@ -48,6 +55,13 @@ ALTER TABLE app.patient_treatments NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.patient_offerings NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 
+-- Every join here is on equal ids: hashing stays fast whatever the planner's statistics say, where a
+-- loop over the audit entries of every row held the locks for minutes. This transaction only.
+SET LOCAL enable_nestloop = off;
+--> statement-breakpoint
+SET LOCAL jit = off;
+--> statement-breakpoint
+
 DO $$
 DECLARE
   finding RECORD;
@@ -56,40 +70,73 @@ BEGIN
     WITH entry AS MATERIALIZED (
       SELECT logs.organization_id, logs.action, logs.metadata, logs.created_at
       FROM audit.logs AS logs
-      WHERE logs.action IN ('app.invoice.update', 'app.offering.update', 'app.patient_offering.update',
-        'app.offer.update', 'app.offer.delete')
+      WHERE logs.action IN ('app.invoice.update', 'app.patient_offering.update', 'app.offer.update', 'app.offer.delete',
+        'app.offering.create', 'app.offering.update', 'app.offering.delete', 'app.offering.restore')
+      UNION ALL
+      SELECT organization.id, staged.action, staged.metadata, staged.created_at
+      FROM audit.outbox AS staged
+      JOIN tenancy.organizations AS organization
+        ON organization.public_id = staged.organization_public_id
+      WHERE staged.status <> 'PROCESSED' AND staged.action IN ('app.invoice.update', 'app.patient_offering.update', 'app.offer.update', 'app.offer.delete',
+        'app.offering.create', 'app.offering.update', 'app.offering.delete', 'app.offering.restore')
     ),
-    item_change AS MATERIALIZED (
-      SELECT entry.metadata ->> 'offering_public_id' AS public_id, entry.created_at,
-        entry.metadata -> 'changed_fields' AS fields
-      FROM entry WHERE entry.action = 'app.offering.update'
+    log_start AS MATERIALIZED (
+      SELECT logs.organization_id, min(logs.created_at) AS created_at
+      FROM audit.logs AS logs GROUP BY 1
+    ),
+    category_change AS MATERIALIZED (
+      SELECT entry.metadata ->> 'offering_public_id' AS public_id, entry.created_at
+      FROM entry
+      WHERE entry.action = 'app.offering.update'
+        AND entry.metadata -> 'changed_fields' ? 'category'
     ),
     bill_change AS MATERIALIZED (
       SELECT entry.metadata ->> 'invoice_public_id' AS public_id, entry.created_at,
-        entry.metadata -> 'changed_fields' AS fields
+        entry.metadata -> 'changed_fields' ? 'items' AS has_items
       FROM entry
       WHERE entry.action = 'app.invoice.update'
         AND entry.metadata -> 'changed_fields' ?| ARRAY['items', 'overall_discount', 'contact_id']
     ),
+    item_log AS MATERIALIZED (
+      SELECT entry.metadata ->> 'offering_public_id' AS public_id,
+        max(entry.created_at) AS written_at,
+        max(entry.created_at) FILTER (
+          WHERE entry.metadata -> 'changed_fields' ? 'sessions'
+        ) AS sessions_at,
+        max(entry.created_at) FILTER (
+          WHERE entry.metadata -> 'changed_fields' ? 'validity_days'
+        ) AS validity_at
+      FROM entry WHERE entry.action LIKE 'app.offering.%' GROUP BY 1
+    ),
     package_change AS MATERIALIZED (
-      SELECT entry.organization_id, entry.created_at, entry.metadata -> 'changed_fields' AS fields,
-        bought.patient_id, bought.id IS NULL AS is_gone
+      SELECT entry.organization_id, entry.created_at, bought.patient_id,
+        entry.metadata -> 'changed_fields' ? 'sessions_total' AS has_sessions,
+        entry.metadata -> 'changed_fields' ? 'valid_until' AS has_end
       FROM entry
       LEFT JOIN app.patient_offerings AS bought
         ON bought.public_id = entry.metadata ->> 'patient_offering_public_id'
       WHERE entry.action = 'app.patient_offering.update'
     ),
-    offer_change AS MATERIALIZED (
-      SELECT entry.organization_id, entry.created_at
+    gone_package AS MATERIALIZED (
+      SELECT package_change.organization_id,
+        max(package_change.created_at) FILTER (WHERE package_change.has_sessions) AS sessions_at,
+        max(package_change.created_at) FILTER (WHERE package_change.has_end) AS end_at
+      FROM package_change WHERE package_change.patient_id IS NULL GROUP BY 1
+    ),
+    other_package AS MATERIALIZED (
+      SELECT package_change.patient_id, max(package_change.created_at) AS sessions_at
+      FROM package_change WHERE package_change.has_sessions GROUP BY 1
+    ),
+    offer_log AS MATERIALIZED (
+      SELECT entry.organization_id, max(entry.created_at) AS changed_at
       FROM entry
+      LEFT JOIN app.offers AS offer ON offer.public_id = entry.metadata ->> 'offer_public_id'
       WHERE (entry.action = 'app.offer.update'
           AND entry.metadata -> 'changed_fields' ?| ARRAY['kind', 'offering_ids'])
-        OR (entry.action = 'app.offer.delete' AND NOT EXISTS (
-          SELECT 1 FROM app.offers AS offer
-          WHERE offer.public_id = entry.metadata ->> 'offer_public_id'
-        ))
+        OR (entry.action = 'app.offer.delete' AND offer.id IS NULL)
+      GROUP BY 1
     ),
-    line AS (
+    line AS MATERIALIZED (
       SELECT item.id, item.public_id, item.organization_id, item.offering_id, item.quantity,
         item.created_at AS sold_at,
         invoice.id AS invoice_id, invoice.public_id AS invoice_public_id, invoice.contact_id,
@@ -97,47 +144,56 @@ BEGIN
         invoice.deleted_at, invoice.delete_reason, invoice.delete_note,
         offering.public_id AS offering_public_id, offering.sessions, offering.validity_days,
         offering.category IN ('treatment', 'package', 'lhr') AS sells_sessions,
-        patient.id AS patient_id,
-        EXISTS (
-          SELECT 1 FROM audit.logs AS older
-          WHERE older.organization_id = item.organization_id AND older.created_at <= item.created_at
-        ) AS is_audited
+        log_start.created_at AS logged_from,
+        COALESCE(log_start.created_at <= item.created_at, false) AS is_logged,
+        COALESCE(item_log.written_at >= offering.updated_at, false) AS is_item_logged,
+        COALESCE(item_log.sessions_at >= item.created_at, false) AS is_sessions_changed,
+        COALESCE(item_log.validity_at >= item.created_at, false) AS is_validity_changed
       FROM app.invoice_items AS item
       JOIN app.invoices AS invoice ON invoice.id = item.invoice_id
       JOIN app.offerings AS offering ON offering.id = item.offering_id
+      LEFT JOIN app.patient_offerings AS bought ON bought.invoice_item_id = item.id
+      LEFT JOIN log_start ON log_start.organization_id = item.organization_id
+      LEFT JOIN item_log ON item_log.public_id = offering.public_id
+      WHERE invoice.type = 'clinic' AND bought.id IS NULL
+        AND offering.updated_at > item.created_at
+    ),
+    category AS MATERIALIZED (
+      SELECT line.id,
+        count(*) FILTER (WHERE category_change.created_at >= line.sold_at) AS changes,
+        min(category_change.created_at) FILTER (
+          WHERE category_change.created_at >= line.sold_at
+        ) AS first_at,
+        max(category_change.created_at) AS last_at,
+        max(category_change.created_at) FILTER (
+          WHERE category_change.created_at < line.sold_at
+        ) AS before_sale_at
+      FROM line JOIN category_change ON category_change.public_id = line.offering_public_id
+      GROUP BY line.id
+    ),
+    saves AS MATERIALIZED (
+      SELECT line.id, count(*) AS changes, bool_or(bill_change.has_items) AS has_items,
+        count(*) FILTER (WHERE bill_change.created_at <= category.last_at) AS before_last
+      FROM line
+      JOIN category ON category.id = line.id
+      JOIN bill_change ON bill_change.public_id = line.invoice_public_id
+        AND bill_change.created_at >= category.first_at
+      GROUP BY line.id
+    ),
+    suspect AS MATERIALIZED (
+      SELECT line.*, category.first_at, category.changes, category.before_sale_at,
+        saves.has_items, patient.id AS patient_id
+      FROM line
+      LEFT JOIN category ON category.id = line.id
+      LEFT JOIN saves ON saves.id = line.id
       LEFT JOIN LATERAL (
         SELECT file.id FROM app.patients AS file
-        WHERE file.contact_id = invoice.contact_id
-          AND file.organization_id = invoice.organization_id
+        WHERE file.contact_id = line.contact_id AND file.organization_id = line.organization_id
         ORDER BY file.deleted_at IS NOT NULL, file.id DESC
         LIMIT 1
       ) AS patient ON true
-      WHERE invoice.type = 'clinic'
-        AND offering.updated_at > item.created_at
-        AND NOT EXISTS (
-          SELECT 1 FROM app.patient_offerings AS bought WHERE bought.invoice_item_id = item.id
-        )
-    ),
-    suspect AS (
-      SELECT line.*, category.first_at, category.changes, saves.has_items, saves.last_at
-      FROM line
-      CROSS JOIN LATERAL (
-        SELECT count(*) AS changes, min(item_change.created_at) AS first_at,
-          max(item_change.created_at) AS last_at
-        FROM item_change
-        WHERE item_change.public_id = line.offering_public_id
-          AND item_change.created_at >= line.sold_at AND item_change.fields ? 'category'
-      ) AS category
-      CROSS JOIN LATERAL (
-        SELECT count(*) AS changes, max(bill_change.created_at) AS last_at,
-          COALESCE(bool_or(bill_change.fields ? 'items'), false) AS has_items,
-          count(*) FILTER (WHERE bill_change.created_at <= category.last_at) AS before_last
-        FROM bill_change
-        WHERE bill_change.public_id = line.invoice_public_id
-          AND bill_change.created_at >= category.first_at
-      ) AS saves
       WHERE CASE
-        WHEN NOT line.is_audited THEN
+        WHEN NOT line.is_logged OR NOT line.is_item_logged THEN
           line.is_bill_changed AND (saves.changes > 0 OR line.sessions > 1)
         WHEN line.sells_sessions THEN saves.before_last > 0
         ELSE saves.changes > 0
@@ -145,35 +201,22 @@ BEGIN
     )
     SELECT suspect.*,
       LEAST(999, suspect.sessions * suspect.quantity) AS sessions_total,
-      NOT EXISTS (
-        SELECT 1 FROM item_change
-        WHERE item_change.public_id = suspect.offering_public_id
-          AND item_change.created_at >= suspect.sold_at AND item_change.fields ? 'validity_days'
-      ) AND NOT EXISTS (
-        SELECT 1 FROM package_change
-        WHERE package_change.organization_id = suspect.organization_id AND package_change.is_gone
-          AND package_change.created_at >= suspect.sold_at AND package_change.fields ? 'valid_until'
-      ) AS is_end_known,
+      NOT suspect.is_validity_changed
+        AND COALESCE(gone_package.end_at < suspect.sold_at, true) AS is_end_known,
       CASE
-        WHEN NOT suspect.is_audited THEN 'the audit log does not reach back to its sale'
+        WHEN NOT suspect.is_logged THEN 'the audit log does not reach back to its sale'
+        WHEN NOT suspect.is_item_logged
+          THEN 'its item was changed in a way the audit log does not show'
         WHEN suspect.sells_sessions THEN 'its item sells sessions again'
         WHEN suspect.changes > 1 THEN 'its item changed category more than once'
         WHEN suspect.has_items THEN 'its lines were changed after its item changed category'
         WHEN suspect.sessions = 1 THEN 'its item is down as one session'
-        WHEN EXISTS (
-          SELECT 1 FROM item_change
-          WHERE item_change.public_id = suspect.offering_public_id
-            AND item_change.created_at >= suspect.sold_at AND item_change.fields ? 'sessions'
-        ) THEN 'its item''s sessions changed since the sale'
-        WHEN EXISTS (
+        WHEN suspect.is_sessions_changed THEN 'its item''s sessions changed since the sale'
+        WHEN offer_log.changed_at >= suspect.sold_at OR EXISTS (
           SELECT 1 FROM app.offer_offerings AS named
           JOIN app.offers AS offer ON offer.id = named.offer_id
           WHERE named.offering_id = suspect.offering_id AND offer.kind = 'extra'
             AND offer.created_at <= suspect.first_at
-        ) OR EXISTS (
-          SELECT 1 FROM offer_change
-          WHERE offer_change.organization_id = suspect.organization_id
-            AND offer_change.created_at >= suspect.sold_at
         ) THEN 'an extra-sessions offer may have applied'
         WHEN EXISTS (
           SELECT 1 FROM app.invoice_credit_notes AS note WHERE note.invoice_id = suspect.invoice_id
@@ -190,21 +233,23 @@ BEGIN
             AND done.patient_offering_id IS NULL AND done.status = 'done'
             AND done.created_at >= suspect.sold_at
         ) THEN 'the patient had it done since, on no package'
-        WHEN EXISTS (
-          SELECT 1 FROM package_change
-          WHERE package_change.organization_id = suspect.organization_id AND package_change.is_gone
-            AND package_change.created_at BETWEEN suspect.sold_at AND suspect.last_at
-            AND package_change.fields ? 'sessions_total'
-        ) THEN 'sessions of a package that is gone were changed since the sale'
-        WHEN EXISTS (
-          SELECT 1 FROM package_change
-          WHERE package_change.patient_id = suspect.patient_id
-            AND package_change.created_at >= suspect.sold_at
-            AND package_change.fields ? 'sessions_total'
-        ) THEN 'sessions of another purchase of the patient were changed since'
+        WHEN gone_package.sessions_at >= suspect.sold_at
+          THEN 'sessions of a package that is gone were changed since the sale'
+        WHEN other_package.sessions_at >= suspect.sold_at
+          THEN 'sessions of another purchase of the patient were changed since'
+        WHEN NOT EXISTS (
+          SELECT 1 FROM app.patient_offerings AS other
+          WHERE other.offering_id = suspect.offering_id
+            AND other.created_at < suspect.first_at
+            AND other.created_at >= suspect.logged_from
+            AND (suspect.before_sale_at IS NULL OR other.created_at > suspect.before_sale_at)
+        ) THEN 'nothing shows its item sold sessions before its category changed'
         WHEN suspect.patient_id IS NULL THEN 'its contact has no patient file'
       END AS doubt
     FROM suspect
+    LEFT JOIN offer_log ON offer_log.organization_id = suspect.organization_id
+    LEFT JOIN gone_package ON gone_package.organization_id = suspect.organization_id
+    LEFT JOIN other_package ON other_package.patient_id = suspect.patient_id
     ORDER BY suspect.id
   LOOP
     IF finding.doubt IS NULL THEN
@@ -230,21 +275,25 @@ BEGIN
   END LOOP;
 
   FOR finding IN
-    SELECT invoice.public_id AS invoice_public_id, item.public_id
+    WITH category_change AS MATERIALIZED (
+      SELECT logs.metadata ->> 'offering_public_id' AS public_id, logs.created_at
+      FROM audit.logs AS logs
+      WHERE logs.action = 'app.offering.update' AND logs.metadata -> 'changed_fields' ? 'category'
+      UNION ALL
+      SELECT staged.metadata ->> 'offering_public_id', staged.created_at
+      FROM audit.outbox AS staged
+      WHERE staged.status <> 'PROCESSED' AND staged.action = 'app.offering.update'
+        AND staged.metadata -> 'changed_fields' ? 'category'
+    )
+    SELECT DISTINCT invoice.public_id AS invoice_public_id, item.public_id
     FROM app.patient_offerings AS bought
     JOIN app.invoice_items AS item ON item.id = bought.invoice_item_id
     JOIN app.invoices AS invoice ON invoice.id = item.invoice_id
     JOIN app.offerings AS offering ON offering.id = bought.offering_id
-    WHERE bought.deleted_at IS NULL
-      AND bought.created_at > item.created_at
-      AND EXISTS (
-        SELECT 1 FROM audit.logs AS logs
-        WHERE logs.action = 'app.offering.update'
-          AND logs.metadata ->> 'offering_public_id' = offering.public_id
-          AND logs.metadata -> 'changed_fields' ? 'category'
-          AND logs.created_at BETWEEN item.created_at AND bought.created_at
-      )
-    ORDER BY bought.id
+    JOIN category_change ON category_change.public_id = offering.public_id
+      AND category_change.created_at BETWEEN item.created_at AND bought.created_at
+    WHERE bought.deleted_at IS NULL AND bought.created_at > item.created_at
+    ORDER BY 1, 2
   LOOP
     RAISE NOTICE 'left for a person: % % %', finding.invoice_public_id, finding.public_id,
       'holds sessions given after its sale, when its item had changed category';
@@ -252,7 +301,11 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
+ALTER TABLE audit.outbox FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
 ALTER TABLE audit.logs FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE tenancy.organizations FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.patients FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
