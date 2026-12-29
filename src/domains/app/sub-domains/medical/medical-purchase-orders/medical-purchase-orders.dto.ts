@@ -50,15 +50,26 @@ const oneMedicine = (item: {
   new_medicine_name?: string | undefined;
 }) => (item.medicine_id === undefined) !== (item.new_medicine_name === undefined);
 
+/** A line's packs and free packs go into one batch, so together they are what a batch holds. */
+const packsFitOneBatch = {
+  check: (item: { quantity: number; free_quantity?: number | undefined }) =>
+    item.quantity + (item.free_quantity ?? 0) <= MEDICINE_QUANTITY_MAX,
+  issue: {
+    path: ['free_quantity'],
+    message: 'errors:validation.medicalPurchaseOrderLinePacks',
+  },
+};
+
 /**
  * One order line (MD15): a medicine — or `new_medicine_name`, a quick one added as typed —
- * `quantity*` (1–9999 packs), `free_quantity`, `rate*` (a pack's, above 0), `mrp` (printed on
+ * `quantity*` (1–9999 packs, `free_quantity` included), `free_quantity`, `rate*` (a pack's, above 0), `mrp` (printed on
  * the packs), `gst_percent` (0, 5, 12, 18, 28 — the medicine's unless sent) and
  * `is_gst_inclusive` (the rate includes GST — yes unless sent, PG5).
  */
 const medicalPurchaseOrderItemDto = medicalPurchaseOrderItemFields
   .strict()
-  .refine(oneMedicine, { message: 'errors:validation.medicineIdOrNewMedicineName' });
+  .refine(oneMedicine, { message: 'errors:validation.medicineIdOrNewMedicineName' })
+  .refine(packsFitOneBatch.check, packsFitOneBatch.issue);
 
 /**
  * How an ordered line arrived (MD16): ticked (default) or not, its batch number, expiry and the
@@ -87,7 +98,8 @@ const receivedNewLineDto = medicalPurchaseOrderItemFields
     expiry_month: expiryMonthSchema.optional(),
   })
   .strict()
-  .refine(oneMedicine, { message: 'errors:validation.medicineIdOrNewMedicineName' });
+  .refine(oneMedicine, { message: 'errors:validation.medicineIdOrNewMedicineName' })
+  .refine(packsFitOneBatch.check, packsFitOneBatch.issue);
 
 /** An order's lines — 1–50. */
 const itemsSchema = z

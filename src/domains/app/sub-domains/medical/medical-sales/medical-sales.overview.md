@@ -46,7 +46,9 @@ ROUTE #186–#187). The store's Payments tab moved to [`medical-payments/`](../m
   invoice; the undo takes the stock again from the same batches.
 - **Return** only on a sale paid in full — its invoice's `due_amount` is 0 (`409 sale_not_paid`;
   a refund or a store-credit return never raises it, launch D93); the refund is a credit note with
-  its refund payment;
+  its refund payment. A line's returns add up to exactly its amount: each gives the share up to and
+  with its packs, less what the line gave back before. Packs given free alone give nothing back — a
+  return of 0, with no credit note;
   `unused`, `doctor_changed` and `wrong_item` packs go back into their batch.
 - **Price per unit (change-pharmacy-record-fields D2, D6):** a line is charged its batch's MRP (the
   medicine's when the batch has none) over the medicine's `units_per_pack`, rounded down to the

@@ -2738,7 +2738,7 @@ export const medicalSalesRecordSchema = {
           },
           note: { type: 'string', nullable: true },
           amount: { type: 'number' },
-          invoice_credit_note_id: { type: 'string' },
+          invoice_credit_note_id: { type: 'string', nullable: true },
           pending_credit_id: {
             type: 'string',
             nullable: true,

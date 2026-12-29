@@ -20,6 +20,7 @@ import { memberships } from '@/domains/tenancy/sub-domains/membership/membership
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import { branch_members } from '@/domains/app/sub-domains/branches/branch-members/branch-members.schema.js';
+import { ConflictError } from '@/shared/errors/index.js';
 import { countWithCap } from '@/infrastructure/database/utils/capped-count.util.js';
 import {
   buildSearchCondition,
@@ -34,6 +35,9 @@ import {
 import { generatePublicId, type PublicIdEntity } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+
+/** How often {@link BaseRecordRepository.findOrInsert} looks and adds before it gives up. */
+const FIND_OR_INSERT_ATTEMPTS = 5;
 
 /**
  * A row of an app record table: the standard columns every `app.*` record carries (internal and
@@ -1132,6 +1136,35 @@ export class BaseRecordRepository {
         return rows[0]!;
       },
     });
+  }
+
+  /**
+   * The row a save names by its text ("add as typed"): the one `find` answers, else a new one.
+   *
+   * @remarks
+   * - **Algorithm:** looks first; adds with `ON CONFLICT DO NOTHING`, which waits for another save
+   *   adding the same name at this moment — then nothing went in and the next look finds that one
+   *   (or, when that save failed, the next insert goes in).
+   * - **Failure modes:** `ConflictError` when the name stays taken yet never found.
+   */
+  async findOrInsert(options: {
+    find: () => Promise<number | null>;
+    values: () => Promise<Record<string, unknown>>;
+  }): Promise<{ id: number; isNew: boolean }> {
+    for (let attempt = 0; attempt < FIND_OR_INSERT_ATTEMPTS; attempt += 1) {
+      const found = await options.find();
+      if (found !== null) return { id: found, isNew: false };
+      const rows = (await getRequestDatabase()
+        .insert(this.config.table)
+        .values({
+          ...(await options.values()),
+          public_id: generatePublicId(this.config.entity),
+        } as never)
+        .onConflictDoNothing()
+        .returning()) as BaseRecordRow[];
+      if (rows[0]) return { id: rows[0].id, isNew: true };
+    }
+    throw new ConflictError('errors:resourceBusy');
   }
 
   /**

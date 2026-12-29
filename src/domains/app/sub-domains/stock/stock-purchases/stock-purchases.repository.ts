@@ -95,20 +95,6 @@ export class StockPurchasesRepository extends BaseRecordRepository {
       .orderBy(asc(stock_purchase_items.stock_purchase_id), asc(stock_purchase_items.line_number));
   }
 
-  /** S12: a purchase's lines as its restore receives them again — the items' ids. */
-  async findItemQuantities(
-    purchaseId: number,
-  ): Promise<{ stock_item_id: number; quantity: string }[]> {
-    return getRequestDatabase()
-      .select({
-        stock_item_id: stock_purchase_items.stock_item_id,
-        quantity: stock_purchase_items.quantity,
-      })
-      .from(stock_purchase_items)
-      .where(eq(stock_purchase_items.stock_purchase_id, purchaseId))
-      .orderBy(asc(stock_purchase_items.line_number));
-  }
-
   /** S11: a live purchase's paid amount, its row taken `FOR UPDATE` (null when gone). */
   async lockPaidAmount(id: number): Promise<string | null> {
     const rows = await getRequestDatabase()

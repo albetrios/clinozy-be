@@ -43,4 +43,5 @@ Tables `app.stock_purchases` and `app.stock_purchase_items`.
   `kind=supplier_bill` with `stock_purchase_id`, `payee_name`, `branch_id` and `splits` (D81
   STOCK-M1, M2). Owed again — a higher bill, a payment taken off — its deleted vendor comes back.
 - **Delete only unpaid (S12):** it takes back its received stock (`409 not_enough_stock` when some
-  was used); a restore receives it again.
+  was used); a restore receives again what that delete took — a line reverted by hand before it stays
+  reverted.

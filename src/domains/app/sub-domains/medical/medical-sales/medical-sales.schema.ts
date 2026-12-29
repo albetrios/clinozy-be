@@ -151,7 +151,8 @@ export const medical_sales = appSchema
  * ROUTE #153, MD21); no routes of its own (K1) — written by the sale's return route.
  *
  * @remarks
- * - **Notes:** append-only; its credit note (8, B16) carries the refund (unique) — or, as store
+ * - **Notes:** append-only; its credit note (8, B16) carries the refund (unique; none when packs
+ *   given free came back alone — the amount is 0) — or, as store
  *   credit (`refund_mode` `credit`, MD33), no refund and the `give` pending credit it left
  *   (`pending_credit_id`, unique; a purged credit sets it null); who took it back is K8's composite
  *   key (`RESTRICT`, K2). The sale stays while returns name it (`RESTRICT`). RLS
@@ -173,9 +174,10 @@ export const medical_sale_returns = appSchema
       refund_mode: varchar('refund_mode', { length: 6 }).notNull(),
       note: varchar('note', { length: 280 }),
       amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
-      invoice_credit_note_id: bigint('invoice_credit_note_id', { mode: 'number' })
-        .notNull()
-        .references((): AnyPgColumn => invoice_credit_notes.id, { onDelete: 'restrict' }),
+      invoice_credit_note_id: bigint('invoice_credit_note_id', { mode: 'number' }).references(
+        (): AnyPgColumn => invoice_credit_notes.id,
+        { onDelete: 'restrict' },
+      ),
       // A store-credit return's `give` pending credit (MD33)
       pending_credit_id: bigint('pending_credit_id', { mode: 'number' }).references(
         (): AnyPgColumn => pending_credits.id,
@@ -216,7 +218,10 @@ export const medical_sale_returns = appSchema
         'chk_medical_sale_returns_refund_mode',
         sql`${table.refund_mode} IN (${sqlLiteralList(MEDICAL_SALE_REFUND_MODE_VALUES)})`,
       ),
-      check('chk_medical_sale_returns_amount', sql`${table.amount} > 0`),
+      check(
+        'chk_medical_sale_returns_amount',
+        sql`${table.amount} >= 0 AND (${table.amount} = 0) = (${table.invoice_credit_note_id} IS NULL)`,
+      ),
       check(
         'chk_medical_sale_returns_pending_credit',
         sql`${table.pending_credit_id} IS NULL OR ${table.refund_mode} = 'credit'`,

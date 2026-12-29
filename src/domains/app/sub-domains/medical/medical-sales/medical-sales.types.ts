@@ -30,7 +30,8 @@ export interface MedicalSaleReturnOutput {
   refund_mode: string;
   note: string | null;
   amount: number;
-  invoice_credit_note_id: string;
+  /** Null when the packs were given free: no money moved. */
+  invoice_credit_note_id: string | null;
   /** A store-credit return's `give` pending credit (MD33) — null otherwise. */
   pending_credit_id: string | null;
   items: { invoice_item_id: string; quantity: number; amount: number; is_restocked: boolean }[];

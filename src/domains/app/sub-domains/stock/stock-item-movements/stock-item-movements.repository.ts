@@ -96,6 +96,34 @@ export class StockItemMovementsRepository extends BaseRecordRepository {
     return rows.length > 0;
   }
 
+  /**
+   * S12: the `received` movements a deleted purchase's delete took back — what its restore receives
+   * again. The delete and its reverts are one transaction, so they carry the same time; a revert by
+   * hand came before it.
+   */
+  async findTakenByPurchaseDelete(
+    stockPurchaseId: number,
+  ): Promise<{ stock_item_id: number; quantity_change: string }[]> {
+    return getRequestDatabase()
+      .select({
+        stock_item_id: revertedMovement.stock_item_id,
+        quantity_change: revertedMovement.quantity_change,
+      })
+      .from(stock_item_movements)
+      .innerJoin(stock_purchases, eq(stock_purchases.id, stock_item_movements.stock_purchase_id))
+      .innerJoin(
+        revertedMovement,
+        eq(revertedMovement.id, stock_item_movements.reverts_stock_item_movement_id),
+      )
+      .where(
+        and(
+          eq(stock_item_movements.stock_purchase_id, stockPurchaseId),
+          eq(stock_item_movements.created_at, stock_purchases.deleted_at),
+        ),
+      )
+      .orderBy(asc(revertedMovement.id));
+  }
+
   /** S12: a purchase's `received` movements not reverted yet — what deleting it takes back. */
   async findUnrevertedOfPurchase(
     stockPurchaseId: number,
