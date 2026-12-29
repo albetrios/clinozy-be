@@ -5,6 +5,7 @@ import { PAGINATION } from '@/shared/constants/pagination.constants.js';
 import { buildOutboundCallOptions, outboundCall } from '@/infrastructure/outbound/index.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import { isStripeResourceMissing } from '@/infrastructure/payment/stripe-error.util.js';
+import { STRIPE_SHORT_CALL_TIMEOUT_MS } from '@/infrastructure/payment/stripe-timeouts.constants.js';
 import {
   readStripeCardDisplay,
   type StripeCardDisplay,
@@ -14,6 +15,14 @@ import {
 const STRIPE_API_VERSION = '2026-12-16.endive';
 /** SDK-level network retries for Stripe calls (mutations additionally pass an idempotency key). */
 const STRIPE_MAX_NETWORK_RETRIES = 2;
+
+/** The request options of a call bounded by {@link STRIPE_SHORT_CALL_TIMEOUT_MS} and not retried by the SDK. */
+function shortStripeCall(): { timeout: number; maxNetworkRetries: number } {
+  return {
+    timeout: Math.min(env.STRIPE_HTTP_TIMEOUT_MS, STRIPE_SHORT_CALL_TIMEOUT_MS),
+    maxNetworkRetries: 0,
+  };
+}
 
 let stripeInstance: Stripe | null = null;
 
@@ -290,7 +299,7 @@ export async function createStripeSubscription(options: {
 /**
  * Cancels a Stripe subscription. By default schedules cancellation at the end of the
  * current billing period (`cancel_at_period_end: true`); pass `false` to cancel
- * immediately and stop further proration.
+ * immediately and stop further proration. `isShortCall` bounds an immediate cancel made under a lock.
  */
 export async function cancelStripeSubscription({
   subscriptionId,
@@ -299,7 +308,7 @@ export async function cancelStripeSubscription({
 }: {
   subscriptionId: string;
   cancelAtPeriodEnd?: boolean | undefined;
-  options?: { requestId?: string; idempotencyKey?: string } | undefined;
+  options?: { requestId?: string; idempotencyKey?: string; isShortCall?: boolean } | undefined;
 }): Promise<Stripe.Subscription> {
   return outboundCall(
     buildOutboundCallOptions({
@@ -321,7 +330,10 @@ export async function cancelStripeSubscription({
         return stripe.subscriptions.cancel(
           subscriptionId,
           {},
-          options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined,
+          {
+            ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
+            ...(options?.isShortCall ? shortStripeCall() : {}),
+          },
         );
       },
     }),
@@ -895,10 +907,11 @@ const ENDED_STRIPE_SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set([
  *
  * @remarks
  * - **Algorithm:** one `subscriptions.retrieve` expanding `latest_invoice.confirmation_secret` (the
- *   invoice comes with it). An ended subscription is `ended` whatever its bill says; then a paid
- *   bill, or any status but `incomplete`, is `payment_received`; the rest is `unpaid`.
+ *   invoice comes with it). An ended subscription is `ended` whatever its bill says; a void bill
+ *   took no money, so it is `unpaid` whatever the status; then a paid bill, or any status but
+ *   `incomplete`, is `payment_received`; the rest is `unpaid`.
  * - **Failure modes:** Stripe's errors propagate unwrapped through {@link outboundCall}.
- * - **Side effects:** none — a read, bounded by `STRIPE_HTTP_TIMEOUT_MS` and not retried by the SDK.
+ * - **Side effects:** none — a read, bounded by `STRIPE_SHORT_CALL_TIMEOUT_MS`.
  */
 export async function retrieveStripeSubscriptionFirstPayment({
   subscriptionId,
@@ -918,7 +931,7 @@ export async function retrieveStripeSubscriptionFirstPayment({
         const subscription = await stripe.subscriptions.retrieve(
           subscriptionId,
           { expand: ['latest_invoice.confirmation_secret'] },
-          { timeout: env.STRIPE_HTTP_TIMEOUT_MS, maxNetworkRetries: 0 },
+          shortStripeCall(),
         );
         const latestInvoice = subscription.latest_invoice;
         const invoice = latestInvoice && typeof latestInvoice !== 'string' ? latestInvoice : null;
@@ -947,6 +960,7 @@ function firstPaymentStateOf({
   invoice: Stripe.Invoice | null;
 }): StripeFirstPaymentState {
   if (ENDED_STRIPE_SUBSCRIPTION_STATUSES.has(subscription.status)) return 'ended';
+  if (invoice?.status === 'void') return 'unpaid';
   return invoice?.status === 'paid' || subscription.status !== 'incomplete'
     ? 'payment_received'
     : 'unpaid';
@@ -960,7 +974,9 @@ function firstPaymentStateOf({
  *   invoice, so a bill that got paid refuses: that refusal is the gate that keeps a paid plan.
  * - **Failure modes:** Stripe's errors propagate unwrapped through {@link outboundCall}; one on a
  *   paid or already void invoice is a `StripeInvalidRequestError`.
- * - **Side effects:** closes the invoice and its PaymentIntent.
+ * - **Side effects:** closes the invoice and its PaymentIntent. Voiding the first invoice of an
+ *   `incomplete` subscription turns it `incomplete_expired`; a `past_due` one turns `active`
+ *   (https://docs.stripe.com/billing/invoices/subscription).
  * - **Notes:** takes no idempotency key on purpose. A key would make Stripe repeat its first answer
  *   for 24 hours, an outage or a refusal included, while the invoice moved on; the invoice's own
  *   status already makes a second void harmless.
@@ -978,7 +994,8 @@ export async function voidStripeInvoice({
       requestId,
       enforceAbortTimeout: false,
       rethrowIf: (error) => error instanceof Stripe.errors.StripeError,
-      operation: async () => getStripeClient().invoices.voidInvoice(invoiceId),
+      operation: async () =>
+        getStripeClient().invoices.voidInvoice(invoiceId, undefined, shortStripeCall()),
     }),
   );
 }

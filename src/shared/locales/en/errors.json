@@ -405,6 +405,7 @@
   "defaultCardInUse": "The plan is charged to this card. Add another card or make another one the default, then remove this one.",
   "subscriptionNotPastDue": "Only a past-due or unpaid subscription can retry its payment.",
   "subscriptionPaymentReceived": "The payment for this plan was just received, so nothing was changed. The plan turns active in a moment.",
+  "subscriptionNotPaidYet": "This subscription is not paid yet, so there is nothing to resume.",
   "billingCycleFixed": "The billing cycle can only be changed before the plan is paid.",
   "noOpenInvoice": "This subscription has no unpaid invoice to pay.",
   "paymentRetryFailed": {

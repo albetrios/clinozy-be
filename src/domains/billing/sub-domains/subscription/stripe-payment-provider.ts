@@ -26,7 +26,6 @@ import { toClientFacingOutboundError } from '@/infrastructure/outbound/outbound-
 import { env } from '@/shared/config/env.config.js';
 import {
   classifyStripePaymentRefusal,
-  isStripeResourceMissing,
   readStripeErrorCard,
 } from '@/infrastructure/payment/stripe-error.util.js';
 import { PAYMENT_RETRY_FAILURE_REASON, PAYMENT_RETRY_STATUS } from './subscription.constants.js';
@@ -249,11 +248,12 @@ export class StripePaymentProvider implements PaymentProvider {
    * @remarks
    * - **Algorithm:** read the subscription with its latest invoice; `payment_received` or already
    *   `ended` is the answer. Else void the open invoice — the atomic gate: Stripe refuses it once the
-   *   bill is paid, while a `DELETE` of the subscription has no such guard — and only then cancel.
-   *   What a voided first bill turns the subscription into is not documented, so the cancel runs
-   *   whatever it is, and a subscription that is already gone (`resource_missing`) counts as ended.
-   * - **Failure modes:** a void that fails is settled by reading again: paid → `payment_received`,
-   *   void or ended after all → go on, still open → a retryable error. An outage throws a 503.
+   *   bill is paid, while a `DELETE` of the subscription has no such guard — and read again: the void
+   *   of a first invoice already ends an `incomplete` subscription (`incomplete_expired`). Only one
+   *   that is still there is cancelled.
+   * - **Failure modes:** a step that fails is settled by a read, never by the error's shape: a void
+   *   refused because the bill is paid → `payment_received`; a bill still open → a retryable error; a
+   *   cancel refused because the subscription is over → `ended`. An outage throws a 503.
    * - **Side effects:** at most one void and one cancel at Stripe.
    * - **Notes:** a repeat after a crash starts from what Stripe has now, so no call carries the
    *   client's idempotency key: a replayed first answer could hide a payment made since.
@@ -264,61 +264,58 @@ export class StripePaymentProvider implements PaymentProvider {
     providerSubscriptionId: string;
   }): Promise<EndUnpaidSubscriptionOutcome> {
     if (!isStripeConfigured()) return 'ended';
+    const read = () =>
+      retrieveStripeSubscriptionFirstPayment({ subscriptionId: providerSubscriptionId });
     try {
-      const payment = await retrieveStripeSubscriptionFirstPayment({
-        subscriptionId: providerSubscriptionId,
-      });
-      const state =
-        payment.state === 'unpaid' && payment.invoice && isBillOpen(payment)
-          ? await this.closeFirstBill({ providerSubscriptionId, invoiceId: payment.invoice.id })
-          : payment.state;
-      if (state !== 'unpaid') return state;
+      let payment = await read();
+      if (payment.state === 'unpaid' && payment.invoice && isBillOpen(payment)) {
+        payment = await this.closeFirstBill({ invoiceId: payment.invoice.id, read });
+      }
+      if (payment.state !== 'unpaid') return payment.state;
+      try {
+        await cancelStripeSubscription({
+          subscriptionId: providerSubscriptionId,
+          cancelAtPeriodEnd: false,
+          options: { isShortCall: true },
+        });
+      } catch (error) {
+        const { state } = await read();
+        if (state === 'unpaid') throw error;
+        return state;
+      }
+      return 'ended';
     } catch (error) {
       logger.error({ error, providerSubscriptionId }, 'stripe.subscription.end_unpaid.failed');
       throw toPaymentProviderFailure(error);
     }
-    try {
-      await cancelStripeSubscription({
-        subscriptionId: providerSubscriptionId,
-        cancelAtPeriodEnd: false,
-      });
-    } catch (error) {
-      if (!isStripeResourceMissing(error)) {
-        logger.error({ error, providerSubscriptionId }, 'stripe.subscription.end_unpaid.failed');
-        throw toPaymentProviderFailure(error);
-      }
-    }
-    return 'ended';
   }
 
-  /** Voids the first bill and answers where the payment stands then: `unpaid` once it is closed. */
+  /** Voids the first bill and answers where the payment stands then; throws while the bill is still open. */
   private async closeFirstBill({
-    providerSubscriptionId,
     invoiceId,
+    read,
   }: {
-    providerSubscriptionId: string;
     invoiceId: string;
-  }): Promise<StripeFirstPayment['state']> {
+    read: () => Promise<StripeFirstPayment>;
+  }): Promise<StripeFirstPayment> {
+    let refusal: unknown;
     try {
       await voidStripeInvoice({ invoiceId });
-      return 'unpaid';
     } catch (error) {
-      const payment = await retrieveStripeSubscriptionFirstPayment({
-        subscriptionId: providerSubscriptionId,
-      });
-      logger.warn(
-        { error, providerSubscriptionId, state: payment.state },
-        'stripe.invoice.void.refused',
-      );
-      if (payment.state !== 'unpaid' || !isBillOpen(payment)) return payment.state;
+      refusal = error;
+      logger.warn({ error, invoiceId }, 'stripe.invoice.void.refused');
+    }
+    const payment = await read();
+    if (refusal !== undefined && payment.state === 'unpaid' && isBillOpen(payment)) {
       // Still open, so nothing was ended: the same request can be sent again.
       throw (
-        toClientFacingOutboundError(error) ??
-        (error instanceof AppError
-          ? error
+        toClientFacingOutboundError(refusal) ??
+        (refusal instanceof AppError
+          ? refusal
           : new ServiceUnavailableError('errors:paymentProviderUnavailable'))
       );
     }
+    return payment;
   }
 
   async isAwaitingFirstPayment({

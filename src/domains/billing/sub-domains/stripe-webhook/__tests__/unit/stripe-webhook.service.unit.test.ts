@@ -15,6 +15,7 @@ import type { PlanRepository } from '@/domains/billing/sub-domains/plan/plan.rep
 const orderingMocks = vi.hoisted(() => ({
   findOrdering: vi.fn().mockResolvedValue(null),
   retrieveSnapshot: vi.fn(),
+  retrieveFirstPayment: vi.fn(async () => ({ invoice: { id: 'in_first', status: 'paid' } })),
 }));
 vi.mock(
   '@/domains/billing/sub-domains/subscription/subscription.repository.js',
@@ -30,6 +31,7 @@ vi.mock(
 );
 vi.mock('@/infrastructure/payment/stripe.client.js', () => ({
   retrieveStripeSubscriptionSnapshot: orderingMocks.retrieveSnapshot,
+  retrieveStripeSubscriptionFirstPayment: orderingMocks.retrieveFirstPayment,
 }));
 
 const queueMocks = vi.hoisted(() => ({
@@ -171,6 +173,71 @@ describe('StripeWebhookService', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  describe('an unpaid plan that turns active', () => {
+    const activeEvent = () =>
+      buildEvent({ data: { object: buildSubscription({ status: 'active' }) } });
+
+    it.each([
+      ['a later second', 0],
+      ['the same second, through the snapshot', stripeEventCreatedAtSeconds * 1000 + 800],
+    ])('is not turned on when its bill was voided (%s)', async (_label, watermark) => {
+      orderingMocks.findOrdering.mockResolvedValue({
+        version: '42',
+        watermark: new Date(watermark),
+        status: 'INCOMPLETE',
+      });
+      orderingMocks.retrieveSnapshot.mockResolvedValue(buildSubscription({ status: 'active' }));
+      orderingMocks.retrieveFirstPayment.mockResolvedValueOnce({
+        invoice: { id: 'in_first', status: 'void' },
+      });
+
+      await service.handleEvent({ event: activeEvent() });
+
+      expect(subscriptionService.syncFromStripeProviderSubscription).not.toHaveBeenCalled();
+      expect(stripeWebhookEventRepository.markProcessed).toHaveBeenCalledWith('evt_1');
+    });
+
+    it('is turned on when its bill is paid, a free one included', async () => {
+      orderingMocks.findOrdering.mockResolvedValue({
+        version: '42',
+        watermark: null,
+        status: 'INCOMPLETE',
+      });
+
+      await service.handleEvent({ event: activeEvent() });
+
+      expect(subscriptionService.syncFromStripeProviderSubscription).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: 'ACTIVE' }) }),
+      );
+    });
+
+    it('waits for a retry when Stripe cannot be read', async () => {
+      orderingMocks.findOrdering.mockResolvedValue({
+        version: '42',
+        watermark: null,
+        status: 'INCOMPLETE',
+      });
+      orderingMocks.retrieveFirstPayment.mockRejectedValueOnce(new Error('down'));
+
+      await expect(service.handleEvent({ event: activeEvent() })).rejects.toThrow(
+        StripeWebhookRetryLaterError,
+      );
+      expect(stripeWebhookEventRepository.markProcessed).not.toHaveBeenCalled();
+    });
+
+    it('costs no read for a plan that is on already', async () => {
+      orderingMocks.findOrdering.mockResolvedValue({
+        version: '42',
+        watermark: null,
+        status: 'ACTIVE',
+      });
+
+      await service.handleEvent({ event: activeEvent() });
+
+      expect(orderingMocks.retrieveFirstPayment).not.toHaveBeenCalled();
+    });
   });
 
   describe('same-second provider reconciliation', () => {

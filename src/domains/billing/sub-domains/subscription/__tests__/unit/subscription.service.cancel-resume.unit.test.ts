@@ -36,6 +36,9 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
 });
 
 import { ConflictError, NotFoundError, UnprocessableEntityError } from '@/shared/errors/index.js';
+import { withRedisLock } from '@/infrastructure/cache/redis-lock.util.js';
+import { env } from '@/shared/config/env.config.js';
+import { STRIPE_SHORT_CALL_TIMEOUT_MS } from '@/infrastructure/payment/stripe-timeouts.constants.js';
 import {
   PRINCIPAL_SCOPE,
   type OrganizationPrincipalDatabaseScope,
@@ -85,6 +88,7 @@ function buildService() {
   } as unknown as OrganizationService;
 
   const planService = {
+    getFreePlanSeatCeiling: vi.fn().mockResolvedValue(1),
     requirePlanRecordByPublicId: vi.fn().mockResolvedValue(plan),
     requireActivePlanByPublicId: vi.fn().mockResolvedValue(plan),
     requirePlanRecordByInternalId: vi.fn().mockResolvedValue(plan),
@@ -253,6 +257,40 @@ describe('SubscriptionService cancel / resume / changePlan guards', () => {
       expect(repository.update).not.toHaveBeenCalled();
     },
   );
+
+  it('resume of an INCOMPLETE subscription is refused before any provider call or write', async () => {
+    const { service, repository, paymentProvider } = context;
+    vi.mocked(repository.findByPublicId).mockResolvedValue({
+      ...baseSubscriptionRow,
+      status: 'INCOMPLETE',
+    } as never);
+
+    await expect(
+      service.resume({ scope, subscription_public_id: 'sub_public' }),
+    ).rejects.toMatchObject({ statusCode: 422, reason: 'subscription_not_paid_yet' });
+    expect(paymentProvider.resumeSubscription).not.toHaveBeenCalled();
+    expect(repository.update).not.toHaveBeenCalled();
+  });
+
+  it('the lock of an unpaid plan outlives every Stripe call made under it at its slowest', async () => {
+    const { service, repository } = context;
+    vi.mocked(withRedisLock).mockClear();
+    vi.mocked(repository.findByPublicId).mockResolvedValue({
+      ...baseSubscriptionRow,
+      status: 'INCOMPLETE',
+    } as never);
+
+    await service.cancel({ scope, subscription_public_id: 'sub_public' });
+
+    const seconds = (milliseconds: number, attempts: number) => (milliseconds / 1000) * attempts;
+    // Six short calls, tried again once when Stripe closes the connection; then the customer and the
+    // subscription, three attempts each — or the retry's two reads (two each) and its charge (three).
+    const replacement =
+      seconds(STRIPE_SHORT_CALL_TIMEOUT_MS, 6 * 2) + seconds(env.STRIPE_HTTP_TIMEOUT_MS, 2 * 3);
+    const retry = seconds(env.STRIPE_HTTP_TIMEOUT_MS, 2 * 2 + 3);
+    const { ttlSeconds } = vi.mocked(withRedisLock).mock.calls[0]![0].options;
+    expect(ttlSeconds).toBeGreaterThan(Math.max(replacement, retry));
+  });
 
   it('cancel throws NotFoundError when subscription is missing (no Stripe call)', async () => {
     const { service, repository, paymentProvider } = context;

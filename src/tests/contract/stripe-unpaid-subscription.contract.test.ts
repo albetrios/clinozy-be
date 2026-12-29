@@ -8,6 +8,7 @@ import {
   voidStripeInvoice,
 } from '@/infrastructure/payment/stripe.client.js';
 import { isStripeResourceMissing } from '@/infrastructure/payment/stripe-error.util.js';
+import { STRIPE_SHORT_CALL_TIMEOUT_MS } from '@/infrastructure/payment/stripe-timeouts.constants.js';
 import { stripeCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
 
 import invoiceVoidFixture from './fixtures/stripe/invoice.void.response.json' with { type: 'json' };
@@ -36,6 +37,7 @@ describe('Stripe unpaid subscription contract (`stripe.client`)', () => {
     ['incomplete', 'void', 'unpaid'],
     ['incomplete', 'paid', 'payment_received'],
     ['active', 'paid', 'payment_received'],
+    ['active', 'void', 'unpaid'],
     ['trialing', 'open', 'payment_received'],
     ['past_due', 'open', 'payment_received'],
     ['canceled', 'void', 'ended'],
@@ -126,5 +128,37 @@ describe('Stripe unpaid subscription contract (`stripe.client`)', () => {
     }).catch((failure: unknown) => failure);
 
     expect(isStripeResourceMissing(error)).toBe(true);
+  });
+
+  // The steps of ending an unpaid subscription run under a lock whose lifetime counts each once.
+  test.each([
+    ['read', 'get', () => retrieveStripeSubscriptionFirstPayment({ subscriptionId })],
+    ['void', 'post', () => voidStripeInvoice({ invoiceId })],
+    [
+      'cancel',
+      'delete',
+      () =>
+        cancelStripeSubscription({
+          subscriptionId,
+          cancelAtPeriodEnd: false,
+          options: { isShortCall: true },
+        }),
+    ],
+  ] as const)('the %s is not repeated by the SDK after a 500', async (_step, method, call) => {
+    let attempts = 0;
+    nock(stripeOutboundApiHostname)
+      .persist()
+      .intercept(/.*/, method.toUpperCase())
+      .query(() => true)
+      .reply(() => {
+        attempts += 1;
+        return [500, { error: { type: 'api_error', message: 'down' } }];
+      });
+
+    await expect(call()).rejects.toBeInstanceOf(Stripe.errors.StripeAPIError);
+
+    expect(attempts).toBe(1);
+    expect(STRIPE_SHORT_CALL_TIMEOUT_MS).toBeLessThanOrEqual(10_000);
+    nock.cleanAll();
   });
 });

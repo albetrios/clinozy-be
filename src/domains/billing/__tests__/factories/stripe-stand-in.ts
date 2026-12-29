@@ -45,10 +45,11 @@ function outage(): StripeAnswer {
  *
  * @remarks
  * It keeps the documented rules the unpaid-plan code rests on: only an `open` or `uncollectible`
- * invoice can be voided or paid; ending a subscription has no guard at all, a paid one ends too; an
- * ended one answers `resource_missing`; the price of an `incomplete` one cannot change; a repeated
- * idempotency key gets the first answer again, a 500 included. What a subscription becomes when its
- * first bill is voided is not documented: `statusAfterVoid` picks it.
+ * invoice can be voided or paid; voiding the first bill ends an `incomplete` subscription
+ * (`incomplete_expired`, https://docs.stripe.com/billing/invoices/subscription) — `statusAfterVoid`
+ * plays another outcome; ending a subscription has no guard at all, a paid one ends too; the price of
+ * an `incomplete` one cannot change; a repeated idempotency key gets the first answer again, a 500
+ * included. What ending an ended one answers is not documented: `endedCancelError` picks the error.
  */
 export class StripeStandIn {
   readonly subscriptions = new Map<string, StandInSubscription>();
@@ -58,17 +59,25 @@ export class StripeStandIn {
   readonly charges: string[] = [];
   /** The default card of the customer. */
   card: StandInCard | null = { brand: 'visa', last4: '4242' };
-  statusAfterVoid: 'incomplete' | 'incomplete_expired' | 'canceled' = 'incomplete';
+  statusAfterVoid: 'incomplete' | 'incomplete_expired' | 'canceled' | 'active' =
+    'incomplete_expired';
+  endedCancelError: 'resource_missing' | 'plain_refusal' = 'resource_missing';
   /** How long Stripe takes to answer, so that requests sent together overlap. */
   latencyMs = 15;
 
   private readonly beforeHooks = new Map<StripeOperation, () => void | Promise<void>>();
+  private readonly afterHooks = new Map<StripeOperation, () => void | Promise<void>>();
   private readonly failures = new Map<StripeOperation, 'before' | 'after'>();
   private readonly answersByKey = new Map<string, StripeAnswer>();
 
   /** Runs `hook` once, when the next `operation` reaches Stripe and before it is handled. */
   before(operation: StripeOperation, hook: () => void | Promise<void>): void {
     this.beforeHooks.set(operation, hook);
+  }
+
+  /** Runs `hook` once, when the next `operation` took effect and before its answer leaves Stripe. */
+  after(operation: StripeOperation, hook: () => void | Promise<void>): void {
+    this.afterHooks.set(operation, hook);
   }
 
   /** The next `operation` answers 500 — `before` it did anything, or `after` it took effect. */
@@ -156,6 +165,9 @@ export class StripeStandIn {
     const handled = failure === 'before' ? outage() : handle();
     const answered = failure === 'after' ? outage() : handled;
     if (key !== undefined) this.answersByKey.set(key, answered);
+    const afterHook = this.afterHooks.get(operation);
+    this.afterHooks.delete(operation);
+    await afterHook?.();
     return answered;
   }
 
@@ -255,7 +267,12 @@ export class StripeStandIn {
 
   private cancel(id: string): StripeAnswer {
     const subscription = this.subscriptions.get(id);
-    if (!subscription || ENDED_STATUSES.has(subscription.status)) return this.missing(id);
+    if (!subscription) return this.missing(id);
+    if (ENDED_STATUSES.has(subscription.status)) {
+      return this.endedCancelError === 'resource_missing'
+        ? this.missing(id)
+        : invalidRequest('This subscription cannot be canceled.');
+    }
     subscription.status = 'canceled';
     return [200, this.toBody(subscription)];
   }

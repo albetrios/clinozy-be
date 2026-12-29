@@ -405,6 +405,7 @@
   "defaultCardInUse": "El plan se cobra en esta tarjeta. Añade otra tarjeta o haz que otra sea la predeterminada y luego quita esta.",
   "subscriptionNotPastDue": "Solo una suscripción con el pago vencido o impagada puede reintentar su pago.",
   "subscriptionPaymentReceived": "El pago de este plan se acaba de recibir, así que no se cambió nada. El plan se activará en un momento.",
+  "subscriptionNotPaidYet": "Esta suscripción aún no está pagada, así que no hay nada que reanudar.",
   "billingCycleFixed": "El ciclo de facturación solo se puede cambiar antes de pagar el plan.",
   "noOpenInvoice": "Esta suscripción no tiene ninguna factura pendiente que pagar.",
   "paymentRetryFailed": {

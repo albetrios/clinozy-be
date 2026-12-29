@@ -6,11 +6,9 @@ import {
 } from '@/shared/errors/index.js';
 import { randomUUID } from 'node:crypto';
 
-import {
-  getPostgresConstraintName,
-  isPostgresUniqueViolation,
-} from '@/shared/utils/infrastructure/postgres-error.util.js';
+import { isPostgresUniqueViolation } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { env } from '@/shared/config/env.config.js';
+import { STRIPE_SHORT_CALL_TIMEOUT_MS } from '@/infrastructure/payment/stripe-timeouts.constants.js';
 import {
   RedisLockUnavailableError,
   withRedisLock,
@@ -30,18 +28,35 @@ import {
 } from './subscription-entitlement.util.js';
 
 /**
- * Per-organization lock TTL (seconds) around subscription create (audit-#B4). Must exceed the worst-case
- * `paymentProvider.createSubscription` latency plus the surrounding DB work so the lock never lapses
- * mid-create; a crashed holder auto-releases at this TTL.
+ * Per-organization lock TTL (seconds) around subscription create (audit-#B4). Covers the
+ * usual create, not Stripe at its slowest: a lapse only lets a second create start, which the
+ * one-live-subscription index then refuses (its Stripe subscription is cancelled). A crashed holder
+ * auto-releases at this TTL.
  */
 const SUBSCRIPTION_CREATE_LOCK_TTL_SECONDS = 20;
+/** The short Stripe calls of an unpaid plan's replacement: three reads around the void and the cancel, and the read before. */
+const REPLACEMENT_SHORT_CALLS = 6;
+/** Attempts of a short call: one, and one more when Stripe closed the connection. */
+const SHORT_CALL_ATTEMPTS = 2;
 /**
- * Lock TTL (seconds) of a plan change, of the end of an unpaid plan and of a payment retry: each is
- * several Stripe round trips, each bounded by `STRIPE_HTTP_TIMEOUT_MS` (30 s by default). Were it to
- * lapse all the same, the one-live-subscription index and Stripe's own refusal to void or pay a paid
- * bill still hold.
+ * Attempts of the full-length calls that can follow, each up to `STRIPE_HTTP_TIMEOUT_MS`: customer and
+ * subscription create, three each; or, for a payment retry, two reads of two and a charge of three.
  */
-const SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS = 120;
+const FULL_LENGTH_ATTEMPTS = 7;
+/** Room (seconds) for the database work and the SDK's pauses between attempts. */
+const LOCK_MARGIN_SECONDS = 30;
+
+/**
+ * Lock TTL (seconds) of a plan change, of the end of an unpaid plan and of a payment retry: more than
+ * all their Stripe calls at their slowest (six minutes by default), so the lock never lapses under a
+ * running one. It is released as soon as the work ends; only a crashed holder leaves it until then.
+ */
+function subscriptionChangeLockTtlSeconds(): number {
+  const shortSeconds =
+    REPLACEMENT_SHORT_CALLS * SHORT_CALL_ATTEMPTS * (STRIPE_SHORT_CALL_TIMEOUT_MS / 1000);
+  const fullLengthSeconds = FULL_LENGTH_ATTEMPTS * Math.ceil(env.STRIPE_HTTP_TIMEOUT_MS / 1000);
+  return shortSeconds + fullLengthSeconds + LOCK_MARGIN_SECONDS;
+}
 /**
  * Lock TTL (seconds) of a card change: the ownership read, the checks and the change are up to three
  * Stripe round trips, each bounded by `STRIPE_HTTP_TIMEOUT_MS` (30 s by default).
@@ -1086,13 +1101,12 @@ export class SubscriptionService {
         },
       });
     } catch (error) {
-      // The row for this Stripe subscription is already there: the webhook fallback inserted
-      // it from `customer.subscription.created` first. It is live — never cancel it.
+      // The row for this Stripe subscription may already be there: the webhook fallback inserted
+      // it from `customer.subscription.created` first. It is live — never cancel it. Such a row
+      // breaks two unique indexes at once (this subscription, and one live row per organization)
+      // and Postgres names either, so the row decides, not the constraint.
       const { providerSubscriptionId } = paymentResult;
-      if (
-        providerSubscriptionId &&
-        getPostgresConstraintName(error) === 'idx_subscriptions_provider_subscription_id_unique'
-      ) {
+      if (providerSubscriptionId && isPostgresUniqueViolation(error)) {
         const existing = await withAppDatabaseContext({
           scope,
           callback: () => this.repository.findByProviderSubscriptionId(providerSubscriptionId),
@@ -1288,7 +1302,7 @@ export class SubscriptionService {
       return await withRedisLock({
         options: {
           key: `billing:subscription:change-plan:${subscription_public_id}`,
-          ttlSeconds: SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS,
+          ttlSeconds: subscriptionChangeLockTtlSeconds(),
           waitTimeoutMs: SUBSCRIPTION_CREATE_LOCK_WAIT_MS,
         },
         fn,
@@ -1423,7 +1437,7 @@ export class SubscriptionService {
     }
     return this.withCreateLock({
       organizationPublicId: scope.organizationPublicId,
-      ttlSeconds: SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS,
+      ttlSeconds: subscriptionChangeLockTtlSeconds(),
       fn: async () => {
         await this.endUnpaidSubscription({ scope, organizationId: organization.id, subscription });
         return this.createHoldingLock({
@@ -1789,6 +1803,13 @@ export class SubscriptionService {
         if (TERMINAL_STATUSES.has(subscription.status)) {
           throw new UnprocessableEntityError('errors:subscriptionNotMutable');
         }
+        // Nothing is scheduled to end while it is unpaid (its cancel ends it at once), and moving
+        // the watermark here would drop the event of a payment made a moment before.
+        if (subscription.status === 'INCOMPLETE') {
+          throw new UnprocessableEntityError('errors:subscriptionNotPaidYet').withReason(
+            'subscription_not_paid_yet',
+          );
+        }
         return { organization, subscription };
       },
     });
@@ -1918,7 +1939,7 @@ export class SubscriptionService {
       return await withRedisLock({
         options: {
           key: `billing:subscription:retry-payment:${subscription_public_id}`,
-          ttlSeconds: SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS,
+          ttlSeconds: subscriptionChangeLockTtlSeconds(),
           waitTimeoutMs: SUBSCRIPTION_CREATE_LOCK_WAIT_MS,
         },
         fn: charge,

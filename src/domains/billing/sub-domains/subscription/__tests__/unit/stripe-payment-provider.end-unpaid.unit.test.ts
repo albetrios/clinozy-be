@@ -66,6 +66,7 @@ describe('StripePaymentProvider.endUnpaidSubscription', () => {
     expect(stripeMocks.cancelStripeSubscription).toHaveBeenCalledWith({
       subscriptionId: 'sub_unpaid',
       cancelAtPeriodEnd: false,
+      options: { isShortCall: true },
     });
     expect(stripeMocks.voidStripeInvoice.mock.invocationCallOrder[0]).toBeLessThan(
       stripeMocks.cancelStripeSubscription.mock.invocationCallOrder[0]!,
@@ -126,11 +127,27 @@ describe('StripePaymentProvider.endUnpaidSubscription', () => {
     expect(stripeMocks.cancelStripeSubscription).not.toHaveBeenCalled();
   });
 
-  it('a subscription already gone at the cancel is ended', async () => {
-    stripeMocks.cancelStripeSubscription.mockRejectedValue(invalidRequest('resource_missing'));
+  it('a void that ended the subscription needs no cancel', async () => {
+    stripeMocks.retrieveStripeSubscriptionFirstPayment
+      .mockResolvedValueOnce(firstPayment('unpaid', 'open'))
+      .mockResolvedValueOnce(firstPayment('ended', 'void'));
 
     await expect(end()).resolves.toBe('ended');
+    expect(stripeMocks.cancelStripeSubscription).not.toHaveBeenCalled();
   });
+
+  it.each(['resource_missing', undefined])(
+    'a cancel refused (code %s) is settled by a read: over by then is ended',
+    async (code) => {
+      stripeMocks.retrieveStripeSubscriptionFirstPayment
+        .mockResolvedValueOnce(firstPayment('unpaid', 'open'))
+        .mockResolvedValueOnce(firstPayment('unpaid', 'void'))
+        .mockResolvedValueOnce(firstPayment('ended', 'void'));
+      stripeMocks.cancelStripeSubscription.mockRejectedValue(invalidRequest(code));
+
+      await expect(end()).resolves.toBe('ended');
+    },
+  );
 
   it('any other failure of the cancel is an error', async () => {
     const outage = new Stripe.errors.StripeAPIError({ message: 'down', type: 'api_error' });

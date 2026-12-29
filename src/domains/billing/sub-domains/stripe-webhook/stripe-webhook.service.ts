@@ -1,5 +1,8 @@
 import type Stripe from 'stripe';
-import { retrieveStripeSubscriptionSnapshot } from '@/infrastructure/payment/stripe.client.js';
+import {
+  retrieveStripeSubscriptionFirstPayment,
+  retrieveStripeSubscriptionSnapshot,
+} from '@/infrastructure/payment/stripe.client.js';
 import type { StripeSubscriptionOrderingState } from '@/domains/billing/sub-domains/subscription/subscription.types.js';
 import type { SubscriptionRepository } from '@/domains/billing/sub-domains/subscription/subscription.repository.js';
 import {
@@ -235,20 +238,22 @@ export class StripeWebhookService {
       await withMaintenanceDatabaseContext({
         scope: MAINTENANCE_SCOPE.SYSTEM_TABLE_WORKER,
         callback: async () => {
-          await runStripeWebhookHandlerWithOrganizationContext({
-            event: prepared.event,
-            repository: this.stripeWebhookEventRepository,
-            handler: async (databaseHandle) => {
-              const workerSubscriptionRepository =
-                createWorkerSubscriptionRepository(databaseHandle);
-              await this.dispatchEvent({
-                event: prepared.event,
-                stripeEventCreatedAt,
-                subscriptionRepository: workerSubscriptionRepository,
-                reconciliation: prepared.reconciliation,
-              });
-            },
-          });
+          if (!prepared.isUnpaidActivation) {
+            await runStripeWebhookHandlerWithOrganizationContext({
+              event: prepared.event,
+              repository: this.stripeWebhookEventRepository,
+              handler: async (databaseHandle) => {
+                const workerSubscriptionRepository =
+                  createWorkerSubscriptionRepository(databaseHandle);
+                await this.dispatchEvent({
+                  event: prepared.event,
+                  stripeEventCreatedAt,
+                  subscriptionRepository: workerSubscriptionRepository,
+                  reconciliation: prepared.reconciliation,
+                });
+              },
+            });
+          }
           // sec-new-D2: detect no-op writes (ledger row unexpectedly absent)
           const marked = await this.stripeWebhookEventRepository.markProcessed(event.id);
           if (!marked) {
@@ -267,10 +272,15 @@ export class StripeWebhookService {
     }
   }
 
-  /** Resolve ambiguous second-resolution ordering using a provider read outside SQL contexts. */
+  /**
+   * What needs a provider read before the event is applied, outside SQL contexts: the ambiguous
+   * second-resolution ordering, and whether an unpaid plan that turns active was really paid.
+   */
   private async prepareEventForDispatch(event: Stripe.Event): Promise<{
     event: Stripe.Event;
     reconciliation?: StripeSubscriptionOrderingState;
+    /** The event would turn an unpaid plan on although its bill was voided: nobody paid. */
+    isUnpaidActivation?: boolean;
   }> {
     if (
       event.type !== 'customer.subscription.created' &&
@@ -289,23 +299,53 @@ export class StripeWebhookService {
             ),
         }),
     });
-    if (
-      !ordering?.watermark ||
-      new Set<string>(INACTIVE_SUBSCRIPTION_STATUSES).has(ordering.status) ||
-      Math.floor(ordering.watermark.getTime() / 1000) !== event.created
-    )
+    if (!ordering || new Set<string>(INACTIVE_SUBSCRIPTION_STATUSES).has(ordering.status))
       return { event };
+    const isSameSecond =
+      ordering.watermark !== null &&
+      Math.floor(ordering.watermark.getTime() / 1000) === event.created;
     // Read current provider truth, then apply only to the observed MVCC version.
+    const prepared = isSameSecond
+      ? { event: await this.withCurrentSnapshot(event), reconciliation: ordering }
+      : { event };
+    if (
+      ordering.status === 'INCOMPLETE' &&
+      prepared.event.data.object.status === 'active' &&
+      (await this.isLatestBillVoid(event.data.object.id))
+    ) {
+      logger.warn(
+        { eventId: event.id, providerSubscriptionId: event.data.object.id },
+        'stripe.webhook.unpaid_activation_skipped',
+      );
+      return { ...prepared, isUnpaidActivation: true };
+    }
+    return prepared;
+  }
+
+  /** The event carrying the subscription as Stripe has it now. */
+  private async withCurrentSnapshot<
+    TEvent extends
+      | Stripe.CustomerSubscriptionCreatedEvent
+      | Stripe.CustomerSubscriptionUpdatedEvent,
+  >(event: TEvent): Promise<TEvent> {
     const snapshot = await retrieveStripeSubscriptionSnapshot(event.data.object.id);
     if (snapshot.id !== event.data.object.id) {
       throw new StripeWebhookRetryLaterError(
         'stripe.webhook.subscription_snapshot_identity_mismatch',
       );
     }
-    return {
-      event: { ...event, data: { ...event.data, object: snapshot } } as Stripe.Event,
-      reconciliation: ordering,
-    };
+    return { ...event, data: { ...event.data, object: snapshot } };
+  }
+
+  /**
+   * Whether the latest bill of a subscription was voided — we close the bill of an unpaid plan before
+   * we end it. A free or fully discounted bill is `paid` and passes. Stripe down: the event retries.
+   */
+  private async isLatestBillVoid(providerSubscriptionId: string): Promise<boolean> {
+    const { invoice } = await retrieveStripeSubscriptionFirstPayment({
+      subscriptionId: providerSubscriptionId,
+    });
+    return invoice?.status === 'void';
   }
 
   /**

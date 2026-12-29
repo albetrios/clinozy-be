@@ -173,7 +173,7 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
 
   /** What Stripe tells the webhook about a subscription, as of now. */
   function stripeEvent(options: {
-    type: 'updated' | 'deleted';
+    type: 'created' | 'updated' | 'deleted';
     subscriptionId: string;
     status: string;
     priceId: string;
@@ -211,7 +211,7 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
     createDomainContainers().billingDomain.stripeWebhookService.handleEvent({ event });
 
   describe('change-plan', () => {
-    it.each(['incomplete', 'incomplete_expired', 'canceled'] as const)(
+    it.each(['incomplete_expired', 'incomplete', 'canceled', 'active'] as const)(
       'replaces the unpaid plan, its bill closed first (Stripe then says %s)',
       async (statusAfterVoid) => {
         const clinic = await createClinic();
@@ -227,7 +227,16 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
           billing_cycle: 'MONTHLY',
         });
         expect(created.id).not.toBe(clinic.subscriptionId);
-        expect(stripe.calls).toEqual(['read', 'void', 'cancel', 'customer', 'create']);
+        // The void alone usually ends it; only one that is still there is cancelled.
+        const needsCancel = statusAfterVoid === 'incomplete' || statusAfterVoid === 'active';
+        expect(stripe.calls).toEqual([
+          'read',
+          'void',
+          'read',
+          ...(needsCancel ? ['cancel'] : []),
+          'customer',
+          'create',
+        ]);
         expect(stripe.live()).toEqual([
           expect.objectContaining({
             priceId: clinic.otherPlan.stripe_price_monthly_id,
@@ -339,6 +348,7 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
 
     it('a payment cannot land once the bill is closed', async () => {
       const clinic = await createClinic();
+      stripe.statusAfterVoid = 'incomplete';
       let paid: boolean | undefined;
       stripe.before('cancel', () => {
         paid = stripe.payOnForm(clinic.atStripe.id);
@@ -437,11 +447,12 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
         const clinic = await createClinic();
         const key = `retry-after-failure-${randomUUID()}`;
         const request = { ...clinic, planId: clinic.otherPlan.public_id, key };
+        stripe.statusAfterVoid = 'active'; // so that a cancel is needed at all
         stripe.failNext(operation, when);
 
         const first = await changePlan(request);
-        // A void that took effect is seen by the read that settles it: the change goes through.
-        const settled = operation === 'void' && when === 'after';
+        // A step that took effect is seen by the read that settles it: the change goes through.
+        const settled = when === 'after';
         expect(first.statusCode, first.body).toBe(settled ? 200 : 503);
         if (!settled) {
           expect(await liveRowsOf(clinic.organization.id)).toMatchObject([
@@ -463,6 +474,7 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
 
     it('after a failure half-way, going back to the first plan gives one that can be paid', async () => {
       const clinic = await createClinic();
+      stripe.statusAfterVoid = 'active';
       stripe.failNext('cancel', 'before');
       const failed = await changePlan({ ...clinic, planId: clinic.otherPlan.public_id });
       expect(failed.statusCode, failed.body).toBe(503);
@@ -499,7 +511,7 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
 
     it('a change goes on when the webhook ended the row first', async () => {
       const clinic = await createClinic();
-      stripe.before('cancel', () =>
+      stripe.after('void', () =>
         receive(
           stripeEvent({
             type: 'deleted',
@@ -543,6 +555,112 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
         ]);
       },
     );
+  });
+
+  describe('what Stripe refuses or has not told yet', () => {
+    it.each(['resource_missing', 'plain_refusal'] as const)(
+      'a cancel refused (%s) because the subscription is over by then counts as ended',
+      async (endedCancelError) => {
+        stripe.endedCancelError = endedCancelError;
+        stripe.statusAfterVoid = 'incomplete';
+        const over = (clinic: Awaited<ReturnType<typeof createClinic>>) =>
+          stripe.before('cancel', () => {
+            clinic.atStripe.status = 'incomplete_expired';
+          });
+        const changing = await createClinic();
+        over(changing);
+        const changed = await changePlan({ ...changing, planId: changing.otherPlan.public_id });
+        expect(changed.statusCode, changed.body).toBe(200);
+
+        const dropping = await createClinic();
+        over(dropping);
+        const dropped = await cancel(dropping);
+        expect(dropped.statusCode, dropped.body).toBe(200);
+        expect(await liveRowsOf(dropping.organization.id)).toEqual([]);
+      },
+    );
+
+    it.each(['change-plan', 'create'] as const)(
+      '%s keeps the new subscription when its .created event wrote the row first',
+      async (how) => {
+        const clinic = await createClinic();
+        if (how === 'create') await cancel(clinic);
+        stripe.after('create', () =>
+          receive(
+            stripeEvent({
+              type: 'created',
+              subscriptionId: stripe.live()[0]!.id,
+              status: 'incomplete',
+              priceId: clinic.otherPlan.stripe_price_monthly_id!,
+              organizationPublicId: clinic.organization.public_id,
+            }),
+          ),
+        );
+
+        const response =
+          how === 'create'
+            ? await post({
+                token: clinic.token,
+                path: '',
+                body: { plan_id: clinic.otherPlan.public_id, billing_cycle: 'monthly' },
+              })
+            : await changePlan({ ...clinic, planId: clinic.otherPlan.public_id });
+
+        expect(response.statusCode, response.body).toBe(200);
+        expect(stripe.live()).toMatchObject([
+          { status: 'incomplete', invoice: { status: 'open' } },
+        ]);
+        expect(await liveRowsOf(clinic.organization.id)).toMatchObject([
+          { id: dataOf(response).id, provider_subscription_id: stripe.live()[0]!.id },
+        ]);
+      },
+    );
+
+    const activeEvent = (
+      clinic: Awaited<ReturnType<typeof createClinic>>,
+      createdSeconds?: number,
+    ) =>
+      stripeEvent({
+        type: 'updated',
+        subscriptionId: clinic.atStripe.id,
+        status: 'active',
+        priceId: clinic.plan.stripe_price_monthly_id!,
+        organizationPublicId: clinic.organization.public_id,
+        ...(createdSeconds === undefined ? {} : { createdSeconds }),
+      });
+
+    it('an active event of a plan whose bill was voided turns nothing on, and the change can go on', async () => {
+      const clinic = await createClinic();
+      stripe.statusAfterVoid = 'active';
+      stripe.failNext('cancel', 'before');
+      const request = { ...clinic, planId: clinic.otherPlan.public_id, onlyIfUnpaid: true };
+      expect((await changePlan(request)).statusCode).toBe(503);
+
+      await receive(activeEvent(clinic));
+
+      expect(await rowsOf(clinic.organization.id)).toMatchObject([{ status: 'INCOMPLETE' }]);
+      const retry = await changePlan(request);
+      expect(retry.statusCode, retry.body).toBe(200);
+      expect(stripe.live()).toHaveLength(1);
+      expect(stripe.charges).toEqual([]);
+    });
+
+    it('resume of an unpaid plan is refused, so the event of its payment still turns it on', async () => {
+      const clinic = await createClinic();
+      // The row is a while old and the payment newer than it, but older than the resume.
+      const paidAt = Math.floor(Date.now() / 1000) - 5;
+      stripe.payOnForm(clinic.atStripe.id);
+
+      const resumed = await post({
+        token: clinic.token,
+        path: `/${clinic.subscriptionId}/resume`,
+      });
+      await receive(activeEvent(clinic, paidAt));
+
+      expect(resumed.statusCode, resumed.body).toBe(422);
+      expect(reasonOf(resumed)).toBe('subscription_not_paid_yet');
+      expect(await rowsOf(clinic.organization.id)).toMatchObject([{ status: 'ACTIVE' }]);
+    });
   });
 
   describe('a paid plan', () => {
@@ -599,7 +717,10 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
 
       expect(response.statusCode, response.body).toBe(200);
       expect(dataOf(response)).toMatchObject({ id: clinic.subscriptionId, status: 'CANCELED' });
-      expect(clinic.atStripe).toMatchObject({ status: 'canceled', invoice: { status: 'void' } });
+      expect(clinic.atStripe).toMatchObject({
+        status: 'incomplete_expired',
+        invoice: { status: 'void' },
+      });
     });
 
     it.each(['read', 'void'] as const)(
@@ -627,7 +748,7 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
       const [response, paid] = await Promise.all([cancel(clinic), payment]);
 
       expect(response.statusCode, response.body).toBe(paid ? 409 : 200);
-      expect(clinic.atStripe.status).toBe(paid ? 'active' : 'canceled');
+      expect(clinic.atStripe.status).toBe(paid ? 'active' : 'incomplete_expired');
       expect(stripe.charges).toHaveLength(paid ? 1 : 0);
     });
 
@@ -635,6 +756,7 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
       'Stripe failing at %s, then a retry: ended once',
       async (operation) => {
         const clinic = await createClinic();
+        stripe.statusAfterVoid = 'active';
         stripe.failNext(operation, 'before');
 
         expect((await cancel(clinic)).statusCode).toBe(503);
@@ -662,6 +784,7 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
         }),
       );
       expect(await rowsOf(clinic.organization.id)).toMatchObject([{ status: 'ACTIVE' }]);
+      stripe.calls.length = 0;
       return clinic;
     }
 
