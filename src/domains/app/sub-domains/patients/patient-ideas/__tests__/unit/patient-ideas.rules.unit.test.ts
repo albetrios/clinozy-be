@@ -206,6 +206,8 @@ describe('ruleIdeas', () => {
       'Losing her hair',
       'Thinning on the crown',
       'Alopecia areata',
+      'Loosing a lot of hair',
+      'My hair is falling',
     ])('answers "%s" with PRP for the scalp, never hair removal', (complaint) => {
       expect(ideasOf({ complaints: [complaint] })).toEqual([HAIR_PRP.id]);
     });
@@ -215,6 +217,14 @@ describe('ruleIdeas', () => {
       expect(ideasOf({ complaints }, [REMOVAL, EYE_PRP, HAIR_SERVICE])).toEqual([HAIR_SERVICE.id]);
       expect(ideasOf({ complaints }, [REMOVAL, REMOVAL_NAMED, EYE_PRP])).toEqual([]);
       expect(ideasOf({ complaints }, [REMOVAL, offering(27, 'PRP')])).toEqual([27]);
+      expect(
+        ideasOf({ complaints }, [
+          offering(28, 'PRP elbow'),
+          offering(29, 'Ovarian PRP'),
+          offering(30, 'Full body waxing for hair'),
+        ]),
+      ).toEqual([]);
+      expect(ideasOf({ complaints }, [offering(31, 'Laser hair fall treatment')])).toEqual([31]);
     });
 
     it.each([
@@ -223,7 +233,10 @@ describe('ruleIdeas', () => {
       'Skin thinning after a steroid cream',
       'Hypopigmentation on the back',
       'No acne, no hair fall',
-      'Denies hair loss',
+      'Denies any hair loss',
+      'No history of hair fall. No active acne',
+      'No c/o hair fall, no h/o melasma',
+      'No acne or pimples',
       'Feels scared',
       'Dehydrated skin, peeling',
     ])('finds nothing to answer in "%s"', (complaint) => {
@@ -242,6 +255,33 @@ describe('ruleIdeas', () => {
       expect(ideasOf({ treatmentSuggestions: ['Start PRP'] }, [REMOVAL, HAIR_SERVICE])).toEqual([
         HAIR_SERVICE.id,
       ]);
+    });
+
+    it('reads the aftercare in a note as aftercare, and "peeling" as a peel', () => {
+      const menu = [
+        REMOVAL,
+        offering(32, 'Chemical Peeling'),
+        offering(33, 'Back Peeling package', 4),
+      ];
+      expect(
+        ideasOf({ treatmentSuggestions: ['Glycolic peel x4, no waxing for a week'] }, menu),
+      ).toEqual([32]);
+      expect(ideasOf({ treatmentSuggestions: ['Chemical peeling 4 sittings'] }, menu)).toEqual([
+        32,
+      ]);
+      expect(ideasOf({ treatmentSuggestions: ['No LHR this month, start a peel'] }, menu)).toEqual([
+        32,
+      ]);
+      expect(ideasOf({ complaints: ['Pigmentation on cheeks'] }, menu)).toEqual([32]);
+      expect(ideasOf({ visitCount: 2, lastServiceName: 'Back Peeling' }, menu)).toEqual([33]);
+      expect(ideasOf({ visitCount: 2, lastServiceName: 'Ear wax removal' }, menu)).toEqual([]);
+    });
+
+    it('takes the PRP the note names', () => {
+      const suggest = (note: string, offerings: readonly IdeaOffering[]) =>
+        ideasOf({ treatmentSuggestions: [note] }, offerings);
+      expect(suggest('Under-eye PRP monthly', [HAIR_PRP, EYE_PRP])).toEqual([EYE_PRP.id]);
+      expect(suggest('PRP for scalp', [EYE_PRP, HAIR_PRP])).toEqual([HAIR_PRP.id]);
     });
 
     it('never takes a scar laser or a laser facial for hair removal', () => {

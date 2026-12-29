@@ -89,7 +89,7 @@ export function patientOfferingSuggestionsRoutes(
         schema: {
           summary: 'Change a plan row',
           description:
-            "Changes a plan row's `quantity`, `price`, `status` or `reason` (at least one; null clears `price` or `reason`; the offering can't change — a 400). Moving a declined row back while another row holds the offering is a 409 `suggestion_exists` (PK9). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires patient:update.",
+            "Changes a plan row's `quantity`, `price`, `status` or `reason` (at least one; null clears `price` or `reason`; the offering can't change — a 400). A stored `reason` the caller may not read (no patient:clinical_record:read) is not replaced blind — a 403 `field_permission_required`. Moving a declined row back, or raising the quantity of a fully invoiced one, while another row holds the offering is a 409 `suggestion_exists` (PK9). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires patient:update.",
           tags: ['Patient file'],
           params: patientOfferingSuggestionsIdParamsDto,
           body: UpdatePatientOfferingSuggestionDto,

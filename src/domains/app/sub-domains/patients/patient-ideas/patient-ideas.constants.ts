@@ -43,7 +43,7 @@ export const PATIENT_IDEAS_CONCERN_LABELS: readonly { label: string; words: RegE
   {
     label: 'hair fall',
     words:
-      /\b(?:hair[\s-]?(?:fall(?:ing)?|loss|thinning|shedding)|(?:falling|thinning|shedding) hair|(?:losing|loses|lost|loss of|thinning of)(?: (?:the|my|his|her|their))? hair|thinning (?:at|on|over)(?: the)? (?:crown|scalp|temples?|hairline)|receding hairline|alopecia|bald(?:ing|ness)?)\b/i,
+      /\b(?:hair[\s-]?(?:fall(?:ing)?|loss|thinning|shedding)|(?:falling|thinning|shedding) hair|hair (?:is |are |has been |keeps )(?:falling|thinning|shedding)|(?:losing|loosing|loses|lost|loss of|thinning of)(?: (?:a lot of|lots of|the|my|his|her|their))* hair|thinning (?:at|on|over)(?: the)? (?:crown|scalp|temples?|hairline)|receding hairline|alopecia|bald(?:ing|ness)?)\b/i,
   },
   {
     label: 'unwanted hair',
@@ -56,5 +56,9 @@ export const PATIENT_IDEAS_CONCERN_LABELS: readonly { label: string; words: RegE
   { label: 'dry skin', words: /\b(?:dry skin|dryness)\b/i },
 ];
 
-/** A word right before a concern that denies it: "no acne", "denies hair loss". */
-export const PATIENT_IDEAS_DENIAL = /\b(?:no|not|nil|without|denies|denied)\s+$/i;
+/**
+ * What denies the concern right after it: "no acne", "denies any hair loss", "no h/o melasma", the
+ * second of "no acne or pimples".
+ */
+export const PATIENT_IDEAS_DENIAL =
+  /\b(?:no|not|nil|without|avoid|denies|denied)\s+(?:(?:any|active|new|known|more|(?:history|complaints?|signs?) of|h\/o|c\/o)\s+)*(?:(?:[a-z-]+\s+){1,3}(?:or|nor)\s+)*$/i;

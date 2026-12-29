@@ -168,6 +168,8 @@ describe('App — patient edge cases (fix-lane-four-edge-cases)', () => {
       quantity: 2,
     });
     flow.expectValue('without reading why', '.data.reason', 'null');
+    await flow.expect(403, 'nor clearing it blind', 'PATCH', `${plan}/${line}`, { reason: null });
+    flow.expectValue('refused by name', '.error.reason', 'field_permission_required');
     flow.as('doctor');
     await flow.expect(200, 'the doctor still reads why', 'GET', `${plan}/${line}`);
     flow.expectValue('the reason is kept', '.data.reason', `Doctor's note · “${NOTE}”`);
@@ -328,6 +330,21 @@ describe('App — patient edge cases (fix-lane-four-edge-cases)', () => {
     expect(back.map((answer) => answer.status).sort((a, b) => a - b)).toEqual([200, 409]);
   });
 
+  it('A-10: a line billed in full is not opened again beside a newer one', async () => {
+    flow.as('owner');
+    const { contact, file } = await person('Reopen');
+    const facial = await offering('Gold facial');
+    const plan = `/app/patients/${file}/offering-suggestions`;
+    await flow.expect(200, 'a line', 'POST', plan, { offering_id: facial });
+    const line = flow.last('.data.id');
+    await bill(contact, { offering_id: facial });
+    await flow.expect(200, 'billed in full: the service again', 'POST', plan, {
+      offering_id: facial,
+    });
+    await flow.expect(409, 'more of the billed one', 'PATCH', `${plan}/${line}`, { quantity: 2 });
+    flow.expectValue('refused by name', '.error.reason', 'suggestion_exists');
+  });
+
   it('A-12 – A-15: what a person bought follows them to their next file', async () => {
     flow.as('owner');
     const { contact, file, phone } = await person('Peel');
@@ -384,6 +401,36 @@ describe('App — patient edge cases (fix-lane-four-edge-cases)', () => {
     flow.expectValue('the sessions are there', SESSIONS, '2');
   });
 
+  it('A-12: a package that moved follows its bill, and a session is undone on its own file', async () => {
+    flow.as('owner');
+    const { contact, file } = await person('Moved');
+    const pack = await offering('Moved pack', { price: 8000, sessions: 4 });
+    const unused = await bill(contact, { offering_id: pack });
+    await remove(file);
+    const next = await open(contact);
+    await flow.expect(204, 'the bill goes', 'DELETE', `/app/invoices/${unused}?reason=mistake`);
+    await flow.expect(200, 'its package with it', 'GET', `/app/patients/${next}/offerings`);
+    flow.expectValue('nothing bought', SESSIONS, '');
+    await flow.expect(200, 'the bill is back', 'POST', `/app/invoices/${unused}/restore`);
+    await flow.expect(200, 'on the live file', 'GET', `/app/patients/${next}/offerings`);
+    flow.expectValue('all four', SESSIONS, '4');
+
+    const session = await record(next, await bought(next));
+    await remove(next);
+    await flow.expect(200, 'the first file', 'POST', `/app/patients/${file}/restore`);
+    await remove(file);
+    await flow.expect(200, 'the second one again', 'POST', `/app/patients/${next}/restore`);
+    await flow.expect(
+      200,
+      'undo the session where it was recorded',
+      'POST',
+      `/app/patients/${next}/treatments/${session}/reverse`,
+      { reason: 'Recorded twice' },
+    );
+    await flow.expect(200, 'and it is given back', 'GET', `/app/patients/${next}/offerings`);
+    flow.expectValue('all four again', SESSIONS, '4');
+  });
+
   it('A-15: a person with nothing left to use can still be removed', async () => {
     flow.as('owner');
     const { contact, file } = await person('Nothing');
@@ -399,8 +446,10 @@ describe('App — patient edge cases (fix-lane-four-edge-cases)', () => {
     const laser = await bought(old.file);
     for (const _ of [1, 2, 3, 4, 5]) await record(old.file, laser);
     const plan = `/app/patients/${old.file}/offering-suggestions`;
-    const [doubled, differing] = [await offering('Doubled'), await offering('Differing')];
-    for (const service of [doubled, differing]) {
+    const doubled = await offering('Doubled');
+    const differing = await offering('Differing');
+    const explained = await offering('Explained');
+    for (const service of [doubled, differing, explained]) {
       await flow.expect(200, 'a plan line', 'POST', plan, { offering_id: service });
     }
     await operatorQuery`
@@ -408,11 +457,12 @@ describe('App — patient edge cases (fix-lane-four-edge-cases)', () => {
       WHERE patient_offering_id = (SELECT id FROM app.patient_offerings WHERE public_id = ${laser})`;
     await operatorQuery`
       INSERT INTO app.patient_offering_suggestions
-        (public_id, organization_id, patient_id, offering_id, status, quantity, created_at, updated_at)
+        (public_id, organization_id, patient_id, offering_id, status, quantity, reason, created_at, updated_at)
       SELECT overlay(line.public_id placing 'zz' from 6), line.organization_id, line.patient_id, line.offering_id, 'planned',
-             CASE offering.public_id WHEN ${differing} THEN 3 ELSE line.quantity END, line.created_at, line.created_at
+             CASE offering.public_id WHEN ${differing} THEN 3 ELSE line.quantity END,
+             CASE offering.public_id WHEN ${explained} THEN 'The doctor said why' END, line.created_at, line.created_at
       FROM app.patient_offering_suggestions line JOIN app.offerings offering ON offering.id = line.offering_id
-      WHERE offering.public_id IN (${doubled}, ${differing})`;
+      WHERE offering.public_id IN (${doubled}, ${differing}, ${explained})`;
     // The file is deleted, a new one opened, and the package stays behind, as before the fix
     await remove(old.file);
     const next = await open(old.contact);
@@ -429,10 +479,10 @@ describe('App — patient edge cases (fix-lane-four-edge-cases)', () => {
           (SELECT string_agg(lines::text, ',' ORDER BY lines) FROM (SELECT count(*) AS lines FROM app.patient_offering_suggestions line
             WHERE line.deleted_at IS NULL AND line.patient_id = (SELECT id FROM app.patients WHERE public_id = ${old.file})
             GROUP BY line.offering_id) counted)) AS state`;
-    expect((await state())[0]?.state).toBe(`${old.file} 1,2,3,3,3 2,2`);
+    expect((await state())[0]?.state).toBe(`${old.file} 1,2,3,3,3 2,2,2`);
     await repair();
-    // The doubled line goes; the one that says something else waits for a person
-    expect((await state())[0]?.state).toBe(`${next} 1,2,3,4,5 1,2`);
+    // The doubled line goes; the ones that say something more wait for a person
+    expect((await state())[0]?.state).toBe(`${next} 1,2,3,4,5 1,2,2`);
     const stamps = () =>
       operatorQuery`
         SELECT (SELECT max(updated_at) FROM app.patient_offerings) AS bought,

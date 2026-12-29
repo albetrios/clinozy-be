@@ -9,8 +9,9 @@
 --    the live file, as opening one does since.
 -- 2. Bug 24 — two sessions of one bought package with the same number: the one recorded first keeps it, the
 --    later one takes the lowest number no session of the package has.
--- 3. Bug 25 — a plan line saved twice by two adds at the same moment: the later one goes when it says the
---    same, nobody touched it since and no bill names it (its `duplicate` delete can be undone).
+-- 3. Bug 25 — a plan line saved twice by two adds at the same moment: the later one goes when it says
+--    nothing the first does not (quantity, price, why, visit, check-in), nobody touched it since and no
+--    bill names it.
 --
 -- A re-run changes nothing. The tables are FORCE RLS and the migrator is RLS-subject: the statements run
 -- between NO FORCE and FORCE, one transaction, ACCESS EXCLUSIVE on them until commit — deploy off-peak.
@@ -80,13 +81,15 @@ SET deleted_at = GREATEST(now(), created_at),
     updated_at = GREATEST(now(), created_at)
 FROM (
   WITH held AS (
-    SELECT id AS first_id, patient_id, offering_id, status AS first_status,
-           quantity AS first_quantity, price AS first_price, created_at AS first_at
+    SELECT id AS first_id, patient_id, offering_id, created_at AS first_at,
+           quantity AS first_quantity, price AS first_price, reason AS first_reason,
+           appointment_id AS first_visit, patient_check_in_id AS first_check_in
     FROM app.patient_offering_suggestions
     WHERE deleted_at IS NULL AND status IN ('planned', 'next_time', 'accepted')
   ),
   untouched AS (
-    SELECT id AS line_id, patient_id, offering_id, quantity, price, created_at
+    SELECT id AS line_id, patient_id, offering_id, created_at,
+           quantity, price, reason, appointment_id, patient_check_in_id
     FROM app.patient_offering_suggestions
     WHERE deleted_at IS NULL AND status = 'planned' AND updated_at = created_at
       AND id NOT IN (
@@ -98,8 +101,10 @@ FROM (
   FROM untouched JOIN held USING (patient_id, offering_id)
   WHERE first_id < line_id
     AND created_at BETWEEN first_at - interval '10 seconds' AND first_at + interval '10 seconds'
-    AND (first_status <> 'planned'
-      OR (first_quantity, first_price) IS NOT DISTINCT FROM (quantity, price))
+    AND (first_quantity, first_price) IS NOT DISTINCT FROM (quantity, price)
+    AND (reason IS NULL OR reason IS NOT DISTINCT FROM first_reason)
+    AND (appointment_id IS NULL OR appointment_id IS NOT DISTINCT FROM first_visit)
+    AND (patient_check_in_id IS NULL OR patient_check_in_id IS NOT DISTINCT FROM first_check_in)
 ) AS doubled
 WHERE id = line_id;
 --> statement-breakpoint

@@ -5,14 +5,15 @@ import {
   type BaseRecordRow,
 } from '@/domains/app/base-record.repository.js';
 import { InvoicesRepository } from '@/domains/app/sub-domains/billing/invoices/invoices.repository.js';
-import type { BaseRecordRules } from '@/domains/app/base-record.types.js';
+import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
+import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
 import { PatientsRepository } from '@/domains/app/sub-domains/patients/patients.repository.js';
 import {
   assertAppointmentOfPatient,
   assertOfferingActive,
 } from '@/domains/app/sub-domains/patients/patients.rules.js';
-import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
+import { ConflictError, fieldValidationError, ForbiddenError } from '@/shared/errors/index.js';
 import {
   PATIENT_OFFERING_SUGGESTION_HELD_STATUS_VALUES,
   PATIENT_OFFERING_SUGGESTION_STATUS,
@@ -30,6 +31,41 @@ const patientsRepository = new PatientsRepository();
 /** Whether a status holds the offering in the plan (PK9). */
 function isHeld(status: unknown): boolean {
   return (PATIENT_OFFERING_SUGGESTION_HELD_STATUS_VALUES as readonly unknown[]).includes(status);
+}
+
+/** Whether a row holds the offering in the plan: an accepted one only until it is invoiced in full (PK9). */
+function holdsOffering({
+  status,
+  quantity,
+  invoiced,
+}: {
+  status: unknown;
+  quantity: number;
+  invoiced: number;
+}): boolean {
+  if (status === PATIENT_OFFERING_SUGGESTION_STATUS.ACCEPTED) return invoiced < quantity;
+  return isHeld(status);
+}
+
+/**
+ * A stored `reason` may quote a clinical note, so it is hidden without
+ * `patient:clinical_record:read` — and never replaced or cleared blind.
+ */
+async function assertReasonReadable({
+  values,
+  existing,
+  context,
+}: {
+  values: Record<string, unknown>;
+  existing: BaseRecordRow;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  if (!('reason' in values) || existing.reason === null) return;
+  if (await context.can(APP_PERMISSIONS.PATIENT_CLINICAL_RECORD_READ)) return;
+  throw new ForbiddenError('errors:fieldNeedsPermission', {
+    field: 'reason',
+    permission: APP_PERMISSIONS.PATIENT_CLINICAL_RECORD_READ,
+  }).withReason('field_permission_required');
 }
 
 /** PK8: where a plan row came from — the check-in, else the visit, else the patient file. */
@@ -58,13 +94,14 @@ function sourceLabel({
  * - **Algorithm:** a create checks the offering is active (O13, PK10) and the visit is the
  *   patient's contact's, records the caller's membership as `suggested_by_membership_id` (PK8), and
  *   refuses a second row holding the offering — planned, next time or accepted (PK9); a declined row
- *   is a record and never clashes. A change that moves a declined row back, and a restore of a held
- *   one, run the same check; an accepted row invoiced in full no longer holds it. A change never
+ *   is a record and never clashes. A change that opens a row again (a declined one moved back, more
+ *   of an invoiced one), and a restore of a held one, run the same check; an accepted row invoiced in full no longer holds it. A change never
  *   takes `quantity` below what is invoiced (PK7). `decorate` names the offering, derives
  *   `source_label`, flags a `price` below the offering's lowest price × quantity (warns, not
  *   blocks — PK9) and reads what live invoices' lines invoiced.
  * - **Failure modes:** `ValidationError` on `offering_id`, `appointment_id`, `quantity`;
- *   `ConflictError` `suggestion_exists`.
+ *   `ConflictError` `suggestion_exists`; `ForbiddenError` `field_permission_required` for a change
+ *   of a `reason` the caller may not read.
  */
 export function createPatientOfferingSuggestionsRules(
   repository: PatientOfferingSuggestionsRepository,
@@ -105,20 +142,24 @@ export function createPatientOfferingSuggestionsRules(
         await assertNotInPlan({ row: values });
       }
     },
-    prepareUpdate: async (values, existing) => {
-      if (typeof values.quantity === 'number') {
-        const invoiced = (await invoicesRepository.findInvoicedQuantities([existing.id])).get(
-          existing.id,
-        );
-        if (invoiced !== undefined && values.quantity < invoiced) {
-          throw fieldValidationError({
-            field: 'quantity',
-            messageKey: 'errors:validation.patientOfferingSuggestionQuantityBelowInvoiced',
-            messageParams: { invoiced },
-          });
-        }
+    prepareUpdate: async (values, existing, context) => {
+      await assertReasonReadable({ values, existing, context });
+      const invoiced =
+        (await invoicesRepository.findInvoicedQuantities([existing.id])).get(existing.id) ?? 0;
+      if (typeof values.quantity === 'number' && values.quantity < invoiced) {
+        throw fieldValidationError({
+          field: 'quantity',
+          messageKey: 'errors:validation.patientOfferingSuggestionQuantityBelowInvoiced',
+          messageParams: { invoiced },
+        });
       }
-      if (!isHeld(existing.status) && isHeld(values.status)) {
+      const before = { status: existing.status, quantity: Number(existing.quantity), invoiced };
+      const after = {
+        status: values.status ?? existing.status,
+        quantity: Number(values.quantity ?? existing.quantity),
+        invoiced,
+      };
+      if (!holdsOffering(before) && holdsOffering(after)) {
         await assertNotInPlan({ row: existing, exceptId: existing.id });
       }
     },

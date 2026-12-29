@@ -9,8 +9,8 @@ import {
 } from './patient-ideas.constants.js';
 import type { IdeaOffering, PatientIdea, PatientIdeasHistory } from './patient-ideas.types.js';
 
-/** Whether a text names a concern — in a place where it is not denied ("no acne"). */
-function namesConcern({ text, words }: { text: string; words: RegExp }): boolean {
+/** Whether a text says one of `words` — in a place where it is not denied ("no acne"). */
+function says({ text, words }: { text: string; words: RegExp }): boolean {
   return [...text.matchAll(new RegExp(words, 'gi'))].some(
     (match) => !PATIENT_IDEAS_DENIAL.test(text.slice(0, match.index)),
   );
@@ -21,27 +21,40 @@ function wordsOf(concern: string): RegExp {
   return PATIENT_IDEAS_CONCERN_LABELS.find((entry) => entry.label === concern)!.words;
 }
 
+/** How many words of `text` a service's name shares — which of several the text means. */
+function sharedWords({ name, text }: { name: string; text: string }): number {
+  const wordsIn = (value: string) => new Set(value.toLowerCase().match(/[a-z]+/g));
+  const said = wordsIn(text);
+  return [...wordsIn(name)].filter((word) => said.has(word)).length;
+}
+
 /** One kind of service: its names, best match first — a name in `never` is another kind. */
 interface ServiceKind {
   names: readonly RegExp[];
   never?: RegExp;
 }
 
-/** Takes hair away: LHR, laser hair removal or reduction, unwanted hair, waxing. */
+/** Laser hair removal or reduction (LHR), by any of its names. */
 const HAIR_REMOVAL =
-  /\b(?:lhr|(?:unwanted|facial) hair|hair[\s-]?(?:removal|reduction|remover)|laser hair(?! (?:growth|regrowth|therapy|restoration))|wax(?:ing)?|epilation|electrolysis)\b/i;
+  /\b(?:lhr|(?:unwanted|facial) hair|hair[\s-]?(?:removal|reduction|remover)|laser hair(?! (?:growth|regrowth|therapy|restoration|fall|loss)))\b/i;
 
-/** Gives hair back: PRP for hair or scalp, another hair service, a PRP for no other area. */
+/** Any service that takes hair away — never an answer to hair fall. */
+const TAKES_HAIR_AWAY = new RegExp(
+  `${HAIR_REMOVAL.source}|\\b(?:wax(?:ing)?|threading|epilation|electrolysis)\\b`,
+  'i',
+);
+
+/** Gives hair back: PRP for hair or scalp, another hair service, a PRP that names no area. */
 const HAIR_GROWTH: ServiceKind = {
   names: [
     /\bprp\b.*\b(?:hair|scalp)\b|\b(?:hair|scalp)\b.*\bprp\b/i,
-    /^(?!.*\blaser\b).*\b(?:hair|scalp)\b|\bhair (?:re)?growth\b/i,
-    /^(?!.*\b(?:eyes?|face|facial|skin|scars?|knees?|joints?|hands?|neck)\b).*\bprp\b/i,
+    /^(?!.*\blaser\b).*\b(?:hair|scalp)\b|\bhair[\s-]?(?:growth|regrowth|fall|loss)\b/i,
+    /^prp(?:\s+(?:therapy|treatment|session|injection)s?)?[^a-z]*$/i,
   ],
-  never: HAIR_REMOVAL,
+  never: TAKES_HAIR_AWAY,
 };
 
-const PEEL = /\bpeels?\b/i;
+const PEEL = /\bpeel(?:s|ings?)?\b/i;
 /** Hydra facial, HydraFacial — "hydration" and "dehydrated" are not one. */
 const HYDRA = /\bhydra(?!t)/i;
 
@@ -50,14 +63,18 @@ const SUGGESTION_KEYWORDS: readonly { note: RegExp; service: ServiceKind }[] = [
   { note: HAIR_REMOVAL, service: { names: [HAIR_REMOVAL] } },
   { note: PEEL, service: { names: [PEEL] } },
   { note: HYDRA, service: { names: [HYDRA, /\bfacials?\b/i] } },
-  { note: /\bprp\b/i, service: { names: [/\bprp\b/i, ...HAIR_GROWTH.names], never: HAIR_REMOVAL } },
+  { note: HAIR_GROWTH.names[0]!, service: HAIR_GROWTH },
+  {
+    note: /\bprp\b/i,
+    service: { names: [/\bprp\b/i, ...HAIR_GROWTH.names], never: TAKES_HAIR_AWAY },
+  },
 ];
 
 /** The concerns the rules answer, in order, with the offerings that answer them. */
 const CONCERN_OFFERINGS: readonly { concern: string; service: ServiceKind }[] = [
-  { concern: 'pigmentation', service: { names: [/\bd(?:e)?-?tan\b|\bpeels?\b/i] } },
+  { concern: 'pigmentation', service: { names: [/\b(?:de?-?tan|peel(?:s|ings?)?)\b/i] } },
   { concern: 'hair fall', service: HAIR_GROWTH },
-  { concern: 'acne', service: { names: [/\b(?:peels?|acne)\b/i] } },
+  { concern: 'acne', service: { names: [/\b(?:peel(?:s|ings?)?|acne)\b/i] } },
 ];
 
 /** The last service → the package family it belongs to (two or more visits). */
@@ -75,7 +92,7 @@ const PACKAGE_KEYWORDS: readonly RegExp[] = [HAIR_REMOVAL, PEEL, /\b(?:facials?|
  *   more visits → a package (more than one session)
  *   of the last service's family; each package almost used up → the same offering, to renew; no
  *   visit and no idea yet → a consultation. The first {@link PATIENT_IDEAS_MAX}. An offering is
- *   found by name among the active ones: the kind's best name first, then catalogue order. The
+ *   found by name among the active ones: the kind's best name first, then the one that shares most words with the doctor's note, then catalogue order. The
  *   notes' own words are in a `reason` only for a caller who reads clinical notes
  *   (`canReadNotes`); anyone else reads {@link PATIENT_IDEAS_NOTE_REASON}.
  * - **Failure modes:** none — pure.
@@ -93,9 +110,12 @@ export function ruleIdeas(options: {
     !(excluded.has(offering.id) || ideas.some((idea) => idea.offering.id === offering.id));
   const find = ({
     service,
+    text = '',
     packageOnly = false,
   }: {
     service: ServiceKind;
+    /** What the note says: among several of the kind, the one named most like it. */
+    text?: string | undefined;
     packageOnly?: boolean | undefined;
   }) => {
     const open = offerings.filter(
@@ -105,8 +125,11 @@ export function ruleIdeas(options: {
         (!packageOnly || offering.sessions > 1),
     );
     for (const name of service.names) {
-      const offering = open.find((entry) => name.test(entry.name));
-      if (offering) return offering;
+      const [best] = open
+        .filter((entry) => name.test(entry.name))
+        .map((offering) => ({ offering, shared: sharedWords({ name: offering.name, text }) }))
+        .sort((one, other) => other.shared - one.shared);
+      if (best) return best.offering;
     }
     return undefined;
   };
@@ -124,10 +147,10 @@ export function ruleIdeas(options: {
   };
 
   for (const note of history.treatmentSuggestions) {
-    const keyword = SUGGESTION_KEYWORDS.find((entry) => entry.note.test(note));
+    const keyword = SUGGESTION_KEYWORDS.find((entry) => says({ text: note, words: entry.note }));
     if (keyword)
       push({
-        offering: find({ service: keyword.service }),
+        offering: find({ service: keyword.service, text: note }),
         reason: noteReason(`Doctor's note · “${note}”`),
         source: PATIENT_IDEA_SOURCE.NOTE,
       });
@@ -135,9 +158,9 @@ export function ruleIdeas(options: {
   const texts = [...history.complaints, ...history.diagnoses, ...history.treatmentSuggestions];
   for (const entry of CONCERN_OFFERINGS) {
     const words = wordsOf(entry.concern);
-    if (!texts.some((text) => namesConcern({ text, words }))) continue;
+    if (!texts.some((text) => says({ text, words }))) continue;
     // The prototype names pigmentation by its complaint
-    const complaint = history.complaints.find((text) => namesConcern({ text, words }));
+    const complaint = history.complaints.find((text) => says({ text, words }));
     const label = entry.concern === 'pigmentation' ? (complaint ?? entry.concern) : entry.concern;
     push({
       offering: find({ service: entry.service }),
