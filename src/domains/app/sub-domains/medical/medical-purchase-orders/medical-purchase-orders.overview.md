@@ -47,7 +47,10 @@ What the store orders from its suppliers — ordered, then received into batches
   supplier's open credits.
 - **Goods not ordered (MD26):** receive's lines without `id` — a medicine or a quick one added as
   typed, its quantity, free packs and rate — become received lines of the order (at most 50), with
-  their batch and price like an ordered line.
+  their batch and price like an ordered line. Unless sent, their GST is the order's: on top when every
+  ordered line has it on top, and an ordered medicine's own percent (MS10).
+- **An order changed meanwhile (MS11):** receive takes `expected_updated_at`; an order changed since,
+  or a line id a save has replaced, is a `409 record_changed` and nothing is received.
 - **The supplier on every order** carries its name, phone and GSTIN — a deleted supplier's too —
   for the PO sheet (MD30 (c)).
 - **`due_amount`** = total − paid − credited once received; payments move `paid_amount`.

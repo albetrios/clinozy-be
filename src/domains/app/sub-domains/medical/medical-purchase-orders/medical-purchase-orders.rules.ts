@@ -147,17 +147,39 @@ function purchaseLineMoney(options: {
   };
 }
 
+/** The GST an order was made with: on top of its rates or inside them, and each medicine's rate. */
+interface OrderGst {
+  isInclusive: boolean;
+  percentByMedicine: ReadonlyMap<number, number>;
+}
+
+/**
+ * MS10 (fix-medicine-stock-returns): the GST goods that were not ordered take from their order — on
+ * top when every ordered line has it on top, else inside the rate (as the order's form reads it),
+ * and the ordered line's rate for a medicine that is on the order.
+ */
+function orderGst(lines: readonly MedicalPurchaseOrderItemRow[]): OrderGst {
+  return {
+    isInclusive: lines.length === 0 || lines.some((line) => line.is_gst_inclusive),
+    percentByMedicine: new Map(lines.map((line) => [line.medicine_id, line.gst_percent])),
+  };
+}
+
 /**
  * MD15, PG3–PG5: a save's lines — each medicine live here (or added as typed), its GST rate the
  * one sent or else the medicine's, inclusive unless sent otherwise, its amounts the invoice
- * calculation's.
+ * calculation's. A line not ordered takes both from its order first (MS10).
  */
 async function resolveLines(options: {
   items: readonly MedicalPurchaseOrderItemInput[];
   supplierId: number;
+  /** The GST of a line that sends none (MS10) — a line not ordered takes its order's. */
+  gst?: OrderGst;
   context: BaseRecordWriteContext;
 }): Promise<MedicalPurchaseOrderItemValues[]> {
   const { items, context } = options;
+  const isInclusive = (item: MedicalPurchaseOrderItemInput) =>
+    item.is_gst_inclusive ?? options.gst?.isInclusive ?? true;
   const ids = await resolveRecordIds({
     table: medicines,
     organizationId: context.organizationId,
@@ -187,8 +209,10 @@ async function resolveLines(options: {
   return items.map((item, index) => {
     const medicineId = medicineIds[index] as number;
     const gstPercent =
-      item.gst_percent ?? Number(live.get(medicineId)?.gst_percent ?? MEDICINE_DEFAULT_GST_PERCENT);
-    const isGstInclusive = item.is_gst_inclusive ?? true;
+      item.gst_percent ??
+      options.gst?.percentByMedicine.get(medicineId) ??
+      Number(live.get(medicineId)?.gst_percent ?? MEDICINE_DEFAULT_GST_PERCENT);
+    const isGstInclusive = isInclusive(item);
     return {
       line_number: index + 1,
       medicine_id: medicineId,
@@ -429,19 +453,19 @@ async function receiveOrderLine(options: {
 
 /**
  * MD26: goods that came but were not ordered — added after the order's last line (a listed
- * medicine, or a quick one added as typed), the order holding at most 50 lines.
+ * medicine, or a quick one added as typed), with the order's GST (MS10), the order holding at most
+ * 50 lines.
  */
 async function addUnorderedLines(options: {
   repository: MedicalPurchaseOrdersRepository;
   order: BaseRecordRow;
-  orderedCount: number;
-  lastLineNumber: number;
+  ordered: readonly MedicalPurchaseOrderItemRow[];
   items: readonly MedicalPurchaseOrderItemInput[];
   context: BaseRecordWriteContext;
 }): Promise<MedicalPurchaseOrderItemRow[]> {
-  const { repository, order, items, context } = options;
+  const { repository, order, ordered, items, context } = options;
   if (items.length === 0) return [];
-  if (options.orderedCount + items.length > MEDICAL_PURCHASE_ORDER_ITEMS_MAX) {
+  if (ordered.length + items.length > MEDICAL_PURCHASE_ORDER_ITEMS_MAX) {
     throw fieldValidationError({
       field: 'items',
       messageKey: 'errors:validation.medicalPurchaseOrderTooManyLines',
@@ -451,14 +475,16 @@ async function addUnorderedLines(options: {
   const lines = await resolveLines({
     items,
     supplierId: order.supplier_id as number,
+    gst: orderGst(ordered),
     context,
   });
+  const lastLineNumber = ordered.at(-1)?.line_number ?? 0;
   return repository.insertItems({
     orderId: order.id,
     organizationId: context.organizationId,
     lines: lines.map((line, index) => ({
       ...line,
-      line_number: options.lastLineNumber + index + 1,
+      line_number: lastLineNumber + index + 1,
     })),
   });
 }
@@ -492,8 +518,7 @@ async function receiveOrder(input: BaseRecordActionInput): Promise<BaseRecordRow
   const added = await addUnorderedLines({
     repository,
     order,
-    orderedCount: lines.length,
-    lastLineNumber: lines.at(-1)?.line_number ?? 0,
+    ordered: lines,
     items: unordered,
     context,
   });
