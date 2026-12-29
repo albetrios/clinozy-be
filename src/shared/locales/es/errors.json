@@ -424,6 +424,7 @@
   "recordRestoreConflict": "Este registro no se puede restaurar — ya existe un registro activo con los mismos datos",
   "recordRestoreReferenceDeleted": "Este registro no se puede restaurar: se eliminó el registro ({{label}}) al que pertenece",
   "owedPartyNameTaken": "Este dinero se vuelve a deber a alguien que se eliminó y otro registro tiene ahora su nombre: cambia primero ese nombre",
+  "stockedMedicineNameTaken": "Este medicamento se eliminó y otro tiene ahora su nombre, así que sus envases no tienen dónde ir: cambia primero el nombre del otro",
   "offeringGroupHasOfferings": "Este grupo aún tiene servicios: muévelos o sácalos del grupo primero",
   "offerCodeInUse": "Otra oferta activa ya usa este código",
   "offeringNameTaken": "Otro servicio ya tiene este nombre",

@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   lockSellableBatches: vi.fn(),
   moveBatchStock: vi.fn(),
   findBatch: vi.fn(),
+  restore: vi.fn(),
 }));
 
 vi.mock('@/domains/app/sub-domains/medical/medicines/medicines.repository.js', () => ({
@@ -11,6 +12,7 @@ vi.mock('@/domains/app/sub-domains/medical/medicines/medicines.repository.js', (
     lockSellableBatches = mocks.lockSellableBatches;
     moveBatchStock = mocks.moveBatchStock;
     findBatch = mocks.findBatch;
+    restore = mocks.restore;
   },
 }));
 vi.mock('@/domains/app/sub-domains/patients/patients.rules.js', () => ({
@@ -24,7 +26,8 @@ import {
   unitSellingRate,
 } from '@/domains/app/sub-domains/medical/medicines/medicines.stock.js';
 
-const CONTEXT = { organizationId: 1, userId: 2 } as never;
+const onBroughtBack = vi.fn();
+const CONTEXT = { organizationId: 1, userId: 2, onBroughtBack } as never;
 const MEDICINE = { id: 7, name: 'Azelaic 20%' } as never;
 
 /** A sellable batch as the repository answers it (already in draw order). */
@@ -45,7 +48,7 @@ function batch(id: number, batchNumber: string, quantity: number) {
 describe('drawMedicineFromBatches', () => {
   beforeEach(() => {
     for (const mock of Object.values(mocks)) mock.mockReset();
-    mocks.moveBatchStock.mockResolvedValue({ quantity: 0 });
+    mocks.moveBatchStock.mockResolvedValue({ medicineId: 7, isDeleted: false });
   });
 
   it("reads only this month's and later batches, locked", async () => {
@@ -55,6 +58,7 @@ describe('drawMedicineFromBatches', () => {
 
     expect(mocks.lockSellableBatches).toHaveBeenCalledWith({
       medicineId: 7,
+      organizationId: 1,
       monthStart: '2026-10-01',
     });
   });
@@ -121,6 +125,39 @@ describe('moveMedicineBatch', () => {
     await moveMedicineBatch({ context: CONTEXT, batchId: 1, change: 0 });
 
     expect(mocks.moveBatchStock).not.toHaveBeenCalled();
+  });
+
+  it('brings a deleted medicine back with the packs added to it, and says so', async () => {
+    mocks.moveBatchStock.mockResolvedValue({ medicineId: 7, isDeleted: true });
+    mocks.restore.mockResolvedValue({ id: 7, public_id: 'med_back' });
+
+    await moveMedicineBatch({ context: CONTEXT, batchId: 1, change: 2 });
+
+    expect(mocks.restore).toHaveBeenCalledWith(7, 2);
+    expect(onBroughtBack).toHaveBeenCalledWith({ resource: 'medicine', publicId: 'med_back' });
+  });
+
+  it('leaves a live medicine, and one nothing is added to, as they are', async () => {
+    mocks.moveBatchStock.mockResolvedValueOnce({ medicineId: 7, isDeleted: false });
+    mocks.moveBatchStock.mockResolvedValueOnce({ medicineId: 7, isDeleted: true });
+
+    await moveMedicineBatch({ context: CONTEXT, batchId: 1, change: 2 });
+    await moveMedicineBatch({ context: CONTEXT, batchId: 1, change: -2 });
+
+    expect(mocks.restore).not.toHaveBeenCalled();
+  });
+
+  it('refuses with record_restore_conflict when the name was taken, and passes other errors on', async () => {
+    mocks.moveBatchStock.mockResolvedValue({ medicineId: 7, isDeleted: true });
+    mocks.restore.mockRejectedValueOnce(Object.assign(new Error('taken'), { code: '23505' }));
+    await expect(
+      moveMedicineBatch({ context: CONTEXT, batchId: 1, change: 2 }),
+    ).rejects.toMatchObject({ reason: 'record_restore_conflict' });
+
+    mocks.restore.mockRejectedValueOnce(new Error('connection lost'));
+    await expect(moveMedicineBatch({ context: CONTEXT, batchId: 1, change: 2 })).rejects.toThrow(
+      'connection lost',
+    );
   });
 
   it('answers a take the batch cannot cover with not_enough_stock and what it has', async () => {

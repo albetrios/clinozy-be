@@ -315,7 +315,8 @@ async function receiveLine(options: {
   if (existing) {
     await medicinesRepository.updateBatch({ id: batchId, values: details, userId: context.userId });
   }
-  const medicine = await medicinesRepository.findById(line.medicine_id);
+  // Deleted since the order too: the packs that came bring it back, counted in its units.
+  const medicine = await medicinesRepository.findById(line.medicine_id, { includeDeleted: true });
   const unitsPerPack = Number(medicine?.units_per_pack ?? 1);
   await moveMedicineBatch({
     context,

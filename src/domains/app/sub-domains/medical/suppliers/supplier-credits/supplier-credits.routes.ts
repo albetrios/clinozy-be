@@ -108,7 +108,7 @@ export function supplierCreditsRoutes(service: SupplierCreditsService): FastifyP
         schema: {
           summary: 'Void a supplier credit',
           description:
-            "Voids a credit with why: `reason` (mistake, wrong_quantity, supplier_refused, other) and a `note`, required for other. Its packs go back into their batch (past 9999 a 409 `batch_full`) and the credit comes off the supplier's orders — they are due again, and the supplier's other live credits are applied again oldest first, so what the store owes the supplier rises by the credit's amount. Another supplier's credit is a 404. Undo with restore. Requires medicine:delete.",
+            "Voids a credit with why: `reason` (mistake, wrong_quantity, supplier_refused, other) and a `note`, required for other. Its packs go back into their batch (past 9999 a 409 `batch_full`; a medicine deleted since comes back, a 409 `record_restore_conflict` when another one has its name) and the credit comes off the supplier's orders — they are due again, and the supplier's other live credits are applied again oldest first, so what the store owes the supplier rises by the credit's amount. Another supplier's credit is a 404. Undo with restore. Requires medicine:delete.",
           tags: ['Medical store'],
           params: supplierCreditsIdParamsDto,
           querystring: voidSupplierCreditQueryDto,

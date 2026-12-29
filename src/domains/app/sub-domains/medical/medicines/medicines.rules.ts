@@ -17,6 +17,7 @@ import {
 } from './medicines.dto.js';
 import type { MedicineBatchValues, MedicinesRepository } from './medicines.repository.js';
 import { medicines } from './medicines.schema.js';
+import { medicineStockLevel } from './medicines.serializer.js';
 import { moveMedicineBatch } from './medicines.stock.js';
 
 /** What a save writes after the medicine row: its batches and prices, when sent (MD13). */
@@ -114,15 +115,43 @@ async function resolveSaveSuppliers(options: {
   return ids;
 }
 
+/**
+ * MD13: a save's batches, a kept one without the supplier it already has — who a batch was bought
+ * from is checked when it changes, so one deleted since never blocks a new count.
+ */
+async function withoutKeptSuppliers(options: {
+  repository: MedicinesRepository;
+  medicineId: number;
+  batches: readonly MedicineBatchInput[];
+}): Promise<MedicineBatchInput[]> {
+  const bought = await options.repository.findBatchSuppliers(options.medicineId);
+  return options.batches.map((batch) => {
+    if (!(batch.id && batch.supplier_id) || bought.get(batch.id) !== batch.supplier_id) {
+      return batch;
+    }
+    const { supplier_id: _kept, ...rest } = batch;
+    return rest;
+  });
+}
+
 /** Takes the batches and prices out of a save's values and keeps them for `afterWrite`. */
 async function holdBatchesAndPrices({
+  repository,
+  medicineId,
   values,
   context,
 }: {
+  repository: MedicinesRepository;
+  /** The medicine changed; none on a create. */
+  medicineId?: number;
   values: Record<string, unknown>;
   context: BaseRecordWriteContext;
 }): Promise<void> {
-  const batches = values.batches as MedicineBatchInput[] | undefined;
+  const sent = values.batches as MedicineBatchInput[] | undefined;
+  const batches =
+    sent && medicineId !== undefined
+      ? await withoutKeptSuppliers({ repository, medicineId, batches: sent })
+      : sent;
   const prices = values.supplier_prices as MedicineSupplierPriceInput[] | undefined;
   delete values.batches;
   delete values.supplier_prices;
@@ -315,7 +344,13 @@ async function decorateMedicines(options: {
       purchase_rate: toAmount(batch.purchase_rate),
       mrp: toAmount(batch.mrp),
     }));
-    const nearest = ownBatches.find((batch) => !batch.is_expired);
+    const sellable = ownBatches.filter((batch) => !batch.is_expired);
+    // What can be sold decides the level (MD5): expired packs stay in `quantity` until written off.
+    output.stock_level = medicineStockLevel({
+      quantity: sellable.reduce((total, batch) => total + batch.quantity, 0),
+      min_stock: Number(output.min_stock),
+    });
+    const nearest = sellable[0];
     output.nearest_expiry = nearest
       ? { expiry_month: nearest.expiry_month.slice(0, 7), batch_number: nearest.batch_number }
       : null;
@@ -336,10 +371,9 @@ async function decorateMedicines(options: {
       best && mrp > 0 ? roundToPaise(((mrp - (toAmount(best.rate) ?? 0)) / mrp) * 100) : null;
     const manufacturer = output.manufacturer as { id: string } | null;
     const manufacturerId = manufacturer ? manufacturerIds.get(manufacturer.id) : undefined;
+    // One deleted since is none (a medicine undone after its maker went), never a nameless one.
     output.manufacturer =
-      manufacturerId === undefined
-        ? manufacturer
-        : (manufacturerRows.get(manufacturerId) ?? manufacturer);
+      manufacturerId === undefined ? null : (manufacturerRows.get(manufacturerId) ?? null);
   }
 }
 
@@ -378,7 +412,7 @@ export function createMedicinesRules(repository: MedicinesRepository): BaseRecor
       values.is_quick ??= false;
       if (values.is_quick === true) values.mrp ??= 0;
       assertMedicineComplete(values);
-      await holdBatchesAndPrices({ values, context });
+      await holdBatchesAndPrices({ repository, values, context });
     },
     prepareUpdate: async (values, existing, context) => {
       const merged = { ...existing, ...values };
@@ -391,7 +425,7 @@ export function createMedicinesRules(repository: MedicinesRepository): BaseRecor
       ) {
         values.is_quick = false;
       }
-      await holdBatchesAndPrices({ values, context });
+      await holdBatchesAndPrices({ repository, medicineId: existing.id, values, context });
     },
     prepareRemove: (existing) => {
       if (Number(existing.quantity) > 0) {

@@ -14,7 +14,7 @@ import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
  * docs/reviews/launch-confidence-plan-2026-10-09.md; routes-final 11.H, MD5, MD14, MD20, MD21):
  * a sale draws from the unexpired batches, earliest expiry first and the older batch on a tie —
  * a batch of this month still sells, an expired one never does and never counts as stock — at
- * the medicine's near-expiry discount unless one is sent; a return puts each line back into the
+ * no near-expiry discount on packs that are not near expiry (medical-edge-cases has those that are); a return puts each line back into the
  * batch it came from, and a sale with a return is never voided.
  */
 describe('Medical store — batches, sales and returns (MD5, MD21)', () => {
@@ -123,9 +123,9 @@ describe('Medical store — batches, sales and returns (MD5, MD21)', () => {
     await flow.expect(200, 'sell 2', 'POST', '/app/medical-sales', sale(medicine, 2));
     flow.expectValue('the last of B, then E', BATCHES, 'B,E');
     flow.expectValue(
-      "the medicine's discount on every line",
+      "neither is near expiry, so neither takes the medicine's discount",
       '[.data.items[].discount_percent] | map(tostring) | join(",")',
-      '20,20',
+      '0,0',
     );
     await flow.expect(
       200,

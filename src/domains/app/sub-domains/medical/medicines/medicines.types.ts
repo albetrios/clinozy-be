@@ -32,8 +32,9 @@ export interface MedicineSupplierPriceOutput {
  * @remarks
  * - **Notes:** money in rupees, MRP with GST inside and per pack; `quantity`, `min_stock` and
  *   `max_stock` count units — packs while `units_per_pack` is 1; `quantity` is its batches' sum
- *   (MD4); `stock_level`, `price_before_gst` and `needs_details` come from the row, the rest (batches,
- *   prices, nearest expiry, best rate, margin, manufacturer) from the rules' `decorate`.
+ *   (MD4), `stock_level` its unexpired ones'; `price_before_gst` and `needs_details` come from the row,
+ *   the rest (level, batches, prices, nearest expiry, best rate, margin, manufacturer — null once
+ *   deleted) from the rules' `decorate`.
  */
 export interface MedicineOutput {
   id: string;

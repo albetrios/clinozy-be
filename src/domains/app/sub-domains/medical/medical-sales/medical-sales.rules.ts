@@ -105,8 +105,9 @@ async function resolveMemberIds({
 
 /**
  * MD5, MD19: each line's medicine taken from its unexpired batches, earliest expiry first — the
- * invoice's lines, one per batch drawn (its number and id), at the line's discount (the medicine's
- * near-expiry discount unless sent), each carrying the item's description.
+ * invoice's lines, one per batch drawn (its number and id), at the line's discount (unless sent, the
+ * medicine's near-expiry discount on a batch that is near expiry and none on another, MD14), each
+ * carrying the item's description.
  */
 async function drawSaleLines(options: {
   items: CreateMedicalSaleInput['items'];
@@ -129,13 +130,14 @@ async function drawSaleLines(options: {
         messageParams: { line: index + 1 },
       });
     }
-    const discount = item.discount_percent ?? toAmount(medicine.near_expiry_discount_percent) ?? 0;
+    const nearExpiryDiscount = toAmount(medicine.near_expiry_discount_percent) ?? 0;
     const draws = await drawMedicineFromBatches({ context, medicine, quantity: item.quantity });
     for (const draw of draws) {
       lines.push({
         medicine_id: item.medicine_id,
         quantity: draw.quantity,
-        discount_percent: discount,
+        discount_percent:
+          item.discount_percent ?? (draw.batch.is_near_expiry ? nearExpiryDiscount : 0),
         description: item.description ?? null,
         batch_number: draw.batch.batch_number,
         medicine_batch_id: draw.batch.id,
