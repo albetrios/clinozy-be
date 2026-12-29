@@ -345,22 +345,56 @@ async function commitCachedPermissionsIfLockHeld(
   }
 }
 
-/** Claims the recompute lock when it is free; `false` while another caller holds it. Throws when Redis fails. */
+/** Ours, another caller's, or not to be had: Redis does not answer. */
+type RecomputeLockState = 'acquired' | 'held' | 'unavailable';
+
+/** Claims the recompute lock when it is free. A Redis failure is logged and answered `unavailable`. */
 async function tryAcquireRecomputeLock({
   lockKey,
   lockNonce,
 }: {
   lockKey: string;
   lockNonce: string;
-}): Promise<boolean> {
-  const result = await redisConnection.set(
-    lockKey,
-    lockNonce,
-    'EX',
-    PERMISSION_CACHE_RECOMPUTE_LOCK_TTL_SECONDS,
-    'NX',
-  );
-  return result === 'OK';
+}): Promise<RecomputeLockState> {
+  try {
+    const result = await redisConnection.set(
+      lockKey,
+      lockNonce,
+      'EX',
+      PERMISSION_CACHE_RECOMPUTE_LOCK_TTL_SECONDS,
+      'NX',
+    );
+    return result === 'OK' ? 'acquired' : 'held';
+  } catch (error) {
+    logger.warn({ error }, 'permission-cache.lock.acquire.failed');
+    return 'unavailable';
+  }
+}
+
+/**
+ * Waits for the holder's result. A lock found free while nothing is cached means that the holder is
+ * done and its result went under the version from before an invalidation: waiting on would find
+ * nothing, so this caller claims it. Ends early, too, when Redis stops answering.
+ */
+async function waitForHolder({
+  userId,
+  organizationId,
+  lockKey,
+  lockNonce,
+}: {
+  userId: string;
+  organizationId: string;
+  lockKey: string;
+  lockNonce: string;
+}): Promise<{ cached: string[] | null; lock: RecomputeLockState }> {
+  for (let attempt = 0; attempt < STAMPEDE_POLL_ATTEMPTS; attempt++) {
+    await new Promise<void>((resolve) => setTimeout(resolve, PERMISSION_CACHE_STAMPEDE_POLL_MS));
+    const cached = await getCachedPermissions({ userId, organizationId });
+    if (cached !== null) return { cached, lock: 'held' };
+    const lock = await tryAcquireRecomputeLock({ lockKey, lockNonce });
+    if (lock !== 'held') return { cached: null, lock };
+  }
+  return { cached: null, lock: 'held' };
 }
 
 /**
@@ -402,43 +436,22 @@ export async function withPermissionCacheRecomputeLock({
 }): Promise<string[]> {
   const lockKey = buildRecomputeLockKey({ userId, organizationId });
   const lockNonce = randomUUID();
-  let acquiredLock = false;
+  let lock = await tryAcquireRecomputeLock({ lockKey, lockNonce });
   try {
-    try {
-      acquiredLock = await tryAcquireRecomputeLock({ lockKey, lockNonce });
-    } catch (error) {
-      logger.warn({ error }, 'permission-cache.lock.acquire.failed');
-      return await recompute();
+    if (lock === 'held') {
+      const waited = await waitForHolder({ userId, organizationId, lockKey, lockNonce });
+      if (waited.cached !== null) return waited.cached;
+      lock = waited.lock;
     }
-
-    if (!acquiredLock) {
-      for (let attempt = 0; attempt < STAMPEDE_POLL_ATTEMPTS; attempt++) {
-        await new Promise<void>((resolve) =>
-          setTimeout(resolve, PERMISSION_CACHE_STAMPEDE_POLL_MS),
-        );
-        const waiterCached = await getCachedPermissions({ userId, organizationId });
-        if (waiterCached !== null) {
-          return waiterCached;
-        }
-        // The holder is done and nothing is cached: its result went under the version from before
-        // an invalidation. Waiting on would find nothing, so this caller becomes the holder.
-        try {
-          acquiredLock = await tryAcquireRecomputeLock({ lockKey, lockNonce });
-        } catch (error) {
-          // Redis went away while waiting: nothing will be cached, so read it from Postgres now.
-          logger.warn({ error }, 'permission-cache.lock.acquire.failed');
-          return await recompute();
-        }
-        if (acquiredLock) break;
-      }
-    }
+    // Nothing will be cached without Redis, so read it from Postgres now.
+    if (lock === 'unavailable') return await recompute();
 
     const doubleCheck = await getCachedPermissions({ userId, organizationId });
     if (doubleCheck !== null) {
       return doubleCheck;
     }
 
-    if (!acquiredLock) {
+    if (lock === 'held') {
       // audit-#9: a waiter polled out the full budget without the cache populating
       // (lock holder dead or recompute slower than the lock TTL) and is now doing
       // its own uncached recompute. Surface it so a real stampede is observable
@@ -475,7 +488,7 @@ export async function withPermissionCacheRecomputeLock({
     }
     return fresh;
   } finally {
-    if (acquiredLock) {
+    if (lock === 'acquired') {
       try {
         await redisConnection.eval(
           PERMISSION_CACHE_RELEASE_LOCK_IF_HELD_LUA,

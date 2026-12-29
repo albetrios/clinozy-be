@@ -223,11 +223,10 @@ export class MemberRolePermissionService {
         return write({ roleId: role.id, userId: userId ?? null, currentCodes });
       },
     });
-    if (isUnchanged?.(result)) return result;
     // sec-R11: invalidate AFTER the write transaction commits. Doing it inside the transaction
     // (pre-commit) left a race where a concurrent permission recompute read the old committed set
     // and re-cached it, so a downgraded/removed member kept access until the cache TTL.
-    await invalidateOrganizationPermissions(organization_public_id);
+    if (!isUnchanged?.(result)) await invalidateOrganizationPermissions(organization_public_id);
     return result;
   }
 }
