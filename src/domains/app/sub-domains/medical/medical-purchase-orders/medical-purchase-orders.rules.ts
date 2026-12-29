@@ -221,6 +221,11 @@ async function resolveLines(options: {
   const kept = await resolveRecordPublicIds({ table: medicines, ids: keptMedicineIds });
   const keptIds = new Map([...kept].map(([id, publicId]) => [publicId, id]));
   const isKept = takeAsListed(keptMedicineIds.map((id) => kept.get(id)));
+  const listedId = (publicId: string): number | undefined => {
+    const live = ids.get(publicId);
+    if (live !== undefined) return live;
+    return isKept(publicId) ? keptIds.get(publicId) : undefined;
+  };
   const medicineIds: number[] = [];
   for (const [index, item] of items.entries()) {
     const medicineId =
@@ -235,8 +240,7 @@ async function resolveLines(options: {
             }).toFixed(2),
             context,
           })
-        : (ids.get(item.medicine_id) ??
-          (isKept(item.medicine_id) ? keptIds.get(item.medicine_id) : undefined));
+        : listedId(item.medicine_id);
     if (medicineId === undefined) {
       throw fieldValidationError({
         field: 'items',
