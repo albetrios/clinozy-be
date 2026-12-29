@@ -42,12 +42,16 @@ What the store orders from its suppliers — ordered, then received into batches
   reasons); once received it is read-only (`409 transition_not_allowed`) — but a change of `note`
   alone (change-pharmacy-record-fields D10).
 - **Receive** moves each ticked line into its batch — `(quantity + free_quantity) ×` the
-  medicine's `units_per_pack` units, with the line's `mrp` on the batch when it has one (D5, D8) —
-  refreshes the supplier's price, sets the total to the received lines' and applies the
+  medicine's `units_per_pack` units, with the line's `mrp` on the batch when it has one (D5, D8) and
+  what a pack cost, GST included, as its rate (fix-medicine-stock-returns MS7) — refreshes the
+  supplier's price with the same cost, sets the total to the received lines' and applies the
   supplier's open credits.
 - **Goods not ordered (MD26):** receive's lines without `id` — a medicine or a quick one added as
   typed, its quantity, free packs and rate — become received lines of the order (at most 50), with
-  their batch and price like an ordered line.
+  their batch and price like an ordered line. Unless sent, their GST is the order's: on top when every
+  ordered line has it on top; an ordered medicine takes its own line's GST (MS10).
+- **An order changed meanwhile (MS11):** receive takes `expected_updated_at`; an order changed since,
+  or a line id a save has replaced, is a `409 record_changed` and nothing is received.
 - **The supplier on every order** carries its name, phone and GSTIN — a deleted supplier's too —
   for the PO sheet (MD30 (c)).
 - **`due_amount`** = total − paid − credited once received; payments move `paid_amount`.

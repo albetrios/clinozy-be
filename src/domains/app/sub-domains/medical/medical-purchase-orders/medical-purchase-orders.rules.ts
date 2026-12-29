@@ -12,13 +12,20 @@ import { computeInvoiceAmounts } from '@/domains/app/sub-domains/billing/invoice
 import { MEDICINE_DEFAULT_GST_PERCENT } from '@/domains/app/sub-domains/medical/medicines/medicines.constants.js';
 import { MedicinesRepository } from '@/domains/app/sub-domains/medical/medicines/medicines.repository.js';
 import { medicines } from '@/domains/app/sub-domains/medical/medicines/medicines.schema.js';
-import { moveMedicineBatch } from '@/domains/app/sub-domains/medical/medicines/medicines.stock.js';
+import {
+  moveMedicineBatch,
+  packCost,
+} from '@/domains/app/sub-domains/medical/medicines/medicines.stock.js';
 import { applySupplierCredits } from '@/domains/app/sub-domains/medical/suppliers/supplier-credits/supplier-credits.ledger.js';
 import { SuppliersRepository } from '@/domains/app/sub-domains/medical/suppliers/suppliers.repository.js';
 import { organizationToday } from '@/domains/app/sub-domains/patients/patients.rules.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
-import { paiseOf, toAmount } from '@/shared/utils/validation/record-fields.util.js';
+import {
+  assertRecordNotChangedSince,
+  paiseOf,
+  toAmount,
+} from '@/shared/utils/validation/record-fields.util.js';
 import {
   MEDICAL_PURCHASE_ORDER_DEFAULT_EXPIRY_MONTHS,
   MEDICAL_PURCHASE_ORDER_ITEMS_MAX,
@@ -80,7 +87,7 @@ async function assertOrderDate({
 
 /**
  * MD15: "add as typed" — the live medicine of that name, else a quick one at MRP 0 with the
- * supplier's first manufacturer, the line's rate its supplier price.
+ * supplier's first manufacturer, the line's cost of a pack (GST included, MS7) its supplier price.
  */
 async function quickMedicineId(options: {
   name: string;
@@ -151,20 +158,55 @@ function purchaseLineMoney(options: {
   };
 }
 
+/** The GST an order was made with: on top of its rates or inside them, and each medicine's first line. */
+interface OrderGst {
+  isInclusive: boolean;
+  byMedicine: ReadonlyMap<number, { percent: number; isInclusive: boolean }>;
+}
+
+/**
+ * MS10 (fix-medicine-stock-returns): the GST goods that were not ordered take from their order — on
+ * top when every ordered line has it on top, else inside the rate (as the order's form reads it),
+ * and all of the ordered line's GST for a medicine that is on the order.
+ */
+function orderGst(lines: readonly MedicalPurchaseOrderItemRow[]): OrderGst {
+  return {
+    isInclusive: lines.length === 0 || lines.some((line) => line.is_gst_inclusive),
+    // The first line of a medicine wins, as the form fills it in
+    byMedicine: new Map(
+      [...lines]
+        .reverse()
+        .map((line) => [
+          line.medicine_id,
+          { percent: line.gst_percent, isInclusive: line.is_gst_inclusive },
+        ]),
+    ),
+  };
+}
+
 /**
  * MD15, PG3–PG5: a save's lines — each medicine live here (or added as typed; one the saved order
  * already names stays, deleted since or not — receiving it brings it back), its GST rate the one
  * sent or else the medicine's, inclusive unless sent otherwise, its amounts the invoice
- * calculation's.
+ * calculation's. A line not ordered takes both from its order first (MS10).
  */
 async function resolveLines(options: {
   items: readonly MedicalPurchaseOrderItemInput[];
   supplierId: number;
   /** The medicines of the saved order's lines, on a change. */
   keptMedicineIds?: readonly number[];
+  /** The GST of a line that sends none (MS10) — a line not ordered takes its order's. */
+  gst?: OrderGst;
   context: BaseRecordWriteContext;
 }): Promise<MedicalPurchaseOrderItemValues[]> {
   const { items, context } = options;
+  const isInclusive = (line: { item: MedicalPurchaseOrderItemInput; medicineId?: number }) =>
+    line.item.is_gst_inclusive ??
+    (line.medicineId === undefined
+      ? undefined
+      : options.gst?.byMedicine.get(line.medicineId)?.isInclusive) ??
+    options.gst?.isInclusive ??
+    true;
   const ids = await resolveRecordIds({
     table: medicines,
     organizationId: context.organizationId,
@@ -182,7 +224,11 @@ async function resolveLines(options: {
         ? await quickMedicineId({
             name: item.new_medicine_name!,
             supplierId: options.supplierId,
-            rate: item.rate.toFixed(2),
+            rate: packCost({
+              rate: item.rate,
+              gstPercent: item.gst_percent ?? MEDICINE_DEFAULT_GST_PERCENT,
+              isGstInclusive: isInclusive({ item }),
+            }).toFixed(2),
             context,
           })
         : ids.get(item.medicine_id);
@@ -200,8 +246,9 @@ async function resolveLines(options: {
     const medicineId = medicineIds[index] as number;
     const gstPercent =
       item.gst_percent ??
+      options.gst?.byMedicine.get(medicineId)?.percent ??
       Number(named.get(medicineId)?.gst_percent ?? MEDICINE_DEFAULT_GST_PERCENT);
-    const isGstInclusive = item.is_gst_inclusive ?? true;
+    const isGstInclusive = isInclusive({ item, medicineId });
     return {
       line_number: index + 1,
       medicine_id: medicineId,
@@ -264,6 +311,7 @@ async function holdLines(options: {
   const items = values.items as MedicalPurchaseOrderItemInput[] | undefined;
   delete values.items;
   if (items === undefined) return;
+  await medicinesRepository.markCostsWithGst();
   const lines = await resolveLines({
     items,
     supplierId: options.supplierId,
@@ -288,8 +336,8 @@ function defaultExpiryMonth(orderDate: string): string {
 
 /**
  * MD16: one received line goes into its batch — a new one, or the medicine's batch of that number
- * (another expiry is a 409 `record_already_exists`), its rate now this line's and its MRP the
- * line's when the line has one (D8) — and adds the packs that came (free ones included,
+ * (another expiry is a 409 `record_already_exists`), its rate now what a pack of this line cost,
+ * GST included (MS7), and its MRP the line's when the line has one (D8) — and adds the packs that came (free ones included,
  * feat-short-delivery), as units (× the medicine's units per pack, D5); the supplier's price
  * follows. Returns the batch id.
  */
@@ -305,8 +353,13 @@ async function receiveLine(options: {
 }): Promise<number> {
   const { order, line, context } = options;
   const supplierId = order.supplier_id as number;
+  const cost = packCost({
+    rate: Number(line.rate),
+    gstPercent: line.gst_percent,
+    isGstInclusive: line.is_gst_inclusive,
+  }).toFixed(2);
   const details = {
-    purchase_rate: line.rate,
+    purchase_rate: cost,
     supplier_id: supplierId,
     medical_purchase_order_id: order.id,
     ...(options.mrp === null ? {} : { mrp: options.mrp }),
@@ -347,7 +400,7 @@ async function receiveLine(options: {
     medicineId: line.medicine_id,
     supplierId,
     organizationId: context.organizationId,
-    rate: line.rate,
+    rate: cost,
   });
   return batchId;
 }
@@ -450,19 +503,19 @@ async function receiveOrderLine(options: {
 
 /**
  * MD26: goods that came but were not ordered — added after the order's last line (a listed
- * medicine, or a quick one added as typed), the order holding at most 50 lines.
+ * medicine, or a quick one added as typed), with the order's GST (MS10), the order holding at most
+ * 50 lines.
  */
 async function addUnorderedLines(options: {
   repository: MedicalPurchaseOrdersRepository;
   order: BaseRecordRow;
-  orderedCount: number;
-  lastLineNumber: number;
+  ordered: readonly MedicalPurchaseOrderItemRow[];
   items: readonly MedicalPurchaseOrderItemInput[];
   context: BaseRecordWriteContext;
 }): Promise<MedicalPurchaseOrderItemRow[]> {
-  const { repository, order, items, context } = options;
+  const { repository, order, ordered, items, context } = options;
   if (items.length === 0) return [];
-  if (options.orderedCount + items.length > MEDICAL_PURCHASE_ORDER_ITEMS_MAX) {
+  if (ordered.length + items.length > MEDICAL_PURCHASE_ORDER_ITEMS_MAX) {
     throw fieldValidationError({
       field: 'items',
       messageKey: 'errors:validation.medicalPurchaseOrderTooManyLines',
@@ -472,14 +525,16 @@ async function addUnorderedLines(options: {
   const lines = await resolveLines({
     items,
     supplierId: order.supplier_id as number,
+    gst: orderGst(ordered),
     context,
   });
+  const lastLineNumber = ordered.at(-1)?.line_number ?? 0;
   return repository.insertItems({
     orderId: order.id,
     organizationId: context.organizationId,
     lines: lines.map((line, index) => ({
       ...line,
-      line_number: options.lastLineNumber + index + 1,
+      line_number: lastLineNumber + index + 1,
     })),
   });
 }
@@ -488,13 +543,20 @@ async function addUnorderedLines(options: {
  * MD16, MD26: "Receive goods" — each ordered line ticked (default) goes into its batch, and goods
  * that came but were not ordered become received lines of the order; the order is received, its
  * total the received lines', the bill number may come with the goods, and the supplier's open
- * credits are applied.
+ * credits are applied. An order changed since it was opened is a 409 `record_changed` (MS11).
  */
 async function receiveOrder(input: BaseRecordActionInput): Promise<BaseRecordRow> {
   const { existing: order, context } = input;
   const repository = input.repository as MedicalPurchaseOrdersRepository;
   assertNotReceived({ existing: order, action: 'receive' });
   const body = parseWithSchema({ schema: ReceiveMedicalPurchaseOrderDto, data: input.input });
+  // MS11: a receive of an order someone changed since it was opened is refused, never guessed
+  await assertRecordNotChangedSince({
+    row: { updated_at: order.updated_at, updated_by_user_id: null },
+    expected: body.expected_updated_at,
+    resolveUserPublicId: () => Promise.resolve(null),
+  });
+  await medicinesRepository.markCostsWithGst();
   const lines = await repository.lockItems(order.id);
   const sent = new Map<string, ReceivedLineChoice>();
   const unordered: (MedicalPurchaseOrderItemInput & ReceivedLineChoice)[] = [];
@@ -502,45 +564,29 @@ async function receiveOrder(input: BaseRecordActionInput): Promise<BaseRecordRow
     if ('id' in item) sent.set(item.id, item);
     else unordered.push(item);
   }
-  const unknown = [...sent.keys()].find((id) => !lines.some((line) => line.public_id === id));
-  if (unknown !== undefined) {
-    throw fieldValidationError({
-      field: 'items',
-      messageKey: 'errors:validation.medicalPurchaseOrderItemNotOnOrder',
-      messageParams: { id: unknown },
-    });
+  // A save replaces the lines, so an id that is gone is a change too (a page that sends no version)
+  if ([...sent.keys()].some((id) => !lines.some((line) => line.public_id === id))) {
+    throw new ConflictError('errors:medicalPurchaseOrderChanged').withReason('record_changed');
   }
   const added = await addUnorderedLines({
     repository,
     order,
-    orderedCount: lines.length,
-    lastLineNumber: lines.at(-1)?.line_number ?? 0,
+    ordered: lines,
     items: unordered,
     context,
   });
   let totals: OrderTotalsPaise = { taxable: 0, gst: 0, amount: 0 };
-  for (const line of lines) {
+  const arriving = [
+    ...lines.map((line) => ({ line, choice: sent.get(line.public_id) })),
+    ...added.map((line, index) => ({ line, choice: { ...unordered[index], is_received: true } })),
+  ];
+  await medicinesRepository.lockForReceipt([
+    ...new Set(arriving.map(({ line }) => line.medicine_id)),
+  ]);
+  for (const { line, choice } of arriving) {
     totals = addLine({
       totals,
-      line: await receiveOrderLine({
-        repository,
-        order,
-        line,
-        choice: sent.get(line.public_id),
-        context,
-      }),
-    });
-  }
-  for (const [index, line] of added.entries()) {
-    totals = addLine({
-      totals,
-      line: await receiveOrderLine({
-        repository,
-        order,
-        line,
-        choice: { ...unordered[index], is_received: true },
-        context,
-      }),
+      line: await receiveOrderLine({ repository, order, line, choice, context }),
     });
   }
   if (totals.amount === 0) {

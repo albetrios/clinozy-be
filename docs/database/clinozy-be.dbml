@@ -1623,10 +1623,12 @@ Table app.supplier_credits {
   medicine_batch_id bigint [not null]
   medicine_id bigint [not null]
   organization_id bigint [not null]
+  pack_rate numeric(12, 2)
   public_id varchar(28) [not null]
   quantity int [not null]
   rate numeric(12, 2) [not null]
   supplier_id bigint [not null]
+  units_per_pack smallint
   updated_at timestamptz [not null]
   updated_by_user_id bigint
 }

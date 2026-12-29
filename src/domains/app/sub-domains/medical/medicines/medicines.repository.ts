@@ -1,5 +1,8 @@
 import { and, asc, eq, gt, gte, inArray, isNull, not, or, sql, type SQL } from 'drizzle-orm';
-import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import {
+  getRequestDatabase,
+  setLocalDatabaseConfig,
+} from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   BaseRecordRepository,
@@ -224,6 +227,27 @@ export class MedicinesRepository extends BaseRecordRepository {
     return new Map(rows.map((row) => [row.batch_id, row.supplier_id]));
   }
 
+  /**
+   * MS23 (fix-medicine-stock-returns): makes a receipt of goods wait for another of the same
+   * medicines — every batch, then every medicine, in one order (a sale too takes a batch first).
+   */
+  async lockForReceipt(medicineIds: number[]): Promise<void> {
+    if (medicineIds.length === 0) return;
+    const database = getRequestDatabase();
+    await database
+      .select({ id: medicine_batches.id })
+      .from(medicine_batches)
+      .where(inArray(medicine_batches.medicine_id, medicineIds))
+      .orderBy(asc(medicine_batches.medicine_id), asc(medicine_batches.id))
+      .for('update');
+    await database
+      .select({ id: medicines.id })
+      .from(medicines)
+      .where(inArray(medicines.id, medicineIds))
+      .orderBy(asc(medicines.id))
+      .for('update');
+  }
+
   /** One batch (any medicine of the organization), or null. */
   async findBatch(batchId: number): Promise<MedicineBatchRow | null> {
     const rows = await getRequestDatabase()
@@ -434,6 +458,36 @@ export class MedicinesRepository extends BaseRecordRepository {
         organization_id: options.organizationId,
       })),
     );
+  }
+
+  /**
+   * MS14 (fix-medicine-stock-returns): tells the previous-release trigger that this transaction writes
+   * what a pack cost, GST included, itself. Goes with the trigger (docs/reference/data/migrations.md).
+   */
+  async markCostsWithGst(): Promise<void> {
+    await setLocalDatabaseConfig({
+      databaseHandle: getRequestDatabase(),
+      key: 'app.medicine_costs_with_gst',
+      value: 'on',
+    });
+  }
+
+  /** What one supplier charges for a pack of a medicine, or null when it has no price (MS8). */
+  async findSupplierRate(options: {
+    medicineId: number;
+    supplierId: number;
+  }): Promise<string | null> {
+    const rows = await getRequestDatabase()
+      .select({ rate: medicine_supplier_prices.rate })
+      .from(medicine_supplier_prices)
+      .where(
+        and(
+          eq(medicine_supplier_prices.medicine_id, options.medicineId),
+          eq(medicine_supplier_prices.supplier_id, options.supplierId),
+        ),
+      )
+      .limit(1);
+    return rows[0]?.rate ?? null;
   }
 
   /** MD16: a received line refreshes what its supplier charges for the medicine. */
