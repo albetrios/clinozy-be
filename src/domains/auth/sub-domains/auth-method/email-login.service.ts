@@ -82,6 +82,16 @@ function emailCodeSendCooldownKey(email: string): string {
 }
 
 /**
+ * The refusal of a wrong, spent or expired emailed code. Its reason lets the website say it in the
+ * person's language, one this server may not have.
+ */
+function invalidVerificationCodeError(): UnauthorizedError {
+  return new UnauthorizedError('errors:invalidOrExpiredVerificationCode').withReason(
+    'verification_code_invalid',
+  );
+}
+
+/**
  * Issues and verifies email **verification codes** (alphanumeric) for the unified passwordless
  * login + auto-signup flow (`POST /auth/email/send-code` + `POST /auth/email/login`).
  *
@@ -417,7 +427,7 @@ export class EmailLoginService {
     const user = await this.userService.findByEmail(normalizedEmail);
     if (!user) {
       await enforceMinimumDuration({ startedAtMillis });
-      throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
+      throw invalidVerificationCodeError();
     }
 
     const attemptKey = emailCodeVerifyAttemptKey({ userPublicId: user.public_id, flow: 'login' });
@@ -428,7 +438,7 @@ export class EmailLoginService {
     });
     if (attempts > VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS) {
       await enforceMinimumDuration({ startedAtMillis });
-      throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
+      throw invalidVerificationCodeError();
     }
 
     // First successful completion for an as-yet-unverified account: the email is about to be proven,
@@ -458,7 +468,7 @@ export class EmailLoginService {
                 code: parsed.code,
               }),
             );
-            if (!record) throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
+            if (!record) throw invalidVerificationCodeError();
             // Single-use across the whole concurrent set: redeeming any one code invalidates the rest
             // (the just-consumed row already has used_at, so it is excluded by the isNull filter).
             await this.verificationTokenRepository.invalidateAllForUser(
@@ -583,7 +593,7 @@ export class EmailLoginService {
       ttlSeconds: VERIFICATION_CODE_TTL_MINUTES * 60,
     });
     if (attempts > VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS) {
-      throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
+      throw invalidVerificationCodeError();
     }
     // Consume the code and invalidate the person's other live codes in ONE pinned transaction, as the
     // sign-in does: a failure between the two would leave the other codes live, and outside a
@@ -611,7 +621,7 @@ export class EmailLoginService {
           },
         }),
     });
-    if (!isRedeemed) throw new UnauthorizedError('errors:invalidOrExpiredVerificationCode');
+    if (!isRedeemed) throw invalidVerificationCodeError();
     // Clear the step-up attempt counter so a later legitimate step-up is not pre-throttled.
     await this.clearVerifyAttemptCounter({ userPublicId: user.public_id, flows: ['step_up'] });
     await this.releaseSendCooldown(user.email);

@@ -30,6 +30,7 @@ const FORBIDDEN_FIELDS = [
   'password_hash',
   'token_hash',
   'refresh_token_hash',
+  'previous_refresh_token_hash',
   'key_hash',
   'encrypted_secret',
   'email_hash',

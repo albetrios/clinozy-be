@@ -154,7 +154,8 @@ export async function completeOAuthUserSession(parameters: {
             if (isDisposableEmailBlocked(normalizedEmail)) {
               throw new ForbiddenError('errors:disposableEmail').withReason('disposable_email');
             }
-            const nameParts = profile.name?.split(' ') ?? [];
+            // A provider may send spaces for a name: none is stored, never an empty one.
+            const nameParts = profile.name?.split(/\s+/).filter(Boolean) ?? [];
             resolvedUser = await userService.createFromOAuth(
               omitUndefined({
                 email: normalizedEmail,
