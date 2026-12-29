@@ -32,7 +32,12 @@ import {
   seedPermissions,
 } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { organization_settings } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.schema.js';
-import { UPLOAD_PERMISSIONS } from '@/domains/upload/upload.permissions.js';
+import {
+  RECORD_FILE_WRITER_CODES,
+  UPLOAD_PERMISSIONS,
+} from '@/domains/upload/upload.permissions.js';
+import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { appRolePresets } from '@/domains/app/app-role-presets.js';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 
@@ -751,6 +756,166 @@ describe('Upload Domain — Integration', () => {
       expect(refused.statusCode, refused.body).toBe(403);
       const allowed = await requestOrganizationLogo(token, organization.public_id);
       expect(allowed.statusCode, allowed.body).toBe(200);
+    });
+  });
+
+  describe('a file for a clinic record needs only the right to add one there (iteration 4, bug 16)', () => {
+    async function clinicWith(options: { codes: readonly string[]; mfaRequired?: boolean }) {
+      const codes = [...options.codes];
+      await seedPermissions([
+        ...new Set([
+          ...codes,
+          UPLOAD_PERMISSIONS.UPLOAD_MANAGE,
+          ...RECORD_FILE_WRITER_CODES.flat(),
+        ]),
+      ]);
+      const member = await createTestUser();
+      const organization = await createTestOrganization({ ownerUserId: member.id });
+      await getOperatorDatabase()
+        .insert(organization_settings)
+        .values({
+          organization_id: organization.id,
+          security_policy: { mfa_required: options.mfaRequired ?? false },
+          default_locale: 'en',
+        });
+      const join = async (userId: number, permissionCodes: string[]) => {
+        const role = await createRoleWithPermissions({
+          organizationId: organization.id,
+          permissionCodes,
+        });
+        await createMembership({ userId, organizationId: organization.id, roleId: role.id });
+      };
+      await join(member.id, codes);
+      const tokenOf = (userPublicId: string) =>
+        generateTestToken({ userId: userPublicId, organizationPublicId: organization.public_id });
+      return { member, organization, join, token: await tokenOf(member.public_id), tokenOf };
+    }
+
+    const send = (options: { token: string; organizationId: string; purpose?: string }) =>
+      injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/uploads'),
+        token: options.token,
+        payload: {
+          purpose: options.purpose ?? 'organization-file',
+          for: 'organization',
+          organization_id: options.organizationId,
+          content_type: 'image/png',
+          file_name: 'report.png',
+          file_size: 1024,
+        },
+        headers: { 'x-idempotency-key': `idem-${randomUUID()}` },
+      });
+    const act = (options: { token: string; id: string; method: 'GET' | 'DELETE' | 'POST' }) =>
+      injectAuthenticated(app, {
+        method: options.method,
+        url: testApiPath(`/uploads/${options.id}${options.method === 'POST' ? '/confirm' : ''}`),
+        token: options.token,
+      });
+    const reasonOf = (response: { json: () => unknown }) =>
+      (response.json() as { error: { reason?: string } }).error.reason;
+
+    const presets = appRolePresets([]).filter((preset) => preset.name !== 'Admin');
+    it.each(presets.map((preset) => [preset.name, preset.permissionCodes] as const))(
+      '%s sends and confirms a file, and nothing more of the uploads',
+      async (_name, codes) => {
+        mockDefaultObjectStorage();
+        const clinic = await clinicWith({ codes });
+        const organizationId = clinic.organization.public_id;
+
+        const sent = await send({ token: clinic.token, organizationId });
+        expect(sent.statusCode, sent.body).toBe(200);
+        const { id } = (sent.json() as { data: { id: string } }).data;
+        const confirmed = await act({ token: clinic.token, id, method: 'POST' });
+        expect(confirmed.statusCode, confirmed.body).toBe(200);
+        expect((confirmed.json() as { data: { status: string } }).data.status).toBe('UPLOADED');
+        // A retry of the confirm whose answer was lost
+        expect((await act({ token: clinic.token, id, method: 'POST' })).statusCode).toBe(200);
+
+        for (const method of ['GET', 'DELETE'] as const) {
+          const refused = await act({ token: clinic.token, id, method });
+          expect(refused.statusCode, refused.body).toBe(403);
+        }
+        const logo = await send({
+          token: clinic.token,
+          organizationId,
+          purpose: 'organization-logo',
+        });
+        expect(logo.statusCode, logo.body).toBe(403);
+        expect(reasonOf(logo)).toBe('missing_permission');
+      },
+    );
+
+    it.each(RECORD_FILE_WRITER_CODES.map((codes) => [codes.join(' + '), codes] as const))(
+      'a role of its own with only %s sends a file',
+      async (_name, codes) => {
+        const clinic = await clinicWith({ codes });
+        const sent = await send({
+          token: clinic.token,
+          organizationId: clinic.organization.public_id,
+        });
+        expect(sent.statusCode, sent.body).toBe(200);
+      },
+    );
+
+    it.each([
+      ['nothing', []],
+      ['only half of the photos right', [APP_PERMISSIONS.PATIENT_UPDATE]],
+      ['only reads', [APP_PERMISSIONS.PATIENT_CLINICAL_RECORD_READ, APP_PERMISSIONS.PAYMENT_READ]],
+    ])('a role with %s is refused', async (_name, codes) => {
+      const clinic = await clinicWith({ codes });
+      const refused = await send({
+        token: clinic.token,
+        organizationId: clinic.organization.public_id,
+      });
+      expect(refused.statusCode, refused.body).toBe(403);
+      expect(reasonOf(refused)).toBe('missing_permission');
+    });
+
+    it("another member's upload is confirmed only with upload:manage", async () => {
+      mockDefaultObjectStorage();
+      const clinic = await clinicWith({ codes: RECORD_FILE_WRITER_CODES[0]! });
+      const sent = await send({
+        token: clinic.token,
+        organizationId: clinic.organization.public_id,
+      });
+      const { id } = (sent.json() as { data: { id: string } }).data;
+
+      const colleague = await createTestUser();
+      await clinic.join(colleague.id, [...RECORD_FILE_WRITER_CODES[0]!]);
+      const refused = await act({
+        token: await clinic.tokenOf(colleague.public_id),
+        id,
+        method: 'POST',
+      });
+      expect(refused.statusCode, refused.body).toBe(403);
+
+      const manager = await createTestUser();
+      await clinic.join(manager.id, [UPLOAD_PERMISSIONS.UPLOAD_MANAGE]);
+      const allowed = await act({
+        token: await clinic.tokenOf(manager.public_id),
+        id,
+        method: 'POST',
+      });
+      expect(allowed.statusCode, allowed.body).toBe(200);
+    });
+
+    it('two-step sign-in is asked for as everywhere, and another clinic is refused', async () => {
+      const clinic = await clinicWith({ codes: RECORD_FILE_WRITER_CODES[0]!, mfaRequired: true });
+      const organizationId = clinic.organization.public_id;
+      const refused = await send({ token: clinic.token, organizationId });
+      expect(refused.statusCode, refused.body).toBe(403);
+      expect(reasonOf(refused)).toBe('mfa_required');
+
+      const verified = await generateTestToken({
+        userId: clinic.member.public_id,
+        organizationPublicId: organizationId,
+        authenticationMethods: [MFA_AUTHENTICATION_METHOD],
+      });
+      expect((await send({ token: verified, organizationId })).statusCode).toBe(200);
+      const other = await createTestOrganization({ ownerUserId: clinic.member.id });
+      const elsewhere = await send({ token: verified, organizationId: other.public_id });
+      expect(elsewhere.statusCode, elsewhere.body).toBe(403);
     });
   });
 });
