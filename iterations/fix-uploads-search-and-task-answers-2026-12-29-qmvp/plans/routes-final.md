@@ -10,8 +10,9 @@ Started from `main` at `54978e8` on branch `fix/uploads-search-and-task-answers`
 | # | Sub-domain | Folder (`src/domains/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Uploads | `upload/` | 0 new, 2 changed | tenancy (permissions) | **final (rev 1, confirmed 2026-12-29)** |
+| 2 | Tasks | `app/sub-domains/tasks/` | 0 new, 1 changed | appointments, check-ins, reviews | **final (rev 2, confirmed 2026-12-29)** |
 
-App total: **0 routes added, 0 removed**; no field changes; no permission code added.
+App total: **0 routes added, 0 removed**; one optional request field added; no permission code added.
 
 ---
 
@@ -56,3 +57,29 @@ Unchanged.
 | 2 | POST | `/uploads/{upload_id}/confirm` | who may call it (1.4) for one's own `organization-file`; anyone else's keeps `upload:manage` |
 
 `GET` and `DELETE /uploads/{upload_id}` are unchanged: `upload:manage`.
+
+---
+
+## 2. Tasks — final (rev 2, confirmed 2026-12-29)
+
+### 2.1 Decisions
+
+UA16 in [decisions.md](decisions.md).
+
+### 2.2 Open questions
+
+None.
+
+### 2.3 Tables and relations
+
+Unchanged.
+
+### 2.4 Permissions
+
+Unchanged: `task:update`.
+
+### 2.5 Routes
+
+| # | Method | Path | Change |
+| --- | --- | --- | --- |
+| 3 | POST | `/app/tasks/{task_id}/resolve` | optional `record_saved` (boolean): with `true`, a task the rules closed by themselves takes `done`, `happy` or `log_check_in` with its words and note instead of a `409 transition_not_allowed` |

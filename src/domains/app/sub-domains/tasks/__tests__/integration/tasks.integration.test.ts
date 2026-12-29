@@ -533,6 +533,47 @@ describe('Tasks — integration (routes-final §10)', () => {
       outcome: 'done',
     });
     flow.expectValue('again: why', REASON, 'transition_not_allowed');
+
+    // The answer's own record closed the task a moment before the answer came (iteration 4, bug 18).
+    const answer = (body: Record<string, unknown>, status: number, label: string) =>
+      flow.expect(status, label, 'POST', `/app/tasks/${callLab}/resolve`, {
+        outcome: 'done',
+        result_text: 'Rebooked',
+        note: 'Prefers mornings',
+        ...body,
+      });
+    await answer({ record_saved: true }, 409, "a person's close is theirs, record saved or not");
+    const closedByTheRules = (isHandled: boolean) => operatorQuery`
+      UPDATE app.tasks SET is_resolved_automatically = true, is_handled_by_clinozy = ${isHandled},
+        resolved_by_membership_id = NULL, result_text = 'Done by the app', note = NULL
+      WHERE public_id = ${callLab}`;
+    await closedByTheRules(true);
+    await answer({ record_saved: true }, 409, 'a step the app took stays its own');
+    await closedByTheRules(false);
+    await answer({}, 409, 'a late answer with no record of its own');
+    await flow.expect(409, 'no answer', 'POST', `/app/tasks/${callLab}/resolve`, {
+      outcome: 'no_answer',
+      record_saved: true,
+    });
+    const atOnce = await Promise.all(
+      [1, 2].map(() =>
+        flow.call('POST', `/app/tasks/${callLab}/resolve`, {
+          outcome: 'done',
+          result_text: 'Rebooked',
+          note: 'Prefers mornings',
+          record_saved: true,
+        }),
+      ),
+    );
+    expect
+      .soft(atOnce.map((each) => each.status).sort(), 'two at once: one is kept')
+      .toEqual([200, 409]);
+    await flow.expect(200, 'the task', 'GET', `/app/tasks/${callLab}`);
+    flow.expectValue(
+      "the member's close, with its words and note",
+      '[.data.status, .data.result_text, .data.note, .data.resolved_by_membership_id, .data.is_resolved_automatically] | map(tostring) | join(",")',
+      `done,Rebooked,Prefers mornings,${frontDesk},false`,
+    );
     await flow.expect(409, 'snooze a done task', 'POST', `/app/tasks/${callLab}/snooze`, {
       snoozed_until: instant(DAY),
     });

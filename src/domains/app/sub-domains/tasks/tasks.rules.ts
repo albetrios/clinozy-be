@@ -69,6 +69,34 @@ function assertNotDone({ existing, action }: { existing: BaseRecordRow; action: 
   }).withReason('transition_not_allowed');
 }
 
+/** The outcomes that write only the task itself — nothing else is made or moved by them. */
+const ANSWER_ONLY_OUTCOMES: readonly TaskOutcome[] = [
+  TASK_OUTCOME.DONE,
+  TASK_OUTCOME.HAPPY,
+  TASK_OUTCOME.LOG_CHECK_IN,
+];
+
+/**
+ * Whether an answer completes a task the rules closed first: the member saved the answer's own
+ * record (`record_saved` — "Rebooked" and its booking), and that very record made the rules close
+ * the task a moment before the answer came. Theirs is then the close, with its words and note. A
+ * task a person closed, or whose step the app took, stays as it is.
+ */
+function completesAutomaticClose(options: {
+  existing: BaseRecordRow;
+  body: ResolveTaskInput;
+}): boolean {
+  const { existing, body } = options;
+  return (
+    body.record_saved === true &&
+    existing.status === TASK_STATUS.DONE &&
+    existing.is_resolved_automatically === true &&
+    existing.is_handled_by_clinozy !== true &&
+    existing.rule_key !== TASK_RULE.CLAIM &&
+    ANSWER_ONLY_OUTCOMES.includes(body.outcome)
+  );
+}
+
 /** TK7, TK9: a rule task is never changed or deleted by hand (`409 rule_task`). */
 function assertMadeByHand(existing: BaseRecordRow): void {
   if ((TASK_HAND_KIND_VALUES as readonly unknown[]).includes(existing.kind)) return;
@@ -394,8 +422,8 @@ async function resolvedValues(options: {
 async function resolveTask(input: BaseRecordActionInput): Promise<BaseRecordRow> {
   const { existing, context } = input;
   const repository = input.repository as TasksRepository;
-  assertNotDone({ existing, action: 'resolve' });
   const body = parseWithSchema({ schema: ResolveTaskDto, data: input.input });
+  if (!completesAutomaticClose({ existing, body })) assertNotDone({ existing, action: 'resolve' });
   assertOutcomeOffered({ existing, outcome: body.outcome });
   const claimsLead =
     body.outcome === TASK_OUTCOME.DONE &&

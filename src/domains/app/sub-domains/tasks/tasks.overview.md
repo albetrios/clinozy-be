@@ -93,6 +93,9 @@ while it runs, so a write committed during a run is picked up by the next.
   D83 (5); the rules' own queues are chosen by the rule).
 - **Rule tasks are the server's (TK7, TK9):** never changed or deleted by hand (`409 rule_task`).
 - **Who had it (TK8):** every reassign and every leave writes an owner-change row.
+- **An answer after its own record (`record_saved`):** an answer whose form was saved first ("Rebooked" and
+  its booking) may find the task just closed by the rules because of that record. It then takes the close
+  over, with its words and note; a person's close, or a step Clinozy took, stays.
 - **Each task its own outcomes (D81 TASKS-M2):** a resolve takes only an outcome its rule offers
   (`TASK_RULE_OUTCOMES`) — a task made by hand `done` or `no_answer` — else a 400 `outcome`.
 - **A lead moves only with `lead:update` (D81 TASKS-M3):** the claim of a `claim` task and the
