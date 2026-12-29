@@ -336,6 +336,12 @@ export function createStockPurchasesRules(repository: StockPurchasesRepository):
     },
     prepareRestore: async (deleted, context) => {
       const taken = await movementsRepository.findTakenByPurchaseDelete(deleted.id);
+      const live = await itemsRepository.findQuantities(taken.map((line) => line.stock_item_id));
+      if (taken.some((line) => !live.has(line.stock_item_id))) {
+        throw new ConflictError('errors:recordRestoreReferenceDeleted', {
+          label: 'stock item',
+        }).withReason('record_restore_conflict');
+      }
       await receiveLines({
         purchase: deleted,
         lines: taken.map((movement) => ({

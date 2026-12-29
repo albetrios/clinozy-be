@@ -9,7 +9,7 @@ Started from `main` at `b22efe0` on branch `fix/lane-eight-edge-cases`. Shaped b
 
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Medical store — orders, medicines, sales | `medical/` | 0 new, 6 changed | credit notes | **final (rev 1, confirmed 2026-12-29)** |
+| 1 | Medical store — orders, medicines, sales | `medical/` | 0 new, 7 changed | credit notes | **final (rev 1, confirmed 2026-12-29)** |
 | 2 | Clinic stock — movements, purchases | `stock/` | 0 new, 3 changed | — | **final (rev 1, confirmed 2026-12-29)** |
 
 App total: **0 routes added, 0 removed**; one optional request field, one answer field that may now be null; no permission changes.
@@ -20,7 +20,7 @@ App total: **0 routes added, 0 removed**; one optional request field, one answer
 
 ### 1.1 Decisions
 
-LE4–LE9, LE13, LE18 in [decisions.md](decisions.md).
+LE4–LE9, LE13, LE18–LE21, LE23 in [decisions.md](decisions.md).
 
 ### 1.2 Open questions
 
@@ -52,6 +52,7 @@ A sale's `returns[].invoice_credit_note_id` is null when that return gave nothin
 | 4 | POST | `/medicines` | Add a medicine **(changed: the batch's limit)** | `medicine:create` | as today |
 | 5 | PATCH | `/medicines/{medicine_id}` | Change a medicine **(changed: as 4)** | `medicine:update` | as today |
 | 6 | POST | `/medical-sales/{medical_sale_id}/returns` | Return from a patient **(changed: the refund, ₹0)** | `payment:delete` | as today |
+| 7 | POST | `/suppliers/{supplier_id}/credits` | Return expiring stock **(changed: up to what the batch holds)** | `medicine:update` | as today |
 
 ### 1.8 Request details
 
@@ -61,14 +62,15 @@ A batch's `quantity` is in units, 0 to 9999 × the medicine's `units_per_pack`.
 
 | Route | Status | When |
 | --- | --- | --- |
-| 1, 2, 3 | 400 `items` | a line's packs and free packs come to more than 9999 |
+| 1, 2, 3 | 400 `items` | a line's packs and free packs — on 1 and 2 a medicine's over all its lines — come to more than 9999 |
 | 3 | 400 `items` | nothing came: every line unticked, or 0 and 0 |
+| 5 | 409 `record_already_exists` | a batch's new number is taken, one a delivery adds at this moment included |
 | 3, 4, 5 | 409 `batch_full` | the batch would hold more than 9999 packs |
 
 ### 1.10 Rules worth knowing
 
 - What came is counted in packs, never in money.
-- The returns of a line add up to exactly its amount.
+- The returns of a sale's lines add up to exactly their amounts.
 - A name typed as new is the live medicine of that name, one saved at this moment included; so is a batch number.
 
 ### 1.11 Code changes
@@ -90,7 +92,7 @@ None.
 
 ### 2.1 Decisions
 
-LE10–LE14.
+LE10–LE14, LE22, LE24.
 
 ### 2.2 Open questions
 
@@ -127,6 +129,7 @@ An item's `quantity` and a movement's `quantity_change` and `quantity_after` car
 | Route | Status | When |
 | --- | --- | --- |
 | 1 | 400 `measure_quantity` | both amounts, or an item without `size_per_unit` |
+| 3 | 409 `record_restore_conflict` | a stock item it would receive was deleted |
 | 1 | 409 `not_enough_stock` | below zero; names what is left in the measure when the amount was in it |
 
 ### 2.10 Rules worth knowing

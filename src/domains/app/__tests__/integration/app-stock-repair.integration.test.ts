@@ -245,6 +245,113 @@ describe('App — repair of stock saved before the fixes (fix-lane-eight-edge-ca
       3,
     ];
 
+    // A rest cleared by hand: the balance is right, and exact grams would move it off
+    const used = (change: string, times: number, from: number) =>
+      Array.from({ length: times }, (_, index) => ({ type: 'used', change, at: from + index }));
+    right['a rest used up as grams'] = [
+      await item({
+        name: 'Rest used',
+        size: 60,
+        history: [opening, ...used('-0.167', 5, 1), ...used('-0.165', 1, 9)],
+      }),
+      0,
+    ];
+    right['a rest written off of one of two tubes'] = [
+      await item({
+        name: 'Rest off',
+        size: 30,
+        history: [
+          { type: 'opening', change: '2', at: 0 },
+          ...used('-0.333', 3, 1),
+          { type: 'damaged', change: '-0.001', at: 9 },
+        ],
+      }),
+      1,
+    ];
+    right['a rest written off, then half the next tube used'] = [
+      await item({
+        name: 'Rest off early',
+        size: 30,
+        history: [
+          { type: 'opening', change: '1.6', at: 0 },
+          ...used('-0.333', 3, 1),
+          { type: 'damaged', change: '-0.001', at: 9 },
+        ],
+      }),
+      0.6,
+    ];
+
+    /** A purchase's line received, then deleted and undone `rounds` times by the old code. */
+    const rounds = (options: { count: number; note: string; taken: boolean[] }): OldMovement[] => {
+      const history: OldMovement[] = [
+        { type: 'received', change: '10', at: 0, ofPurchase: true },
+        { type: 'reverted', change: '-10', at: 5, reverts: 0, ofPurchase: true },
+      ];
+      for (let round = 0; round < options.count; round += 1) {
+        if (options.taken[round]) {
+          history.push({
+            type: 'reverted',
+            change: '-10',
+            at: 10 + round * 10,
+            reverts: history.length - 1,
+            ofPurchase: true,
+            note: options.note,
+          });
+        }
+        history.push({ type: 'received', change: '10', at: 15 + round * 10, ofPurchase: true });
+      }
+      return history;
+    };
+    const twice = await purchase();
+    wrong['deleted and undone twice after a revert by hand'] = [
+      await item({
+        name: 'Twice',
+        purchase: twice.id,
+        history: rounds({ count: 2, note: twice.note, taken: [false, true] }),
+      }),
+      0,
+    ];
+    const twins = await purchase();
+    right['two equal lines, the extra one reverted by hand since'] = [
+      await item({
+        name: 'Twins',
+        purchase: twins.id,
+        history: [
+          { type: 'received', change: '10', at: 0, ofPurchase: true },
+          { type: 'received', change: '10', at: 0, ofPurchase: true },
+          { type: 'reverted', change: '-10', at: 5, reverts: 0, ofPurchase: true },
+          {
+            type: 'reverted',
+            change: '-10',
+            at: 10,
+            reverts: 1,
+            ofPurchase: true,
+            note: twins.note,
+          },
+          { type: 'received', change: '10', at: 15, ofPurchase: true },
+          { type: 'received', change: '10', at: 15, ofPurchase: true },
+          { type: 'reverted', change: '-10', at: 20, reverts: 4, ofPurchase: true },
+        ],
+      }),
+      10,
+    ];
+    const returned = await purchase();
+    right['an extra receipt returned to the vendor by hand'] = [
+      await item({
+        name: 'Returned',
+        purchase: returned.id,
+        history: [
+          { type: 'opening', change: '20', at: -5 },
+          ...rounds({ count: 1, note: returned.note, taken: [false] }).map((movement) => ({
+            ...movement,
+            ...(movement.reverts === undefined ? {} : { reverts: movement.reverts + 1 }),
+          })),
+          { type: 'returned', change: '-10', at: 40 },
+        ],
+      }),
+      20,
+    ];
+
     for (const run of ['the repair', 'a re-run']) {
       await repair();
       for (const [label, [id, want]] of Object.entries({ ...wrong, ...right })) {

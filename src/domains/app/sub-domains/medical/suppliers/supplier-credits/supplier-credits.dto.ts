@@ -5,7 +5,7 @@ import {
   recordDeleteQuerySchemaOf,
   recordIdSchema,
 } from '@/shared/utils/validation/record-fields.util.js';
-import { MEDICINE_QUANTITY_MAX } from '@/domains/app/sub-domains/medical/medicines/medicines.constants.js';
+import { MEDICINE_BATCH_UNITS_MAX } from '@/domains/app/sub-domains/medical/medicines/medicines.constants.js';
 import {
   SUPPLIER_CREDIT_STATUS_VALUES,
   SUPPLIER_CREDIT_VOID_REASON_VALUES,
@@ -28,12 +28,12 @@ export const supplierCreditsIdParamsDto = z
 
 /**
  * Body of `POST /app/suppliers/{supplier_id}/credits` (11.C.8 #15) — "Return expiring stock": the
- * batch and how many packs (up to what the batch holds); the supplier is the path's (MD34).
+ * batch and how many units (up to what the batch holds); the supplier is the path's (MD34).
  */
 export const CreateSupplierCreditDto = z
   .object({
     medicine_batch_id: recordIdSchema,
-    quantity: z.number().int().min(1).max(MEDICINE_QUANTITY_MAX),
+    quantity: z.number().int().min(1).max(MEDICINE_BATCH_UNITS_MAX),
   })
   .strict();
 

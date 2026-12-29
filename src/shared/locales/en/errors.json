@@ -179,7 +179,7 @@
     "medicalPurchaseOrderItemNotOnOrder": "{{id}} is not a line of this order",
     "medicalPurchaseOrderNothingReceived": "Receive at least one line",
     "medicalPurchaseOrderReceivedOverOrdered": "{{id}} came with more than was ordered — add the extra as an unexpected item",
-    "medicalPurchaseOrderLinePacks": "A line holds at most 9999 packs, free ones included",
+    "medicalPurchaseOrderLinePacks": "An order holds at most 9999 packs of one medicine, free ones included",
     "medicalPurchaseOrderTooManyLines": "An order holds at most {{max}} lines",
     "invoiceSoldThroughStore": "Medicines are sold through the medical store's sales (POST /app/medical-sales)",
     "medicalRepNextVisitWindow": "Pick a next visit from today to {{max}} days ahead",

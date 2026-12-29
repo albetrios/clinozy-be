@@ -6,7 +6,7 @@ Intake hash `80a755a61329` · 2026-12-29.
 | Area | NEW | CHANGED | REMOVED |
 | --- | --- | --- | --- |
 | Clinic stock | 0 | 3 | 0 |
-| Medical store | 0 | 6 | 0 |
+| Medical store | 0 | 7 | 0 |
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -19,6 +19,7 @@ Intake hash `80a755a61329` · 2026-12-29.
 | RC-7 | CHANGED — a batch takes 9999 packs' worth of units | POST | `/api/v1/app/medicines` | medicine · create | add a medicine | `BRIEF.md:9` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
 | RC-8 | CHANGED — as RC-7 | PATCH | `/api/v1/app/medicines/{medicine_id}` | medicine · update | change a medicine | `BRIEF.md:9` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
 | RC-9 | CHANGED — the running share; a return of ₹0 has no credit note | POST | `/api/v1/app/medical-sales/{medical_sale_id}/returns` | payment · delete | return from a patient | `BRIEF.md:7, 14` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-10 | CHANGED — takes as many units as the batch holds | POST | `/api/v1/app/suppliers/{supplier_id}/credits` | medicine · update | return expiring stock | `BRIEF.md:9` | with the review fixes ([AS-BUILT](../AS-BUILT.md), LE20) |
 
 ## Before → after
 
@@ -31,3 +32,4 @@ Intake hash `80a755a61329` · 2026-12-29.
 | RC-6 | receive goods | behaviour | free packs alone, and over 9999 units, are refused | received | LE6, LE7 |
 | RC-7, RC-8 | medicine saves | input | a batch of at most 9999 units | 9999 packs' worth | LE7 |
 | RC-9 | sale return | behaviour, output | each return rounded alone; ₹0 is refused | adds up to the line; ₹0 is taken, `invoice_credit_note_id` null | LE4, LE5 |
+| RC-10 | supplier credit | input | at most 9999 units | what the batch holds | LE20 |

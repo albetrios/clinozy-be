@@ -24,7 +24,7 @@ function stockLevelCondition(level: string): SQL {
  * - `measure` — typed in the item's measure (10 g of a 30 g tube), added to what the balance is in it.
  * - `exact` — another movement's own change, taken back.
  * - `count_units`, `count_measure` — the balance is what was counted; a count of what the balance
- *   shows changes nothing.
+ *   shows changes nothing, but 0 counted is 0, whatever trace was left.
  */
 export type StockMove =
   | { kind: 'units' | 'measure' | 'exact'; change: string }
@@ -43,6 +43,7 @@ const BALANCE_IN_MEASURE = sql`round(${stock_items.quantity} * ${stock_items.siz
 function balanceAfter(move: StockMove): SQL {
   const { quantity, size_per_unit } = stock_items;
   if ('counted' in move) {
+    if (Number(move.counted) === 0) return sql`0::numeric`;
     const counted = sql`${move.counted}::numeric`;
     return move.kind === 'count_units'
       ? sql`case when round(${quantity}, 3) = ${counted} then ${quantity} else ${counted} end`
@@ -143,15 +144,24 @@ export class StockItemsRepository extends BaseRecordRepository {
     return rows[0]?.quantity ?? null;
   }
 
-  /** The balances of live items by id, for a count's system quantities (S9). */
-  async findQuantities(ids: readonly number[]): Promise<Map<number, string>> {
+  /**
+   * The balances of live items by id, for a count's system quantities (S9): what each shows at three
+   * decimals, and whether anything at all is left.
+   */
+  async findQuantities(
+    ids: readonly number[],
+  ): Promise<Map<number, { shown: string; hasStock: boolean }>> {
     if (ids.length === 0) return new Map();
     const rows = await getRequestDatabase()
-      .select({ id: stock_items.id, quantity: stock_items.quantity })
+      .select({
+        id: stock_items.id,
+        shown: sql<string>`round(${stock_items.quantity}, 3)::text`,
+        hasStock: sql<boolean>`${stock_items.quantity} > 0`,
+      })
       .from(stock_items)
       .where(and(inArray(stock_items.id, [...ids]), isNull(stock_items.deleted_at)))
       .for('update');
-    return new Map(rows.map((row) => [row.id, row.quantity]));
+    return new Map(rows.map(({ id, ...balance }) => [id, balance]));
   }
 
   /** S10: the latest purchase line's rate. */

@@ -242,6 +242,43 @@ async function moveSaleStock(options: {
   await invoicesRepository.restore(sale.invoice_id as number, context.userId);
 }
 
+/** One line coming back on a return, and what it gives back. */
+interface ReturnedLine {
+  line: MedicalSaleLineRow;
+  quantity: number;
+  paise: number;
+  restocks: boolean;
+}
+
+/** What `quantity` of a line's packs come to, to the paisa. */
+function sharePaise({ line, quantity }: { line: MedicalSaleLineRow; quantity: number }): number {
+  return Math.round((paiseOf(line.amount) * quantity) / line.quantity);
+}
+
+/**
+ * Takes off a return what the sale's earlier returns gave back too much — they were once rounded one
+ * by one, a paisa over on a line with no packs left — so a sale never gives back more than it cost.
+ */
+function settleOverpaid({
+  lines,
+  returned,
+}: {
+  lines: readonly MedicalSaleLineRow[];
+  returned: readonly ReturnedLine[];
+}): ReturnedLine[] {
+  const back = new Map(returned.map((item) => [item.line.id, item]));
+  let overpaid = lines.reduce((total, line) => {
+    const item = back.get(line.id);
+    const share = sharePaise({ line, quantity: line.returned_quantity + (item?.quantity ?? 0) });
+    return total + paiseOf(line.returned_amount) + (item?.paise ?? 0) - share;
+  }, 0);
+  return returned.map((item) => {
+    const taken = Math.min(item.paise, Math.max(0, overpaid));
+    overpaid -= taken;
+    return { ...item, paise: item.paise - taken };
+  });
+}
+
 /**
  * MD21: one returned line, checked against what is left of it, and what it gives back — the amount's
  * share up to and with these packs, less what the line gave back before, so the returns of a line
@@ -252,7 +289,7 @@ function returnedLine(options: {
   invoiceItemId: string;
   quantity: number;
   restocks: boolean;
-}): { line: MedicalSaleLineRow; quantity: number; paise: number; restocks: boolean } {
+}): ReturnedLine {
   const { line, quantity } = options;
   if (!line || quantity > line.quantity - line.returned_quantity) {
     throw fieldValidationError({
@@ -266,7 +303,7 @@ function returnedLine(options: {
     quantity,
     paise: Math.max(
       0,
-      Math.round((paiseOf(line.amount) * (line.returned_quantity + quantity)) / line.quantity) -
+      sharePaise({ line, quantity: line.returned_quantity + quantity }) -
         paiseOf(line.returned_amount),
     ),
     restocks: options.restocks,
@@ -291,20 +328,22 @@ async function returnSale(input: BaseRecordActionInput): Promise<BaseRecordRow> 
   if (!invoice || paiseOf(invoice.due_amount) > 0) {
     throw new ConflictError('errors:medicalSaleNotPaid').withReason('sale_not_paid');
   }
-  const lines = new Map(
-    (await repository.findLines([invoice.id])).map((line) => [line.public_id, line]),
-  );
+  const saleLines = await repository.findLines([invoice.id]);
+  const lines = new Map(saleLines.map((line) => [line.public_id, line]));
   const restocks = (MEDICAL_SALE_RESTOCKED_REASON_VALUES as readonly string[]).includes(
     body.reason,
   );
-  const returned = body.items.map((item) =>
-    returnedLine({
-      line: lines.get(item.invoice_item_id),
-      invoiceItemId: item.invoice_item_id,
-      quantity: item.quantity,
-      restocks,
-    }),
-  );
+  const returned = settleOverpaid({
+    lines: saleLines,
+    returned: body.items.map((item) =>
+      returnedLine({
+        line: lines.get(item.invoice_item_id),
+        invoiceItemId: item.invoice_item_id,
+        quantity: item.quantity,
+        restocks,
+      }),
+    ),
+  });
   const totalPaise = returned.reduce((total, item) => total + item.paise, 0);
   const reason = `Sale ${saleLabel(sale)} returned: ${body.reason}`;
   const storeCredit = body.refund_mode === MEDICAL_SALE_REFUND_MODE.CREDIT;

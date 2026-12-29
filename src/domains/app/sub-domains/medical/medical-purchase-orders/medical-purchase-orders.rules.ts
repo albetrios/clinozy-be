@@ -5,7 +5,10 @@ import type {
   BaseRecordWriteContext,
 } from '@/domains/app/base-record.types.js';
 import { computeInvoiceAmounts } from '@/domains/app/sub-domains/billing/invoices/invoices.amounts.js';
-import { MEDICINE_DEFAULT_GST_PERCENT } from '@/domains/app/sub-domains/medical/medicines/medicines.constants.js';
+import {
+  MEDICINE_DEFAULT_GST_PERCENT,
+  MEDICINE_QUANTITY_MAX,
+} from '@/domains/app/sub-domains/medical/medicines/medicines.constants.js';
 import { MedicinesRepository } from '@/domains/app/sub-domains/medical/medicines/medicines.repository.js';
 import { medicines } from '@/domains/app/sub-domains/medical/medicines/medicines.schema.js';
 import { moveMedicineBatch } from '@/domains/app/sub-domains/medical/medicines/medicines.stock.js';
@@ -236,6 +239,24 @@ function totalsValues(totals: OrderTotalsPaise): Record<string, string> {
   };
 }
 
+/**
+ * LE8: an order that can be saved can be received — a medicine's lines arrive in one batch unless
+ * told otherwise, so together, free packs included, they are at most what a batch holds.
+ */
+function assertPacksFitBatches(lines: readonly MedicalPurchaseOrderItemValues[]): void {
+  const packs = new Map<number, number>();
+  for (const line of lines) {
+    const total = (packs.get(line.medicine_id) ?? 0) + line.quantity + line.free_quantity;
+    if (total > MEDICINE_QUANTITY_MAX) {
+      throw fieldValidationError({
+        field: 'items',
+        messageKey: 'errors:validation.medicalPurchaseOrderLinePacks',
+      });
+    }
+    packs.set(line.medicine_id, total);
+  }
+}
+
 /** Plans a save's lines and the order's totals (its lines', PG7), kept for `afterWrite`. */
 async function holdLines(options: {
   values: Record<string, unknown>;
@@ -247,6 +268,7 @@ async function holdLines(options: {
   delete values.items;
   if (items === undefined) return;
   const lines = await resolveLines({ items, supplierId: options.supplierId, context });
+  assertPacksFitBatches(lines);
   Object.assign(values, totalsValues(totalsOf(lines)));
   pendingLines.set(context, lines);
 }

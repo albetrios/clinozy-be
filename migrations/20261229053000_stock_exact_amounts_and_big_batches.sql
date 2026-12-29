@@ -11,8 +11,10 @@
 --    write checks 9999 packs of its own medicine.
 -- 3. Bug 65 — packs given free that come back alone give nothing back: a return of 0 has no credit note.
 --
--- The previous release keeps working on it: it writes three decimals, batches up to 9999 and returns
--- above 0 with their credit note.
+-- The previous release's writes fit it: three decimals, batches up to 9999, returns above 0 with their
+-- credit note. While it still serves (the swap, a rollback) it reads a third of a unit as 0.333, so
+-- using or counting such an item down to nothing can answer that too little is in stock; trying again
+-- on the new release works.
 
 ALTER TABLE app.stock_items
   ALTER COLUMN quantity TYPE NUMERIC(18, 9);

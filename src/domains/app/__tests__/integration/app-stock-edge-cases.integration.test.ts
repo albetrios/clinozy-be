@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import {
   type AppFixture,
   createAppFixture,
@@ -152,6 +153,32 @@ describe('App — stock edge cases (fix-lane-eight-edge-cases)', () => {
     await expectPacks('every pack is back', cream, 20);
   });
 
+  it('A-1: a paisa an older return gave too much comes off the next one', async () => {
+    const batches = [{ batch_number: 'O1', expiry_month: '2030-01', quantity: 5 }];
+    const old = await medicine('Old rounding', { mrp: 33.35, batches });
+    const other = await medicine('Other line', { batches });
+    const sale = await paidSale(
+      [
+        { medicine_id: old, quantity: 2, discount_percent: 10 },
+        { medicine_id: other, quantity: 1 },
+      ],
+      160.03,
+    );
+    await giveBack(sale, sale.lines[0]!, 1);
+    await giveBack(sale, sale.lines[0]!, 1);
+    // As the old code left it: ₹30.02 twice for a line of ₹60.03
+    const saleId = sale.path.split('/').at(-1)!;
+    await operatorQuery`
+      UPDATE app.medical_sale_return_items SET amount = 30.02
+      WHERE amount = 30.01 AND medical_sale_return_id IN (
+        SELECT entry.id FROM app.medical_sale_returns AS entry
+        JOIN app.medical_sales AS sale ON sale.id = entry.medical_sale_id WHERE sale.public_id = ${saleId})`;
+    await operatorQuery`
+      UPDATE app.invoices SET paid_amount = paid_amount - 0.01, refunded_amount = refunded_amount + 0.01
+      WHERE id = (SELECT invoice_id FROM app.medical_sales WHERE public_id = ${saleId})`;
+    expect(await giveBack(sale, sale.lines[1]!, 1)).toBe('99.99');
+  });
+
   it('A-2: a delivery of only free packs is received; nothing at all is not', async () => {
     const wash = await medicine('Face wash');
     const { path, line } = await order({ medicine_id: wash, quantity: 10, free_quantity: 2 });
@@ -207,6 +234,45 @@ describe('App — stock edge cases (fix-lane-eight-edge-cases)', () => {
     });
   });
 
+  it('A-3: a big batch goes back to its supplier; batches swap numbers; an order fits a batch', async () => {
+    const tablets = await medicine('Tablets', { units_per_pack: 100, mrp: 200 });
+    const { path, line } = await order({ medicine_id: tablets, quantity: 100 });
+    await flow.expect(200, 'received', 'POST', `${path}/receive`, {
+      items: [{ id: line, batch_number: 'S1', expiry_month: '2030-01' }],
+    });
+    await flow.expect(200, 'the medicine', 'GET', `/app/medicines/${tablets}`);
+    await flow.expect(200, 'all of it goes back', 'POST', `/app/suppliers/${supplier}/credits`, {
+      medicine_batch_id: flow.last('.data.batches[0].id'),
+      quantity: 10_000,
+    });
+    await expectPacks('none left', tablets, 0);
+
+    const pair = await medicine('Pair', {
+      batches: [
+        { batch_number: 'P1', expiry_month: '2030-01', quantity: 1 },
+        { batch_number: 'P2', expiry_month: '2030-02', quantity: 2 },
+      ],
+    });
+    const [first, second] = flow.last('[.data.batches[].id] | join(" ")').split(' ');
+    await flow.expect(200, 'swapped, and one more', 'PATCH', `/app/medicines/${pair}`, {
+      batches: [
+        { batch_number: 'P3', expiry_month: '2030-03', quantity: 3 },
+        { id: first, batch_number: 'P2', expiry_month: '2030-01', quantity: 1 },
+        { id: second, batch_number: 'P1', expiry_month: '2030-02', quantity: 2 },
+      ],
+    });
+    flow.expectValue('by expiry', '[.data.batches[].batch_number] | join(",")', 'P2,P1,P3');
+
+    await flow.expect(400, 'two lines, one batch', 'POST', '/app/medical-purchase-orders', {
+      supplier_id: supplier,
+      items: [
+        { medicine_id: pair, quantity: 6000, rate: 1 },
+        { medicine_id: pair, quantity: 6000, rate: 1 },
+      ],
+    });
+    flow.expectValue('on the lines', '.error.errors[0].field', 'items');
+  });
+
   it('A-4: the undo of a deleted purchase gives back only what the delete took', async () => {
     await flow.expect(200, 'a vendor', 'POST', '/app/stock-vendors', { name: `Vendor ${S}` });
     const vendor = flow.last('.data.id');
@@ -235,6 +301,23 @@ describe('App — stock edge cases (fix-lane-eight-edge-cases)', () => {
       await expectStock('no masks, as before', mask, '0,out');
       await expectStock('the gauze is back', gauze, '4,ok');
     }
+  });
+
+  it('A-4: an undo waits for a stock item that was deleted', async () => {
+    await flow.expect(200, 'a vendor', 'POST', '/app/stock-vendors', { name: `Gone ${S}` });
+    await flow.expect(200, 'a purchase', 'POST', '/app/stock-purchases', {
+      stock_vendor_id: flow.last('.data.id'),
+      items: [{ new_item: { name: `Gone item ${S}` }, quantity: 1, rate: 1 }],
+    });
+    const purchase = `/app/stock-purchases/${flow.last('.data.id')}`;
+    const item = `/app/stock-items/${flow.last('.data.items[0].stock_item_id')}`;
+    await flow.expect(204, 'the purchase goes', 'DELETE', `${purchase}?reason=mistake`);
+    await flow.expect(204, 'and its item', 'DELETE', `${item}?reason=mistake`);
+    await flow.expect(409, 'not without it', 'POST', `${purchase}/restore`);
+    flow.expectValue('why', REASON, 'record_restore_conflict');
+    await flow.expect(200, 'the item is back', 'POST', `${item}/restore`);
+    await flow.expect(200, 'so is the purchase', 'POST', `${purchase}/restore`);
+    await expectStock('and its stock', item, '1,low');
   });
 
   it('A-5: an item used in grams or ml ends at zero', async () => {
@@ -305,6 +388,33 @@ describe('App — stock edge cases (fix-lane-eight-edge-cases)', () => {
       measure_quantity: 1,
     });
     flow.expectValue('on the amount', '.error.errors[0].field', 'measure_quantity');
+  });
+
+  it('A-5: a trace too small to show can be counted away, and a half rounds one way', async () => {
+    const bottle = await stockItem('Bottle', {
+      unit: 'bottle',
+      size_per_unit: 1000,
+      measure_unit: 'ml',
+      opening_quantity: 1,
+    });
+    await use(bottle, { measure_quantity: 999.6 });
+    const count = (item: string, counted: number) => ({
+      lines: [{ stock_item_id: item.split('/').at(-1), counted_quantity: counted }],
+    });
+    await flow.expect(200, 'counted as none', 'POST', '/app/stock-counts', count(bottle, 0));
+    await expectStock('none', bottle, '0,out');
+    await flow.expect(204, 'and it can go', 'DELETE', `${bottle}?reason=mistake`);
+
+    const jar = await stockItem('Jar', {
+      unit: 'jar',
+      size_per_unit: 400,
+      measure_unit: 'g',
+      opening_quantity: 1,
+    });
+    await use(jar, { measure_quantity: 199 });
+    await flow.expect(400, 'as shown', 'POST', '/app/stock-counts', count(jar, 0.503));
+    await flow.expect(200, 'one less', 'POST', '/app/stock-counts', count(jar, 0.502));
+    await expectStock('as counted', jar, '0.502,low');
   });
 
   it('A-7: the same new medicine or item typed by several people at once is one', async () => {
