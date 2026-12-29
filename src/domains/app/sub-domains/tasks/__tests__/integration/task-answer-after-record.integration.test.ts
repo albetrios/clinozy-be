@@ -139,4 +139,26 @@ describe('Tasks — an answer after its own record', () => {
       'done Booked a visit Prefers mornings f t',
     ]);
   });
+
+  it('a call-back answered after its review went is a call made: the undo does not ask again', async () => {
+    const contact = await person();
+    const [file] = await operatorQuery<{ id: string }[]>`
+      SELECT patient.public_id AS id FROM app.patients AS patient
+      JOIN app.contacts AS contact ON contact.id = patient.contact_id
+      WHERE contact.public_id = ${contact}`;
+    flow.as('owner');
+    const reviews = `/app/patients/${file!.id}/reviews`;
+    await flow.expect(200, 'a low review', 'POST', reviews, { source: 'google', rating: 1 });
+    const review = `${reviews}/${flow.last('.data.id')}`;
+    const [task] = await tasksOf(contact, 'call_back');
+    await flow.expect(204, 'delete it', 'DELETE', `${review}?reason=mistake`);
+    await runRules();
+    await answer(task!.id, 'Called');
+    await flow.expect(200, 'undo it', 'POST', `${review}/restore`);
+    await runRules();
+    expect((await tasksOf(contact, 'call_back')).map((each) => each.state)).toEqual([
+      'done Called Prefers mornings f t',
+    ]);
+    flow.as('front_desk');
+  });
 });

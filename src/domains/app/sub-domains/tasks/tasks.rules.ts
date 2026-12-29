@@ -121,13 +121,15 @@ function completesAutomaticClose(options: {
 /**
  * Whether the close leaves the rule awake: the answer's saved record ended its condition, so when
  * that record goes (the new visit is cancelled) the rule asks again, as after a close of its own —
- * whichever of the two came first. Any other close by a person keeps it quiet (TK4).
+ * whichever of the two came first. Any other close by a person keeps it quiet (TK4), and a call-back
+ * a member answered is a call that was made (TR4).
  */
 function leavesRuleAwake(options: { existing: BaseRecordRow; body: ResolveTaskInput }): boolean {
   const { existing, body } = options;
   return (
     body.record_saved === true &&
     ANSWER_ONLY_OUTCOMES.includes(body.outcome) &&
+    existing.rule_key !== TASK_RULE.CALL_BACK &&
     (existing.is_resolved_automatically === true ||
       RULES_ENDED_BY_A_RECORD.includes(existing.rule_key))
   );
