@@ -9,7 +9,7 @@
 | Opened | 2026-12-29 |
 | Branch | fix/lane-seven-edge-cases |
 | Baseline | none |
-| Status | implementing |
+| Status | frozen |
 | Summary | Closing or changing a branch never hides a booked patient, empties a list or saves half of a change (Round 1 bugs 29, 30, 35 — the server) |
 | Drop placed | 2026-12-29 |
 | Drop source | /home/user/.lane-seven/drop/BRIEF.md |
@@ -23,3 +23,5 @@
 - 2026-12-29 · planning → ready-for-approval · — · Claude
 - 2026-12-29 · ready-for-approval → approved · — · Claude
 - 2026-12-29 · approved → implementing · — · Claude
+- 2026-12-29 · implementing → done · — · Claude
+- 2026-12-29 · done → frozen · — · Claude
