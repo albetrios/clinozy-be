@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
@@ -7,7 +8,10 @@ import {
   injectUnauthenticated,
 } from '@/tests/helpers/test-http-inject.helper.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { createTestUserWithPassword } from '@/tests/factories/user.factory.js';
+import { sessions } from '@/domains/auth/sub-domains/auth-session/auth-session.schema.js';
+import { REFRESH_TOKEN_REUSE_GRACE_MS } from '@/shared/constants/security.constants.js';
 
 const ALLOWED_ORIGIN = 'http://localhost:3000';
 
@@ -91,17 +95,72 @@ describe('refresh-token reuse detection only acts on issued secrets', () => {
     expect(victimRefresh.statusCode).toBe(200);
   });
 
+  /** Moves every retirement of the session's secrets `milliseconds` into the past. */
+  async function ageRetiredSecrets(cookie: string, milliseconds: number): Promise<void> {
+    const sessionPublicId = cookie.slice('session_id='.length).split('.')[0]!;
+    const database = getOperatorDatabase();
+    const [row] = await database
+      .select()
+      .from(sessions)
+      .where(eq(sessions.public_id, sessionPublicId));
+    await database
+      .update(sessions)
+      .set({
+        retired_refresh_tokens: row!.retired_refresh_tokens.map((entry) => ({
+          ...entry,
+          retired_at: new Date(Date.parse(entry.retired_at) - milliseconds).toISOString(),
+        })),
+        refresh_token_rotated_at: new Date(row!.refresh_token_rotated_at!.getTime() - milliseconds),
+      })
+      .where(eq(sessions.public_id, sessionPublicId));
+  }
+
+  async function expectSignedIn(accessToken: string): Promise<void> {
+    const me = await injectAuthenticated(application, {
+      method: 'GET',
+      url: testApiPath('/users/me'),
+      token: accessToken,
+    });
+    expect(me.statusCode).toBe(200);
+  }
+
+  // Bug 39: a page reloaded on a slow connection sends the same cookie again and again, because no
+  // answer reached it. The third one used to sign the person out on every device.
+  it.each(['one after another', 'all at once'])(
+    'accepts five renewals with the same cookie, %s, and leaves other devices alone',
+    async (order) => {
+      const { user, password } = await createTestUserWithPassword();
+      const device = await login(user.email, password);
+      const otherDevice = await login(user.email, password);
+
+      const answers =
+        order === 'all at once'
+          ? await Promise.all([1, 2, 3, 4, 5].map(() => refresh(device.cookie)))
+          : [];
+      while (answers.length < 5) answers.push(await refresh(device.cookie));
+
+      expect(answers.map((answer) => answer.statusCode)).toEqual([200, 200, 200, 200, 200]);
+      await expectSignedIn(otherDevice.accessToken);
+      // Whichever answer the browser keeps, its cookie renews after the window too.
+      await ageRetiredSecrets(device.cookie, REFRESH_TOKEN_REUSE_GRACE_MS + 1);
+      const kept = await refresh(sessionCookiePair(answers[0]!.headers));
+      expect(kept.statusCode).toBe(200);
+      await expectSignedIn((kept.json() as { data: { access_token: string } }).data.access_token);
+    },
+  );
+
   it('replaying an issued, retired secret still revokes the whole session family', async () => {
     const { user, password } = await createTestUserWithPassword();
     const device = await login(user.email, password);
     const otherDevice = await login(user.email, password);
 
-    // Rotate twice: the first secret is now neither current nor the grace-window previous one.
     const firstRotation = await refresh(device.cookie);
     expect(firstRotation.statusCode).toBe(200);
     const secondRotation = await refresh(sessionCookiePair(firstRotation.headers));
     expect(secondRotation.statusCode).toBe(200);
     const newestCookie = sessionCookiePair(secondRotation.headers);
+    // Retired longer ago than a repeat of the same browser can be.
+    await ageRetiredSecrets(device.cookie, REFRESH_TOKEN_REUSE_GRACE_MS + 1);
 
     const replay = await refresh(device.cookie);
     expect(replay.statusCode).toBe(401);

@@ -75,6 +75,8 @@ rationale and a concrete plan for each.
   with the same refresh secret can still trip strict refresh-token-rotation reuse
   detection (RFC 9700 trade-off). A small replay-grace window is the standard
   mitigation but weakens reuse detection; it is intentionally out of scope here.
+  **Since resolved:** a grace window came with audit-#2, and repeats of one browser are accepted
+  for 60 seconds — see [csrf-and-session-cookies.md](csrf-and-session-cookies.md#refresh-secret-rotation-and-reuse-detection).
 
 ### AUTH-17 — change-password is atomic (hash commit + session revocation)
 

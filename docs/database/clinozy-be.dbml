@@ -1919,6 +1919,7 @@ Table auth.sessions {
   public_id varchar(28) [not null, unique]
   refresh_token_hash varchar(64)
   refresh_token_rotated_at timestamptz
+  retired_refresh_tokens jsonb [not null]
   token_hash varchar(64) [not null, unique]
   user_agent varchar(512)
   user_id bigint [not null]

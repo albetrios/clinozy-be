@@ -7,12 +7,14 @@ import {
   timestamp,
   inet,
   index,
+  jsonb,
   check,
   pgPolicy,
 } from 'drizzle-orm/pg-core';
 import { authSchema, maintenanceBypassArm } from '@/infrastructure/database/pg-schemas.js';
 import { users } from '@/domains/user/user.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import type { RetiredRefreshToken } from './auth-session.types.js';
 
 /** Drizzle table for `auth.sessions` — one row per browser/device session backing JWT refresh; carries a unique `token_hash` and is RLS-gated by user public id, session public id, token hash, or the retention-cleanup escape hatch. */
 export const sessions = authSchema
@@ -30,10 +32,15 @@ export const sessions = authSchema
       ),
       token_hash: varchar('token_hash', { length: 64 }).notNull().unique(),
       refresh_token_hash: varchar('refresh_token_hash', { length: 64 }),
-      // audit-#2: the immediately-previous refresh hash + when it was rotated. The refresh CAS
-      // accepts this hash for a short grace window so two concurrent legitimate refreshes (double
-      // click / two tabs / proxy retry) presenting the SAME secret both succeed instead of the
-      // loser being misclassified as token-reuse and revoking the whole session family.
+      // The refresh secrets the session moved past in the last minute, as hashes with the time each
+      // was retired. A renewal repeated with one of them (a reload on a slow connection, tabs opened
+      // together) is the same browser, not a stolen secret — see `session-renewal.ts`.
+      retired_refresh_tokens: jsonb('retired_refresh_tokens')
+        .$type<RetiredRefreshToken[]>()
+        .notNull()
+        .default([]),
+      // The last retired secret alone: what the release before `retired_refresh_tokens` reads while
+      // the two run side by side. Still written; dropped once that release is gone.
       previous_refresh_token_hash: varchar('previous_refresh_token_hash', { length: 64 }),
       refresh_token_rotated_at: timestamp('refresh_token_rotated_at', { withTimezone: true }),
       ip_address: inet('ip_address').notNull(),

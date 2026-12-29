@@ -1318,6 +1318,7 @@ src/
     │   │   │   │   │   ├── session-cleanup.constants.unit.test.ts
     │   │   │   │   │   ├── session-cleanup.worker.unit.test.ts
     │   │   │   │   │   ├── session-lifetime.unit.test.ts
+    │   │   │   │   │   ├── session-renewal.unit.test.ts
     │   │   │   │   │   └── session-token-cache.service.unit.test.ts
     │   │   │   ├── seed/
     │   │   │   │   ├── auth-session.bulk.seed.ts
@@ -1333,6 +1334,7 @@ src/
     │   │   │   ├── auth-session.service.ts
     │   │   │   ├── auth-session.types.ts
     │   │   │   ├── session-lifetime.ts
+    │   │   │   ├── session-renewal.ts
     │   │   │   └── session-token-cache.service.ts
     │   │   └── auth-webauthn/
     │   │   │   ├── __tests__/

@@ -671,7 +671,10 @@ describe('EmailLoginService', () => {
       vi.mocked(verificationTokenRepository.consumeOtpForUser).mockResolvedValue(null as never);
       await expect(
         service.verifyCodeForStepUp({ userPublicId: passwordlessUser.public_id, code: 'ABC123' }),
-      ).rejects.toMatchObject({ messageKey: 'errors:invalidOrExpiredVerificationCode' });
+      ).rejects.toMatchObject({
+        messageKey: 'errors:invalidOrExpiredVerificationCode',
+        reason: 'verification_code_invalid',
+      });
       expect(verificationTokenRepository.invalidateAllForUser).not.toHaveBeenCalled();
     });
 

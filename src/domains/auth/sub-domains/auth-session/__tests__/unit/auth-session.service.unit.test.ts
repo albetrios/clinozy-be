@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { generateRefreshSecret } from '@/domains/auth/auth.http.util.js';
+import { deriveNextRefreshSecret, generateRefreshSecret } from '@/domains/auth/auth.http.util.js';
 import { NotFoundError, UnauthorizedError } from '@/shared/errors/index.js';
 import { MAX_ACTIVE_SESSIONS_PER_USER } from '@/shared/constants/security.constants.js';
 import { sessionLiveThresholds } from '@/domains/auth/sub-domains/auth-session/session-lifetime.js';
@@ -70,7 +70,8 @@ describe('AuthSessionService', () => {
     }),
     rotateTokenHash: vi.fn().mockResolvedValue(undefined),
     rotateTokenHashAndOrganization: vi.fn().mockResolvedValue(undefined),
-    rotateSessionCredentials: vi.fn().mockResolvedValue({ public_id: 'session_public' }),
+    findLiveByPublicIdForUpdate: vi.fn().mockResolvedValue(null),
+    rotateSessionCredentials: vi.fn().mockResolvedValue(undefined),
     replaceTokenHashIfCurrent: vi.fn().mockResolvedValue(true),
   } as unknown as AuthSessionRepository;
 
@@ -329,46 +330,81 @@ describe('AuthSessionService', () => {
     ).rejects.toBeInstanceOf(UnauthorizedError);
   });
 
+  const presentedSecret = generateRefreshSecret({ userPublicId: user.public_id });
+  /** The locked row of a session whose current secret is `presentedSecret`. */
+  const lockedSession = {
+    public_id: 'session_public',
+    user_id: user.id,
+    organization_id: null,
+    token_hash: 'old-token-hash',
+    refresh_token_hash: createHash('sha256').update(presentedSecret).digest('hex'),
+    retired_refresh_tokens: [],
+    previous_refresh_token_hash: null,
+    refresh_token_rotated_at: null,
+  };
+
   it('refreshSessionCredentials rotates the secret and does not revoke the family on the happy path', async () => {
-    vi.mocked(sessionRepository.findByPublicId).mockResolvedValue({
-      public_id: 'session_public',
-      user_id: user.id,
-      token_hash: 'old-token-hash',
-      refresh_token_hash: 'stored-refresh-hash',
-    } as never);
-    vi.mocked(sessionRepository.rotateSessionCredentials).mockResolvedValue({
-      public_id: 'session_public',
+    vi.mocked(sessionRepository.findLiveByPublicIdForUpdate).mockResolvedValueOnce(
+      lockedSession as never,
+    );
+
+    const result = await service.refreshSessionCredentials({
+      sessionPublicId: 'session_public',
+      userPublicId: user.public_id,
+      refreshSecret: presentedSecret,
+      nextAccessToken: 'next-access-token',
+    });
+
+    expect(result.refresh_secret).not.toBe(presentedSecret);
+    expect(sessionRepository.rotateSessionCredentials).toHaveBeenCalledWith(
+      'session_public',
+      expect.objectContaining({
+        refresh_token_hash: createHash('sha256').update(result.refresh_secret).digest('hex'),
+      }),
+    );
+    expect(sessionRepository.revokeAllByUserId).not.toHaveBeenCalled();
+  });
+
+  it('refreshSessionCredentials answers a repeat with the current secret and moves only the access token', async () => {
+    const current = deriveNextRefreshSecret({
+      userPublicId: user.public_id,
+      refreshSecret: presentedSecret,
+    });
+    vi.mocked(sessionRepository.findLiveByPublicIdForUpdate).mockResolvedValueOnce({
+      ...lockedSession,
+      refresh_token_hash: createHash('sha256').update(current).digest('hex'),
+      retired_refresh_tokens: [
+        { hash: lockedSession.refresh_token_hash, retired_at: new Date().toISOString() },
+      ],
     } as never);
 
     const result = await service.refreshSessionCredentials({
       sessionPublicId: 'session_public',
       userPublicId: user.public_id,
-      refreshSecret: 'presented-secret',
+      refreshSecret: presentedSecret,
       nextAccessToken: 'next-access-token',
     });
 
-    expect(result.refresh_secret).toMatch(/.+/);
+    expect(result.refresh_secret).toBe(current);
+    expect(sessionRepository.rotateSessionCredentials).not.toHaveBeenCalled();
+    expect(sessionRepository.rotateTokenHash).toHaveBeenCalledWith(
+      'session_public',
+      createHash('sha256').update('next-access-token').digest('hex'),
+    );
     expect(sessionRepository.revokeAllByUserId).not.toHaveBeenCalled();
   });
 
-  it('refreshSessionCredentials reports the organization the rotated session names', async () => {
-    vi.mocked(sessionRepository.findByPublicId).mockResolvedValue({
-      public_id: 'session_public',
-      user_id: user.id,
-      token_hash: 'old-token-hash',
-      refresh_token_hash: 'stored-refresh-hash',
-      organization_id: 5,
-    } as never);
-    // A switch committed after the read: the row the rotation updated names organization 9.
-    vi.mocked(sessionRepository.rotateSessionCredentials).mockResolvedValueOnce({
-      public_id: 'session_public',
+  it('refreshSessionCredentials reports the organization the locked session names', async () => {
+    // A switch committed after the caller's read: the locked row names organization 9.
+    vi.mocked(sessionRepository.findLiveByPublicIdForUpdate).mockResolvedValueOnce({
+      ...lockedSession,
       organization_id: 9,
     } as never);
 
     const result = await service.refreshSessionCredentials({
       sessionPublicId: 'session_public',
       userPublicId: user.public_id,
-      refreshSecret: 'presented-secret',
+      refreshSecret: presentedSecret,
       nextAccessToken: 'next-access-token',
     });
 
@@ -406,7 +442,6 @@ describe('AuthSessionService', () => {
       refresh_token_hash: 'already-rotated-hash',
       is_revoked: false,
     } as never);
-    vi.mocked(sessionRepository.rotateSessionCredentials).mockResolvedValue(null as never);
     vi.mocked(sessionRepository.revokeAllByUserId).mockResolvedValue([
       { token_hash: 'family-hash-a' },
       { token_hash: 'family-hash-b' },
@@ -444,7 +479,6 @@ describe('AuthSessionService', () => {
       refresh_token_hash: 'already-rotated-hash',
       is_revoked: true,
     } as never);
-    vi.mocked(sessionRepository.rotateSessionCredentials).mockResolvedValue(null as never);
 
     await expect(
       service.refreshSessionCredentials({
@@ -477,7 +511,6 @@ describe('AuthSessionService', () => {
       previous_refresh_token_hash: 'some-earlier-hash',
       is_revoked: false,
     } as never);
-    vi.mocked(sessionRepository.rotateSessionCredentials).mockResolvedValue(null as never);
     const { invalidateCachedSessionToken } = await import(
       '@/domains/auth/sub-domains/auth-session/session-token-cache.service.js'
     );
@@ -515,7 +548,6 @@ describe('AuthSessionService', () => {
       previous_refresh_token_hash: createHash('sha256').update(rotatedOutSecret).digest('hex'),
       is_revoked: false,
     } as never);
-    vi.mocked(sessionRepository.rotateSessionCredentials).mockResolvedValue(null as never);
     vi.mocked(sessionRepository.revokeAllByUserId).mockResolvedValue([] as never);
 
     await expect(

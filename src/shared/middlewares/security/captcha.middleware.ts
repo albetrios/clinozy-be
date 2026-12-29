@@ -116,7 +116,7 @@ export async function captchaPreHandler(
 
   const captchaToken = firstHeaderValue(request.headers['x-captcha-token']);
   if (!captchaToken) {
-    throw new UnauthorizedError('errors:captchaRequired');
+    throw new UnauthorizedError('errors:captchaRequired').withReason('captcha_required');
   }
 
   let result: TurnstileVerifyResult;
@@ -142,6 +142,6 @@ export async function captchaPreHandler(
       : unavailable.withRetryAfter(retryAfterSeconds);
   }
   if (!result.success) {
-    throw new UnauthorizedError('errors:captchaInvalid');
+    throw new UnauthorizedError('errors:captchaInvalid').withReason('captcha_invalid');
   }
 }

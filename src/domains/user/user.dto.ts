@@ -31,7 +31,8 @@ export const dataExportIdParamsDto = z
  */
 export const UpdateMeDto = z
   .object({
-    first_name: trimmedString().max(100).nullable().optional(),
+    // `null` clears it; blanks are refused, so a name never turns into an empty one.
+    first_name: trimmedStringMinMax({ min: 1, max: 100 }).nullable().optional(),
     last_name: trimmedString().max(100).nullable().optional(),
     job_title: trimmedString().max(150).nullable().optional(),
     avatar_key: trimmedString()
@@ -114,7 +115,8 @@ export type ListUsersInput = z.infer<typeof ListUsersDto>;
  */
 export const AdminUpdateUserDto = z
   .object({
-    first_name: trimmedString().max(100).nullable().optional(),
+    // `null` clears it; blanks are refused, so a name never turns into an empty one.
+    first_name: trimmedStringMinMax({ min: 1, max: 100 }).nullable().optional(),
     last_name: trimmedString().max(100).nullable().optional(),
     status: z.enum(['ACTIVE', 'SUSPENDED']).optional(),
   })

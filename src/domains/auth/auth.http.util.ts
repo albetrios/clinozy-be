@@ -91,8 +91,14 @@ function refreshSecretMac(options: { userPublicId: string; randomPart: string })
     .digest('base64url');
 }
 
+/** The secret as the cookie carries it: `<random>~<mac>`. */
+function withRefreshSecretMac(options: { userPublicId: string; randomPart: string }): string {
+  return `${options.randomPart}${REFRESH_SECRET_MAC_SEPARATOR}${refreshSecretMac(options)}`;
+}
+
 /**
- * Generates a refresh secret the server can later recognize as its own: 32 random bytes plus an
+ * Generates a session's first refresh secret, one the server can later recognize as its own (the
+ * ones after it come from {@link deriveNextRefreshSecret}): 32 random bytes plus an
  * HMAC binding them to the session's user by public id (`<random>~<mac>`, base64url parts).
  *
  * @remarks
@@ -105,7 +111,30 @@ function refreshSecretMac(options: { userPublicId: string; randomPart: string })
  */
 export function generateRefreshSecret(options: { userPublicId: string }): string {
   const randomPart = randomBytes(32).toString('base64url');
-  return `${randomPart}${REFRESH_SECRET_MAC_SEPARATOR}${refreshSecretMac({ userPublicId: options.userPublicId, randomPart })}`;
+  return withRefreshSecretMac({ userPublicId: options.userPublicId, randomPart });
+}
+
+/**
+ * The secret that follows `refreshSecret` in its session: the same one every time it is asked.
+ *
+ * @remarks
+ * - **Why:** repeats of one renewal (a page reloaded on a slow connection, tabs opened together)
+ *   all present the same secret, and the browser keeps whichever answer arrives last. A random
+ *   successor per answer would leave it holding one the session had already moved past. Derived,
+ *   every repeat gets the same successor, and the server — which stores only hashes — can name the
+ *   session's current secret again from any recent one before it.
+ * - **Algorithm:** HMAC of the secret under its own sub-key of `SECRETS_ENCRYPTION_KEY`, bound to
+ *   the user, then the issuance MAC as in {@link generateRefreshSecret}. Without the key, a secret
+ *   tells nothing about the next one.
+ */
+export function deriveNextRefreshSecret(options: {
+  userPublicId: string;
+  refreshSecret: string;
+}): string {
+  const randomPart = createHmac('sha256', deriveSecretsSubKey('refresh-secret-next'))
+    .update(`refresh-secret-next:${options.userPublicId}:${options.refreshSecret}`)
+    .digest('base64url');
+  return withRefreshSecretMac({ userPublicId: options.userPublicId, randomPart });
 }
 
 /**

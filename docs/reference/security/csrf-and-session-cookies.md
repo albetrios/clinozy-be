@@ -51,9 +51,13 @@ Routes that set or clear the cookie include login, email verification-code verif
 
 ### Refresh-secret rotation and reuse detection
 
-The `session_id` cookie value is `<session public id>.<refresh secret>`. Every refresh rotates the secret; the previous one stays accepted for a short grace window so concurrent tabs do not trip reuse detection.
+The `session_id` cookie value is `<session public id>.<refresh secret>`. Every refresh rotates the secret.
 
-Each secret is `<random>~<mac>`: 32 random bytes plus an HMAC that binds them to the session's user by public id (key derived from `SECRETS_ENCRYPTION_KEY`; `generateRefreshSecret` / `isIssuedRefreshSecret` in `auth.http.util.ts`). The stored hash of the previous secret is a second proof of issuance — it still holds after a key rotation invalidates the MACs. The MAC is what makes reuse detection safe:
+**Repeats of one browser.** A page reloaded on a slow connection, tabs opened together and the website's one retry after an unanswered refresh (30 s) all present a secret the session has already moved past. Each secret retired within the last 60 seconds (`REFRESH_TOKEN_REUSE_GRACE_MS`, measured from its own retirement, never extended by a repeat) is accepted, and the answer carries the session's **current** secret again: the next secret is derived from the one before it (`deriveNextRefreshSecret`), so the server, which stores only hashes, can name it. Whichever answer the browser keeps, its cookie is the current one. The decision is `resolveSessionRenewal` (`auth-session/session-renewal.ts`), taken with the session row locked; the retired hashes live on the row (`retired_refresh_tokens`).
+
+The cost of the window: a stolen cookie replayed within a minute of its retirement is accepted too, and both holders then share one secret. The next rotation separates them, and the one left behind trips reuse detection.
+
+Each secret is `<random>~<mac>`: 32 random bytes (the first of a session; the next ones are derived) plus an HMAC that binds them to the session's user by public id (keys derived from `SECRETS_ENCRYPTION_KEY`; `generateRefreshSecret` / `deriveNextRefreshSecret` / `isIssuedRefreshSecret` in `auth.http.util.ts`). The stored hash of the previous secret is a second proof of issuance — it still holds after a key rotation invalidates the MACs. The MAC is what makes reuse detection safe:
 
 - A secret the server **issued** that no longer rotates — its MAC verifies, or it is the session's stored previous secret — is a replay of a retired, possibly stolen secret. The user's whole session family is revoked (RFC 9700 reuse detection).
 - A secret the server **did not issue** proves nothing: anyone who learns a session id (a stolen bearer can list them) could invent one. It gets a plain `401` — no session is revoked and no token cache is touched. Destructive session actions stay behind the strong step-up of the explicit session-revocation routes.
