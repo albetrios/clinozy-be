@@ -1627,6 +1627,7 @@ Table app.supplier_credits {
   quantity int [not null]
   rate numeric(12, 2) [not null]
   supplier_id bigint [not null]
+  units_per_pack int
   updated_at timestamptz [not null]
   updated_by_user_id bigint
 }

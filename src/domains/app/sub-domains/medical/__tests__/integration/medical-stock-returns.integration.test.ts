@@ -1,8 +1,13 @@
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { jsonQuery } from '@/tests/helpers/json-query.helper.js';
+import { operatorQuery, withOperatorTransaction } from '@/tests/helpers/operator-database.js';
+import { executeAsClinozyBeAppTenant } from '@/tests/helpers/rls-matrix.helper.js';
 import {
   type AppFixture,
   type AppFixtureRole,
@@ -22,6 +27,10 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
   const T = `r${S}`;
   const REASON = '.error.reason';
   const FIELDS = '[.error.errors[].field] | join(",")';
+  const MIGRATIONS = [
+    '20261229055050_supplier_credits_units_per_pack.sql',
+    '20261229055051_medicine_costs_with_gst.sql',
+  ];
   const ORDERS = '/app/medical-purchase-orders';
 
   let app: FastifyInstance;
@@ -456,6 +465,182 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       ]);
       expect([changed.status, received.status].sort()).toEqual([200, 409]);
       expect(await stock(gel)).toBe(received.status === 200 ? '10' : '0');
+    });
+  });
+
+  describe('records from before (bugs 7 and 10)', () => {
+    const idOf = async (table: string, publicId: string): Promise<number> => {
+      const [row] = await operatorQuery.unsafe<{ id: number }[]>(
+        `SELECT id::int AS id FROM ${table} WHERE public_id = $1`,
+        [publicId],
+      );
+      return row?.id ?? 0;
+    };
+
+    /** Puts a medicine's batches and prices back to a bare rate, as the old code left them. */
+    async function bare(medicineId: string, rate: number, from: number): Promise<void> {
+      const id = await idOf('app.medicines', medicineId);
+      await operatorQuery`UPDATE app.medicine_batches SET purchase_rate = ${rate} WHERE medicine_id = ${id} AND purchase_rate = ${from}`;
+      await operatorQuery`UPDATE app.medicine_supplier_prices SET rate = ${rate} WHERE medicine_id = ${id} AND rate = ${from}`;
+    }
+
+    /** Runs both migrations, each in its own transaction, as the runner does. */
+    async function migrate(): Promise<void> {
+      for (const file of MIGRATIONS) {
+        const contents = await readFile(resolve(process.cwd(), 'migrations', file), 'utf8');
+        const statements = contents
+          .split(/\n--> statement-breakpoint\s*\n?/g)
+          // The trigger's function belongs to whoever migrated this database; it is there already
+          .filter((statement) => !/^(CREATE|DROP) /m.test(statement));
+        await withOperatorTransaction(async (transaction) => {
+          // As a deploy runs it: a role row-level security applies to
+          await transaction.unsafe('SET LOCAL ROLE clinozy_be_owner');
+          for (const statement of statements) await transaction.unsafe(statement);
+        });
+      }
+    }
+
+    it('A-9: bare rates get their GST, right ones stay, and a re-run changes nothing', async () => {
+      const om = await supplier();
+      const [cream, inside, byHand, extra, workaround, later] = [
+        await medicine(),
+        await medicine(),
+        await medicine(),
+        await medicine(),
+        await medicine(),
+        await medicine(),
+      ];
+      const got = async (id: string, items: Record<string, unknown>[]) =>
+        receive((await order(om, [onTop(id)])).id, { items });
+      await got(cream, []);
+      await receive((await order(om, [{ medicine_id: inside, quantity: 1, rate: 100 }])).id);
+      await got(byHand, []);
+      // As the old code saved an extra: the same rate, but GST "inside"
+      await got(extra, [{ medicine_id: extra, quantity: 5, rate: 100, is_gst_inclusive: true }]);
+      // The desk typed the full cost on the extra line itself
+      await got(workaround, [
+        { medicine_id: workaround, quantity: 5, rate: 118, is_gst_inclusive: true },
+      ]);
+      // The last receipt had GST inside: its rate is right
+      const intoOneBatch = async (item: Record<string, unknown>) => {
+        const { id, lines } = await order(om, [item]);
+        await receive(id, { items: [{ id: lines[0], batch_number: 'ONE', expiry_month: soon }] });
+      };
+      await intoOneBatch(onTop(later));
+      await intoOneBatch({ medicine_id: later, quantity: 1, rate: 100 });
+      await order(om, [
+        {
+          new_medicine_name: `Waiting ${T}`,
+          quantity: 1,
+          rate: 50,
+          gst_percent: 18,
+          is_gst_inclusive: false,
+        },
+      ]);
+      await flow.expect(200, 'the typed one', 'GET', `/app/medicines?q=Waiting%20${T}`);
+      const waiting = flow.last('.data[0].id');
+
+      await bare(cream, 100, 118);
+      await bare(byHand, 105, 118);
+      await bare(waiting, 50, 59);
+      await flow.expect(200, 'a form opened before', 'GET', `/app/medicines/${cream}`);
+      const openedAt = flow.last('.data.updated_at');
+
+      const expected = async (label: string) => {
+        expect(await costs(cream), `${label}: corrected`).toBe('118,118,41');
+        expect(await costs(inside), `${label}: GST inside`).toBe('100,100,50');
+        expect(await costs(byHand), `${label}: changed by hand`).toBe('105,105,47.5');
+        expect(await costs(extra), `${label}: an extra at the ordered rate`).toBe('118,118,41');
+        expect(await costs(workaround), `${label}: an extra at the full cost`).toBe('118,118,41');
+        expect(await costs(later), `${label}: a later receipt`).toBe('100,100,50');
+        await flow.expect(200, 'the typed one', 'GET', `/app/medicines/${waiting}`);
+        flow.expectValue(`${label}: typed on an order`, '.data.best_rate.rate', 59);
+      };
+      await migrate();
+      await expected('first run');
+      await flow.expect(409, 'the old form', 'PATCH', `/app/medicines/${cream}`, {
+        batches: [],
+        expected_updated_at: openedAt,
+      });
+      flow.expectValue('cannot put the bare rate back', REASON, 'record_changed');
+      await migrate();
+      await expected('second run');
+    });
+
+    it('A-15: a past credit keeps its units per pack, whatever the medicine has later', async () => {
+      const om = await supplier();
+      const credits = `/app/suppliers/${om}/credits`;
+      const units = '[.data[] | .units_per_pack] | map(tostring) | join(",")';
+      const { id, batch } = await stocked({
+        quantity: 20,
+        rate: 100,
+        more: { units_per_pack: 10 },
+      });
+      const body = { medicine_batch_id: batch, quantity: 10 };
+      await flow.expect(200, 'ten tablets', 'POST', credits, body);
+      await flow.expect(200, 'ten more', 'POST', credits, body);
+      await operatorQuery`UPDATE app.supplier_credits SET units_per_pack = NULL WHERE medicine_batch_id = ${await idOf('app.medicine_batches', batch)}`;
+      await flow.expect(200, 'written by the previous release', 'GET', credits);
+      flow.expectValue('the medicine’s', units, '10,10');
+      // One of them from when the medicine sold whole packs
+      await operatorQuery`
+        UPDATE app.supplier_credits SET rate = 100, amount = quantity * 100
+        WHERE id = (SELECT min(id) FROM app.supplier_credits WHERE medicine_batch_id = ${await idOf('app.medicine_batches', batch)})`;
+      await migrate();
+      await flow.expect(200, 'another pack size', 'PATCH', `/app/medicines/${id}`, {
+        units_per_pack: 15,
+      });
+      await flow.expect(200, 'the credits, newest first', 'GET', credits);
+      flow.expectValue('their own', units, '10,1');
+      await flow.expect(200, 'every credit', 'GET', `/app/supplier-credits?supplier_id=${om}`);
+      flow.expectValue('the same', units, '10,1');
+    });
+
+    it('the previous release’s writes are completed, under row-level security too', async () => {
+      const om = await supplier();
+      const cream = await medicine();
+      const { id, lines } = await order(om, [onTop(cream)]);
+      const [orderId, creamId, supplierId] = [
+        await idOf('app.medical_purchase_orders', id),
+        await idOf('app.medicines', cream),
+        await idOf('app.suppliers', om),
+      ];
+      const quick = `Old quick ${T}`;
+      await executeAsClinozyBeAppTenant(fixture.organization.publicId, async (transaction) => {
+        // Its receive: the batch and the price at the bare rate, then the line
+        await transaction.execute(sql`
+          INSERT INTO app.medicine_batches (public_id, organization_id, medicine_id, batch_number, expiry_month, quantity, purchase_rate, supplier_id, medical_purchase_order_id)
+          VALUES (${`mbt_${'o'.repeat(21)}`}, ${fixture.organization.id}, ${creamId}, 'OLD', '2030-01-01', 0, 100.00, ${supplierId}, ${orderId})`);
+        await transaction.execute(sql`
+          INSERT INTO app.medicine_supplier_prices (organization_id, medicine_id, supplier_id, rate)
+          VALUES (${fixture.organization.id}, ${creamId}, ${supplierId}, 100.00)`);
+        await transaction.execute(sql`
+          UPDATE app.medical_purchase_order_items
+          SET is_received = true, received_quantity = quantity, received_free_quantity = free_quantity,
+              batch_number = 'OLD', expiry_month = '2030-01-01',
+              medicine_batch_id = (SELECT id FROM app.medicine_batches WHERE organization_id = ${fixture.organization.id} AND public_id = ${`mbt_${'o'.repeat(21)}`})
+          WHERE organization_id = ${fixture.organization.id} AND public_id = ${lines[0]}`);
+        // Its "add as typed": the medicine, its price, then the line
+        await transaction.execute(sql`
+          INSERT INTO app.medicines (public_id, organization_id, name, is_quick, mrp)
+          VALUES (${`med_${'o'.repeat(21)}`}, ${fixture.organization.id}, ${quick}, true, 0)`);
+        await transaction.execute(sql`
+          INSERT INTO app.medicine_supplier_prices (organization_id, medicine_id, supplier_id, rate)
+          SELECT organization_id, id, ${supplierId}, 50.00 FROM app.medicines
+          WHERE organization_id = ${fixture.organization.id} AND public_id = ${`med_${'o'.repeat(21)}`}`);
+        await transaction.execute(sql`
+          INSERT INTO app.medical_purchase_order_items
+            (public_id, organization_id, medical_purchase_order_id, line_number, medicine_id, quantity, free_quantity, rate, gst_percent, is_gst_inclusive, taxable_amount, gst_amount, amount)
+          SELECT ${`mpoi_${'o'.repeat(21)}`}, organization_id, ${orderId}, 2, id, 1, 0, 50.00, 18, false, 50.00, 9.00, 59.00
+          FROM app.medicines
+          WHERE organization_id = ${fixture.organization.id} AND public_id = ${`med_${'o'.repeat(21)}`}`);
+      });
+      const rates = await operatorQuery<{ rates: string }[]>`
+        SELECT concat_ws(',',
+          (SELECT purchase_rate FROM app.medicine_batches WHERE medicine_id = ${creamId}),
+          (SELECT rate FROM app.medicine_supplier_prices WHERE medicine_id = ${creamId}),
+          (SELECT p.rate FROM app.medicine_supplier_prices p JOIN app.medicines m ON m.id = p.medicine_id WHERE m.name = ${quick})) AS rates`;
+      expect(rates[0]?.rates).toBe('118.00,118.00,59.00');
     });
   });
 });

@@ -101,6 +101,7 @@ export function createSupplierCreditsRules(repository: SupplierCreditsRepository
         throw new ConflictError('errors:supplierCreditAmountChanged').withReason('record_changed');
       }
       values.medicine_id = batch?.medicine_id;
+      values.units_per_pack = unitsPerPack;
       values.rate = rate.toFixed(2);
       values.amount = amount.toFixed(2);
       values.created_by_membership_id = await findMembershipIdOfUser({
@@ -148,6 +149,7 @@ export function createSupplierCreditsRules(repository: SupplierCreditsRepository
         output.supplier_name = row.supplier_name;
         output.medicine_name = row.medicine_name;
         output.batch_number = row.batch_number;
+        output.units_per_pack = row.units_per_pack;
       }
     },
   };

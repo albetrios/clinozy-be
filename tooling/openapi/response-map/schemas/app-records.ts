@@ -2829,6 +2829,10 @@ export const supplierCreditsRecordSchema = {
     medicine_batch_id: { type: 'string' },
     batch_number: { type: 'string' },
     quantity: { type: 'integer' },
+    units_per_pack: {
+      type: 'integer',
+      description: 'How many units made a pack when the stock went back',
+    },
     rate: { type: 'number', description: "The batch's purchase rate" },
     amount: { type: 'number', description: 'quantity × rate' },
     applied_amount: { type: 'number', description: "Set against the supplier's dues" },
@@ -2848,6 +2852,7 @@ export const supplierCreditsRecordExample = {
   medicine_batch_id: 'mbt_k7x9m2pqr4w8n1v3a1b2c',
   batch_number: 'GC2403',
   quantity: 1,
+  units_per_pack: 1,
   rate: 369,
   amount: 369,
   applied_amount: 369,

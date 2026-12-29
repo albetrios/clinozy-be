@@ -30,7 +30,9 @@ import { SUPPLIER_CREDIT_VOID_REASON_VALUES } from './supplier-credits.constants
  * ROUTE #153, routes-final 11.C, MD11).
  *
  * @remarks
- * - **Notes:** `amount` = quantity × the batch's purchase rate; `applied_amount` is what has been
+ * - **Notes:** `quantity` counts units, `units_per_pack` of them to a pack when the stock went back
+ *   (null on a credit the previous release wrote — the medicine's then, MS12); `amount` = quantity ×
+ *   one unit's purchase rate; `applied_amount` is what has been
  *   set against the supplier's received orders (their `credited_amount`) — open until it reaches
  *   the amount. Never changed but for the applied amount; voided and undone (MD32 — `deleted_at`,
  *   `delete_reason`, `delete_note`), a voided credit kept, never purged; the supplier, medicine and
@@ -56,6 +58,7 @@ export const supplier_credits = appSchema
         .notNull()
         .references((): AnyPgColumn => medicine_batches.id, { onDelete: 'restrict' }),
       quantity: integer('quantity').notNull(),
+      units_per_pack: integer('units_per_pack'),
       rate: numeric('rate', { precision: 12, scale: 2 }).notNull(),
       amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
       applied_amount: numeric('applied_amount', { precision: 12, scale: 2 })
@@ -101,6 +104,7 @@ export const supplier_credits = appSchema
         .on(table.updated_by_user_id)
         .where(sql`${table.updated_by_user_id} IS NOT NULL`),
       check('chk_supplier_credits_quantity', sql`${table.quantity} > 0`),
+      check('chk_supplier_credits_units_per_pack', sql`${table.units_per_pack} > 0`),
       check('chk_supplier_credits_rate', sql`${table.rate} >= 0`),
       check(
         'chk_supplier_credits_amount',

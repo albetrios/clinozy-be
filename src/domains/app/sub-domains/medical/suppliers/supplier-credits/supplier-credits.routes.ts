@@ -21,7 +21,7 @@ type SupplierCreditParams = { Params: { supplier_id: string; supplier_credit_id:
 
 /** What every credit answer carries. */
 const CREDIT_TEXT =
-  "the supplier, medicine and batch names and `status` (`open` until fully applied to the supplier's dues, then `adjusted`)";
+  "the supplier, medicine and batch names, `quantity` in units with `units_per_pack` of them to a pack, and `status` (`open` until fully applied to the supplier's dues, then `adjusted`)";
 /** What the lists say about the query. */
 const LIST_QUERY_TEXT =
   'Filters `medicine_id`, `status`, the created range (`created_from`, `created_to` — the latter exclusive); sorted newest first.';

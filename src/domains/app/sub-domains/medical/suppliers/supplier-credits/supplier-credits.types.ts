@@ -13,7 +13,10 @@ export interface SupplierCreditOutput {
   medicine_name: string;
   medicine_batch_id: string;
   batch_number: string;
+  /** Units — packs while `units_per_pack` is 1. */
   quantity: number;
+  /** How many units made a pack when the stock went back. */
+  units_per_pack: number;
   rate: number;
   amount: number;
   applied_amount: number;
