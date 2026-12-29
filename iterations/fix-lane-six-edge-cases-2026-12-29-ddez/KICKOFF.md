@@ -36,11 +36,11 @@ Out of scope; bug 80 has no server side.
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | The two columns and the repair (DB-1, DB-2, LS19) | feature | — | `be-db-migration-maintainer` | A-9 | Claude | in progress |
-| 2 | Bug 12: the reason of a task (RC-1 – RC-3) | feature | — | `/be-build-requirement` | A-1 | Claude | in progress |
-| 3 | Bugs 28, 50: when a task closes and opens (RC-10 – RC-14, WK-1) | feature | 1 | `/be-build-requirement` | A-2, A-3 | Claude | in progress |
-| 4 | Bugs 33, 34, 37, 38: the booking rules (RC-4 – RC-9) | feature | 1 | `/be-build-requirement` | A-4 – A-7 | Claude | in progress |
-| 5 | Acceptance on the running app, reviews, gates | flow | 1–4 | `be-kickoff-iteration` › Close | A-1 – A-9 | Claude | in progress |
+| 1 | The two columns and the repair (DB-1, DB-2, LS19) | feature | — | `be-db-migration-maintainer` | A-9 | Claude | done |
+| 2 | Bug 12: the reason of a task (RC-1 – RC-3) | feature | — | `/be-build-requirement` | A-1 | Claude | done |
+| 3 | Bugs 28, 50: when a task closes and opens (RC-10 – RC-14, WK-1) | feature | 1 | `/be-build-requirement` | A-2, A-3 | Claude | done |
+| 4 | Bugs 33, 34, 37, 38: the booking rules (RC-4 – RC-9) | feature | 1 | `/be-build-requirement` | A-4 – A-7 | Claude | done |
+| 5 | Acceptance on the running app, reviews, gates | flow | 1–4 | `be-kickoff-iteration` › Close | A-1 – A-9 | Claude | done |
 
 ## 6. Requirements index
 

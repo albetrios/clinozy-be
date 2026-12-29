@@ -11,20 +11,20 @@ Intake hash `70cc70cb1635` · 2026-12-29.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — a clinical reason is null for who may not read it, `is_why_hidden` says so; `q` does not search it | GET | `/api/v1/app/tasks` | task · read | list tasks | `BRIEF.md:7` | |
-| RC-2 | CHANGED — as RC-1 | GET | `/api/v1/app/tasks/{task_id}` | task · read | open a task | `BRIEF.md:7` | |
-| RC-3 | CHANGED — as RC-1 | GET | `/api/v1/app/tasks/exports` | task · export | download tasks | `BRIEF.md:7` | |
-| RC-4 | CHANGED — an inactive doctor or therapist is refused | POST | `/api/v1/app/appointments` | appointment · create | book | `BRIEF.md:9` | |
-| RC-5 | CHANGED — as RC-4 for a new time or place; a moved walk-in is a planned booking | PATCH | `/api/v1/app/appointments/{appointment_id}` | appointment · update | change or move | `BRIEF.md:9, 11` | |
-| RC-6 | CHANGED — as RC-4 | POST | `/api/v1/app/appointments/{appointment_id}/copy` | appointment · create | book again | `BRIEF.md:9` | |
-| RC-7 | CHANGED — as RC-4 | POST | `/api/v1/app/appointments/{appointment_id}/reinstate` | appointment · update | bring back a cancel | `BRIEF.md:9` | |
-| RC-8 | CHANGED — `closed_reason` `doctor_inactive` | GET | `/api/v1/app/appointments/slots` | appointment · read | free times | `BRIEF.md:9` | |
-| RC-9 | CHANGED — the status the visit had | POST | `/api/v1/app/appointments/{appointment_id}/undo-check-in` | appointment · update | undo a check-in | `BRIEF.md:10` | |
-| RC-10 | CHANGED — its call-back closes, or says the new rating | PATCH | `/api/v1/app/patients/{patient_id}/reviews/{patient_review_id}` | patient · update | correct a review | `BRIEF.md:8` | |
-| RC-11 | CHANGED — its call-back is open again | POST | `/api/v1/app/patients/{patient_id}/reviews/{patient_review_id}/restore` | patient · update | undo a delete | `BRIEF.md:8` | |
-| RC-12 | CHANGED — as RC-10 | PATCH | `/api/v1/app/patients/{patient_id}/check-ins/{patient_check_in_id}` | patient · update | correct a check-in | `BRIEF.md:8` | |
-| RC-13 | CHANGED — as RC-11 | POST | `/api/v1/app/patients/{patient_id}/check-ins/{patient_check_in_id}/restore` | patient · update | undo a delete | `BRIEF.md:8` | |
-| RC-14 | CHANGED — as RC-11, for all of the patient's | POST | `/api/v1/app/patients/{patient_id}/restore` | patient · delete | undo a delete | `BRIEF.md:8` | |
+| RC-1 | CHANGED — a clinical reason is null for who may not read it, `is_why_hidden` says so; `q` does not search it | GET | `/api/v1/app/tasks` | task · read | list tasks | `BRIEF.md:7` | 2026-12-29 |
+| RC-2 | CHANGED — as RC-1 | GET | `/api/v1/app/tasks/{task_id}` | task · read | open a task | `BRIEF.md:7` | 2026-12-29 |
+| RC-3 | CHANGED — as RC-1 | GET | `/api/v1/app/tasks/exports` | task · export | download tasks | `BRIEF.md:7` | 2026-12-29 |
+| RC-4 | CHANGED — an inactive doctor or therapist is refused | POST | `/api/v1/app/appointments` | appointment · create | book | `BRIEF.md:9` | 2026-12-29 |
+| RC-5 | CHANGED — as RC-4 for a new time or place; a moved walk-in is a planned booking | PATCH | `/api/v1/app/appointments/{appointment_id}` | appointment · update | change or move | `BRIEF.md:9, 11` | 2026-12-29 |
+| RC-6 | CHANGED — as RC-4 | POST | `/api/v1/app/appointments/{appointment_id}/copy` | appointment · create | book again | `BRIEF.md:9` | 2026-12-29 |
+| RC-7 | CHANGED — as RC-4 | POST | `/api/v1/app/appointments/{appointment_id}/reinstate` | appointment · update | bring back a cancel | `BRIEF.md:9` | 2026-12-29 |
+| RC-8 | CHANGED — `closed_reason` `doctor_inactive` | GET | `/api/v1/app/appointments/slots` | appointment · read | free times | `BRIEF.md:9` | 2026-12-29 |
+| RC-9 | CHANGED — the status the visit had | POST | `/api/v1/app/appointments/{appointment_id}/undo-check-in` | appointment · update | undo a check-in | `BRIEF.md:10` | 2026-12-29 |
+| RC-10 | CHANGED — its call-back closes, or says the new rating | PATCH | `/api/v1/app/patients/{patient_id}/reviews/{patient_review_id}` | patient · update | correct a review | `BRIEF.md:8` | 2026-12-29 |
+| RC-11 | CHANGED — its call-back is open again | POST | `/api/v1/app/patients/{patient_id}/reviews/{patient_review_id}/restore` | patient · update | undo a delete | `BRIEF.md:8` | 2026-12-29 |
+| RC-12 | CHANGED — as RC-10 | PATCH | `/api/v1/app/patients/{patient_id}/check-ins/{patient_check_in_id}` | patient · update | correct a check-in | `BRIEF.md:8` | 2026-12-29 |
+| RC-13 | CHANGED — as RC-11 | POST | `/api/v1/app/patients/{patient_id}/check-ins/{patient_check_in_id}/restore` | patient · update | undo a delete | `BRIEF.md:8` | 2026-12-29 |
+| RC-14 | CHANGED — as RC-11, for all of the patient's | POST | `/api/v1/app/patients/{patient_id}/restore` | patient · delete | undo a delete | `BRIEF.md:8` | 2026-12-29 |
 
 ## Before → after
 

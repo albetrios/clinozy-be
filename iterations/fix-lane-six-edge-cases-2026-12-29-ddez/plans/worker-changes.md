@@ -9,7 +9,7 @@ Intake hash `70cc70cb1635` · 2026-12-29.
 
 | # | Change | Job | What | Source | Built |
 | --- | --- | --- | --- | --- | --- |
-| WK-1 | CHANGED | the task rules of an organization | `call_back` closes when its record is gone or no longer low; `confirm`, `arrive`, `rebook` count from the visit's time, `aftercare` and `medical_rep_visit` from their due moment; a correction or delete of a review or check-in asks for a run at once | `BRIEF.md:8, 13` | |
+| WK-1 | CHANGED | the task rules of an organization | `call_back` closes when its record is gone or no longer low; `confirm`, `arrive`, `rebook` count from the visit's time, `aftercare` and `medical_rep_visit` from their due moment; a correction or delete of a review or check-in asks for a run at once | `BRIEF.md:8, 13` | 2026-12-29 |
 
 ## Before → after
 
