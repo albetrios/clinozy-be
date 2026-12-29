@@ -7,7 +7,8 @@ Intake hash `dd8ce4b3d9cf` · 2026-12-29.
 | --- | --- | --- | --- |
 | Medicines | 0 | 6 | 0 |
 | Medical sales | 0 | 3 | 0 |
-| Purchases and suppliers | 0 | 2 | 0 |
+| Purchases and suppliers | 0 | 3 | 0 |
+| Prescriptions and kits | 0 | 2 | 0 |
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -22,6 +23,9 @@ Intake hash `dd8ce4b3d9cf` · 2026-12-29.
 | RC-9 | CHANGED — a deleted medicine comes back | POST | `/api/v1/app/medical-sales/{medical_sale_id}/returns` | payment · delete | return from patient | `BRIEF.md:10` | — |
 | RC-10 | CHANGED — a deleted medicine comes back, its units counted | POST | `/api/v1/app/medical-purchase-orders/{medical_purchase_order_id}/receive` | medicine · update | receive goods | `BRIEF.md:10` | — |
 | RC-11 | CHANGED — a deleted medicine comes back | DELETE | `/api/v1/app/suppliers/{supplier_id}/credits/{supplier_credit_id}` | medicine · delete | void a supplier credit | `BRIEF.md:10` | — |
+| RC-12 | CHANGED — a kept line keeps a deleted medicine | PATCH | `/api/v1/app/medical-purchase-orders/{medical_purchase_order_id}` | medicine · update | change an order | [LF19](decisions.md) | — |
+| RC-13 | CHANGED — as RC-12 | PATCH | `/api/v1/app/patients/{patient_id}/prescriptions/{patient_prescription_id}` | as today | change a draft | [LF19](decisions.md) | — |
+| RC-14 | CHANGED — as RC-12 | PATCH | `/api/v1/app/prescription-kits/{prescription_kit_id}` | as today | change a kit | [LF19](decisions.md) | — |
 
 ## Before → after
 

@@ -151,7 +151,7 @@ export function medicinesRoutes(service: MedicinesService): FastifyPluginAsync {
         schema: {
           summary: 'Restore a medicine',
           description:
-            "Undoes a medicine's delete. A live one is a 409 `record_not_deleted`; its name taken meanwhile a 409 `record_restore_conflict`. Requires medicine:delete.",
+            "Undoes a medicine's delete. A live one is a 409 `record_not_deleted`; its name taken meanwhile a 409 `record_restore_conflict`. Its manufacturer deleted meanwhile, it comes back with `manufacturer` null. Requires medicine:delete.",
           tags: ['Medical store'],
           params: medicinesIdParamsDto,
         },

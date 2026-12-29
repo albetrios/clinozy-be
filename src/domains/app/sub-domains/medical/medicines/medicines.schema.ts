@@ -50,8 +50,8 @@ const ACTIVE_ORGANIZATION = sql`(
  * @remarks
  * - **Notes:** the name is unique among live medicines in any case; the MRP has GST inside and is
  *   above 0 unless the medicine is quick (added from an order line — MD12), which is also the only
- *   one without a manufacturer; `quantity` is its batches' sum, written with them (MD4); the low
- *   index serves "Low stock". Its manufacturer stays (`RESTRICT`); its batches and prices go with
+ *   one without a manufacturer; `quantity` is its batches' sum, written with them (MD4) — "Low stock"
+ *   reads the unexpired ones (MD5). Its manufacturer stays (`RESTRICT`); its batches and prices go with
  *   it. RLS on the organization GUC with the retention-cleanup arm for the purge; no branch (MD3).
  */
 export const medicines = appSchema
@@ -117,10 +117,6 @@ export const medicines = appSchema
       index('idx_medicines_organization_created')
         .on(table.organization_id, table.created_at, table.id)
         .where(sql`${table.deleted_at} IS NULL`),
-      // "Low stock" (MD12)
-      index('idx_medicines_organization_low')
-        .on(table.organization_id, table.name)
-        .where(sql`${table.deleted_at} IS NULL AND ${table.quantity} <= ${table.min_stock}`),
       index('idx_medicines_manufacturer_id')
         .on(table.manufacturer_id)
         .where(sql`${table.manufacturer_id} IS NOT NULL`),

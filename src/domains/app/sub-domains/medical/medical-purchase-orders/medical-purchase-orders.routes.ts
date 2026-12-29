@@ -144,7 +144,7 @@ export function medicalPurchaseOrdersRoutes(
         schema: {
           summary: 'Change a medical purchase order',
           description:
-            'Changes an order not yet received — a received one is a 409 `transition_not_allowed`, unless the change sends only `note`: `supplier_id`, `supplier_bill_number`, `note` (null clears either), `order_date`, `items` (the whole list, checked as on create). Send `expected_updated_at` and a save over a newer change is a 409 `record_changed`. Requires medicine:update.',
+            'Changes an order not yet received — a received one is a 409 `transition_not_allowed`, unless the change sends only `note`: `supplier_id`, `supplier_bill_number`, `note` (null clears either), `order_date`, `items` (the whole list, checked as on create — a line of the saved order keeps its medicine, deleted since or not). Send `expected_updated_at` and a save over a newer change is a 409 `record_changed`. Requires medicine:update.',
           tags: ['Medical store'],
           params: medicalPurchaseOrdersIdParamsDto,
           body: UpdateMedicalPurchaseOrderDto,

@@ -524,7 +524,17 @@ export class MedicinesRepository extends BaseRecordRepository {
     return rows[0]?.id ?? null;
   }
 
-  /** Live medicines by id, for a sale or an order line (deleted ones absent). */
+  /** Medicines by id, deleted ones too — an order's kept lines name them. */
+  async findAny(ids: readonly number[]): Promise<Map<number, BaseRecordRow>> {
+    if (ids.length === 0) return new Map();
+    const rows = (await getRequestDatabase()
+      .select()
+      .from(medicines)
+      .where(inArray(medicines.id, [...ids]))) as BaseRecordRow[];
+    return new Map(rows.map((row) => [row.id, row]));
+  }
+
+  /** Live medicines by id, for a sale (deleted ones absent). */
   async findLive(ids: readonly number[]): Promise<Map<number, BaseRecordRow>> {
     if (ids.length === 0) return new Map();
     const rows = (await getRequestDatabase()

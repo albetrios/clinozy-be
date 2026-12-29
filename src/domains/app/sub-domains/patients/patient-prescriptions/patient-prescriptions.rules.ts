@@ -22,14 +22,22 @@ function prescriptionApprovedError(): ConflictError {
 
 /**
  * Every line's `medicine_id` is a live medicine of the organization (P15) — else a 400 on `items`
- * naming the line. Shared by prescriptions and kits.
+ * naming the line. A line `kept` from the saved record keeps its medicine, deleted since or not: a
+ * reference is checked when it is set. Shared by prescriptions and kits.
  */
 export async function assertLineMedicinesLive(options: {
   items: unknown;
+  /** The saved record's lines, on a change. */
+  kept?: unknown;
   context: BaseRecordWriteContext;
 }): Promise<void> {
   if (!Array.isArray(options.items)) return;
   const lines = options.items as PatientPrescriptionLine[];
+  const kept = new Set(
+    Array.isArray(options.kept)
+      ? (options.kept as PatientPrescriptionLine[]).map((line) => line.medicine_id)
+      : [],
+  );
   const named = lines.flatMap((line) => (line.medicine_id ? [line.medicine_id] : []));
   const live = await resolveRecordIds({
     table: medicines,
@@ -37,7 +45,7 @@ export async function assertLineMedicinesLive(options: {
     publicIds: named,
   });
   lines.forEach((line, index) => {
-    if (line.medicine_id && !live.has(line.medicine_id)) {
+    if (line.medicine_id && !live.has(line.medicine_id) && !kept.has(line.medicine_id)) {
       throw fieldValidationError({
         field: 'items',
         messageKey: 'errors:validation.prescriptionMedicineNotLive',
@@ -89,7 +97,7 @@ export const patientPrescriptionsRules: BaseRecordRules = {
   },
   prepareUpdate: async (values, existing, context) => {
     if (existing.status === PATIENT_PRESCRIPTION_STATUS.APPROVED) throw prescriptionApprovedError();
-    await assertLineMedicinesLive({ items: values.items, context });
+    await assertLineMedicinesLive({ items: values.items, kept: existing.items, context });
     if ('appointment_id' in values) {
       await assertAppointmentOfPatient({
         appointmentId: values.appointment_id,

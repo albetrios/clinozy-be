@@ -1,4 +1,8 @@
-import { type BaseRecordRow, resolveRecordIds } from '@/domains/app/base-record.repository.js';
+import {
+  type BaseRecordRow,
+  resolveRecordIds,
+  resolveRecordPublicIds,
+} from '@/domains/app/base-record.repository.js';
 import type {
   BaseRecordActionInput,
   BaseRecordRules,
@@ -148,13 +152,16 @@ function purchaseLineMoney(options: {
 }
 
 /**
- * MD15, PG3–PG5: a save's lines — each medicine live here (or added as typed), its GST rate the
- * one sent or else the medicine's, inclusive unless sent otherwise, its amounts the invoice
+ * MD15, PG3–PG5: a save's lines — each medicine live here (or added as typed; one the saved order
+ * already names stays, deleted since or not — receiving it brings it back), its GST rate the one
+ * sent or else the medicine's, inclusive unless sent otherwise, its amounts the invoice
  * calculation's.
  */
 async function resolveLines(options: {
   items: readonly MedicalPurchaseOrderItemInput[];
   supplierId: number;
+  /** The medicines of the saved order's lines, on a change. */
+  keptMedicineIds?: readonly number[];
   context: BaseRecordWriteContext;
 }): Promise<MedicalPurchaseOrderItemValues[]> {
   const { items, context } = options;
@@ -163,6 +170,11 @@ async function resolveLines(options: {
     organizationId: context.organizationId,
     publicIds: items.flatMap((item) => (item.medicine_id === undefined ? [] : [item.medicine_id])),
   });
+  const kept = await resolveRecordPublicIds({
+    table: medicines,
+    ids: options.keptMedicineIds ?? [],
+  });
+  for (const [id, publicId] of kept) ids.set(publicId, id);
   const medicineIds: number[] = [];
   for (const [index, item] of items.entries()) {
     const medicineId =
@@ -183,11 +195,12 @@ async function resolveLines(options: {
     }
     medicineIds.push(medicineId);
   }
-  const live = await medicinesRepository.findLive(medicineIds);
+  const named = await medicinesRepository.findAny(medicineIds);
   return items.map((item, index) => {
     const medicineId = medicineIds[index] as number;
     const gstPercent =
-      item.gst_percent ?? Number(live.get(medicineId)?.gst_percent ?? MEDICINE_DEFAULT_GST_PERCENT);
+      item.gst_percent ??
+      Number(named.get(medicineId)?.gst_percent ?? MEDICINE_DEFAULT_GST_PERCENT);
     const isGstInclusive = item.is_gst_inclusive ?? true;
     return {
       line_number: index + 1,
@@ -243,13 +256,20 @@ function totalsValues(totals: OrderTotalsPaise): Record<string, string> {
 async function holdLines(options: {
   values: Record<string, unknown>;
   supplierId: number;
+  /** The saved order's lines, on a change. */
+  keptLines?: readonly MedicalPurchaseOrderItemRow[];
   context: BaseRecordWriteContext;
 }): Promise<void> {
-  const { values, context } = options;
+  const { values, keptLines = [], context } = options;
   const items = values.items as MedicalPurchaseOrderItemInput[] | undefined;
   delete values.items;
   if (items === undefined) return;
-  const lines = await resolveLines({ items, supplierId: options.supplierId, context });
+  const lines = await resolveLines({
+    items,
+    supplierId: options.supplierId,
+    keptMedicineIds: keptLines.map((line) => line.medicine_id),
+    context,
+  });
   Object.assign(
     values,
     totalsValues(
@@ -625,6 +645,7 @@ export function createMedicalPurchaseOrdersRules(
       await holdLines({
         values,
         supplierId: (values.supplier_id ?? existing.supplier_id) as number,
+        keptLines: values.items === undefined ? [] : await repository.lockItems(existing.id),
         context,
       });
     },

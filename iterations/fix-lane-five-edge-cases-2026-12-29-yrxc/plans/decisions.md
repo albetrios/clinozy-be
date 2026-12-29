@@ -25,3 +25,7 @@ here, never ask. Every row marked "standing answer" rests on it.
 | **LF16** — Rows in parallel | worktree lanes · one checkout | **One checkout:** the server rows share the medicines files; the website is built beside them | 2026-12-29 | Claude | AMBER |
 | **LF17** — Route review | confirm · change | **Confirmed, final (rev 1)** — 0 routes new, 0 removed; no field changes | 2026-12-29 | standing answer | RED |
 | **LF18** — Approval | approve · send back | **Approved** | 2026-12-29 | standing answer | RED |
+| **LF19** — Review: the same refusal on other lines | leave · fix | **Fixed at its cause:** a purchase order, a draft prescription and a kit keep a line whose medicine was deleted since; a new line still needs a live one (LF14's rule) | 2026-12-29 | Claude (review) | SCOPE |
+| **LF20** — Review: the low-stock index | keep · drop | **Dropped:** the filter no longer reads `quantity`, and every stock move paid for it | 2026-12-29 | Claude (review) | SCOPE |
+| **LF21** — Review: a delivery the repair cannot count | silent · report | **Reported** with a NOTICE: the right count would pass the 9999 a batch holds, so a person splits it | 2026-12-29 | Claude (review) | SCOPE |
+| **LF22** — Review: the demo clinic's sales | keep · follow LF5 | **They follow LF5** too, so the demo never shows a discount the app would not give | 2026-12-29 | Claude (review) | SCOPE |

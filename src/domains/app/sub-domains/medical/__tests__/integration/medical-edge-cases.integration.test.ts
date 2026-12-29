@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import {
   type AppFixture,
   createAppFixture,
@@ -83,6 +84,14 @@ describe('Medical store — edge cases (fix-lane-five-edge-cases)', () => {
   async function listedStock(name: string): Promise<string> {
     await flow.expect(200, `find ${name}`, 'GET', `/app/medicines?q=${name}%20${T}`);
     return flow.last('[.data[].quantity | tostring] | join(",")');
+  }
+
+  /** The records whose write brought the medicine back, as the audit log names them. */
+  async function broughtBackBy(id: string, field: string): Promise<unknown[]> {
+    const rows = await operatorQuery<{ metadata: Record<string, unknown> }[]>`
+      SELECT metadata FROM audit.outbox WHERE action = 'app.medicine.restore'
+        AND metadata ->> 'medicine_public_id' = ${id}`;
+    return rows.map((row) => row.metadata[field]);
   }
 
   beforeAll(async () => {
@@ -236,6 +245,7 @@ describe('Medical store — edge cases (fix-lane-five-edge-cases)', () => {
       });
     await giveBack('unused');
     expect(await listedStock('Cleanser')).toBe('1');
+    expect(await broughtBackBy(returned, 'medical_sale_public_id')).toEqual([sale]);
 
     const voided = await medicine('Lotion', one('L'));
     await flow.expect(200, 'sell', 'POST', '/app/medical-sales', saleOf(voided, 1));
@@ -243,6 +253,7 @@ describe('Medical store — edge cases (fix-lane-five-edge-cases)', () => {
     await remove(voided);
     await flow.expect(204, 'void', 'DELETE', `/app/medical-sales/${other}?reason=wrong_items`);
     expect(await listedStock('Lotion')).toBe('1');
+    expect(await broughtBackBy(voided, 'medical_sale_public_id')).toEqual([other]);
 
     const credited = await medicine('Serum', one('S'));
     await flow.expect(200, 'read', 'GET', `/app/medicines/${credited}`);
@@ -261,6 +272,7 @@ describe('Medical store — edge cases (fix-lane-five-edge-cases)', () => {
       `/app/suppliers/${supplier}/credits/${credit}?reason=mistake`,
     );
     expect(await listedStock('Serum')).toBe('1');
+    expect(await broughtBackBy(credited, 'supplier_credit_public_id')).toEqual([credit]);
   });
 
   it('A-7: a pack written off leaves the medicine deleted', async () => {
@@ -313,6 +325,46 @@ describe('Medical store — edge cases (fix-lane-five-edge-cases)', () => {
     await remove(id);
     await flow.expect(200, 'receive', 'POST', `/app/medical-purchase-orders/${order}/receive`, {});
     expect(await listedStock('Paracetamol')).toBe('40');
+    expect(await broughtBackBy(id, 'medical_purchase_order_public_id')).toEqual([order]);
+  });
+
+  it('A-10: an order, a draft and a kit keep a medicine deleted since; a new line needs a live one', async () => {
+    const kept = await medicine('Kept', [], { gst_percent: 18 });
+    const other = await medicine('Other', []);
+    const gone = await medicine('Gone', []);
+    const items = (medicineId: string, quantity: number) => [
+      { medicine_id: medicineId, quantity, rate: 100 },
+    ];
+    await flow.expect(200, 'order', 'POST', '/app/medical-purchase-orders', {
+      supplier_id: supplier,
+      items: [...items(kept, 1), ...items(other, 1)],
+    });
+    const order = `/app/medical-purchase-orders/${flow.last('.data.id')}`;
+    await flow.expect(200, 'kit', 'POST', '/app/prescription-kits', {
+      name: `Kit ${T}`,
+      items: [{ medicine_name: 'Kept', medicine_id: kept, quantity: 1 }],
+    });
+    const kit = `/app/prescription-kits/${flow.last('.data.id')}`;
+    await remove(kept);
+    await remove(gone);
+
+    await flow.expect(200, 'change the other line', 'PATCH', order, {
+      items: [...items(kept, 1), ...items(other, 5)],
+    });
+    flow.expectValue(
+      "both lines, the deleted one at its medicine's GST",
+      '[.data.items[] | [.quantity, .gst_percent] | map(tostring) | join(":")] | join(",")',
+      '1:18,5:12',
+    );
+    await flow.expect(400, 'a new line of a deleted one', 'PATCH', order, {
+      items: [...items(kept, 1), ...items(gone, 1)],
+    });
+    await flow.expect(200, 'change the kit', 'PATCH', kit, {
+      items: [{ medicine_name: 'Kept', medicine_id: kept, quantity: 2 }],
+    });
+    await flow.expect(400, 'a new line of a deleted one', 'PATCH', kit, {
+      items: [{ medicine_name: 'Gone', medicine_id: gone, quantity: 1 }],
+    });
   });
 
   it('A-10: a kept batch keeps its deleted supplier; anything new needs a live one', async () => {

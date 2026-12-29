@@ -44,7 +44,7 @@ ROUTE #153 — routes-final 11.D, MD12–MD14). Tables `app.medicines`, `app.med
   batches; `quantity` counts the expired ones too, until they are written off or returned.
 - **The near-expiry discount follows the pack (MD14):** a sale gives it to batches whose month ends
   within 90 days (`MEDICINE_NEAR_EXPIRY_DAYS`), never to fresher ones; a discount left on a medicine
-  without such a pack has no effect and goes with the next bulk remove.
+  without such a pack has no effect until one is near expiry again, and goes with the next bulk remove.
 - **Delete only at zero stock** (`409 medicine_has_stock`) — and packs that come back or arrive later
   bring the medicine back (`moveMedicineBatch`; `409 record_restore_conflict` when its name was taken).
 - **A deleted manufacturer is none:** the medicine answers `manufacturer: null`.
