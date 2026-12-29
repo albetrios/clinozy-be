@@ -32,19 +32,10 @@ on:
       worker_image:
         description: GHCR worker image reference pushed for this commit
         value: ${{ jobs.run.outputs.worker_image }}
+  # A manual run takes no commit: it builds the one it was started on. A typed commit could be a
+  # fork's, and the image built from it would carry the signature every deploy trusts.
   workflow_dispatch:
     inputs:
-      merge_commit_sha:
-        description: Commit SHA to build
-        required: false
-        type: string
-        default: ''
-      target_branch:
-        description: Branch context (main)
-        required: true
-        type: choice
-        options:
-          - main
       fresh_security_patches:
         description: Re-run the apk upgrade layer now instead of reusing today's
         required: false

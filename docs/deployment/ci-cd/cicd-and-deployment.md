@@ -275,8 +275,8 @@ Use **workflow_dispatch** when you need to run part of the pipeline without a fu
 | Workflow | When to use | Key inputs |
 | --- | --- | --- |
 | [post-merge-ci.yml](../../../.github/workflows/post-merge-ci.yml) | Re-run publish/deploy/docs after a partial failure | `skip_tests`, `skip_security`, `skip_docker`, `skip_deploy`, `skip_docs` |
-| [reusable-railway-deploy.yml](../../../.github/workflows/reusable-railway-deploy.yml) | Redeploy a known GHCR image without rebuilding | `target`, `image_override` (`:sha`, `:previous`, `:latest`, `:vX.Y.Z`), `debug` |
-| Reusable test/docker workflows | Ad-hoc validation on a branch tip | `merge_commit_sha`, `target_branch` on `reusable-vitest-postgres-redis.yml`, `reusable-docker-build-trivy.yml`, `reusable-chaos-toxiproxy.yml`, `reusable-openapi-postman-publish.yml` |
+| [reusable-railway-deploy.yml](../../../.github/workflows/reusable-railway-deploy.yml) | Redeploy a known GHCR image without rebuilding | `target`, `merge_commit_sha` (must be on `main`), `image_override` (`:sha`, `:previous`, `:latest`, `:vX.Y.Z`), `debug` |
+| Reusable test/docker/docs workflows (`reusable-vitest-postgres-redis.yml`, `reusable-chaos-toxiproxy.yml`, `reusable-docker-build-trivy.yml`, `reusable-openapi-postman-publish.yml`) | Ad-hoc run on a branch tip | The branch picker only; a run never takes a typed commit, which could be a fork's |
 
 **Rollback:** Dispatch **Reusable — Railway deploy** with `image_override=ghcr.io/<owner>/<repo>/clinozy-be-api:previous` (the worker ref is derived from it). The override must name this repository's API image by tag, and every deploy checks both images' cosign signatures before the database step.
 

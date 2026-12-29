@@ -46,7 +46,9 @@ const isStrongRsaPem = ({ pem, kind }: { pem: string; kind: 'private' | 'public'
  * these entries are never removed.
  */
 const FORBIDDEN_TEST_JWT_KEY_FINGERPRINTS = new Set<string>([
+  // pragma: allowlist nextline secret — a fingerprint, not a key
   '68cfe10636b1315e7c1eb340d593f2b46408cf0a56263adc816c119e9c05a854', // test JWT_PRIVATE_KEY
+  // pragma: allowlist nextline secret — a fingerprint, not a key
   'c3289b311fdd666237778b2d1d186832b7fb9acdb97aadd3d167600808ec8dd4', // test JWT_PUBLIC_KEY
 ]);
 

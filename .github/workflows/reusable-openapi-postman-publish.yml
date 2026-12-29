@@ -27,19 +27,11 @@ on:
         required: false
       SCALAR_API_KEY:
         required: false
+  # A manual run takes no commit: it uses the one it was started on. A typed commit could be a
+  # fork's, run with the environment's secrets.
   workflow_dispatch:
     inputs:
-      merge_commit_sha:
-        description: Commit SHA to generate docs from
-        required: false
-        type: string
-        default: ''
-      target_branch:
-        description: Branch context (main)
-        required: true
-        type: choice
-        options:
-          - main
+      # checkov:skip=CKV_GHA_7: a fixed choice of environment and an on/off switch
       github_environment:
         description: GitHub Environment for Postman/Scalar secrets
         required: true
