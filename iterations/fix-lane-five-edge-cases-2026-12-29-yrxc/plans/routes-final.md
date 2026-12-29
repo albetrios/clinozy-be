@@ -59,7 +59,7 @@ Unchanged. A medicine's `manufacturer` is `null` when it has none or it was dele
 
 ### 1.8 Request details
 
-Unchanged.
+Unchanged but one sort: routes 1 and 2 take `sort=sellable_quantity` (the unexpired packs, lowest first — LF23).
 
 ### 1.9 Errors
 

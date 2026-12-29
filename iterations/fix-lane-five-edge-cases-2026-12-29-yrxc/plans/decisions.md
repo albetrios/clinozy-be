@@ -29,3 +29,4 @@ here, never ask. Every row marked "standing answer" rests on it.
 | **LF20** — Review: the low-stock index | keep · drop | **Dropped:** the filter no longer reads `quantity`, and every stock move paid for it | 2026-12-29 | Claude (review) | SCOPE |
 | **LF21** — Review: a delivery the repair cannot count | silent · report | **Reported** with a NOTICE: the right count would pass the 9999 a batch holds, so a person splits it | 2026-12-29 | Claude (review) | SCOPE |
 | **LF22** — Review: the demo clinic's sales | keep · follow LF5 | **They follow LF5** too, so the demo never shows a discount the app would not give | 2026-12-29 | Claude (review) | SCOPE |
+| **LF23** — Review: the Stock column's order | by every pack · by what can be sold | **A sort `sellable_quantity`** beside `quantity`: a medicine with 500 expired packs read "Out" and sorted as the fullest | 2026-12-29 | Claude (review) | SCOPE |

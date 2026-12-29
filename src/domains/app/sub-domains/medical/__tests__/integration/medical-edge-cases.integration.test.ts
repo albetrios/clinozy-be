@@ -220,6 +220,15 @@ describe('Medical store — edge cases (fix-lane-five-edge-cases)', () => {
     }
     await flow.expect(200, 'read', 'GET', `/app/medicines/${out}`);
     flow.expectValue('every pack is still counted (MD4)', '.data.quantity', 10);
+    const ordered = async (order: string, extra = '') => {
+      const query = `q=${T}&sort=sellable_quantity&order=${order}&limit=100${extra}`;
+      await flow.expect(200, `sorted ${order}`, 'GET', `/app/medicines?${query}`);
+      return flow.last('[.data[].id] | join(",")').split(',');
+    };
+    const up = await ordered('asc');
+    expect(up.indexOf(out), 'ten expired packs sort as none').toBeLessThan(up.indexOf(low));
+    const down = await ordered('desc');
+    expect(down.indexOf(low)).toBeLessThan(down.indexOf(out));
   });
 
   it('A-7: a return, a void and a voided supplier credit bring the medicine back', async () => {

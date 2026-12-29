@@ -132,7 +132,8 @@ const BATCH_COLUMNS = {
  *
  * @remarks
  * - **Algorithm:** `q` on the name and composition, or the number (`#458`); sorts `name` (A–Z,
- *   the default), `medicine_number`, `quantity`, `mrp`, `nearest_expiry` (none last),
+ *   the default), `medicine_number`, `quantity`, `sellable_quantity` (the unexpired batches', as the
+ *   stock level counts), `mrp`, `nearest_expiry` (none last),
  *   `manufacturer_name` (A–Z, none last) and `margin_percent` (highest first, none last — MD27) and
  *   `created_at`; derived filters `manufacturer_ids`, `stock_level`, `expiring_within_days` and
  *   `supplier_id` (a price from them). Stock moves in one guarded statement per batch and its
@@ -150,6 +151,12 @@ export class MedicinesRepository extends BaseRecordRepository {
       sortKeys: {
         medicine_number: { keys: [{ value: 'medicine_number' }], defaultOrder: 'desc' },
         quantity: { keys: [{ value: 'quantity' }], defaultOrder: 'asc' },
+        sellable_quantity: {
+          keys: [
+            { value: (organizationId) => sellableQuantitySql(organizationId), sqlType: 'numeric' },
+          ],
+          defaultOrder: 'asc',
+        },
         mrp: { keys: [{ value: 'mrp' }], defaultOrder: 'desc' },
         nearest_expiry: {
           keys: nullsLastSortKeys({
