@@ -37,21 +37,27 @@ async function moveCreditPacks(options: {
 
 /**
  * MS8 (fix-medicine-stock-returns): what one pack of a returned batch is credited at — the batch's
- * purchase rate, else the chosen supplier's price, else the price sent with the return; none of the
- * three is a 400 `pack_rate`, so a return is never credited at 0 in silence.
+ * purchase rate, else the chosen supplier's price, else the price sent with the return, as one unit's
+ * rate. A price that leaves a unit at 0 counts as none; without any it is a 400 `pack_rate`, so a
+ * return is never credited at 0 in silence.
  */
-async function returnedPackRate(options: {
+async function returnedUnitRate(options: {
   batch: MedicineBatchRow | null;
   supplierId: number;
   sent: number | undefined;
+  unitsPerPack: number;
 }): Promise<number> {
-  const { batch, supplierId } = options;
-  const own = toAmount(batch?.purchase_rate) ?? 0;
+  const { batch, supplierId, unitsPerPack } = options;
+  const unitRate = (packRate: unknown) =>
+    unitPurchaseRate({ packRate: toAmount(packRate) ?? 0, unitsPerPack });
+  const own = unitRate(batch?.purchase_rate);
   if (own > 0) return own;
   const supplierRate = batch
-    ? await medicinesRepository.findSupplierRate({ medicineId: batch.medicine_id, supplierId })
-    : null;
-  const rate = toAmount(supplierRate) ?? options.sent ?? 0;
+    ? unitRate(
+        await medicinesRepository.findSupplierRate({ medicineId: batch.medicine_id, supplierId }),
+      )
+    : 0;
+  const rate = supplierRate || unitRate(options.sent);
   if (rate > 0) return rate;
   throw fieldValidationError({
     field: 'pack_rate',
@@ -66,7 +72,7 @@ async function returnedPackRate(options: {
  * undo takes the packs again and applies it again.
  *
  * @remarks
- * - **Algorithm:** a create prices the batch ({@link returnedPackRate}, MS8), takes the quantity out
+ * - **Algorithm:** a create prices the batch ({@link returnedUnitRate}, MS8), takes the quantity out
  *   of it (guarded, MD4), works out the credit (`amount` = quantity × rate, the rate a unit's — the
  *   pack rate over the medicine's units per pack, which the credit keeps, MS12) and names the
  *   caller's membership (K2); a credit that is not the amount the form showed is refused (MS9); once written, the
@@ -88,12 +94,10 @@ export function createSupplierCreditsRules(repository: SupplierCreditsRepository
       const { pack_rate: sentRate, expected_amount: expectedAmount } = values;
       delete values.pack_rate;
       delete values.expected_amount;
-      const rate = unitPurchaseRate({
-        packRate: await returnedPackRate({
-          batch,
-          supplierId: values.supplier_id as number,
-          sent: sentRate as number | undefined,
-        }),
+      const rate = await returnedUnitRate({
+        batch,
+        supplierId: values.supplier_id as number,
+        sent: sentRate as number | undefined,
         unitsPerPack,
       });
       const amount = roundToPaise(quantity * rate);

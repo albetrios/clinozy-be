@@ -168,7 +168,10 @@ interface OrderGst {
 function orderGst(lines: readonly MedicalPurchaseOrderItemRow[]): OrderGst {
   return {
     isInclusive: lines.length === 0 || lines.some((line) => line.is_gst_inclusive),
-    percentByMedicine: new Map(lines.map((line) => [line.medicine_id, line.gst_percent])),
+    // The first line of a medicine wins, as the form fills it in
+    percentByMedicine: new Map(
+      [...lines].reverse().map((line) => [line.medicine_id, line.gst_percent]),
+    ),
   };
 }
 

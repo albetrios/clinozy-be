@@ -235,6 +235,19 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       expect(await stock(id)).toBe('3');
       await flow.expect(200, 'with a price', 'POST', credits, { ...body, pack_rate: 80.5 });
       flow.expectValue('credited', '.data.amount', 241.5);
+
+      const loose = await stocked({ quantity: 20, rate: 0.04, more: { units_per_pack: 10 } });
+      await flow.expect(400, 'a tablet of it is under half a paisa', 'POST', credits, {
+        medicine_batch_id: loose.batch,
+        quantity: 20,
+      });
+      flow.expectValue('never ₹0', FIELDS, 'pack_rate');
+      await flow.expect(200, 'so a price is asked for it too', 'POST', credits, {
+        medicine_batch_id: loose.batch,
+        quantity: 20,
+        pack_rate: 5,
+      });
+      flow.expectValue('credited', '.data.amount', 10);
     });
 
     it('two people return the same batch at once: never more than it holds', async () => {
