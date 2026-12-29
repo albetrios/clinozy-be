@@ -1,11 +1,10 @@
-import { and, desc, eq, gt, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
   RESOURCE_QUOTA_LOCK_NAMESPACE,
   acquireResourceQuotaLock,
 } from '@/infrastructure/database/resource-quota-lock.util.js';
 import { DEFAULT_REPOSITORY_LIST_LIMIT } from '@/shared/constants/query-limits.constants.js';
-import { REFRESH_TOKEN_REUSE_GRACE_MS } from '@/shared/constants/security.constants.js';
 import { capListWithWarning } from '@/shared/utils/infrastructure/list-cap.util.js';
 import { sessions } from '@/domains/auth/sub-domains/auth-session/auth-session.schema.js';
 import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
@@ -193,46 +192,66 @@ export class AuthSessionRepository {
     return rows.length > 0;
   }
 
-  async rotateSessionCredentials(
-    publicId: string,
-    currentRefreshTokenHash: string,
-    nextTokenHash: string,
-    nextRefreshTokenHash: string,
-  ) {
-    // audit-#2: accept either the CURRENT refresh hash or the immediately-PREVIOUS one within a
-    // short grace window. Two concurrent legitimate refreshes presenting the same cookie race on
-    // this single-row compare-and-swap; the loser previously saw the already-rotated hash and was
-    // misclassified as stolen-token reuse, revoking the user's entire session family. The grace
-    // branch lets the loser rotate from the just-superseded hash instead, so both succeed; a replay
-    // AFTER the window finds neither hash and still falls through to reuse detection.
-    const reuseGraceCutoff = new Date(Date.now() - REFRESH_TOKEN_REUSE_GRACE_MS);
+  /**
+   * The live session row, locked until the transaction ends, so renewals sent together are decided
+   * one after the other and each sees what the one before it did.
+   */
+  async findLiveByPublicIdForUpdate(publicId: string) {
     const rows = await getRequestDatabase()
-      .update(sessions)
-      .set({
-        // Shift the consumed CURRENT hash into the previous slot and stamp the rotation time so the
-        // next concurrent duplicate can match the grace branch above.
-        previous_refresh_token_hash: sql`${sessions.refresh_token_hash}`,
-        refresh_token_rotated_at: databaseNowTimestamp,
-        token_hash: nextTokenHash,
-        refresh_token_hash: nextRefreshTokenHash,
-        last_active_at: databaseNowTimestamp,
-      })
+      .select()
+      .from(sessions)
       .where(
         and(
           eq(sessions.public_id, publicId),
           eq(sessions.is_revoked, false),
           gt(sessions.expires_at, databaseNowTimestamp),
-          or(
-            eq(sessions.refresh_token_hash, currentRefreshTokenHash),
-            and(
-              eq(sessions.previous_refresh_token_hash, currentRefreshTokenHash),
-              gt(sessions.refresh_token_rotated_at, reuseGraceCutoff),
-            ),
-          ),
         ),
       )
-      .returning();
+      .limit(1)
+      .for('update');
     return rows[0] ?? null;
+  }
+
+  /**
+   * Move the session on to its next access token and refresh secret; the accepted one, which may be
+   * any answer of the step before, becomes the previous one. Call it with the row locked by
+   * {@link findLiveByPublicIdForUpdate}.
+   */
+  async rotateSessionCredentials(
+    publicId: string,
+    nextTokenHash: string,
+    acceptedRefreshTokenHash: string,
+    nextRefreshTokenHash: string,
+  ) {
+    await getRequestDatabase()
+      .update(sessions)
+      .set({
+        previous_refresh_token_hash: acceptedRefreshTokenHash,
+        refresh_token_rotated_at: databaseNowTimestamp,
+        token_hash: nextTokenHash,
+        refresh_token_hash: nextRefreshTokenHash,
+        last_active_at: databaseNowTimestamp,
+      })
+      .where(eq(sessions.public_id, publicId));
+  }
+
+  /**
+   * Answer the previous refresh secret once more: another newest one, the previous one and the time
+   * of the rotation as they are. Call it with the row locked, like {@link rotateSessionCredentials}.
+   */
+  async replaceSessionCredentials(
+    publicId: string,
+    nextTokenHash: string,
+    nextRefreshTokenHash: string,
+  ) {
+    await getRequestDatabase()
+      .update(sessions)
+      .set({
+        token_hash: nextTokenHash,
+        refresh_token_hash: nextRefreshTokenHash,
+        last_active_at: databaseNowTimestamp,
+      })
+      .where(eq(sessions.public_id, publicId));
   }
 
   async findByTokenHash(sessionTokenHash: string) {

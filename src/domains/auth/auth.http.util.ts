@@ -91,8 +91,14 @@ function refreshSecretMac(options: { userPublicId: string; randomPart: string })
     .digest('base64url');
 }
 
+/** The secret as the cookie carries it: `<random>~<mac>`. */
+function withRefreshSecretMac(options: { userPublicId: string; randomPart: string }): string {
+  return `${options.randomPart}${REFRESH_SECRET_MAC_SEPARATOR}${refreshSecretMac(options)}`;
+}
+
 /**
- * Generates a refresh secret the server can later recognize as its own: 32 random bytes plus an
+ * Generates a session's first refresh secret, one the server can later recognize as its own (the
+ * ones after it come from {@link generateNextRefreshSecret}): 32 random bytes plus an
  * HMAC binding them to the session's user by public id (`<random>~<mac>`, base64url parts).
  *
  * @remarks
@@ -105,7 +111,62 @@ function refreshSecretMac(options: { userPublicId: string; randomPart: string })
  */
 export function generateRefreshSecret(options: { userPublicId: string }): string {
   const randomPart = randomBytes(32).toString('base64url');
-  return `${randomPart}${REFRESH_SECRET_MAC_SEPARATOR}${refreshSecretMac({ userPublicId: options.userPublicId, randomPart })}`;
+  return withRefreshSecretMac({ userPublicId: options.userPublicId, randomPart });
+}
+
+/** Length of 32 bytes in base64url: the nonce, and the link after it, of a successor's random part. */
+const REFRESH_SECRET_NONCE_LENGTH = 43;
+
+function refreshSecretLink(options: {
+  userPublicId: string;
+  previousSecretHash: string;
+  nonce: string;
+}): string {
+  return createHmac('sha256', deriveSecretsSubKey('refresh-secret-link'))
+    .update(
+      `refresh-secret-link:${options.userPublicId}:${options.previousSecretHash}:${options.nonce}`,
+    )
+    .digest('base64url');
+}
+
+/**
+ * Generates a secret to follow the one hashed as `previousSecretHash`: random like the first, plus
+ * an HMAC that names the secret it follows ({@link isSuccessorOfRefreshSecret}).
+ *
+ * @remarks
+ * Repeats of one renewal (a page reloaded on a slow connection) each get a successor of their own,
+ * and the browser keeps any one of them. The link lets the server accept whichever comes back
+ * without storing them all. The link sits in the random part, so the issuance MAC covers it and a
+ * release that knows nothing of links still recognizes the secret.
+ */
+export function generateNextRefreshSecret(options: {
+  userPublicId: string;
+  previousSecretHash: string;
+}): string {
+  const nonce = randomBytes(32).toString('base64url');
+  return withRefreshSecretMac({
+    userPublicId: options.userPublicId,
+    randomPart: `${nonce}${refreshSecretLink({ ...options, nonce })}`,
+  });
+}
+
+/** Whether `refreshSecret` was issued to follow the secret hashed as `previousSecretHash`. */
+export function isSuccessorOfRefreshSecret(options: {
+  userPublicId: string;
+  refreshSecret: string;
+  previousSecretHash: string;
+}): boolean {
+  if (!isIssuedRefreshSecret(options)) return false;
+  const nonce = options.refreshSecret.slice(0, REFRESH_SECRET_NONCE_LENGTH);
+  const randomPart = options.refreshSecret.slice(
+    0,
+    options.refreshSecret.lastIndexOf(REFRESH_SECRET_MAC_SEPARATOR),
+  );
+  const presentedLink = Buffer.from(randomPart.slice(REFRESH_SECRET_NONCE_LENGTH));
+  const expectedLink = Buffer.from(refreshSecretLink({ ...options, nonce }));
+  return (
+    presentedLink.length === expectedLink.length && timingSafeEqual(presentedLink, expectedLink)
+  );
 }
 
 /**

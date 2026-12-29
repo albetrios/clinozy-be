@@ -469,7 +469,7 @@ The four rules that keep it correct:
 | Rule | Why |
 |------|-----|
 | Access token in **memory only** | `localStorage` is readable by any XSS; memory dies with the tab. |
-| **Single-flight** refresh | Parallel `401`s must share one refresh — the session rotates each refresh, so concurrent refreshes would trip reuse-detection and kill the session. |
+| **Single-flight** refresh | Parallel `401`s must share one refresh — the session keeps one live access token, so each refresh retires the token the one before it returned. (A repeat with the same cookie within 60 seconds, because its answer was lost, is accepted and gets a cookie of its own; the first of those cookies used is the one that stays valid.) |
 | Retry the original request **once**, then give up | One expiry = one refresh; if the retry also `401`s, the session is genuinely dead. |
 | Refresh failure → clear token + login | The session was revoked or expired. |
 

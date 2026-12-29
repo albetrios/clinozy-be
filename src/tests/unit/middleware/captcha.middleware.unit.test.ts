@@ -59,9 +59,10 @@ describe('captchaPreHandler', () => {
     process.env.CAPTCHA_SECRET = 'secret';
     resetEnvCacheForTests();
 
-    await expect(captchaPreHandler(buildRequest(), {} as FastifyReply)).rejects.toBeInstanceOf(
-      UnauthorizedError,
-    );
+    const refused = expect(captchaPreHandler(buildRequest(), {} as FastifyReply)).rejects;
+    await refused.toBeInstanceOf(UnauthorizedError);
+    // The website says it in a language this server may not have (bug 49).
+    await refused.toMatchObject({ reason: 'captcha_required' });
   });
 
   it('accepts a valid token when turnstile is enabled', async () => {
@@ -88,7 +89,11 @@ describe('captchaPreHandler', () => {
 
     await expect(
       captchaPreHandler(buildRequest({ 'x-captcha-token': 'tok' }), {} as FastifyReply),
-    ).rejects.toMatchObject({ statusCode: 401, messageKey: 'errors:captchaInvalid' });
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      messageKey: 'errors:captchaInvalid',
+      reason: 'captcha_invalid',
+    });
   });
 
   it('turnstile outage fails CLOSED with a 503 when CAPTCHA_FAIL_OPEN=false — not a "bad captcha" 401', async () => {

@@ -163,6 +163,10 @@ describe('Auth e2e: email verification-code login flow', () => {
       payload: { email: user.email, code: firstCode },
     });
     expect(replayedLogin.statusCode).toBe(401);
+    // The website says it in a language this server may not have (bug 49).
+    expect(replayedLogin.json()).toMatchObject({
+      error: { reason: 'verification_code_invalid' },
+    });
 
     // Redeeming the first code invalidated every other live code, so the still-unexpired second fails.
     const secondLogin = await injectUnauthenticated(app, {
