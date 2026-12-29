@@ -258,6 +258,8 @@ function sharePaise({ line, quantity }: { line: MedicalSaleLineRow; quantity: nu
 /**
  * Takes off a return what the sale's earlier returns gave back too much — they were once rounded one
  * by one, a paisa over on a line with no packs left — so a sale never gives back more than it cost.
+ * A line with packs still out settles its own rounding when they come back; until then it counts only
+ * for what it gave beyond its whole amount.
  */
 function settleOverpaid({
   lines,
@@ -269,8 +271,9 @@ function settleOverpaid({
   const back = new Map(returned.map((item) => [item.line.id, item]));
   let overpaid = lines.reduce((total, line) => {
     const item = back.get(line.id);
-    const share = sharePaise({ line, quantity: line.returned_quantity + (item?.quantity ?? 0) });
-    return total + paiseOf(line.returned_amount) + (item?.paise ?? 0) - share;
+    const over = paiseOf(line.returned_amount) + (item?.paise ?? 0) - paiseOf(line.amount);
+    const isAllBack = line.returned_quantity + (item?.quantity ?? 0) === line.quantity;
+    return total + (isAllBack ? over : Math.max(0, over));
   }, 0);
   return returned.map((item) => {
     const taken = Math.min(item.paise, Math.max(0, overpaid));

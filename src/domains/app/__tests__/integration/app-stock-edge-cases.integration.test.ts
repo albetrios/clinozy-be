@@ -177,6 +177,24 @@ describe('App — stock edge cases (fix-lane-eight-edge-cases)', () => {
       UPDATE app.invoices SET paid_amount = paid_amount - 0.01, refunded_amount = refunded_amount + 0.01
       WHERE id = (SELECT invoice_id FROM app.medical_sales WHERE public_id = ${saleId})`;
     expect(await giveBack(sale, sale.lines[1]!, 1)).toBe('99.99');
+
+    // With a pack of that line still out, the paisa is settled when it comes back — not twice
+    const three = await paidSale(
+      [
+        { medicine_id: old, quantity: 3, discount_percent: 10 },
+        { medicine_id: other, quantity: 1 },
+      ],
+      190.04,
+    );
+    expect(await giveBack(three, three.lines[0]!, 1)).toBe('30.01');
+    await operatorQuery`
+      UPDATE app.medical_sale_return_items SET amount = 30.02
+      WHERE medical_sale_return_id IN (
+        SELECT entry.id FROM app.medical_sale_returns AS entry
+        JOIN app.medical_sales AS sale ON sale.id = entry.medical_sale_id
+        WHERE sale.public_id = ${three.path.split('/').at(-1)!})`;
+    expect(await giveBack(three, three.lines[1]!, 1)).toBe('100');
+    expect(await giveBack(three, three.lines[0]!, 2)).toBe('60.02');
   });
 
   it('A-2: a delivery of only free packs is received; nothing at all is not', async () => {
@@ -262,6 +280,22 @@ describe('App — stock edge cases (fix-lane-eight-edge-cases)', () => {
       ],
     });
     flow.expectValue('by expiry', '[.data.batches[].batch_number] | join(",")', 'P2,P1,P3');
+
+    // Somebody's own number may look like an id
+    const rows = await operatorQuery<{ id: string }[]>`
+      SELECT id FROM app.medicine_batches WHERE public_id = ${first}`;
+    const lookalike = `#${rows[0]!.id}`;
+    const [, , third] = flow.last('[.data.batches[].id] | join(" ")').split(' ');
+    const renamed = (numbers: string[]) => ({
+      batches: [
+        { id: first, batch_number: numbers[0], expiry_month: '2030-01', quantity: 1 },
+        { id: second, batch_number: numbers[1], expiry_month: '2030-02', quantity: 2 },
+        { id: third, batch_number: numbers[2], expiry_month: '2030-03', quantity: 3 },
+      ],
+    });
+    const change = ['PATCH', `/app/medicines/${pair}`] as const;
+    await flow.expect(200, 'a number like an id', ...change, renamed(['P2', 'P1', lookalike]));
+    await flow.expect(200, 'swapped beside it', ...change, renamed(['P1', 'P2', lookalike]));
 
     await flow.expect(400, 'two lines, one batch', 'POST', '/app/medical-purchase-orders', {
       supplier_id: supplier,

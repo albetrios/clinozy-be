@@ -219,7 +219,8 @@ async function renumberBatches(options: {
     ({ batch, row }) => batch.batch_number.toLowerCase() !== row.batch_number.toLowerCase(),
   );
   for (const { row } of renamed) {
-    await repository.updateBatch({ id: row.id, values: { batch_number: `#${row.id}` }, userId });
+    // A number is trimmed when it is typed, so none ever starts with a space
+    await repository.updateBatch({ id: row.id, values: { batch_number: ` ${row.id}` }, userId });
   }
   for (const { batch, row } of renamed) {
     const values = { batch_number: batch.batch_number };
