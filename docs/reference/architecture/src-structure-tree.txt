@@ -47,6 +47,7 @@ src/
     │   │   │   ├── app-route-smoke.integration.test.ts
     │   │   │   ├── app-stock-edge-cases.integration.test.ts
     │   │   │   ├── app-stock-repair.integration.test.ts
+    │   │   │   ├── app-task-restore.integration.test.ts
     │   │   │   ├── app-team-access.integration.test.ts
     │   │   │   ├── app-upload-binding.integration.test.ts
     │   │   │   ├── app-visit-edge-cases.integration.test.ts
@@ -1008,6 +1009,7 @@ src/
     │   │   └── tasks/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
+    │   │   │       │   ├── task-answer-after-record.integration.test.ts
     │   │   │       │   ├── task-rules-clock.integration.test.ts
     │   │   │       │   ├── task-rules-requested.integration.test.ts
     │   │   │       │   ├── task-rules.worker.integration.test.ts
@@ -2096,6 +2098,7 @@ src/
     │   │   │   ├── upload-key-builders.unit.test.ts
     │   │   │   ├── upload-key-rules.property.unit.test.ts
     │   │   │   ├── upload-pending-sweep.processor.unit.test.ts
+    │   │   │   ├── upload-record-file-codes.policy.unit.test.ts
     │   │   │   ├── upload-routes-rate-limit.policy.unit.test.ts
     │   │   │   ├── upload-svg.util.unit.test.ts
     │   │   │   ├── upload-thumbnail.util.unit.test.ts
