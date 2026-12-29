@@ -105,6 +105,22 @@ export class BranchesRepository {
       );
   }
 
+  /**
+   * Holds the branch row until the transaction ends (LS9): a second save, and a booking at this
+   * branch (`FOR SHARE`), wait for this one. Side effect: the row lock.
+   *
+   * @remarks
+   * - **Notes:** `FOR NO KEY UPDATE`, the lock the update itself takes — a bill or a lead that only
+   *   points at the branch never waits for it.
+   */
+  async lockForSave(id: number, organization_id: number): Promise<void> {
+    await getRequestDatabase()
+      .select({ id: branches.id })
+      .from(branches)
+      .where(and(eq(branches.id, id), inOrganization(organization_id)))
+      .for('no key update');
+  }
+
   /** Every live branch of the organization (inactive ones only when asked). */
   async listByOrganization(organization_id: number, options: { include_inactive: boolean }) {
     const conditions: SQL[] = [inOrganization(organization_id)];
@@ -152,16 +168,21 @@ export class BranchesRepository {
     return rows[0] ?? null;
   }
 
-  /** The live branches of the organization among `public_ids`, as `public_id → id`. */
+  /**
+   * The live branches of the organization among `public_ids`, as `public_id → id`. `forShare` holds
+   * them until the transaction ends, so one that is closing is waited for (LS10).
+   */
   async findIdsByPublicIds(
     organization_id: number,
     public_ids: readonly string[],
+    options: { forShare?: boolean } = {},
   ): Promise<Map<string, number>> {
     if (public_ids.length === 0) return new Map();
-    const rows = await getRequestDatabase()
+    const query = getRequestDatabase()
       .select({ id: branches.id, public_id: branches.public_id })
       .from(branches)
       .where(and(inOrganization(organization_id), inArray(branches.public_id, [...public_ids])));
+    const rows = await (options.forShare ? query.for('share') : query);
     return new Map(rows.map((row) => [row.public_id, row.id]));
   }
 
@@ -207,7 +228,6 @@ export class BranchesRepository {
     });
   }
 
-  /** Updates a live branch; returns false when it no longer exists. */
   /**
    * Clears every default-staff field that names someone who no longer works at that branch (C15 /
    * D14) — after a branch's member list or a membership's branches change. `branch_id` limits it to
@@ -294,6 +314,7 @@ export class BranchesRepository {
       );
   }
 
+  /** Updates a live branch; returns false when it no longer exists. */
   async update(
     id: number,
     data: BranchUpdateData,

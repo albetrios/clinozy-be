@@ -531,10 +531,14 @@ function closedByClinozy(options: { isHandled: boolean }): never {
 function candidatesQuery(scope: TaskRuleScope, source: TaskRuleSource): SQL {
   const { columns } = source;
   const prefix = TASK_SOURCE_KEY_PREFIX[source.link ?? 'contact_id'];
+  // An open task that a move took along is finished for the visit as it is now
+  const settledAt = source.tracksAnchor
+    ? sql`coalesce(${tasks.resolved_at}, ${tasks.created_at})`
+    : sql`${tasks.created_at}`;
   const sameOccasion =
     columns.anchorAt === null
       ? sql`${tasks.due_at} = candidate.due_at`
-      : sql`${tasks.created_at} >= candidate.anchor_at`;
+      : sql`${settledAt} >= candidate.anchor_at`;
   return sql`select * from (
     select ${source.recordId} as record_id,
       ${columns.contactId} as contact_id,

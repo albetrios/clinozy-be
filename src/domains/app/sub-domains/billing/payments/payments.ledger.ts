@@ -9,7 +9,7 @@ import type { BaseRecordWriteContext } from '@/domains/app/base-record.types.js'
 import { CONTACT_ACTIVITY_TYPE } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.constants.js';
 import { ContactActivitiesRepository } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.repository.js';
 import { DAY_CLOSE_STATUS } from '@/domains/app/sub-domains/billing/day-closes/day-closes.constants.js';
-import { ConflictError, ValidationError } from '@/shared/errors/index.js';
+import { ConflictError, fieldValidationError, ValidationError } from '@/shared/errors/index.js';
 import { isPostgresUniqueViolation } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import {
@@ -87,7 +87,7 @@ export async function organizationDayOf({
 
 /**
  * B4, D9: whether the caller may write in a branch — any with `branch:read`, else only one of
- * their own; without a user (an API key) and without `branch:read`, none.
+ * their own open ones (LS8); without a user (an API key) and without `branch:read`, none.
  */
 export async function canWriteInBranch(options: {
   branchId: number;
@@ -99,8 +99,24 @@ export async function canWriteInBranch(options: {
   const mine = await listVisibleBranchIds({
     organizationId: context.organizationId,
     userId: context.userId,
+    openOnly: true,
   });
   return mine.includes(branchId);
+}
+
+/**
+ * LS8, LS20: money moves at a branch the caller may write in — a bill or a payment of their closed
+ * branch is theirs to read, not to take, give, change or put back money on: a 400 on `branch_id`.
+ */
+export async function assertMoneyBranch(options: {
+  branchId: number;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  if (await canWriteInBranch(options)) return;
+  throw fieldValidationError({
+    field: 'branch_id',
+    messageKey: 'errors:validation.branchNotYours',
+  });
 }
 
 /**
@@ -465,8 +481,7 @@ export async function writePaymentActivity(options: {
  * purchase's "Paid" (S11, MD7): the day lock, the row, what it points at, the activity entry.
  *
  * @remarks
- * - **Failure modes:** `ConflictError` `day_closed`, `more_than_due`, `more_than_paid`,
- *   `credit_closed`.
+ * - **Failure modes:** `ValidationError` on `branch_id` ({@link assertMoneyBranch}); `ConflictError` `day_closed`, `more_than_due`, `more_than_paid`, `credit_closed`.
  */
 export async function recordPayment(options: {
   context: BaseRecordWriteContext;
@@ -474,6 +489,7 @@ export async function recordPayment(options: {
   reversed?: BaseRecordRow;
 }): Promise<BaseRecordRow> {
   const { context, values } = options;
+  await assertMoneyBranch({ branchId: values.branch_id, context });
   await assertPaymentDayOpen({ context, branchId: values.branch_id, paidAt: values.paid_at });
   const row = await paymentsRepository.insert({
     ...values,

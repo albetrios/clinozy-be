@@ -395,7 +395,9 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     await runTaskRules();
     await openTasks('confirm', `appointment_id=${same}`);
     const old = flow.last('.data[0].id');
-    await operatorQuery`UPDATE app.appointments SET slot_set_at = now() WHERE public_id = ${same}`;
+    await operatorQuery`
+      UPDATE app.appointments SET slot_set_at = now(), start_time = start_time + interval '15 minutes'
+      WHERE public_id = ${same}`;
     await runTaskRules();
     await openTasks('confirm', `appointment_id=${same}`);
     flow.expectValue(
@@ -403,6 +405,17 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
       `[(.data | length), (.data[0].id != "${old}")] | map(tostring) | join(",")`,
       '1,true',
     );
+
+    // Moved to another branch at the same time: the task goes along, and is finished once
+    const fresh = flow.last('.data[0].id');
+    await operatorQuery`UPDATE app.appointments SET slot_set_at = now() WHERE public_id = ${same}`;
+    await runTaskRules();
+    await openTasks('confirm', `appointment_id=${same}`);
+    flow.expectValue('the same task', '.data[0].id', fresh);
+    await finishTask('confirm', `appointment_id=${same}`);
+    await runTaskRules();
+    await openTasks('confirm', `appointment_id=${same}`);
+    flow.expectValue('it stays finished', COUNT, 0);
 
     // The other two tasks of a visit
     const late = await book(await contact('Late'), day, '12:00');

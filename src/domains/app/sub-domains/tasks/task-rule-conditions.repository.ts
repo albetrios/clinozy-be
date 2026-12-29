@@ -65,8 +65,9 @@ export interface TaskRuleColumns {
  *   when a new one opens (a window such as "within 48 h"). `due(reference)` is the due time, for
  *   rules timed off the record's own moment independent of `reference`; a rule with `tracksDue`
  *   closes a task whose record moved (its due no longer matches) so a fresh one opens;
- *   `tracksAnchor` does the same for one opened before what it is about began again (a visit moved
- *   within the day keeps its due, not its time).
+ *   `tracksAnchor` does the same for one opened before what it is about began again whose words
+ *   (`why`) are old: a visit moved within the day keeps its due, not its time; one moved to another
+ *   branch at the same time keeps its task, and the task finished after the move is finished.
  * - **Notes:** `canOpen` false — `call_back` — is opened at write time only (8 TR4, 10.10); a run opens
  *   again one it closed whose record needs it after all ({@link CALL_BACK_NEEDED_AGAIN}).
  */
@@ -730,9 +731,11 @@ export function ruleStillHolds(source: TaskRuleSource): SQL {
   if (!source.canOpen) return source.qualifies;
   const createdAt = sql`${tasks.created_at}`;
   const dueMatch = source.tracksDue ? sql` and ${tasks.due_at} = ${source.due(createdAt)}` : sql``;
-  const { anchorAt } = source.columns;
+  const { anchorAt, why } = source.columns;
   const anchorMatch =
-    source.tracksAnchor && anchorAt !== null ? sql` and ${createdAt} >= ${anchorAt}` : sql``;
+    source.tracksAnchor && anchorAt !== null
+      ? sql` and (${createdAt} >= ${anchorAt} or ${tasks.why} = ${why})`
+      : sql``;
   return sql`exists (select 1 from ${source.from}
     where ${source.recordId} = ${taskLinkColumn(source)} and ${source.qualifies}${dueMatch}${anchorMatch})`;
 }

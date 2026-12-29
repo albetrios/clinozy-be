@@ -29,6 +29,7 @@ import {
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import {
   TASK_CLINICAL_REASON_READERS,
+  TASK_OPEN_STATUS_VALUES,
   TASK_HAND_KIND_VALUES,
   TASK_HAND_OUTCOME_VALUES,
   TASK_KIND,
@@ -605,6 +606,21 @@ export function createTasksRules(repository: TasksRepository): BaseRecordRules {
       }
     },
     actions: { resolve: resolveTask, reassign: reassignTask },
+    // A resolve writes a follow-up that points at the visit; a move locks the visit, then its tasks.
+    holdBeforeAction: (options) => repository.holdAppointmentOf(options),
+    afterWrite: async (row, change) => {
+      if (change.kind !== 'restore' || typeof row.appointment_id !== 'number') return;
+      // One already done stays where it was done, as in a move.
+      if (!(TASK_OPEN_STATUS_VALUES as readonly unknown[]).includes(row.status)) return;
+      const placed = await repository.placeAtAppointment({
+        id: row.id,
+        organizationId: row.organization_id,
+        appointmentId: row.appointment_id,
+        branchId: row.branch_id as number | null,
+        ownerMembershipId: row.owner_membership_id as number | null,
+      });
+      Object.assign(row, placed);
+    },
     decorate: (outputs, context) => decorateTasks({ outputs, repository, context }),
   };
 }

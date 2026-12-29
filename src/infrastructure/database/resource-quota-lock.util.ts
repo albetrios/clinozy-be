@@ -61,6 +61,16 @@ export const RESOURCE_QUOTA_LOCK_NAMESPACE = {
    * `TaskRulesRepository.lockRun`.
    */
   TASK_RULES_RUN: 0x54_52_55_4e,
+  /**
+   * Per-branch team replace, keyed by branch id. ASCII `BTEA`. Two saves of one branch's team take
+   * turns: neither would see the members the other adds, and the branch would keep both teams.
+   */
+  BRANCH_TEAM: 0x42_54_45_41,
+  /**
+   * Per-medicine receipt of goods, keyed by medicine id. ASCII `MRCV`. Deliveries of one medicine take
+   * turns before they look for its batches: one that waited would not hold the batch made meanwhile.
+   */
+  MEDICINE_RECEIPT: 0x4d_52_43_56,
 } as const;
 
 /**

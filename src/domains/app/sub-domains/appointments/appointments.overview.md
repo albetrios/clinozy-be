@@ -52,6 +52,11 @@ no nested sub-domains (`visits/` went).
   with a doctor who is suspended, has not joined or has left are a 400 on `doctor_membership_id`, and
   the slots read answers `is_open: false`, `doctor_inactive`; a therapist is checked when a write names
   one, and a copy leaves out one who is not active. A visit already booked with them stays: a note saves, it can be checked in or cancelled.
+- **No coming visit at a closed branch (fix-lane-seven-edge-cases LS5, LS9):** a branch with visits
+  still to come does not close (`countComingAtBranch`), and every write that leaves one there — a
+  create, a move, a reinstate, a copy, a restore, an undone check-in — holds the branch row
+  `FOR SHARE` until it commits, so a close and a booking wait for each other. The slots read holds
+  nothing.
 - **The slots read leaves out only the booking being moved (6.8 #3):** `GET /app/appointments/slots`
   drops every start that overlaps a slot-holding booking of the named doctor, room or machine;
   `exclude_appointment_id` (Edit, Reschedule) leaves that one booking out of the busy spans
@@ -61,14 +66,17 @@ no nested sub-domains (`visits/` went).
   a 404 `Appointment`, as its own read answers). The read only offers; the save still runs the
   slot rules and the exclusion constraints.
 - **The lifecycle (A5):** `scheduled` → `confirmed` · `checked_in` · `cancelled` · `no_show`;
-  `confirmed` → `checked_in` · `cancelled` · `no_show`; `checked_in` → `completed`; a move returns a
-  confirmed booking to `scheduled`; `checked_in_at` / `completed_at` set exactly with their status. A
+  `confirmed` → `checked_in` · `cancelled` · `no_show`; `checked_in` → `completed`; a move —
+  another day, start or branch, even at the same hour (LS17) — returns a confirmed booking to
+  `scheduled`, counts in `move_count`, stamps `slot_set_at` and, when the slot changed, `rescheduled_from`;
+  its open tasks go to the new branch with it; another doctor, room, machine or
+  length does not; `checked_in_at` / `completed_at` set exactly with their status. A
   check-in keeps the status it came from in `status_before_check_in`, and undo-check-in puts it back
   (null, from the release before the column: `scheduled`; a walk-in: `confirmed`) and stamps
   `check_in_undone_at`.
-- **A moved walk-in is a planned booking:** a new date or start turns `is_walk_in` off, so the busy
+- **A moved walk-in is a planned booking:** a move turns `is_walk_in` off, so the busy
   spans and the exclusion constraints hold its time.
-- **When it took its time (`slot_set_at`):** a booking, a new date or start and a reinstate stamp it; the
+- **When it took its time (`slot_set_at`):** a booking, a move and a reinstate stamp it; the
   `confirm`, `arrive` and `rebook` tasks count from it, so any other edit opens no finished one again.
 - **The booking's messages (D34, D78):** the rules run queues the confirm request (WC-5,
   `confirm_requested`) and the day-before reminder (WC-6, `reminder_queued` → `reminder_sent`, or
@@ -96,4 +104,5 @@ no nested sub-domains (`visits/` went).
 - **The contact (A1, CT7, CT11):** `ON DELETE RESTRICT` and a live booking blocks the contact's
   delete; the doctor and therapist handle the contact.
 - **Tenant isolation:** ENABLE + FORCE RLS on the organization GUC with the retention-cleanup arm;
-  branch visibility is the service's (D9).
+  branch visibility is the service's (D9) — a closed branch's visits stay visible to who works
+  there, who may cancel them or move them to an open branch (LS7, LS8).

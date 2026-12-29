@@ -4,6 +4,7 @@ import {
   BaseRecordRepository,
   inVisibleBranches,
   nullsLastSortKeys,
+  organizationTodaySql,
 } from '@/domains/app/base-record.repository.js';
 import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js';
 import { contactLinkedSearchCondition } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
@@ -125,6 +126,26 @@ export class AppointmentsRepository extends BaseRecordRepository {
       )
       .limit(1);
     return rows.length > 0;
+  }
+
+  /**
+   * How many visits are still to come at a branch — live, scheduled or confirmed, from the
+   * organization's today on: what a close is refused for (fix-lane-seven-edge-cases LS6).
+   */
+  async countComingAtBranch(options: {
+    organizationId: number;
+    branchId: number;
+  }): Promise<number> {
+    return getRequestDatabase().$count(
+      appointments,
+      and(
+        eq(appointments.organization_id, options.organizationId),
+        eq(appointments.branch_id, options.branchId),
+        inArray(appointments.status, UPCOMING_STATUS_VALUES),
+        gte(appointments.appointment_date, organizationTodaySql(options.organizationId)),
+        isNull(appointments.deleted_at),
+      ),
+    );
   }
 
   /** Whether any live appointment points at the contact (CT7 — the contact cannot be removed). */

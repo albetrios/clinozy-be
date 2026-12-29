@@ -197,6 +197,21 @@ describe("The app's messages — integration (launch D78, ROUTE #140–#142)", (
     expect((await bookingMessages(belaBooking)).at(-1)?.delivery_status).toBe('queued');
   });
 
+  it('WC-7, LS17: a move to another branch at the same hour stops the message naming the old one and asks again', async () => {
+    flow.as('owner');
+    const booking = await book(chirag, day, '15:00');
+    await runRules();
+    await flow.expect(200, 'to Adajan', 'PATCH', `/app/appointments/${booking}`, {
+      branch_id: fixture.branches.adajan,
+    });
+    await runRules();
+    const messages = await bookingMessages(booking);
+    expect(messages.map((message) => message.delivery_status)).toEqual(['failed', 'queued']);
+    expect(messages[0]?.body).toContain('at Vesu');
+    expect(messages[1]?.body).toContain('at Adajan');
+    await flow.expect(204, 'remove it', 'DELETE', `/app/appointments/${booking}?reason=mistake`);
+  });
+
   it("WC-6: tomorrow's booking gets the day-before reminder once the clinic's hour has passed", async () => {
     flow.as('owner');
     await flow.expect(200, 'reminders from midnight', 'PATCH', '/tenancy/organization/settings', {
