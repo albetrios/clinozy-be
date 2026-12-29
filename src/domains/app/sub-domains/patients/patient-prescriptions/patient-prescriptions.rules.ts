@@ -7,6 +7,7 @@ import {
   writePatientFileActivity,
 } from '@/domains/app/sub-domains/patients/patients.rules.js';
 import { ConflictError, fieldValidationError, ForbiddenError } from '@/shared/errors/index.js';
+import { takeAsListed } from '@/shared/utils/validation/record-fields.util.js';
 import { PATIENT_PRESCRIPTION_STATUS } from './patient-prescriptions.constants.js';
 import type { PatientPrescriptionLine } from './patient-prescriptions.dto.js';
 
@@ -23,7 +24,7 @@ function prescriptionApprovedError(): ConflictError {
 /**
  * Every line's `medicine_id` is a live medicine of the organization (P15) — else a 400 on `items`
  * naming the line. A line `kept` from the saved record keeps its medicine, deleted since or not: a
- * reference is checked when it is set. Shared by prescriptions and kits.
+ * reference is checked when it is set — one more line of it is a new one. Shared by prescriptions and kits.
  */
 export async function assertLineMedicinesLive(options: {
   items: unknown;
@@ -33,7 +34,7 @@ export async function assertLineMedicinesLive(options: {
 }): Promise<void> {
   if (!Array.isArray(options.items)) return;
   const lines = options.items as PatientPrescriptionLine[];
-  const kept = new Set(
+  const isKept = takeAsListed(
     Array.isArray(options.kept)
       ? (options.kept as PatientPrescriptionLine[]).map((line) => line.medicine_id)
       : [],
@@ -45,7 +46,7 @@ export async function assertLineMedicinesLive(options: {
     publicIds: named,
   });
   lines.forEach((line, index) => {
-    if (line.medicine_id && !live.has(line.medicine_id) && !kept.has(line.medicine_id)) {
+    if (line.medicine_id && !live.has(line.medicine_id) && !isKept(line.medicine_id)) {
       throw fieldValidationError({
         field: 'items',
         messageKey: 'errors:validation.prescriptionMedicineNotLive',

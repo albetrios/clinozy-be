@@ -56,8 +56,16 @@ describe('Medical store — repair of stock in deleted medicines (fix-lane-five-
       ),
     );
 
-  /** Packs received for a medicine deleted before: the old code counted each pack as one unit. */
-  async function receivedAsUnits(name: string, packs: number, perPack: number): Promise<string> {
+  /**
+   * Packs received for a medicine deleted before: the old code counted each pack as one unit — its
+   * batch then holds `held` units.
+   */
+  async function receivedAsUnits(
+    name: string,
+    packs: number,
+    perPack: number,
+    held = packs,
+  ): Promise<string> {
     const id = await medicine(name, 0, perPack);
     await flow.expect(200, `order ${name}`, 'POST', '/app/medical-purchase-orders', {
       supplier_id: supplier,
@@ -67,10 +75,10 @@ describe('Medical store — repair of stock in deleted medicines (fix-lane-five-
     await flow.expect(200, 'receive', 'POST', `/app/medical-purchase-orders/${order}/receive`, {});
     await withOperatorTransaction(async (transaction) => {
       await transaction.unsafe(
-        `UPDATE app.medicine_batches SET quantity = ${packs} WHERE medicine_id = (SELECT id FROM app.medicines WHERE public_id = '${id}')`,
+        `UPDATE app.medicine_batches SET quantity = ${held} WHERE medicine_id = (SELECT id FROM app.medicines WHERE public_id = '${id}')`,
       );
       await transaction.unsafe(
-        `UPDATE app.medicines SET quantity = ${packs} WHERE public_id = '${id}'`,
+        `UPDATE app.medicines SET quantity = ${held} WHERE public_id = '${id}'`,
       );
       await transaction.unsafe(
         `UPDATE app.medical_purchase_orders SET received_at = now() + interval '1 minute' WHERE public_id = '${order}'`,
@@ -112,6 +120,8 @@ describe('Medical store — repair of stock in deleted medicines (fix-lane-five-
 
     const loose = await receivedAsUnits('Paracetamol', 3, 10);
     const big = await receivedAsUnits('Vitamin', 120, 100);
+    // 11,880 units more would pass the 9999 packs a batch holds
+    const full = await receivedAsUnits('Zinc', 120, 100, 999_000);
 
     await repair();
 
@@ -126,6 +136,7 @@ describe('Medical store — repair of stock in deleted medicines (fix-lane-five-
     expect(shown(live)).toEqual([`Live ${T}`, 4, false]);
     expect(shown(loose)).toEqual([`Paracetamol ${T}`, 30, false]);
     expect(shown(big), 'more than 9999 units').toEqual([`Vitamin ${T}`, 12_000, false]);
+    expect(shown(full), 'a full batch keeps its count').toEqual([`Zinc ${T}`, 999_000, false]);
     await flow.expect(200, 'its batch too', 'GET', `/app/medicines/${loose}`);
     flow.expectValue('thirty', '.data.batches[0].quantity', 30);
 

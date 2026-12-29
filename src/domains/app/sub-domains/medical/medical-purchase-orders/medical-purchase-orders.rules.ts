@@ -27,6 +27,7 @@ import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.uti
 import {
   assertRecordNotChangedSince,
   paiseOf,
+  takeAsListed,
   toAmount,
 } from '@/shared/utils/validation/record-fields.util.js';
 import {
@@ -216,11 +217,10 @@ async function resolveLines(options: {
     organizationId: context.organizationId,
     publicIds: items.flatMap((item) => (item.medicine_id === undefined ? [] : [item.medicine_id])),
   });
-  const kept = await resolveRecordPublicIds({
-    table: medicines,
-    ids: options.keptMedicineIds ?? [],
-  });
-  for (const [id, publicId] of kept) ids.set(publicId, id);
+  const { keptMedicineIds = [] } = options;
+  const kept = await resolveRecordPublicIds({ table: medicines, ids: keptMedicineIds });
+  const keptIds = new Map([...kept].map(([id, publicId]) => [publicId, id]));
+  const isKept = takeAsListed(keptMedicineIds.map((id) => kept.get(id)));
   const medicineIds: number[] = [];
   for (const [index, item] of items.entries()) {
     const medicineId =
@@ -235,7 +235,8 @@ async function resolveLines(options: {
             }).toFixed(2),
             context,
           })
-        : ids.get(item.medicine_id);
+        : (ids.get(item.medicine_id) ??
+          (isKept(item.medicine_id) ? keptIds.get(item.medicine_id) : undefined));
     if (medicineId === undefined) {
       throw fieldValidationError({
         field: 'items',

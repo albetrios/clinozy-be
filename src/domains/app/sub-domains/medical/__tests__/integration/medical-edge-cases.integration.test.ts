@@ -368,8 +368,17 @@ describe('Medical store — edge cases (fix-lane-five-edge-cases)', () => {
     await flow.expect(400, 'a new line of a deleted one', 'PATCH', order, {
       items: [...items(kept, 1), ...items(gone, 1)],
     });
+    await flow.expect(400, 'one more line of the kept one is new', 'PATCH', order, {
+      items: [...items(kept, 1), ...items(kept, 2)],
+    });
     await flow.expect(200, 'change the kit', 'PATCH', kit, {
       items: [{ medicine_name: 'Kept', medicine_id: kept, quantity: 2 }],
+    });
+    await flow.expect(400, 'one more line of the kept one is new', 'PATCH', kit, {
+      items: [
+        { medicine_name: 'Kept', medicine_id: kept, quantity: 2 },
+        { medicine_name: 'Kept', medicine_id: kept, quantity: 1 },
+      ],
     });
     await flow.expect(400, 'a new line of a deleted one', 'PATCH', kit, {
       items: [{ medicine_name: 'Gone', medicine_id: gone, quantity: 1 }],

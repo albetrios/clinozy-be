@@ -24,6 +24,42 @@ ALTER TABLE app.medical_purchase_orders NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.medical_purchase_order_items NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 
+DO $$
+DECLARE
+  finding RECORD;
+BEGIN
+  -- Read before the update, by its own sum: what it will leave as it is
+  FOR finding IN
+    SELECT medicine.public_id
+    FROM (
+      SELECT short_batch_id, sum(packs * (per_pack - 1)) AS units_short, 9999 * max(per_pack) AS units_most
+      FROM (
+        SELECT medicine_batch_id AS short_batch_id, medicine_id, medical_purchase_order_id,
+               COALESCE(received_quantity, quantity) + COALESCE(received_free_quantity, free_quantity) AS packs
+        FROM app.medical_purchase_order_items
+        WHERE is_received AND medicine_batch_id IS NOT NULL
+      ) AS lines
+      JOIN (
+        SELECT id AS medical_purchase_order_id, received_at FROM app.medical_purchase_orders
+      ) AS purchases USING (medical_purchase_order_id)
+      JOIN (
+        SELECT id AS medicine_id, deleted_at AS medicine_deleted_at, units_per_pack AS per_pack
+        FROM app.medicines
+        WHERE deleted_at IS NOT NULL AND quantity > 0 AND units_per_pack > 1
+      ) AS gone USING (medicine_id)
+      WHERE received_at > medicine_deleted_at
+      GROUP BY short_batch_id
+    ) AS short
+    JOIN app.medicine_batches AS batch ON batch.id = short.short_batch_id
+    JOIN app.medicines AS medicine ON medicine.id = batch.medicine_id
+    WHERE batch.quantity + short.units_short > short.units_most
+    ORDER BY medicine.public_id
+  LOOP
+    RAISE NOTICE 'left for a person: % counts a delivery in packs, not units', finding.public_id;
+  END LOOP;
+END $$;
+--> statement-breakpoint
+
 UPDATE app.medicine_batches
 SET quantity = quantity + units_short, updated_at = GREATEST(now(), created_at)
 FROM (
@@ -60,28 +96,6 @@ WHERE id = held_medicine_id
   AND quantity > 0
   AND units_per_pack > 1
   AND quantity <> units_held;
---> statement-breakpoint
-
-DO $$
-DECLARE
-  finding RECORD;
-BEGIN
-  FOR finding IN
-    SELECT DISTINCT medicine.public_id
-    FROM app.medical_purchase_order_items AS item
-    JOIN app.medical_purchase_orders AS purchase ON purchase.id = item.medical_purchase_order_id
-    JOIN app.medicines AS medicine ON medicine.id = item.medicine_id
-    JOIN app.medicine_batches AS batch ON batch.id = item.medicine_batch_id
-    WHERE item.is_received
-      AND medicine.units_per_pack > 1
-      AND batch.quantity > 0
-      AND batch.quantity <= COALESCE(item.received_quantity, item.quantity)
-        + COALESCE(item.received_free_quantity, item.free_quantity)
-      AND purchase.received_at > medicine.deleted_at
-  LOOP
-    RAISE NOTICE 'left for a person: % counts a delivery in packs, not units', finding.public_id;
-  END LOOP;
-END $$;
 --> statement-breakpoint
 
 UPDATE app.medicines

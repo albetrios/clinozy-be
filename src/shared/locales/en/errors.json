@@ -136,6 +136,7 @@
     "invoiceOverallDiscountTooHigh": "The overall discount is more than the lines come to",
     "invoicePatientFileRequired": "The billed contact needs a patient file for this invoice",
     "invoiceSuggestionNotThePatients": "{{id}} is not this patient's plan row for that offering",
+    "invoiceSessionsAlreadyTakenOff": "{{name}}: sessions were already taken off this package. Correct its sessions in the patient file first, then change the quantity.",
     "invoiceTreatmentNotBillable": "A treatment is not this patient's done, unbilled session of that offering, or there are more than its sessions",
     "patientOfferingSuggestionQuantityBelowInvoiced": "{{invoiced}} are already invoiced — the quantity can't go below that",
     "paymentAmountFixed": "This payment's amount and credit split stay as they are — only the modes may change",
