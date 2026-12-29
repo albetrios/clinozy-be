@@ -755,7 +755,7 @@ Table app.medical_sale_returns {
   created_at timestamptz [not null]
   created_by_user_id bigint
   id bigint [pk, increment, not null]
-  invoice_credit_note_id bigint [not null]
+  invoice_credit_note_id bigint
   medical_sale_id bigint [not null]
   note varchar(280)
   organization_id bigint [not null]
@@ -1504,8 +1504,8 @@ Table app.stock_item_movements {
   organization_id bigint [not null]
   patient_treatment_id bigint
   public_id varchar(28) [not null]
-  quantity_after numeric(12, 3) [not null]
-  quantity_change numeric(12, 3) [not null]
+  quantity_after numeric(18, 9) [not null]
+  quantity_change numeric(18, 9) [not null]
   revert_reason varchar(14)
   reverts_stock_item_movement_id bigint
   stock_count_id bigint
@@ -1534,7 +1534,7 @@ Table app.stock_items {
   name varchar(120) [not null]
   organization_id bigint [not null]
   public_id varchar(28) [not null]
-  quantity numeric(12, 3) [not null]
+  quantity numeric(18, 9) [not null]
   size_per_unit numeric(12, 3)
   stock_item_number int [not null]
   stock_vendor_id bigint

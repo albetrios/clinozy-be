@@ -22,6 +22,7 @@ import {
   STOCK_ITEM_CATEGORY_VALUES,
   STOCK_ITEM_DEFAULT_MAX_QUANTITY,
   STOCK_ITEM_DEFAULT_MIN_QUANTITY,
+  STOCK_BALANCE_COLUMN,
   STOCK_ITEM_MEASURE_UNIT_VALUES,
   STOCK_ITEM_UNIT_VALUES,
 } from '@/domains/app/sub-domains/stock/stock-items/stock-items.constants.js';
@@ -31,7 +32,8 @@ import {
  * (launch ROUTE #137, routes-final 9.A).
  *
  * @remarks
- * - **Notes:** quantities are exact decimals (S4); `quantity` is the balance, moved only with a
+ * - **Notes:** quantities are exact decimals (S4), the balance to nine places so an amount in the
+ *   item's measure reads back whole; `quantity` is the balance, moved only with a
  *   movement in the same transaction by one guarded update (S5) — never below 0. The size and its
  *   measure come both or neither, the maximum is never under the minimum, the name is unique among
  *   live items in any case; `last_rate` follows the latest purchase line (S10). "#167" from the
@@ -56,7 +58,7 @@ export const stock_items = appSchema
       size_per_unit: numeric('size_per_unit', { precision: 12, scale: 3 }),
       measure_unit: varchar('measure_unit', { length: 5 }),
       // The balance — moved only with a movement (S5)
-      quantity: numeric('quantity', { precision: 12, scale: 3 }).notNull().default('0'),
+      quantity: numeric('quantity', STOCK_BALANCE_COLUMN).notNull().default('0'),
       min_quantity: numeric('min_quantity', { precision: 12, scale: 3 })
         .notNull()
         .default(String(STOCK_ITEM_DEFAULT_MIN_QUANTITY)),

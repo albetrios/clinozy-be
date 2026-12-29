@@ -7,6 +7,7 @@ import type {
 import { manufacturers } from '@/domains/app/sub-domains/medical/manufacturers/manufacturers.schema.js';
 import { suppliers } from '@/domains/app/sub-domains/medical/suppliers/suppliers.schema.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
+import { isPostgresUniqueViolation } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import { roundToPaise, toAmount } from '@/shared/utils/validation/record-fields.util.js';
 import { MEDICINE_DEFAULT_MAX_STOCK, MEDICINE_DEFAULT_MIN_STOCK } from './medicines.constants.js';
@@ -181,6 +182,13 @@ function assertBatchesOfMedicine({
   }
 }
 
+/** The medicine has a batch of that number — a 409 `record_already_exists`. */
+function batchNumberTaken(batchNumber: string): ConflictError {
+  return new ConflictError('errors:medicineBatchNumberTaken', {
+    batch_number: batchNumber,
+  }).withReason('record_already_exists');
+}
+
 /** MD13: a batch number a left-out batch keeps is not free — 409 `record_already_exists`. */
 function assertBatchNumbersFree({
   batches,
@@ -192,9 +200,7 @@ function assertBatchNumbersFree({
   const taken = new Set(leftOut.map((batch) => batch.batch_number.toLowerCase()));
   for (const batch of batches) {
     if (taken.has(batch.batch_number.toLowerCase())) {
-      throw new ConflictError('errors:medicineBatchNumberTaken', {
-        batch_number: batch.batch_number,
-      }).withReason('record_already_exists');
+      throw batchNumberTaken(batch.batch_number);
     }
   }
 }
@@ -228,6 +234,35 @@ function batchDetails({
 }
 
 /**
+ * Gives kept batches their new numbers before anything else takes one: each steps aside to a
+ * number of its own first, so two batches can swap theirs. One a delivery added at this moment has
+ * is a 409 `record_already_exists`.
+ */
+async function renumberBatches(options: {
+  repository: MedicinesRepository;
+  kept: readonly { batch: MedicineBatchInput; row: { id: number; batch_number: string } }[];
+  userId: number | null;
+}): Promise<void> {
+  const { repository, userId } = options;
+  const renamed = options.kept.filter(
+    ({ batch, row }) => batch.batch_number.toLowerCase() !== row.batch_number.toLowerCase(),
+  );
+  for (const { row } of renamed) {
+    // A number is trimmed when it is typed, so none ever starts with a space
+    await repository.updateBatch({ id: row.id, values: { batch_number: ` ${row.id}` }, userId });
+  }
+  for (const { batch, row } of renamed) {
+    const values = { batch_number: batch.batch_number };
+    try {
+      await repository.updateBatch({ id: row.id, values, userId });
+    } catch (error) {
+      if (isPostgresUniqueViolation(error)) throw batchNumberTaken(batch.batch_number);
+      throw error;
+    }
+  }
+}
+
+/**
  * MD13: a save's batch list — a kept batch (its `id`) changes its details and its quantity moves
  * by the difference; a new one is added; a stored one left out goes to zero (and stays). A number
  * the medicine already holds (a left-out batch keeps its own) is a 409 `record_already_exists`.
@@ -250,25 +285,33 @@ async function syncBatches(options: {
   for (const batch of leftOut) {
     await moveMedicineBatch({ context, batchId: batch.id, change: -batch.quantity, name });
   }
-  for (const batch of options.batches) {
+  const kept = options.batches.flatMap((batch) => {
+    const row = batch.id === undefined ? undefined : byPublicId.get(batch.id);
+    return row ? [{ batch, row }] : [];
+  });
+  await renumberBatches({ repository, kept, userId: context.userId });
+  for (const { batch, row } of kept) {
+    await repository.updateBatch({
+      id: row.id,
+      values: batchDetails({ batch, supplierIds: options.supplierIds }),
+      userId: context.userId,
+    });
+    await moveMedicineBatch({
+      context,
+      batchId: row.id,
+      change: batch.quantity - row.quantity,
+      name,
+    });
+  }
+  for (const batch of options.batches.filter((candidate) => candidate.id === undefined)) {
     const details = batchDetails({ batch, supplierIds: options.supplierIds });
-    const kept = batch.id === undefined ? undefined : byPublicId.get(batch.id);
-    if (kept) {
-      await repository.updateBatch({ id: kept.id, values: details, userId: context.userId });
-      await moveMedicineBatch({
-        context,
-        batchId: kept.id,
-        change: batch.quantity - kept.quantity,
-        name,
-      });
-      continue;
-    }
     const added = await repository.insertBatch({
       ...details,
       medicine_id: medicine.id,
       organization_id: context.organizationId,
       created_by_user_id: context.userId,
     });
+    if (!added) throw batchNumberTaken(batch.batch_number);
     await moveMedicineBatch({ context, batchId: added.id, change: batch.quantity, name });
   }
 }

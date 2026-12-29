@@ -1,6 +1,6 @@
 -- migration-transaction: none reason="DROP INDEX CONCURRENTLY cannot run in a transaction"
 -- Migration: drop_medicines_low_stock_index
--- Created: 2026-12-29T07:03:52.000Z
+-- Created: 2026-12-29T09:15:30.000Z
 -- Reference: docs/reference/data/migrations.md
 --
 -- fix-lane-five-edge-cases (bug 54): "Low stock" now counts the unexpired batches, which

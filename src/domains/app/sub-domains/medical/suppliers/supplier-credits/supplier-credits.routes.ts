@@ -76,7 +76,7 @@ export function supplierCreditsRoutes(service: SupplierCreditsService): FastifyP
         schema: {
           summary: 'Return stock to a supplier',
           description:
-            "\"Return expiring stock\" to the path's supplier (a live one — a 404 otherwise): `medicine_batch_id*` and `quantity*` (1–9999) take the units out of the batch — more than it holds is a 409 `not_enough_stock` — and record what the supplier owes back (`amount` = the units' share of a pack's price, rounded once): at the batch's purchase rate, else this supplier's price, else `pack_rate` (one pack's price with GST, above 0); none of them is a 400 `pack_rate`. Send `expected_amount`, the credit shown, and another one is a 409 `record_changed`. The credit is applied at once to the supplier's received orders still due, oldest first; what is left stays open for orders received later. A credit is never changed — void it and return the stock again. Requires medicine:update.",
+            "\"Return expiring stock\" to the path's supplier (a live one — a 404 otherwise): `medicine_batch_id*` and `quantity*` (units, 1 or more) take the units out of the batch — more than it holds is a 409 `not_enough_stock` — and record what the supplier owes back (`amount` = the units' share of a pack's price, rounded once): at the batch's purchase rate, else this supplier's price, else `pack_rate` (one pack's price with GST, above 0); none of them is a 400 `pack_rate`. Send `expected_amount`, the credit shown, and another one is a 409 `record_changed`. The credit is applied at once to the supplier's received orders still due, oldest first; what is left stays open for orders received later. A credit is never changed — void it and return the stock again. Requires medicine:update.",
           tags: ['Medical store'],
           params: supplierCreditsParentParamsDto,
           body: CreateSupplierCreditDto,
@@ -108,7 +108,7 @@ export function supplierCreditsRoutes(service: SupplierCreditsService): FastifyP
         schema: {
           summary: 'Void a supplier credit',
           description:
-            "Voids a credit with why: `reason` (mistake, wrong_quantity, supplier_refused, other) and a `note`, required for other. Its packs go back into their batch (past 9999 a 409 `batch_full`; a medicine deleted since comes back, a 409 `record_restore_conflict` when another one has its name) and the credit comes off the supplier's orders — they are due again, and the supplier's other live credits are applied again oldest first, so what the store owes the supplier rises by the credit's amount. Another supplier's credit is a 404. Undo with restore. Requires medicine:delete.",
+            "Voids a credit with why: `reason` (mistake, wrong_quantity, supplier_refused, other) and a `note`, required for other. Its packs go back into their batch (past 9999 packs a 409 `batch_full`; a medicine deleted since comes back, a 409 `record_restore_conflict` when another one has its name) and the credit comes off the supplier's orders — they are due again, and the supplier's other live credits are applied again oldest first, so what the store owes the supplier rises by the credit's amount. Another supplier's credit is a 404. Undo with restore. Requires medicine:delete.",
           tags: ['Medical store'],
           params: supplierCreditsIdParamsDto,
           querystring: voidSupplierCreditQueryDto,

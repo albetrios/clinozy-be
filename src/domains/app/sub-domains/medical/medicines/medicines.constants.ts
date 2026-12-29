@@ -10,7 +10,7 @@ export const MEDICINE_DEFAULT_MIN_STOCK = 2;
 /** "Fill up to" starts here (MD12). */
 export const MEDICINE_DEFAULT_MAX_STOCK = 10;
 
-/** The highest stock level and batch quantity (the design's 4-digit steppers). */
+/** The highest stock level, and the most packs a batch or an order line holds (4-digit steppers). */
 export const MEDICINE_QUANTITY_MAX = 9999;
 
 /**
@@ -18,6 +18,12 @@ export const MEDICINE_QUANTITY_MAX = 9999;
  * above 1 = loose strips or tablets, and the medicine's stock counts units.
  */
 export const MEDICINE_UNITS_PER_PACK_MAX = 1000;
+
+/**
+ * The most units any batch holds — {@link MEDICINE_QUANTITY_MAX} packs of the largest pack. A batch
+ * counts units, so its own limit is that many packs × its medicine's units per pack.
+ */
+export const MEDICINE_BATCH_UNITS_MAX = MEDICINE_QUANTITY_MAX * MEDICINE_UNITS_PER_PACK_MAX;
 
 /** A medicine's stock against its reorder level (MD12). */
 export const MEDICINE_STOCK_LEVEL = {

@@ -1,5 +1,5 @@
 -- Migration: repair_stock_in_deleted_medicines
--- Created: 2026-12-29T06:53:00.000Z
+-- Created: 2026-12-29T09:15:00.000Z
 -- Reference: docs/reference/data/migrations.md
 --
 -- fix-lane-five-edge-cases (bug 55): packs that came back or arrived for a deleted medicine were added to
@@ -7,7 +7,7 @@
 --
 -- 1. Goods received for a deleted medicine sold loose were counted as packs, not as its units: each such
 --    line adds the units it is short of (packs × (units per pack − 1)). A batch that would pass 9999
---    (the most one holds) keeps its count and is reported with a NOTICE.
+--    packs (the most one holds) keeps its count and is reported with a NOTICE.
 -- 2. A deleted medicine that holds stock comes back to the list — as "Name (old A1B2)" when another one has
 --    the name; two medicines are never merged.
 --
@@ -27,7 +27,7 @@ ALTER TABLE app.medical_purchase_order_items NO FORCE ROW LEVEL SECURITY;
 UPDATE app.medicine_batches
 SET quantity = quantity + units_short, updated_at = GREATEST(now(), created_at)
 FROM (
-  SELECT short_batch_id, sum(packs * (per_pack - 1)) AS units_short
+  SELECT short_batch_id, sum(packs * (per_pack - 1)) AS units_short, 9999 * max(per_pack) AS units_most
   FROM (
     SELECT medicine_batch_id AS short_batch_id, medicine_id, medical_purchase_order_id,
            COALESCE(received_quantity, quantity) + COALESCE(received_free_quantity, free_quantity) AS packs
@@ -45,7 +45,7 @@ FROM (
   WHERE received_at > medicine_deleted_at
   GROUP BY short_batch_id
 ) AS short
-WHERE id = short_batch_id AND quantity + units_short <= 9999;
+WHERE id = short_batch_id AND quantity + units_short <= units_most;
 --> statement-breakpoint
 
 UPDATE app.medicines

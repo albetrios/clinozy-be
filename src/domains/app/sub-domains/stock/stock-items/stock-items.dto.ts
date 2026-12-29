@@ -16,7 +16,7 @@ import {
   STOCK_QUANTITY_MAX,
 } from './stock-items.constants.js';
 
-/** A stock quantity — 0 or more, up to three decimals (`numeric(12,3)`, S4). */
+/** A stock quantity — 0 or more, up to three decimals (S4). */
 export const stockQuantitySchema = z.number().min(0).max(STOCK_QUANTITY_MAX).multipleOf(0.001);
 
 /** A stock quantity above 0. */

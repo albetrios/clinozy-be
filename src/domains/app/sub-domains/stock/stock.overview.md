@@ -29,7 +29,9 @@ balance those movements leave (S5).
 - **One code set (S2):** `stock_item:read` · `create` · `update` · `delete` · `export` — every
   route's gate; using, receiving, adjusting, reverting and counting are `stock_item:update`.
 - **Organization-wide (S3):** no stock record has a branch.
-- **Exact decimals (S4):** quantities are `numeric(12,3)`, plain numbers in the API.
+- **Exact decimals (S4):** people type up to three decimals, plain numbers in the API. A balance and
+  its movements keep nine (`numeric(18,9)`): an amount in the item's measure (`measure_quantity`) is
+  worked out in the measure, so three times 10 g empties a 30 g tube.
 - **The ledger (S5):** every writer — an item's opening, a movement by hand, a count, a purchase,
   its delete and restore — goes through `stock-item-movements.ledger.ts`: one guarded `UPDATE`
   moves the balance (never below zero — a 409 `not_enough_stock`) and the movement row keeps the

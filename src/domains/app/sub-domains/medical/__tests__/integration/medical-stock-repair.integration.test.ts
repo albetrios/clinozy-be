@@ -8,7 +8,7 @@ import { operatorQuery, withOperatorTransaction } from '@/tests/helpers/operator
 import { createAppFixture } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
-const REPAIR = '20261229065300_repair_stock_in_deleted_medicines.sql';
+const REPAIR = '20261229091500_repair_stock_in_deleted_medicines.sql';
 
 /**
  * Stock that bug 55 left in deleted medicines (iteration fix-lane-five-edge-cases-2026-12-29-yrxc,
@@ -56,6 +56,30 @@ describe('Medical store — repair of stock in deleted medicines (fix-lane-five-
       ),
     );
 
+  /** Packs received for a medicine deleted before: the old code counted each pack as one unit. */
+  async function receivedAsUnits(name: string, packs: number, perPack: number): Promise<string> {
+    const id = await medicine(name, 0, perPack);
+    await flow.expect(200, `order ${name}`, 'POST', '/app/medical-purchase-orders', {
+      supplier_id: supplier,
+      items: [{ medicine_id: id, quantity: packs, rate: 20 }],
+    });
+    const order = flow.last('.data.id');
+    await flow.expect(200, 'receive', 'POST', `/app/medical-purchase-orders/${order}/receive`, {});
+    await withOperatorTransaction(async (transaction) => {
+      await transaction.unsafe(
+        `UPDATE app.medicine_batches SET quantity = ${packs} WHERE medicine_id = (SELECT id FROM app.medicines WHERE public_id = '${id}')`,
+      );
+      await transaction.unsafe(
+        `UPDATE app.medicines SET quantity = ${packs} WHERE public_id = '${id}'`,
+      );
+      await transaction.unsafe(
+        `UPDATE app.medical_purchase_orders SET received_at = now() + interval '1 minute' WHERE public_id = '${order}'`,
+      );
+    });
+    await damage(id);
+    return id;
+  }
+
   const stateOf = () => operatorQuery<
     { public_id: string; name: string; quantity: number; is_deleted: boolean; updated_at: Date }[]
   >`
@@ -86,26 +110,8 @@ describe('Medical store — repair of stock in deleted medicines (fix-lane-five-
     await damage(empty);
     await medicine('Kojic', 0);
 
-    // Three packs of ten received for a medicine deleted before: the old code counted 3 units
-    const loose = await medicine('Paracetamol', 0, 10);
-    await flow.expect(200, 'order', 'POST', '/app/medical-purchase-orders', {
-      supplier_id: supplier,
-      items: [{ medicine_id: loose, quantity: 3, rate: 20 }],
-    });
-    const order = flow.last('.data.id');
-    await flow.expect(200, 'receive', 'POST', `/app/medical-purchase-orders/${order}/receive`, {});
-    await withOperatorTransaction(async (transaction) => {
-      await transaction.unsafe(
-        `UPDATE app.medicine_batches SET quantity = 3 WHERE medicine_id = (SELECT id FROM app.medicines WHERE public_id = '${loose}')`,
-      );
-      await transaction.unsafe(
-        `UPDATE app.medicines SET quantity = 3 WHERE public_id = '${loose}'`,
-      );
-      await transaction.unsafe(
-        `UPDATE app.medical_purchase_orders SET received_at = now() + interval '1 minute' WHERE public_id = '${order}'`,
-      );
-    });
-    await damage(loose);
+    const loose = await receivedAsUnits('Paracetamol', 3, 10);
+    const big = await receivedAsUnits('Vitamin', 120, 100);
 
     await repair();
 
@@ -119,6 +125,7 @@ describe('Medical store — repair of stock in deleted medicines (fix-lane-five-
     expect(shown(empty)).toEqual([`Empty ${T}`, 0, true]);
     expect(shown(live)).toEqual([`Live ${T}`, 4, false]);
     expect(shown(loose)).toEqual([`Paracetamol ${T}`, 30, false]);
+    expect(shown(big), 'more than 9999 units').toEqual([`Vitamin ${T}`, 12_000, false]);
     await flow.expect(200, 'its batch too', 'GET', `/app/medicines/${loose}`);
     flow.expectValue('thirty', '.data.batches[0].quantity', 30);
 

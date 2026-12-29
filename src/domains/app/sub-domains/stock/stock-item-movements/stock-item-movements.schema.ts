@@ -19,6 +19,7 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { patient_treatments } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.schema.js';
 import { stock_counts } from '@/domains/app/sub-domains/stock/stock-counts/stock-counts.schema.js';
+import { STOCK_BALANCE_COLUMN } from '@/domains/app/sub-domains/stock/stock-items/stock-items.constants.js';
 import { stock_items } from '@/domains/app/sub-domains/stock/stock-items/stock-items.schema.js';
 import { stock_purchases } from '@/domains/app/sub-domains/stock/stock-purchases/stock-purchases.schema.js';
 import {
@@ -55,9 +56,9 @@ export const stock_item_movements = appSchema
         .references((): AnyPgColumn => stock_items.id, { onDelete: 'restrict' }),
       type: varchar('type', { length: 8 }).notNull(),
       // Signed — the type fixes the sign (S7)
-      quantity_change: numeric('quantity_change', { precision: 12, scale: 3 }).notNull(),
+      quantity_change: numeric('quantity_change', STOCK_BALANCE_COLUMN).notNull(),
       // The balance this row left
-      quantity_after: numeric('quantity_after', { precision: 12, scale: 3 }).notNull(),
+      quantity_after: numeric('quantity_after', STOCK_BALANCE_COLUMN).notNull(),
       used_for: varchar('used_for', { length: 80 }),
       // The design's Remark
       note: varchar('note', { length: 280 }),

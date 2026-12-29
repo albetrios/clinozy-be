@@ -244,13 +244,57 @@ async function moveSaleStock(options: {
   await invoicesRepository.restore(sale.invoice_id as number, context.userId);
 }
 
-/** MD21: one returned line, checked against what is left of it, and its share of the amount. */
+/** One line coming back on a return, and what it gives back. */
+interface ReturnedLine {
+  line: MedicalSaleLineRow;
+  quantity: number;
+  paise: number;
+  restocks: boolean;
+}
+
+/** What `quantity` of a line's packs come to, to the paisa. */
+function sharePaise({ line, quantity }: { line: MedicalSaleLineRow; quantity: number }): number {
+  return Math.round((paiseOf(line.amount) * quantity) / line.quantity);
+}
+
+/**
+ * Takes off a return what the sale's earlier returns gave back too much — they were once rounded one
+ * by one, a paisa over on a line with no packs left — so a sale never gives back more than it cost.
+ * A line with packs still out settles its own rounding when they come back; until then it counts only
+ * for what it gave beyond its whole amount.
+ */
+function settleOverpaid({
+  lines,
+  returned,
+}: {
+  lines: readonly MedicalSaleLineRow[];
+  returned: readonly ReturnedLine[];
+}): ReturnedLine[] {
+  const back = new Map(returned.map((item) => [item.line.id, item]));
+  let overpaid = lines.reduce((total, line) => {
+    const item = back.get(line.id);
+    const over = paiseOf(line.returned_amount) + (item?.paise ?? 0) - paiseOf(line.amount);
+    const isAllBack = line.returned_quantity + (item?.quantity ?? 0) === line.quantity;
+    return total + (isAllBack ? over : Math.max(0, over));
+  }, 0);
+  return returned.map((item) => {
+    const taken = Math.min(item.paise, Math.max(0, overpaid));
+    overpaid -= taken;
+    return { ...item, paise: item.paise - taken };
+  });
+}
+
+/**
+ * MD21: one returned line, checked against what is left of it, and what it gives back — the amount's
+ * share up to and with these packs, less what the line gave back before, so the returns of a line
+ * add up to exactly its amount.
+ */
 function returnedLine(options: {
   line: MedicalSaleLineRow | undefined;
   invoiceItemId: string;
   quantity: number;
   restocks: boolean;
-}): { line: MedicalSaleLineRow; quantity: number; paise: number; restocks: boolean } {
+}): ReturnedLine {
   const { line, quantity } = options;
   if (!line || quantity > line.quantity - line.returned_quantity) {
     throw fieldValidationError({
@@ -262,7 +306,11 @@ function returnedLine(options: {
   return {
     line,
     quantity,
-    paise: Math.round((paiseOf(line.amount) * quantity) / line.quantity),
+    paise: Math.max(
+      0,
+      sharePaise({ line, quantity: line.returned_quantity + quantity }) -
+        paiseOf(line.returned_amount),
+    ),
     restocks: options.restocks,
   };
 }
@@ -271,8 +319,8 @@ function returnedLine(options: {
  * MD21: "Return from patient" — on a sale paid in full, the lines (up to what is left of each)
  * come back: the refund is their share of the amounts, a credit note on the invoice with its
  * refund payment (B16) — or, as store credit (MD33), the credit note alone and a `give` pending
- * credit the return names; unused, doctor-changed and wrong-item packs go back into their batch,
- * the rest are written off.
+ * credit the return names; packs given free alone give nothing back, so they write neither. Unused,
+ * doctor-changed and wrong-item packs go back into their batch, the rest are written off.
  */
 async function returnSale(input: BaseRecordActionInput): Promise<BaseRecordRow> {
   const { existing: sale, context } = input;
@@ -285,40 +333,46 @@ async function returnSale(input: BaseRecordActionInput): Promise<BaseRecordRow> 
   if (!invoice || paiseOf(invoice.due_amount) > 0) {
     throw new ConflictError('errors:medicalSaleNotPaid').withReason('sale_not_paid');
   }
-  const lines = new Map(
-    (await repository.findLines([invoice.id])).map((line) => [line.public_id, line]),
-  );
+  const saleLines = await repository.findLines([invoice.id]);
+  const lines = new Map(saleLines.map((line) => [line.public_id, line]));
   const restocks = (MEDICAL_SALE_RESTOCKED_REASON_VALUES as readonly string[]).includes(
     body.reason,
   );
-  const returned = body.items.map((item) =>
-    returnedLine({
-      line: lines.get(item.invoice_item_id),
-      invoiceItemId: item.invoice_item_id,
-      quantity: item.quantity,
-      restocks,
-    }),
-  );
+  const returned = settleOverpaid({
+    lines: saleLines,
+    returned: body.items.map((item) =>
+      returnedLine({
+        line: lines.get(item.invoice_item_id),
+        invoiceItemId: item.invoice_item_id,
+        quantity: item.quantity,
+        restocks,
+      }),
+    ),
+  });
   const totalPaise = returned.reduce((total, item) => total + item.paise, 0);
   const reason = `Sale ${saleLabel(sale)} returned: ${body.reason}`;
   const storeCredit = body.refund_mode === MEDICAL_SALE_REFUND_MODE.CREDIT;
-  const creditNote = await recordCreditNote({
-    context,
-    invoice,
-    amount: totalPaise / 100,
-    reason,
-    splits: storeCredit ? null : [{ mode: body.refund_mode, amount: totalPaise / 100 }],
-    note: body.note ?? null,
-  });
-  const pendingCredit = storeCredit
-    ? await recordStoreCredit({
+  const givesMoneyBack = totalPaise > 0;
+  const creditNote = givesMoneyBack
+    ? await recordCreditNote({
         context,
-        contactId: sale.contact_id as number,
+        invoice,
         amount: totalPaise / 100,
-        reason: `Store credit — ${reason}`,
+        reason,
+        splits: storeCredit ? null : [{ mode: body.refund_mode, amount: totalPaise / 100 }],
         note: body.note ?? null,
       })
     : null;
+  const pendingCredit =
+    givesMoneyBack && storeCredit
+      ? await recordStoreCredit({
+          context,
+          contactId: sale.contact_id as number,
+          amount: totalPaise / 100,
+          reason: `Store credit — ${reason}`,
+          note: body.note ?? null,
+        })
+      : null;
   await repository.insertReturn({
     values: {
       organization_id: context.organizationId,
@@ -327,7 +381,7 @@ async function returnSale(input: BaseRecordActionInput): Promise<BaseRecordRow> 
       refund_mode: body.refund_mode,
       note: body.note ?? null,
       amount: (totalPaise / 100).toFixed(2),
-      invoice_credit_note_id: creditNote.id,
+      invoice_credit_note_id: creditNote?.id ?? null,
       pending_credit_id: pendingCredit?.id ?? null,
       returned_by_membership_id: await findMembershipIdOfUser({
         organizationId: context.organizationId,

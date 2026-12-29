@@ -17,6 +17,50 @@ function stockLevelCondition(level: string): SQL {
 }
 
 /**
+ * One change to an item's balance — amounts as decimal text, signed on a `change`:
+ *
+ * - `units` — typed in the item's units (three decimals); taking what the balance shows at three
+ *   decimals takes all of it (0.667 of 0.666666667).
+ * - `measure` — typed in the item's measure (10 g of a 30 g tube), added to what the balance is in it.
+ * - `exact` — another movement's own change, taken back.
+ * - `count_units`, `count_measure` — the balance is what was counted; a count of what the balance
+ *   shows changes nothing, but 0 counted is 0, whatever trace was left.
+ */
+export type StockMove =
+  | { kind: 'units' | 'measure' | 'exact'; change: string }
+  | { kind: 'count_units' | 'count_measure'; counted: string };
+
+/** What a move did: the change it made and the balance it left, as decimal text. */
+export interface StockMoveResult {
+  change: string;
+  after: string;
+}
+
+/** The balance in the item's measure, to three decimals — 0.666666667 of a 30 g tube is 20 g. */
+const BALANCE_IN_MEASURE = sql`round(${stock_items.quantity} * ${stock_items.size_per_unit}, 3)`;
+
+/** The balance a move leaves, before the guard (below 0 is refused). */
+function balanceAfter(move: StockMove): SQL {
+  const { quantity, size_per_unit } = stock_items;
+  if ('counted' in move) {
+    if (Number(move.counted) === 0) return sql`0::numeric`;
+    const counted = sql`${move.counted}::numeric`;
+    return move.kind === 'count_units'
+      ? sql`case when round(${quantity}, 3) = ${counted} then ${quantity} else ${counted} end`
+      : sql`case when ${BALANCE_IN_MEASURE} = ${counted} then ${quantity} else round(${counted} / ${size_per_unit}, 9) end`;
+  }
+  const change = sql`${move.change}::numeric`;
+  if (move.kind === 'measure') {
+    return sql`round((${BALANCE_IN_MEASURE} + ${change}) / ${size_per_unit}, 9)`;
+  }
+  const moved = sql`${quantity} + ${change}`;
+  // Taking back thirds can leave the last of nine decimals over: a whole amount is whole again
+  const settled = sql`case when abs(${moved} - round(${moved}, 3)) < 0.00000001 then round(${moved}, 3) else ${moved} end`;
+  if (move.kind === 'exact') return settled;
+  return sql`case when round(${quantity}, 3) = -(${change}) then 0 else ${settled} end`;
+}
+
+/**
  * Persistence for `app.stock_items` (launch ROUTE #137, routes-final 9.A) — the shared app record
  * reads and writes, plus the guarded balance every movement moves (S5) and the latest purchase
  * rate (S10).
@@ -26,8 +70,8 @@ function stockLevelCondition(level: string): SQL {
  *   `stock_item_number`, `category` (then name), `quantity`, `lasts_days` (none last) and
  *   `created_at`; the `stock_level` filter is derived (`out` · `low` · `ok`), and so is
  *   `lasts_days_to` (lasts at most that many days — none without usage, D81). The balance moves in
- *   one guarded statement — never below 0 — and leaves `updated_at` alone: a movement is not a
- *   change to the item's details (D43 stays about them).
+ *   one guarded statement on its locked row — never below 0 — and leaves `updated_at` alone: a
+ *   movement is not a change to the item's details (D43 stays about them).
  */
 export class StockItemsRepository extends BaseRecordRepository {
   constructor() {
@@ -67,17 +111,27 @@ export class StockItemsRepository extends BaseRecordRepository {
   }
 
   /**
-   * S5: moves a live item's balance by `change` (a `numeric(12,3)` text) — the balance it left, or
+   * S5: moves a live item's balance ({@link StockMove}) — the change and the balance it left, or
    * null when it would go below 0 (or the item is gone).
+   *
+   * @remarks
+   * - **Algorithm:** the row is taken `FOR UPDATE`, so the balance the change is measured from is
+   *   the one the update moves; the change is their difference, so an item's changes always add up
+   *   to its balance.
    */
-  async moveQuantity(options: { id: number; change: string }): Promise<string | null> {
-    const moved = sql`${stock_items.quantity} + ${options.change}::numeric`;
+  async moveQuantity(options: { id: number; move: StockMove }): Promise<StockMoveResult | null> {
+    const before = await this.lockQuantity(options.id);
+    if (before === null) return null;
+    const after = balanceAfter(options.move);
     const rows = await getRequestDatabase()
       .update(stock_items)
-      .set({ quantity: moved } as never)
-      .where(and(eq(stock_items.id, options.id), isNull(stock_items.deleted_at), gte(moved, 0)))
-      .returning({ quantity: stock_items.quantity });
-    return rows[0]?.quantity ?? null;
+      .set({ quantity: after } as never)
+      .where(and(eq(stock_items.id, options.id), isNull(stock_items.deleted_at), gte(after, 0)))
+      .returning({
+        change: sql<string>`(${stock_items.quantity} - ${before}::numeric)::text`,
+        after: stock_items.quantity,
+      });
+    return rows[0] ?? null;
   }
 
   /** S5: a live item's balance, its row taken `FOR UPDATE` until the transaction ends (null when gone). */
@@ -90,15 +144,24 @@ export class StockItemsRepository extends BaseRecordRepository {
     return rows[0]?.quantity ?? null;
   }
 
-  /** The balances of live items by id, for a count's system quantities (S9). */
-  async findQuantities(ids: readonly number[]): Promise<Map<number, string>> {
+  /**
+   * The balances of live items by id, for a count's system quantities (S9): what each shows at three
+   * decimals, and whether anything at all is left.
+   */
+  async findQuantities(
+    ids: readonly number[],
+  ): Promise<Map<number, { shown: string; hasStock: boolean }>> {
     if (ids.length === 0) return new Map();
     const rows = await getRequestDatabase()
-      .select({ id: stock_items.id, quantity: stock_items.quantity })
+      .select({
+        id: stock_items.id,
+        shown: sql<string>`round(${stock_items.quantity}, 3)::text`,
+        hasStock: sql<boolean>`${stock_items.quantity} > 0`,
+      })
       .from(stock_items)
       .where(and(inArray(stock_items.id, [...ids]), isNull(stock_items.deleted_at)))
       .for('update');
-    return new Map(rows.map((row) => [row.id, row.quantity]));
+    return new Map(rows.map(({ id, ...balance }) => [id, balance]));
   }
 
   /** S10: the latest purchase line's rate. */

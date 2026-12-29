@@ -65,6 +65,8 @@ export interface MedicalSaleLineRow {
   discount_percent: string;
   amount: string;
   returned_quantity: number;
+  /** What the line's returns gave back so far. */
+  returned_amount: string;
 }
 
 /** A sale's invoice summary (11.H.6). */
@@ -105,7 +107,7 @@ export interface MedicalSaleReturnRow {
   refund_mode: string;
   note: string | null;
   amount: string;
-  invoice_credit_note_id: string;
+  invoice_credit_note_id: string | null;
   /** The `give` pending credit a store-credit return left (MD33) — null otherwise. */
   pending_credit_id: string | null;
   returned_by_membership_id: string | null;
@@ -203,6 +205,7 @@ export class MedicalSalesRepository extends BaseRecordRepository {
         discount_percent: invoice_items.discount_percent,
         amount: invoice_items.amount,
         returned_quantity: sql<number>`coalesce((select sum(${medical_sale_return_items.quantity}) from ${medical_sale_return_items} where ${medical_sale_return_items.invoice_item_id} = ${invoice_items.id}), 0)::int`,
+        returned_amount: sql<string>`coalesce((select sum(${medical_sale_return_items.amount}) from ${medical_sale_return_items} where ${medical_sale_return_items.invoice_item_id} = ${invoice_items.id}), 0)::text`,
       })
       .from(invoice_items)
       .leftJoin(medicines, eq(medicines.id, invoice_items.medicine_id))
@@ -269,7 +272,7 @@ export class MedicalSalesRepository extends BaseRecordRepository {
         created_at: medical_sale_returns.created_at,
       })
       .from(medical_sale_returns)
-      .innerJoin(
+      .leftJoin(
         invoice_credit_notes,
         eq(invoice_credit_notes.id, medical_sale_returns.invoice_credit_note_id),
       )
@@ -380,7 +383,7 @@ export class MedicalSalesRepository extends BaseRecordRepository {
       refund_mode: string;
       note: string | null;
       amount: string;
-      invoice_credit_note_id: number;
+      invoice_credit_note_id: number | null;
       pending_credit_id: number | null;
       returned_by_membership_id: number | null;
       created_by_user_id: number | null;
