@@ -175,8 +175,8 @@ export class OrganizationRepository {
   }
 
   /**
-   * Locks the organization's row until the transaction ends, so changes of its owner run one after
-   * the other. `FOR NO KEY UPDATE`: it does not hold up writes that only reference the organization.
+   * Locks the organization's row until the transaction ends, so changes of its owner and ends of a
+   * member's access run one after the other. `FOR NO KEY UPDATE`: it does not hold up writes that only reference the organization.
    */
   async lockByPublicId(public_id: string): Promise<void> {
     await getRequestDatabase()
@@ -598,11 +598,9 @@ export class OrganizationRepository {
           // committed row (READ COMMITTED) — the owner has moved, it matches nothing, and the
           // organization never ends up with two Owners.
           eq(organizations.owner_user_id, expected_owner_user_id),
-          // Atomic guard against the transfer-ownership TOCTOU: only hand ownership to a user who
-          // is STILL an active member at write time. If a concurrent request suspends or removes
-          // the prospective owner between the caller's status pre-check and this update, the EXISTS
-          // fails, the UPDATE matches zero rows, and the caller surfaces a clean conflict — so the
-          // organization can never end up owned by a suspended/removed member.
+          // Only an active member may own the organization. What keeps a concurrent suspend or
+          // removal of them out is the organization's row, which both sides lock first
+          // ({@link OrganizationRepository.lockByPublicId}); this refuses a caller that forgot it.
           sql`EXISTS (
             SELECT 1 FROM ${memberships}
             WHERE ${memberships.user_id} = ${new_owner_user_id}
@@ -649,6 +647,19 @@ export class OrganizationRepository {
       namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.OWNED_ORGANIZATION,
       key: owner_user_id,
     });
+  }
+
+  /**
+   * Whether the person's account deletion has started. Reads the person's own row, so it needs their
+   * user scope (`auth.users` is owner-only under RLS); an unknown or deleted person answers `true`.
+   */
+  async isAccountDeletionStarted(user_id: number): Promise<boolean> {
+    const rows = await getRequestDatabase()
+      .select({ deletion_started_at: authUsers.deletion_started_at })
+      .from(authUsers)
+      .where(and(eq(authUsers.id, user_id), isNull(authUsers.deleted_at)))
+      .limit(1);
+    return rows[0] === undefined || rows[0].deletion_started_at !== null;
   }
 
   async updateStripeCustomerId(

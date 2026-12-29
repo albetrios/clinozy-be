@@ -308,7 +308,7 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         schema: {
           summary: 'Create API key',
           description:
-            'Creates a new API key. The full key value is only returned once in the creation response, beside the key and its `scopes` (1–50 codes, each listed once). Requires a user principal with API_KEY_MANAGE permission (an API key gets 401; a member without it gets 403 `missing_permission` first) and a recent step-up on this session (`POST /auth/step-up`, within 10 minutes). A refused step-up comes before the `X-Idempotency-Key` check, so the same key works after it.',
+            'Creates a new API key. The full key value is only returned once in the creation response, beside the key and its `scopes` (1–200 codes, each listed once). Requires a user principal with API_KEY_MANAGE permission (an API key gets 401; a member without it gets 403 `missing_permission` first) and a recent step-up on this session (`POST /auth/step-up`, within 10 minutes). A refused step-up comes before the `X-Idempotency-Key` check, so the same key works after it.',
           tags: ['API Key'],
           body: createOrganizationApiKeyDto,
         },

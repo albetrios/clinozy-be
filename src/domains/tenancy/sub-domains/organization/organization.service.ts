@@ -287,6 +287,10 @@ export class OrganizationService {
    * Counts the active organizations owned by a user (route-audit-#2 follow-up). Runs in the user's
    * discovery context so the `organizations_user_discovery` RLS policy resolves the owned rows; used
    * by user offboarding to block deleting a user who still owns organizations.
+   *
+   * It holds the person's ownership lock until the CALLER's unit of work ends, the one
+   * {@link OrganizationService.holdForNewOwner} takes: a deletion that counts and marks the account in
+   * one unit never misses an organization being created for, or handed to, the person.
    */
   async countOrganizationsOwnedByUser({
     userPublicId,
@@ -297,13 +301,67 @@ export class OrganizationService {
   }): Promise<number> {
     return withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: userPublicId }),
-      callback: () => this.repository.countActiveOwnedByUser(userInternalId),
+      callback: async () => {
+        await this.repository.acquireOwnedOrganizationQuotaLock(userInternalId);
+        return this.repository.countActiveOwnedByUser(userInternalId);
+      },
     });
   }
 
   /**
-   * Holds the organization's row for a change of its owner: call it before reading who the owner is.
-   * A second change waits, then reads the new owner and is refused as theirs to make.
+   * Call it before making a person the owner of an organization, in the unit of work that does: it
+   * holds the person's ownership lock and answers whether they may own one. The lock serializes the
+   * owned-organization cap (TEN-02 / audit-#8 / audit-R12) and takes turns with the start of their
+   * account deletion, so nobody becomes the owner of an organization with an account that is going.
+   *
+   * @returns `false` when their account deletion has started.
+   */
+  async holdForNewOwner(options: {
+    userInternalId: number;
+    userPublicId: string;
+  }): Promise<boolean> {
+    return withAppDatabaseContext({
+      // The person's own scope on the caller's transaction: their row is theirs alone to read.
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: options.userPublicId }),
+      callback: async () => {
+        await this.repository.acquireOwnedOrganizationQuotaLock(options.userInternalId);
+        return !(await this.repository.isAccountDeletionStarted(options.userInternalId));
+      },
+    });
+  }
+
+  /**
+   * Refuses a TEAM organization over the owner's cap, holding their ownership lock until the caller's
+   * unit of work ends, so two creates at once cannot both pass the same count (TEN-02 / audit-#8 /
+   * audit-R12). Personal organizations are exempt: only `type = 'TEAM'` is counted.
+   *
+   * @throws `NotFoundError('User')` when the owner's account deletion has started; `ConflictError` at
+   *   the cap.
+   */
+  private async assertMayOwnAnotherTeam(options: {
+    ownerUserId: number;
+    ownerUserPublicId: string;
+  }): Promise<void> {
+    const mayOwn = await this.holdForNewOwner({
+      userInternalId: options.ownerUserId,
+      userPublicId: options.ownerUserPublicId,
+    });
+    if (!mayOwn) throw new NotFoundError('User');
+    const ownedTeamCount = await this.repository.countActiveOwnedByUser(options.ownerUserId);
+    if (ownedTeamCount < env.MAX_TEAM_ORGANIZATIONS_PER_OWNER) return;
+    throw new ConflictError(
+      'errors:maxTeamOrganizationsReached',
+      { max: env.MAX_TEAM_ORGANIZATIONS_PER_OWNER },
+      `Maximum number of team organizations (${env.MAX_TEAM_ORGANIZATIONS_PER_OWNER}) reached for this account`,
+    );
+  }
+
+  /**
+   * Holds the organization's row for a change of its owner, or for one that takes a member's access
+   * away (suspend, remove, leave, an account deleted): call it before reading who the owner is. The
+   * second of two such changes waits, then reads what the first left — so the owner is always an
+   * active member. A guard inside the write's own statement cannot do it: after waiting for a row,
+   * Postgres re-reads that row only, and every other table as it was before the wait.
    */
   async lockOrganizationForOwnerChange(public_id: string): Promise<void> {
     await this.repository.lockByPublicId(public_id);
@@ -669,22 +727,10 @@ export class OrganizationService {
       callback: async () => {
         const ownerId = await this.repository.resolveUserIdByPublicId(owner_user_public_id);
         if (ownerId === null) throw new NotFoundError('User');
-        // Anti-abuse: cap the number of TEAM organizations a single account may own (personal is
-        // exempt — countActiveOwnedByUser already counts only type='TEAM').
-        // TEN-02 / audit-#8 / audit-R12: serialize the count + insert with ONE per-owner
-        // transaction-scoped advisory lock (the canonical resource-quota lock; releases at COMMIT) so
-        // concurrent creates by the same owner cannot both pass the same count and overshoot the cap.
-        // Previously this path ALSO took a second, redundant lock from the parallel resource-cap-lock
-        // module (now removed) — either lock alone fully serializes, so the second was dead weight.
-        await this.repository.acquireOwnedOrganizationQuotaLock(ownerId);
-        const ownedTeamCount = await this.repository.countActiveOwnedByUser(ownerId);
-        if (ownedTeamCount >= env.MAX_TEAM_ORGANIZATIONS_PER_OWNER) {
-          throw new ConflictError(
-            'errors:maxTeamOrganizationsReached',
-            { max: env.MAX_TEAM_ORGANIZATIONS_PER_OWNER },
-            `Maximum number of team organizations (${env.MAX_TEAM_ORGANIZATIONS_PER_OWNER}) reached for this account`,
-          );
-        }
+        await this.assertMayOwnAnotherTeam({
+          ownerUserId: ownerId,
+          ownerUserPublicId: owner_user_public_id,
+        });
         // A chosen slug is checked and kept (a clash is 409); without one the slug is made from the
         // name and a clash moves on to a suffixed candidate. Only the caller's own organizations are
         // visible here (`organizations_user_discovery`), so the live-slug unique index is the real

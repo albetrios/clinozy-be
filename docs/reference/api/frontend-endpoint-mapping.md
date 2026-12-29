@@ -75,8 +75,8 @@ Item shape: `{ id, type, title, message, data, action_url, action_label, is_read
 
 ### Notification preferences (per-user)
 
-- `GET /users/me/notification-preferences` → `[{ notification_type, channel, is_enabled }]`
-- **`PUT`** `/users/me/notification-preferences` — full-set replace (the method is `PUT`, not `PATCH`)
+- `GET /users/me/notification-preferences` → every type × channel, `[{ notification_type, channel, is_enabled, is_saved, is_locked }]`: what is really sent in the open organization, whether the person chose it, whether a choice changes nothing
+- **`PUT`** `/users/me/notification-preferences` — full-set replace of the saved choices, `{ notification_type, channel, is_enabled }` each (the method is `PUT`, not `PATCH`); answers as the `GET`
 
 > Not to be confused with organization-level **notification policies** at
 > `/tenancy/organization/notification-policies` — those are organization defaults, gated by `notification-policy:*`.

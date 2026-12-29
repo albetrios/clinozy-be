@@ -94,6 +94,7 @@ const lookup = {
 
 describe('MembershipService — the invitation endings and a departing login (launch D84, K6)', () => {
   const organizationService = {
+    lockOrganizationForOwnerChange: vi.fn().mockResolvedValue(undefined),
     requireOrganizationRecordByPublicId: vi.fn().mockResolvedValue(organization),
     findOrganizationByPublicId: vi.fn().mockResolvedValue({ id: 1, public_id: 'org_public' }),
     resolveUserInternalIdByPublicId: vi.fn().mockResolvedValue(10),
@@ -101,7 +102,7 @@ describe('MembershipService — the invitation endings and a departing login (la
   } as unknown as OrganizationService;
 
   const memberRoleService = {
-    requireRoleRecordForOrganization: vi.fn().mockResolvedValue(role),
+    requireRoleToGive: vi.fn().mockResolvedValue(role),
   } as unknown as MemberRoleService;
 
   const memberRolePermissionService = {

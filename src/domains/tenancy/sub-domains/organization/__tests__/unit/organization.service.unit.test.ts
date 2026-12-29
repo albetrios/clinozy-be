@@ -77,6 +77,7 @@ describe('OrganizationService', () => {
     resolveUserIdByPublicId: vi.fn().mockResolvedValue(10),
     countActiveOwnedByUser: vi.fn().mockResolvedValue(0),
     // audit-#8: per-owner owned-organization quota advisory lock (no-op in unit tests).
+    isAccountDeletionStarted: vi.fn().mockResolvedValue(false),
     acquireOwnedOrganizationQuotaLock: vi.fn().mockResolvedValue(undefined),
     updateOwner: vi.fn().mockResolvedValue(organizationRow),
     updateStripeCustomerId: vi.fn().mockResolvedValue(undefined),

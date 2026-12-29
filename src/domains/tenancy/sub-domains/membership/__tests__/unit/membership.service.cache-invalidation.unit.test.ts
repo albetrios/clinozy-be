@@ -46,6 +46,7 @@ const asScope = (organizationPublicId: string) =>
 
 describe('MembershipService — permission cache invalidation', () => {
   const organizationService = {
+    lockOrganizationForOwnerChange: vi.fn().mockResolvedValue(undefined),
     requireOrganizationRecordByPublicId: vi.fn().mockResolvedValue({
       id: 1,
       public_id: 'org_public_abc',
@@ -53,13 +54,12 @@ describe('MembershipService — permission cache invalidation', () => {
     }),
     resolveUserInternalIdByPublicId: vi.fn().mockResolvedValue(5),
     resolveUserPublicIdByInternalId: vi.fn().mockResolvedValue('user_public_affected'),
+    holdForNewOwner: vi.fn().mockResolvedValue(true),
     transferOrganizationOwnership: vi.fn().mockResolvedValue(undefined),
   };
 
   const memberRoleService = {
-    requireRoleRecordForOrganization: vi
-      .fn()
-      .mockResolvedValue({ id: 2, public_id: 'role_public' }),
+    requireRoleToGive: vi.fn().mockResolvedValue({ id: 2, public_id: 'role_public' }),
   };
 
   const memberRolePermissionService = {

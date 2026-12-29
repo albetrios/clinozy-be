@@ -77,6 +77,7 @@ const asScope = (organizationPublicId: string) =>
 describe('MembershipService', () => {
   const organizationService = {
     lockOrganizationForOwnerChange: vi.fn().mockResolvedValue(undefined),
+    holdForNewOwner: vi.fn().mockResolvedValue(true),
     requireOrganizationRecordByPublicId: vi.fn().mockResolvedValue(organization),
     resolveUserInternalIdByPublicId: vi.fn().mockResolvedValue(10),
     resolveUserPublicIdByInternalId: vi.fn().mockResolvedValue('user_public'),
@@ -84,7 +85,7 @@ describe('MembershipService', () => {
 
   const memberRoleService = {
     requireRoleRecordByPublicId: vi.fn().mockResolvedValue(role),
-    requireRoleRecordForOrganization: vi.fn().mockResolvedValue(role),
+    requireRoleToGive: vi.fn().mockResolvedValue(role),
     resolveRolePublicIdByInternalId: vi.fn().mockResolvedValue('role_public'),
     resolveRolePublicIdForOrganization: vi.fn().mockResolvedValue('role_public'),
     findSystemRoleForOrganization: vi.fn().mockResolvedValue(null),
@@ -230,7 +231,7 @@ describe('MembershipService', () => {
     expect(userService.findOrCreateInvitedByEmail).toHaveBeenCalledWith({
       email: 'invitee@example.com',
     });
-    expect(memberRoleService.requireRoleRecordForOrganization).toHaveBeenCalledWith({
+    expect(memberRoleService.requireRoleToGive).toHaveBeenCalledWith({
       organization_id: organization.id,
       role_public_id: 'role_public',
     });
@@ -309,7 +310,7 @@ describe('MembershipService', () => {
       body: { role_ids: ['role_public'] },
       updated_by_user_public_id: 'updater_public',
     });
-    expect(memberRoleService.requireRoleRecordForOrganization).toHaveBeenCalledWith({
+    expect(memberRoleService.requireRoleToGive).toHaveBeenCalledWith({
       organization_id: organization.id,
       role_public_id: 'role_public',
     });
@@ -385,7 +386,7 @@ describe('MembershipService', () => {
       user_id: 99,
       role_id: role.id,
     } as never);
-    vi.mocked(memberRoleService.requireRoleRecordForOrganization)
+    vi.mocked(memberRoleService.requireRoleToGive)
       .mockResolvedValueOnce(role as never)
       .mockResolvedValueOnce({ id: 6, public_id: 'doctor_public', name: 'Doctor' } as never);
     await service.update({
@@ -411,7 +412,7 @@ describe('MembershipService', () => {
       user_id: 99,
       role_id: role.id,
     } as never);
-    vi.mocked(memberRoleService.requireRoleRecordForOrganization)
+    vi.mocked(memberRoleService.requireRoleToGive)
       .mockResolvedValueOnce({ id: 6, public_id: 'doctor_public', name: 'Doctor' } as never)
       .mockResolvedValueOnce(role as never);
     await expect(
@@ -433,9 +434,7 @@ describe('MembershipService', () => {
 
     function resolveRolesTo(resolved: readonly { id: number }[]) {
       for (const resolvedRole of resolved) {
-        vi.mocked(memberRoleService.requireRoleRecordForOrganization).mockResolvedValueOnce(
-          resolvedRole as never,
-        );
+        vi.mocked(memberRoleService.requireRoleToGive).mockResolvedValueOnce(resolvedRole as never);
       }
     }
 
@@ -793,6 +792,7 @@ describe('MembershipService', () => {
     const organizationServiceWithTransfer = {
       ...organizationService,
       lockOrganizationForOwnerChange: vi.fn().mockResolvedValue(undefined),
+      holdForNewOwner: vi.fn().mockResolvedValue(true),
       requireOrganizationRecordByPublicId: vi.fn().mockResolvedValue({
         ...organization,
         owner_user_id: 99,

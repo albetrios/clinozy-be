@@ -100,6 +100,7 @@ export interface NotificationChoiceRow {
  * whether it is mandatory, and whether its mute is live now (`muted_until` in the future).
  */
 export interface OrganizationNotificationRuleRow {
+  notification_type: string;
   channel: string;
   default_enabled: boolean;
   is_mandatory: boolean;
@@ -377,21 +378,42 @@ export class NotificationRepository {
     organization_id: number;
     type: string;
   }): Promise<OrganizationNotificationRuleRow[]> {
+    return this.selectLiveRules(
+      and(
+        eq(organization_notification_policies.organization_id, organization_id),
+        eq(organization_notification_policies.notification_type, type),
+      ),
+    );
+  }
+
+  /** The organization's live rules for every type — what the settings switches are worked out from. */
+  async listAllOrganizationNotificationRules(
+    organization_public_id: string,
+  ): Promise<OrganizationNotificationRuleRow[]> {
+    return this.selectLiveRules(
+      inArray(
+        organization_notification_policies.organization_id,
+        this.db()
+          .select({ id: organizations.id })
+          .from(organizations)
+          .where(eq(organizations.public_id, organization_public_id)),
+      ),
+    );
+  }
+
+  private async selectLiveRules(
+    condition: SQL | undefined,
+  ): Promise<OrganizationNotificationRuleRow[]> {
     return this.db()
       .select({
+        notification_type: organization_notification_policies.notification_type,
         channel: organization_notification_policies.channel,
         default_enabled: organization_notification_policies.default_enabled,
         is_mandatory: organization_notification_policies.is_mandatory,
         is_muted: sql<boolean>`coalesce(${organization_notification_policies.muted_until} > now(), false)`,
       })
       .from(organization_notification_policies)
-      .where(
-        and(
-          eq(organization_notification_policies.organization_id, organization_id),
-          eq(organization_notification_policies.notification_type, type),
-          isNull(organization_notification_policies.deleted_at),
-        ),
-      );
+      .where(and(condition, isNull(organization_notification_policies.deleted_at)));
   }
 
   /** The person's unread notices of the open organization plus their unread ones with none. */
