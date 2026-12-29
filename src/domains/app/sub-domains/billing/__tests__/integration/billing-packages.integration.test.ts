@@ -15,9 +15,9 @@ import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow
 
 /** One write of a race: its method, path and body. */
 interface RaceWrite {
-  method: 'POST' | 'PATCH';
+  method: 'POST' | 'PATCH' | 'DELETE';
   path: string;
-  body: unknown;
+  body?: unknown;
 }
 
 /**
@@ -25,7 +25,7 @@ interface RaceWrite {
  * line that stays on a bill keeps the sessions it sold whatever its item is in today's price list,
  * and saves made at the same instant lose neither the package nor its sessions.
  */
-describe('Bills keep the package they sold — integration (PK4, B12, A-1 – A-3, A-6)', () => {
+describe('Bills keep the package they sold — integration (PK4, B12, B14, A-1 – A-3, A-6, A-14, A-15)', () => {
   const S = String(Date.now());
   const digits = `7${S.slice(-7)}`;
   const REASON = '.error.reason';
@@ -249,6 +249,33 @@ describe('Bills keep the package they sold — integration (PK4, B12, A-1 – A-
     await expectHolds('the new line sells today’s package', asha.file, '6/0');
   });
 
+  it('A-14: another quantity moves the sessions one unit was sold with, in the preview too', async () => {
+    const pack = await offering('Per unit');
+    for (const { quantity, cut, next, want } of [
+      { quantity: 1, cut: 1, next: 2, want: 7 },
+      { quantity: 2, cut: 1, next: 3, want: 7 },
+      { quantity: 1, cut: 3, next: 3, want: 15 },
+      { quantity: 2, cut: 8, next: 1, want: 2 },
+      { quantity: 2, cut: 1, next: 1, want: 1 },
+    ]) {
+      const label = `${6 * quantity} cut to ${cut}, ${quantity} → ${next}`;
+      const asha = await patient('Asha');
+      const { id, line } = await bill(asha.contact, pack, quantity);
+      await flow.expect(
+        200,
+        label,
+        'PATCH',
+        `/app/patients/${asha.file}/offerings/${await boughtId(asha.file)}`,
+        { sessions_total: cut },
+      );
+      const items = [{ id: line, offering_id: pack, quantity: next }];
+      await flow.expect(200, label, 'POST', `/app/invoices/${id}/preview`, { items });
+      flow.expectValue(`${label}: the preview`, '.data.items[0].sessions_total', want);
+      await save(label, id, { items });
+      await expectHolds(label, asha.file, `${want}/0`);
+    }
+  });
+
   it('A-6: a discount and the item’s change to Product at once lose neither', async () => {
     const asha = await patient('Asha');
     for (let round = 1; round <= 4; round += 1) {
@@ -287,8 +314,8 @@ describe('Bills keep the package they sold — integration (PK4, B12, A-1 – A-
     await race(discount, true, '1/0');
     await race(discount, false, '1/0');
     const two = (line: string) => ({ items: [{ id: line, quantity: 2 }] });
-    // Cut to 1, then one unit more of it: the unit adds what one unit now holds
-    await race(two, true, '2/0');
+    // Cut to 1, then one unit more of it: the unit adds the 6 it is sold with (BF17)
+    await race(two, true, '7/0');
     // One unit more, then the cut: staff set 1
     await race(two, false, '1/0');
   });

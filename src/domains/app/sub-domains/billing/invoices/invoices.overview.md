@@ -52,7 +52,8 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
   invoice's branch on its date, raised to the lowest price; a session line adds the most free
   sessions a live extra-sessions offer gives. A kept line keeps its rate, its offering
   (deleted since or not, O13) and the sessions it sold, whatever its offering is today — another
-  quantity adds or takes the changed units'; one that sold none sells none. A change holds the bill's
+  quantity adds or takes what the changed units were sold with (`sessions_per_unit`, the same rule in
+  the preview); one that sold none sells none. A change holds the bill's
   patient offerings while it plans, so sessions staff lower or a treatment spends meanwhile count.
 - **A preview writes nothing (D81, Q2):** it plans exactly as the save does and refuses what the
   save would (a bill's contact may wait until the patient is picked).

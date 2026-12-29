@@ -78,6 +78,8 @@ export interface InvoiceItemWriteRow {
   patient_offering_id: number | null;
   /** The sessions its patient offering holds — the line's snapshot of what it sold (PK4). */
   sessions_total: number | null;
+  /** The sessions one unit of the line was sold with. */
+  sessions_per_unit: number | null;
   sessions_used: number | null;
 }
 
@@ -216,6 +218,7 @@ export class InvoicesRepository extends BaseRecordRepository {
         batch_number: invoice_items.batch_number,
         patient_offering_id: patient_offerings.id,
         sessions_total: patient_offerings.sessions_total,
+        sessions_per_unit: patient_offerings.sessions_per_unit,
         sessions_used: patient_offerings.sessions_used,
       })
       .from(invoice_items)
