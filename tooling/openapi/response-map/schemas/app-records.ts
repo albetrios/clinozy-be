@@ -2072,7 +2072,13 @@ export const patientCheckInsRecordSchema = {
     patient_id: { type: 'string' },
     appointment_id: { type: 'string', nullable: true },
     patient_treatment_id: { type: 'string', nullable: true },
-    context: { type: 'string', maxLength: 80, description: 'Server-filled when not sent (TR9)' },
+    context: {
+      type: 'string',
+      maxLength: 80,
+      nullable: true,
+      description:
+        "Server-filled when not sent (TR9); null, like the note and the plan, to a role that may not see a patient's medical details",
+    },
     feel: { type: 'string', enum: ['much_better', 'better', 'same', 'worse'] },
     score: { type: 'integer', minimum: 1, maximum: 10 },
     score_change: {
@@ -3151,6 +3157,11 @@ export const tasksRecordSchema = {
       description:
         'A rule task\'s is the server\'s English reason, written when the rule opened it ("Their message is waiting for a reply", "Visit on 12 Oct" — dates as `DD Mon`, money unformatted: "₹3540.00 due from Anaya"); a pending credit\'s is the credit\'s reason as typed. A hand-made task\'s is what its author typed',
     },
+    is_why_hidden: {
+      type: 'boolean',
+      description:
+        '`why` is null because it is the words of a check-in or a session that the caller may not read',
+    },
     owner_membership_id: { type: 'string', nullable: true },
     owner_role: {
       type: 'string',
@@ -3237,6 +3248,7 @@ export const tasksRecordExample = {
   rule_key: 'confirm',
   title: "Confirm Asha's visit",
   why: 'Visit on 09 Oct at 11:30',
+  is_why_hidden: false,
   owner_membership_id: null,
   owner_role: 'front_desk',
   contact: {

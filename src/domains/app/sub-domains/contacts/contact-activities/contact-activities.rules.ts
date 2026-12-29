@@ -6,7 +6,7 @@ import {
 } from '@/domains/app/base-record.repository.js';
 import { requireConfirmedUploads } from '@/domains/app/base-record.service.js';
 import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
-import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { APP_PERMISSIONS, canAny } from '@/domains/app/app.permissions.js';
 import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
 import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js';
 import { ContactMessageTemplatesRepository } from '@/domains/app/sub-domains/contacts/contact-message-templates/contact-message-templates.repository.js';
@@ -49,20 +49,6 @@ const LINK_READ_PERMISSIONS: Readonly<
   patient_image_id: APP_PERMISSIONS.PATIENT_CLINICAL_RECORD_READ,
   patient_report_id: APP_PERMISSIONS.PATIENT_CLINICAL_RECORD_READ,
 };
-
-/** Whether the caller holds the code, or any one of a list. */
-async function canAny({
-  can,
-  codes,
-}: {
-  can: (code: string) => Promise<boolean>;
-  codes: string | readonly string[];
-}): Promise<boolean> {
-  for (const code of typeof codes === 'string' ? [codes] : codes) {
-    if (await can(code)) return true;
-  }
-  return false;
-}
 
 /** The channel a sent entry leaves on its contact (CT4, D65): its own type, or `call` for a call. */
 function channelOf(type: string): string | null {

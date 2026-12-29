@@ -31,6 +31,8 @@ import {
   type TaskRule,
 } from './tasks.constants.js';
 import {
+  CALL_BACK_NEEDED_AGAIN,
+  CALL_BACK_REOPENED,
   ruleStillHolds,
   TASK_SOURCE_KEY_PREFIX,
   type TaskRuleScope,
@@ -244,10 +246,26 @@ export class TaskRulesRepository {
     return rows.length;
   }
 
-  /** TK4: opens the rule's tasks for the records that qualify now — at most a batch per run. */
+  /** TR4: opens again the call-backs a run closed although their record's delete was undone. */
+  private async reopenCallBacks(organizationId: number): Promise<number> {
+    const rows = await this.databaseHandle
+      .update(tasks)
+      .set({
+        ...CALL_BACK_REOPENED,
+        updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
+      } as never)
+      .where(and(eq(tasks.organization_id, organizationId), CALL_BACK_NEEDED_AGAIN))
+      .returning({ id: tasks.id });
+    return rows.length;
+  }
+
+  /**
+   * TK4: opens the rule's tasks for the records that qualify now — at most a batch per run; a
+   * `call_back`, opened at write time, only again ({@link reopenCallBacks}).
+   */
   async openTasks(options: { scope: TaskRuleScope; source: TaskRuleSource }): Promise<number> {
     const { scope, source } = options;
-    if (!source.canOpen) return 0;
+    if (!source.canOpen) return this.reopenCallBacks(scope.organizationId);
     const candidates = (
       await this.databaseHandle.execute<CandidateRow>(candidatesQuery(scope, source))
     ).rows;
@@ -507,12 +525,20 @@ function closedByClinozy(options: { isHandled: boolean }): never {
 /**
  * A rule's candidates (TK4): its records that qualify and open now, without an open task of the
  * rule — nor one a person resolved, or whose step the app took (TK10), since the condition began
- * (`anchor_at`) — earliest due first. A task the app closed because its record changed keeps
+ * (`anchor_at`; without one, for the same due moment) — earliest due first. A task the app closed because its record changed keeps
  * nothing quiet: when the record qualifies again, a fresh task opens.
  */
 function candidatesQuery(scope: TaskRuleScope, source: TaskRuleSource): SQL {
   const { columns } = source;
   const prefix = TASK_SOURCE_KEY_PREFIX[source.link ?? 'contact_id'];
+  // An open task that a move took along is finished for the visit as it is now
+  const settledAt = source.tracksAnchor
+    ? sql`coalesce(${tasks.resolved_at}, ${tasks.created_at})`
+    : sql`${tasks.created_at}`;
+  const sameOccasion =
+    columns.anchorAt === null
+      ? sql`${tasks.due_at} = candidate.due_at`
+      : sql`${settledAt} >= candidate.anchor_at`;
   return sql`select * from (
     select ${source.recordId} as record_id,
       ${columns.contactId} as contact_id,
@@ -521,7 +547,7 @@ function candidatesQuery(scope: TaskRuleScope, source: TaskRuleSource): SQL {
       ${source.due(sql`now()`)} as due_at,
       ${columns.title} as title,
       ${columns.why} as why,
-      ${columns.anchorAt} as anchor_at
+      ${columns.anchorAt ?? sql`null::timestamptz`} as anchor_at
     from ${source.from}
     where ${source.organizationColumn} = ${scope.organizationId}
       and ${source.qualifies} and ${source.opens}
@@ -533,7 +559,7 @@ function candidatesQuery(scope: TaskRuleScope, source: TaskRuleSource): SQL {
         and ${tasks.deleted_at} is null
         and (${tasks.status} <> ${TASK_STATUS.DONE}
           or ((not ${tasks.is_resolved_automatically} or ${tasks.is_handled_by_clinozy})
-            and ${tasks.created_at} >= candidate.anchor_at)))
+            and ${sameOccasion})))
   order by candidate.due_at, candidate.record_id
   limit ${TASK_RULES_TASKS_PER_RULE}`;
 }
