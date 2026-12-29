@@ -77,6 +77,27 @@ describe('App — printed doses, dates and days', () => {
       flow.expectValue('no days of its own', '.data.items[0].days', 'null');
     });
 
+    it('keeps the days when a tab from before the field saves the draft', async () => {
+      await flow.expect(
+        200,
+        'a draft',
+        'POST',
+        prescriptions,
+        line({ days: 30, remarks: 'With water' }),
+      );
+      const draft = `${prescriptions}/${flow.last('.data.id')}`;
+      const { items } = line({ remarks: 'With milk' });
+      await flow.expect(200, 'an old tab', 'PATCH', draft, { items });
+      flow.expectValue('its days stay', '.data.items[0].days', 30);
+      flow.expectValue('its note changed', '.data.items[0].remarks', 'With milk');
+      // That tab's own way to write days replaces them, and a tab with the field can clear them.
+      await flow.expect(200, 'an old tab’s days', 'PATCH', draft, line({ remarks: '10 days' }));
+      flow.expectValue('no second count', '.data.items[0].days', 'null');
+      await flow.expect(200, 'days again', 'PATCH', draft, { items: line({ days: 5 }).items });
+      await flow.expect(200, 'cleared', 'PATCH', draft, { items: line({ days: null }).items });
+      flow.expectValue('cleared', '.data.items[0].days', 'null');
+    });
+
     it('refuses days no line runs', async () => {
       for (const days of [0, 366, 1.5]) {
         await flow.expect(400, `${days} days`, 'POST', prescriptions, line({ days }));

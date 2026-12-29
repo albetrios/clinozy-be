@@ -56,6 +56,27 @@ export async function assertLineMedicinesLive(options: {
   });
 }
 
+/** A note that starts with a count, as a website without the `days` field writes the days. */
+const NOTE_WITH_DAYS = /^\s*(?:\d|يوم)/u;
+
+/**
+ * A changed prescription's lines with the days a website tab from before the field could not see:
+ * such a tab sends every line without `days`, and would erase them. A line that does not name the
+ * key keeps the days of the saved line of the same medicine — unless its note now starts with a
+ * count, which is that tab's own way to write them. `days: null` clears them.
+ */
+export function keepUnnamedDays(options: { items: unknown; kept: unknown }): unknown {
+  if (!(Array.isArray(options.items) && Array.isArray(options.kept))) return options.items;
+  const saved = [...(options.kept as PatientPrescriptionLine[])];
+  return (options.items as PatientPrescriptionLine[]).map((line) => {
+    const index = saved.findIndex((candidate) => candidate.medicine_name === line.medicine_name);
+    const [match] = index === -1 ? [] : saved.splice(index, 1);
+    if (line.days !== undefined || !match?.days) return line;
+    if (NOTE_WITH_DAYS.test(line.remarks ?? '')) return line;
+    return { ...line, days: match.days };
+  });
+}
+
 /** MD29: each prescription names its patient — "Prescriptions to fill" in one read. */
 async function attachPatients({
   outputs,
@@ -99,6 +120,9 @@ export const patientPrescriptionsRules: BaseRecordRules = {
   prepareUpdate: async (values, existing, context) => {
     if (existing.status === PATIENT_PRESCRIPTION_STATUS.APPROVED) throw prescriptionApprovedError();
     await assertLineMedicinesLive({ items: values.items, kept: existing.items, context });
+    if ('items' in values) {
+      values.items = keepUnnamedDays({ items: values.items, kept: existing.items });
+    }
     if ('appointment_id' in values) {
       await assertAppointmentOfPatient({
         appointmentId: values.appointment_id,

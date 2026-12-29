@@ -37,7 +37,7 @@
 | 1 | Bugs 48, 50: the days of a line (RC-2 – RC-5) | feature | — | `/be-build-requirement` | A-8, A-10 | Claude | done |
 | 2 | Bug 44: a branch's contact (RC-1) | feature | — | `/be-build-requirement` | A-4 | Claude | done |
 | 3 | Bug 46: the new owner is told (RC-6, RC-7) | feature | — | `/be-build-requirement`, `be-workers-events`, `be-i18n-message-guard` | A-6 | Claude | done |
-| 4 | The cards' steps on the running app; reviews and gates | flow | 1 – 3 | `be-kickoff-iteration` › Close | A-4, A-6, A-8, A-10 | Claude | open |
+| 4 | The cards' steps on the running app; reviews and gates | flow | 1 – 3 | `be-kickoff-iteration` › Close | A-4, A-6, A-8, A-10 | Claude | done |
 
 ## 6. Requirements index
 
