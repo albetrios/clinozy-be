@@ -572,8 +572,13 @@ describe('Tasks — integration (routes-final §10)', () => {
     flow.expectValue(
       "the member's close, with its words and note",
       '[.data.status, .data.result_text, .data.note, .data.resolved_by_membership_id, .data.is_resolved_automatically] | map(tostring) | join(",")',
-      `done,Rebooked,Prefers mornings,${frontDesk},false`,
+      `done,Rebooked,Prefers mornings,${frontDesk},true`,
     );
+    await operatorQuery`
+      UPDATE app.tasks SET resolved_by_membership_id = NULL, resolved_at = now() - interval '16 minutes'
+      WHERE public_id = ${callLab}`;
+    await answer({ record_saved: true }, 409, 'a close of long ago has no answer to wait for');
+    await operatorQuery`UPDATE app.tasks SET resolved_at = now() WHERE public_id = ${callLab}`;
     await flow.expect(409, 'snooze a done task', 'POST', `/app/tasks/${callLab}/snooze`, {
       snoozed_until: instant(DAY),
     });

@@ -64,7 +64,7 @@ Unchanged.
 
 ### 2.1 Decisions
 
-UA16 in [decisions.md](decisions.md).
+UA16 – UA18 in [decisions.md](decisions.md).
 
 ### 2.2 Open questions
 
@@ -82,4 +82,4 @@ Unchanged: `task:update`.
 
 | # | Method | Path | Change |
 | --- | --- | --- | --- |
-| 3 | POST | `/app/tasks/{task_id}/resolve` | optional `record_saved` (boolean): with `true`, a task the rules closed by themselves takes `done`, `happy` or `log_check_in` with its words and note instead of a `409 transition_not_allowed` |
+| 3 | POST | `/app/tasks/{task_id}/resolve` | optional `record_saved` (boolean): with `true`, a task the rules closed by themselves takes `done`, `happy` or `log_check_in` with its words and note for 15 minutes instead of a `409 transition_not_allowed`; `is_resolved_automatically` is then true beside `resolved_by_membership_id` |

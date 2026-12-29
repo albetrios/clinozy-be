@@ -20,4 +20,4 @@ Intake hash `69a438b0dacd` · 2026-12-29.
 | --- | --- | --- | --- | --- | --- |
 | RC-1 | request | access | `upload:manage`: Owner and Admin | also whoever may add a file to a photo, report, review, payment or message | UA4, UA5 |
 | RC-2 | confirm | access | `upload:manage` | also the uploader of an organization file, while they hold such a right | UA6 |
-| RC-3 | a task's answer | input, behaviour | a task the rules closed refuses it, `409` | with `record_saved` it takes the answer's words, note and person | UA16 |
+| RC-3 | a task's answer | input, behaviour | a task the rules closed refuses it, `409` | with `record_saved`, for 15 minutes, it takes the answer's words, note and person; the rule asks again when that record goes | UA16 – UA18 |

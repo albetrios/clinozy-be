@@ -76,11 +76,26 @@ const ANSWER_ONLY_OUTCOMES: readonly TaskOutcome[] = [
   TASK_OUTCOME.LOG_CHECK_IN,
 ];
 
+/** How long after the rules closed a task the answer that caused it may still complete the close. */
+const ANSWER_AFTER_CLOSE_MS = 15 * 60 * 1000;
+
+/**
+ * The rules whose condition the answer's own record ends: a booking (`rebook`, `next_visit`), a
+ * check-in or review (`feedback`, `aftercare`). A `reply` waits for a message and a `confirm` for a
+ * confirmation, whatever was booked: theirs stay a person's close, or the rule would ask again.
+ */
+const RULES_ENDED_BY_A_RECORD: readonly unknown[] = [
+  TASK_RULE.REBOOK,
+  TASK_RULE.NEXT_VISIT,
+  TASK_RULE.FEEDBACK,
+  TASK_RULE.AFTERCARE,
+];
+
 /**
  * Whether an answer completes a task the rules closed first: the member saved the answer's own
  * record (`record_saved` — "Rebooked" and its booking), and that very record made the rules close
- * the task a moment before the answer came. Theirs is then the close, with its words and note. A
- * task a person closed, or whose step the app took, stays as it is.
+ * the task a moment before the answer came. The close then takes the answer's words, its note and
+ * who gave it. A task a person closed or answered, or whose step the app took, stays as it is.
  */
 function completesAutomaticClose(options: {
   existing: BaseRecordRow;
@@ -92,8 +107,26 @@ function completesAutomaticClose(options: {
     existing.status === TASK_STATUS.DONE &&
     existing.is_resolved_automatically === true &&
     existing.is_handled_by_clinozy !== true &&
+    existing.resolved_by_membership_id === null &&
     existing.rule_key !== TASK_RULE.CLAIM &&
-    ANSWER_ONLY_OUTCOMES.includes(body.outcome)
+    ANSWER_ONLY_OUTCOMES.includes(body.outcome) &&
+    existing.resolved_at instanceof Date &&
+    serverNow() - existing.resolved_at.getTime() < ANSWER_AFTER_CLOSE_MS
+  );
+}
+
+/**
+ * Whether the close leaves the rule awake: the answer's saved record ended its condition, so when
+ * that record goes (the new visit is cancelled) the rule asks again, as after a close of its own —
+ * whichever of the two came first. Any other close by a person keeps it quiet (TK4).
+ */
+function leavesRuleAwake(options: { existing: BaseRecordRow; body: ResolveTaskInput }): boolean {
+  const { existing, body } = options;
+  return (
+    body.record_saved === true &&
+    ANSWER_ONLY_OUTCOMES.includes(body.outcome) &&
+    (existing.is_resolved_automatically === true ||
+      RULES_ENDED_BY_A_RECORD.includes(existing.rule_key))
   );
 }
 
@@ -386,10 +419,11 @@ async function setNextTask(options: {
 
 /** The values a resolve writes — `no_answer` snoozes the task three hours, the rest close it. */
 async function resolvedValues(options: {
+  existing: BaseRecordRow;
   body: ResolveTaskInput;
   context: BaseRecordWriteContext;
 }): Promise<Record<string, unknown>> {
-  const { body, context } = options;
+  const { existing, body, context } = options;
   const kept = { result_text: body.result_text ?? null, note: body.note ?? null };
   if (body.outcome === TASK_OUTCOME.NO_ANSWER) {
     return {
@@ -404,7 +438,7 @@ async function resolvedValues(options: {
     status: TASK_STATUS.DONE,
     outcome: body.outcome,
     resolved_at: serverDate(),
-    is_resolved_automatically: false,
+    is_resolved_automatically: leavesRuleAwake({ existing, body }),
     resolved_by_membership_id: await findMembershipIdOfUser({
       organizationId: context.organizationId,
       userId: context.userId,
@@ -445,7 +479,7 @@ async function resolveTask(input: BaseRecordActionInput): Promise<BaseRecordRow>
   }
   const updated = await repository.update(
     existing.id,
-    await resolvedValues({ body, context }),
+    await resolvedValues({ existing, body, context }),
     context.userId,
   );
   if (!updated) throw new NotFoundError('Task');

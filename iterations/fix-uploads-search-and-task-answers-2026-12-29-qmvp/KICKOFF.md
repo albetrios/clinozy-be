@@ -36,9 +36,9 @@ bugs 17 – 20 are the website's.
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bug 16: the right to add a file to a record lets its holder upload and confirm it (RC-1, RC-2) | feature | — | `/be-build-requirement`, `be-route-schema-doc-guard` | A-1 – A-4 | Claude | open |
-| 2 | Bug 18: the repair of the tasks closed with nothing booked | feature | — | `be-db-migration-maintainer` | A-12 | Claude | open |
-| 3 | The cards' steps on the running app; reviews and gates | flow | 1, 2 | `be-kickoff-iteration` › Close | A-1 – A-4, A-12 | Claude | open |
+| 1 | Bug 16: the right to add a file to a record lets its holder upload and confirm it (RC-1, RC-2) | feature | — | `/be-build-requirement`, `be-route-schema-doc-guard` | A-1 – A-4 | Claude | done |
+| 2 | Bug 18: the repair of the tasks closed with nothing booked | feature | — | `be-db-migration-maintainer` | A-12 | Claude | done |
+| 3 | The cards' steps on the running app; reviews and gates | flow | 1, 2 | `be-kickoff-iteration` › Close | A-1 – A-4, A-12 | Claude | done |
 
 ## 6. Requirements index
 
