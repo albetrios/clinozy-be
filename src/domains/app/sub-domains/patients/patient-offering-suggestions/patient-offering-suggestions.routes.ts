@@ -39,7 +39,7 @@ export function patientOfferingSuggestionsRoutes(
         schema: {
           summary: "List a patient's plan",
           description:
-            'Returns one page of a patient\'s plan (newest first), each with `offering_name`, `source_label` ("Check-in · 26 Sep", "Appt #2790 · Consultation", else "Patient file" — PK8), `is_below_lowest_price` (a `price` below the offering\'s lowest price × quantity — a warning; the invoice refuses it), `invoiced_quantity` and `is_fully_invoiced` (from the invoice lines that name it, PK7), and `meta.plan_total` — the planned and accepted rows\' price, or the offering\'s billed price × quantity (PK9). Filters: `status` (several, comma-separated), `appointment_id` (the visit\'s "Plan ready"), `patient_check_in_id`, the created range. Requires patient:read.',
+            'Returns one page of a patient\'s plan (newest first), each with `offering_name`, `source_label` ("Check-in · 26 Sep", "Appt #2790 · Consultation", else "Patient file" — PK8), `is_below_lowest_price` (a `price` below the offering\'s lowest price × quantity — a warning; the invoice refuses it), `invoiced_quantity` and `is_fully_invoiced` (from the invoice lines that name it, PK7), and `meta.plan_total` — the planned and accepted rows\' price, or the offering\'s billed price × quantity (PK9). Filters: `status` (several, comma-separated), `appointment_id` (the visit\'s "Plan ready"), `patient_check_in_id`, the created range. `reason` may quote a clinical note: it is null unless the caller holds patient:clinical_record:read, on every answer that returns a row. Requires patient:read.',
           tags: ['Patient file'],
           params: patientOfferingSuggestionsParentParamsDto,
           querystring: listPatientOfferingSuggestionsQueryDto,
@@ -56,7 +56,7 @@ export function patientOfferingSuggestionsRoutes(
         schema: {
           summary: 'Add to the plan',
           description:
-            "Adds an offering to the patient's plan: `offering_id*` (active — a 400 otherwise, O13); optional `quantity` (1–99, default 1), `price` (the whole quantity's final amount; none = the billed price × quantity), `status` (`planned` default · `accepted` · `next_time` · `declined`), `reason` (≤ 200), `appointment_id` (the visit it was planned at — the patient's contact's, a 400 otherwise). The caller is `suggested_by_membership_id`. The offering already in the plan — planned, next time, or accepted and not fully invoiced — is a 409 `suggestion_exists`; a declined row stays as a record (PK9). Requires patient:update.",
+            "Adds an offering to the patient's plan: `offering_id*` (active — a 400 otherwise, O13); optional `quantity` (1–99, default 1), `price` (the whole quantity's final amount; none = the billed price × quantity), `status` (`planned` default · `accepted` · `next_time` · `declined`), `reason` (≤ 200), `appointment_id` (the visit it was planned at — the patient's contact's, a 400 otherwise). The caller is `suggested_by_membership_id`. The offering already in the plan — planned, next time, or accepted and not fully invoiced — is a 409 `suggestion_exists`; also when added at the same moment; a declined row stays as a record (PK9). Requires patient:update.",
           tags: ['Patient file'],
           params: patientOfferingSuggestionsParentParamsDto,
           body: CreatePatientOfferingSuggestionDto,
@@ -89,7 +89,7 @@ export function patientOfferingSuggestionsRoutes(
         schema: {
           summary: 'Change a plan row',
           description:
-            "Changes a plan row's `quantity`, `price`, `status` or `reason` (at least one; null clears `price` or `reason`; the offering can't change — a 400). Moving a declined row back while another row holds the offering is a 409 `suggestion_exists` (PK9). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires patient:update.",
+            "Changes a plan row's `quantity`, `price`, `status` or `reason` (at least one; null clears `price` or `reason`; the offering can't change — a 400). A stored `reason` the caller may not read (no patient:clinical_record:read) is not replaced blind — a 403 `field_permission_required`. Moving a declined row back, or raising the quantity of a fully invoiced one, while another row holds the offering is a 409 `suggestion_exists` (PK9). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires patient:update.",
           tags: ['Patient file'],
           params: patientOfferingSuggestionsIdParamsDto,
           body: UpdatePatientOfferingSuggestionDto,

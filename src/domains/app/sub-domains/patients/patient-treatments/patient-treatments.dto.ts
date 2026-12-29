@@ -70,7 +70,7 @@ export const patientTreatmentsParentParamsDto = z
  * Body of `POST /app/patients/{patient_id}/treatments` (routes-final 7.H.8 #47): `name*`; the
  * visit, offering, form, time, team, body parts, number, parameters, remark, aftercare — and
  * `patient_offering_id`, the bought session it spends (TR7): its offering becomes the session's and
- * its count the session's number, so `session_number` is not sent with it.
+ * its count (or the lowest free number) the session's number, so `session_number` is not sent with it.
  */
 export const CreatePatientTreatmentDto = z
   .object({
