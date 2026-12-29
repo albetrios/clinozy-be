@@ -10,11 +10,11 @@ Intake hash `d1ccb864b017` · 2026-12-29.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — a repeat within a minute answers with the current cookie | POST | `/api/v1/auth/refresh` | session cookie | renew | `BRIEF.md:7` | — |
-| RC-2 | CHANGED — a wrong code carries `verification_code_invalid` | POST | `/api/v1/auth/email/login` | public | sign in by code | `BRIEF.md:15` | — |
-| RC-3 | CHANGED — every captcha-gated route carries `captcha_required` or `captcha_invalid` | POST | `/api/v1/auth/email/send-code` and the others | public | safety check | `BRIEF.md:15` | — |
-| RC-4 | CHANGED — a blank `first_name` is a 400 | PATCH | `/api/v1/users/me` | signed in | change my profile | `BRIEF.md:11` | — |
-| RC-5 | CHANGED — as RC-4 | PATCH | `/api/v1/users/{user_id}` | platform admin | change a user | `BRIEF.md:11` | — |
+| RC-1 | CHANGED — a repeat within a minute answers with the current cookie | POST | `/api/v1/auth/refresh` | session cookie | renew | `BRIEF.md:7` | as planned |
+| RC-2 | CHANGED — a wrong code carries `verification_code_invalid` | POST | `/api/v1/auth/email/login` | public | sign in by code | `BRIEF.md:15` | as planned |
+| RC-3 | CHANGED — every captcha-gated route carries `captcha_required` or `captcha_invalid` | POST | `/api/v1/auth/email/send-code` and the others | public | safety check | `BRIEF.md:15` | as planned |
+| RC-4 | CHANGED — a blank `first_name` is a 400 | PATCH | `/api/v1/users/me` | signed in | change my profile | `BRIEF.md:11` | as planned |
+| RC-5 | CHANGED — as RC-4 | PATCH | `/api/v1/users/{user_id}` | platform admin | change a user | `BRIEF.md:11` | as planned |
 
 ## Before → after
 
