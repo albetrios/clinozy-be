@@ -37,14 +37,16 @@ describe('sessionsOf', () => {
     expect(kept({ stored: 1, perUnit: 6, quantity: 3, next: 3 })).toBe(1);
   });
 
-  it('adds or takes what the changed units were sold with, at least one session left', () => {
+  it('adds or takes what the changed units were sold with, below one session for the save to refuse', () => {
     const pack = { perUnit: 6 };
     expect(kept({ ...pack, stored: 6, quantity: 1, next: 2 })).toBe(12);
     expect(kept({ ...pack, stored: 1, quantity: 1, next: 2 })).toBe(7);
     expect(kept({ ...pack, stored: 1, quantity: 2, next: 3 })).toBe(7);
     expect(kept({ ...pack, stored: 3, quantity: 1, next: 3 })).toBe(15);
     expect(kept({ ...pack, stored: 8, quantity: 2, next: 1 })).toBe(2);
-    expect(kept({ ...pack, stored: 1, quantity: 3, next: 1 })).toBe(1);
+    expect(kept({ ...pack, stored: 7, quantity: 2, next: 1 })).toBe(1);
+    expect(kept({ ...pack, stored: 6, quantity: 2, next: 1 })).toBe(0);
+    expect(kept({ ...pack, stored: 3, quantity: 2, next: 1 })).toBe(-3);
     expect(kept({ stored: 3, perUnit: 1, quantity: 1, next: 2 })).toBe(4);
   });
 

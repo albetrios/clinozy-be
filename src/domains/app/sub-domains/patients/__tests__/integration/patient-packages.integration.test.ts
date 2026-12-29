@@ -147,10 +147,11 @@ describe('A package stays a package — integration (PK4, A-4 – A-6)', () => {
     await expectPackage('used', asha.bought, '1,true,used_up');
   });
 
-  it('A-4: two units cut to 1 stay a package, down to one unit too', async () => {
+  it('A-4: two units cut stay a package, down to one unit with 1 session too', async () => {
     const asha = await patient('Asha');
     const { id, line } = await bill(asha.contact, await offering('Pair pack', 5), 2);
     await setSessions(asha.bought, 1, '1,true,active');
+    await setSessions(asha.bought, 6, '6,true,active');
     await flow.expect(200, 'one unit', 'PATCH', `/app/invoices/${id}`, {
       items: [{ id: line, quantity: 1 }],
     });

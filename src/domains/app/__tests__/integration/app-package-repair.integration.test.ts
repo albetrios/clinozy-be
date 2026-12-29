@@ -144,7 +144,10 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       });
     }
 
+    /** Changes a line as the previous release did: it knew no sessions per unit, and refused none. */
     async function setLine(sold: Sold, body: Record<string, unknown>): Promise<void> {
+      await operatorQuery`
+        UPDATE app.patient_offerings SET sessions_per_unit = NULL WHERE public_id = ${sold.id}`;
       await flow.expect(200, 'its line changes', 'PATCH', `/app/invoices/${sold.invoice}`, {
         items: [{ id: sold.line, quantity: 1, ...body }],
       });

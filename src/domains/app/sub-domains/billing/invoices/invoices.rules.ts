@@ -614,7 +614,8 @@ export async function recordInvoice(options: {
  *   (`preview` — a bill, or a change of one) plan the same way
  *   and write nothing (D81, Q2); a page reads who billed each invoice (D81).
  * - **Failure modes:** `ValidationError` on `contact_id` (`patient_file_required`), `items`,
- *   `invoice_date`, `overall_discount`, `patient_treatment_ids`, `below_lowest_price`;
+ *   `invoice_date`, `overall_discount`, `patient_treatment_ids`, `below_lowest_price`,
+ *   `sessions_already_taken_off`;
  *   `ConflictError` `invoice_of_sale`, `invoice_settled`, `below_paid`, `offering_in_use`, `invoice_paid`,
  *   `treatment_billed`, `more_than_due`, `day_closed`.
  */

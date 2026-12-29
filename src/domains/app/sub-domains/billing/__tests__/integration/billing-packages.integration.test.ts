@@ -256,7 +256,7 @@ describe('Bills keep the package they sold â€” integration (PK4, B12, B14, A-1 â
       { quantity: 2, cut: 1, next: 3, want: 7 },
       { quantity: 1, cut: 3, next: 3, want: 15 },
       { quantity: 2, cut: 8, next: 1, want: 2 },
-      { quantity: 2, cut: 1, next: 1, want: 1 },
+      { quantity: 2, cut: 7, next: 1, want: 1 },
     ]) {
       const label = `${6 * quantity} cut to ${cut}, ${quantity} â†’ ${next}`;
       const asha = await patient('Asha');
@@ -274,6 +274,42 @@ describe('Bills keep the package they sold â€” integration (PK4, B12, B14, A-1 â
       await save(label, id, { items });
       await expectHolds(label, asha.file, `${want}/0`);
     }
+  });
+
+  it('A-14: a unit is not taken away when fewer sessions are left than it was sold with', async () => {
+    const asha = await patient('Asha');
+    const pack = await offering('Refunded');
+    const { id, line } = await bill(asha.contact, pack, 2);
+    const cut = async (sessions: number) => {
+      const bought = `/app/patients/${asha.file}/offerings/${await boughtId(asha.file)}`;
+      await flow.expect(200, `cut to ${sessions}`, 'PATCH', bought, { sessions_total: sessions });
+    };
+    const units = (quantity: number) => ({ items: [{ id: line, quantity }] });
+    await cut(3);
+    for (const [method, path] of [
+      ['POST', `/app/invoices/${id}/preview`],
+      ['PATCH', `/app/invoices/${id}`],
+    ] as const) {
+      await flow.expect(400, `${method}: one unit less`, method, path, units(1));
+      flow.expectValue(
+        `${method}: the line, why, and what to do`,
+        '[.error.reason, .error.errors[0].field, .error.errors[0].message] | join(" | ")',
+        `sessions_already_taken_off | items/0 | Refunded ${S}: sessions were already taken off this package. Correct its sessions in the patient file first, then change the quantity.`,
+      );
+    }
+    await expectHolds('nothing saved', asha.file, '3/0');
+    await flow.expect(200, 'the bill', 'GET', `/app/invoices/${id}`);
+    flow.expectValue('still two units', '.data.items[0].quantity', 2);
+    await save('a discount still saves', id, { overall_discount: 100, ...units(2) });
+    await cut(6);
+    await flow.expect(400, 'none left either', 'PATCH', `/app/invoices/${id}`, units(1));
+
+    // Corrected, one unit goes and comes back: no session nobody paid for
+    await cut(8);
+    await save('one unit', id, units(1));
+    await expectHolds('8 less 6', asha.file, '2/0');
+    await save('two again', id, units(2));
+    await expectHolds('8 again', asha.file, '8/0');
   });
 
   it('A-15: a bill deleted as a session of its package is spent: one is refused, always', async () => {
