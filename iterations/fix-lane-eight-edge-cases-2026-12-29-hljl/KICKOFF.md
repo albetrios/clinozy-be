@@ -40,7 +40,7 @@ Out of scope; bugs 61, 87, 94, 95 have no server side.
 | 2 | Bugs 53, 65: returning packs of a sale (BC4) | feature | — | `/be-build-requirement` | A-1, A-8 | Claude | done |
 | 3 | Bugs 59, 60, 63: clinic stock (BC5–BC7) | feature | 1 | `/be-build-requirement` | A-4, A-5, A-7 | Claude | done |
 | 4 | Repair of the stock the bugs left wrong | feature | 3 | `be-db-migration-maintainer` | A-12 | Claude | done |
-| 5 | Acceptance on the running app, reviews, gates | flow | 1–4 | `be-kickoff-iteration` › Close | A-1 – A-12 | Claude | in progress |
+| 5 | Acceptance on the running app, reviews, gates | flow | 1–4 | `be-kickoff-iteration` › Close | A-1 – A-12 | Claude | done |
 
 ## 6. Requirements index
 
