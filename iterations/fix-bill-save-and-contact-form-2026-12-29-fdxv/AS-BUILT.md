@@ -8,12 +8,14 @@ Baseline: none · KICKOFF.md approved 2026-12-29
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Bug 12: a kept line keeps the sessions it sold | As planned, plus: a change of a bill holds its patient offerings while it plans | a new quantity saved as a package is cut, and a line removed as its session is spent, wait for each other | the plan read the sessions before the other save wrote them, so the cut was lost (A-6) | [BF7](plans/decisions.md) | `3261f8e` | — |
 | 3 | Bug 15: a preference may start with a number | As planned; the refusal's words stay | no new message key | "Use a lowercase key such as no_calls" is still true, in both server languages, and only this field uses it | [BF4](plans/decisions.md) | `bcaf189` | — |
-| 2 | Bug 13: the sessions a unit was sold with; a package by its sale | As planned; the old rows also take the item's sessions when it has not changed since the sale | the item counts as unchanged only when it was not written since, or the audit log reaches back past the sale and names no change | the log keeps 90 days: without that check a single treatment sold before it, whose item later became a package, would turn into one (A-5) | [BF6, BF8–BF10](plans/decisions.md) | `606da1f` | — |
-| 4 | Repair of the records bugs 12 and 13 left wrong | Bug 13 in row 2's migration, bug 12 in its own. Stricter than BF11: listed, not restored, when the bill's lines were changed after the item changed category, the item changed category twice, the log does not reach back to the sale, or the patient had it done or was made good since. Also listed: sessions a line got after its sale | more is listed, less is restored | the audit log holds field names, not values; each of these leaves two readings | [BF5, BF11](plans/decisions.md) | `863f872` | — |
+| 2 | Bug 13: the sessions a unit was sold with; a package by its sale | As planned; which old rows count as packages is stricter: only where nothing else explains the record | a sessions change alone proves nothing: it must be the only one, by a member, with no change of the bill’s lines after it; an item unchanged since the sale decides with its own sessions; the audit outbox is read too | the first fill made packages of single treatments whose line was swapped, corrected, or raised and set back (the review) | [BF6, BF8–BF10, BF14, BF15](plans/decisions.md) | `606da1f`, `1c202ba` | — |
+| 4 | Repair of the records bugs 12 and 13 left wrong | Bug 13 in row 2’s migration, bug 12 in its own. Stricter than BF11: also listed, not restored, when the bill’s lines were changed after the item changed category, the item changed category twice or outside the log, no other purchase shows it sold sessions before, or the patient was made good since. Also listed: sessions a line got after its sale | more is listed, less is restored | the audit log holds field names, not values; each of these leaves two readings (the review restored a package on a line sold as a product) | [BF5, BF11, BF14, BF16](plans/decisions.md) | `863f872`, `1c202ba` | — |
 
 ## Revisions to upcoming rows
 
-None.
+- Row 5 also proves A-14 and A-15, two points the user added on 2026-12-29 after rows 1–4:
+  - a changed quantity moves the sessions one unit was sold with ([BF17](plans/decisions.md), `7998cfc`);
+  - a bill is not deleted while a session of its package is spent ([BF18](plans/decisions.md), `f6a22de`).
 
 ## Summary
 
