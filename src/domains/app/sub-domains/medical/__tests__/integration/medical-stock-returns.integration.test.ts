@@ -236,18 +236,55 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       await flow.expect(200, 'with a price', 'POST', credits, { ...body, pack_rate: 80.5 });
       flow.expectValue('credited', '.data.amount', 241.5);
 
-      const loose = await stocked({ quantity: 20, rate: 0.04, more: { units_per_pack: 10 } });
-      await flow.expect(400, 'a tablet of it is under half a paisa', 'POST', credits, {
-        medicine_batch_id: loose.batch,
-        quantity: 20,
-      });
+      const cheap = await stocked({ quantity: 20, rate: 0.04, more: { units_per_pack: 10 } });
+      const tablet = { medicine_batch_id: cheap.batch, quantity: 1 };
+      await flow.expect(400, 'a tablet of it is under half a paisa', 'POST', credits, tablet);
       flow.expectValue('never ₹0', FIELDS, 'pack_rate');
-      await flow.expect(200, 'so a price is asked for it too', 'POST', credits, {
-        medicine_batch_id: loose.batch,
-        quantity: 20,
+      await flow.expect(200, 'so a price is asked for', 'POST', credits, {
+        ...tablet,
         pack_rate: 5,
       });
-      flow.expectValue('credited', '.data.amount', 10);
+      flow.expectValue('credited', '.data.amount', 0.5);
+    });
+
+    it('tablets add up to what their packs cost, to the paisa (MS18)', async () => {
+      const om = await supplier();
+      const credits = `/app/suppliers/${om}/credits`;
+      for (const [packRate, unitsPerPack, quantity, amount] of [
+        [118, 15, 150, 1180],
+        [10.25, 10, 25, 25.63],
+        [12.35, 10, 25, 30.88],
+        [0.57, 2, 1, 0.29],
+        [100, 3, 3, 100],
+      ] as const) {
+        const { batch } = await stocked({
+          quantity,
+          rate: packRate,
+          more: { units_per_pack: unitsPerPack },
+        });
+        await flow.expect(200, `${quantity} of ${packRate}/${unitsPerPack}`, 'POST', credits, {
+          medicine_batch_id: batch,
+          quantity,
+          expected_amount: amount,
+        });
+        flow.expectValue('the credit', '.data.amount', amount);
+      }
+    });
+
+    it('a retry with the same key returns the stock once', async () => {
+      const om = await supplier();
+      const { id, batch } = await stocked({ quantity: 5, prices: { [om]: 200 } });
+      const send = () =>
+        flow.call(
+          'POST',
+          `/app/suppliers/${om}/credits`,
+          { medicine_batch_id: batch, quantity: 2, expected_amount: 400 },
+          { idempotencyKey: `return-${T}` },
+        );
+      const [first, second] = [await send(), await send()];
+      expect([first.status, second.status]).toEqual([200, 200]);
+      expect(jsonQuery(second.body, '.data.id')).toBe(jsonQuery(first.body, '.data.id'));
+      expect(await stock(id)).toBe('3');
     });
 
     it('two people return the same batch at once: never more than it holds', async () => {
@@ -341,6 +378,28 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       flow.expectValue('12 %, the rate a typed one gets', '.data[0].best_rate.rate', 112);
     });
 
+    it('two orders of the same medicines in opposite order, received at once: both go in', async () => {
+      const om = await supplier();
+      const [gel, cream] = [await medicine(), await medicine()];
+      for (let round = 1; round <= 4; round += 1) {
+        const orders = [
+          await order(om, [onTop(gel), onTop(cream)]),
+          await order(om, [onTop(cream), onTop(gel)]),
+        ];
+        expect(
+          await atOnce(
+            orders.map(({ id }, index) => ({
+              as: index === 0 ? ('owner' as const) : ('pharmacist' as const),
+              path: `${ORDERS}/${id}/receive`,
+              body: {},
+            })),
+          ),
+        ).toEqual(['200', '200']);
+        expect(await stock(gel)).toBe(String(round * 20));
+        expect(await stock(cream)).toBe(String(round * 20));
+      }
+    });
+
     it('two orders of one medicine received at once: each batch has its own full cost', async () => {
       const om = await supplier();
       const cream = await medicine();
@@ -401,6 +460,20 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       });
       expect(bill()).toBe('2565,386.87 18/false 5/false 28/true');
       expect(await costs(soap), 'its batch and price: the last line’s').toBe('100,100,50');
+
+      const mixed = await order(om, [
+        onTop(shampoo, 200),
+        { medicine_id: soap, quantity: 1, rate: 100 },
+      ]);
+      await receive(mixed.id, {
+        items: [
+          { medicine_id: shampoo, quantity: 5, rate: 200 },
+          { medicine_id: soap, quantity: 1, rate: 100 },
+        ],
+      });
+      expect(bill(), 'an ordered medicine takes its own line’s GST').toBe(
+        '3740,549.52 18/false 5/true 18/false 5/true',
+      );
     });
   });
 
@@ -552,10 +625,25 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       ]);
       await flow.expect(200, 'the typed one', 'GET', `/app/medicines?q=Waiting%20${T}`);
       const waiting = flow.last('.data[0].id');
+      // Typed on an order that came without it
+      const without = await order(om, [
+        onTop(byHand),
+        {
+          new_medicine_name: `Missing ${T}`,
+          quantity: 1,
+          rate: 50,
+          gst_percent: 18,
+          is_gst_inclusive: false,
+        },
+      ]);
+      await flow.expect(200, 'the missing one', 'GET', `/app/medicines?q=Missing%20${T}`);
+      const missing = flow.last('.data[0].id');
+      await receive(without.id, { items: [{ id: without.lines[1], is_received: false }] });
 
       await bare(cream, 100, 118);
       await bare(byHand, 105, 118);
       await bare(waiting, 50, 59);
+      await bare(missing, 50, 59);
       await flow.expect(200, 'a form opened before', 'GET', `/app/medicines/${cream}`);
       const openedAt = flow.last('.data.updated_at');
 
@@ -566,8 +654,10 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
         expect(await costs(extra), `${label}: an extra at the ordered rate`).toBe('118,118,41');
         expect(await costs(workaround), `${label}: an extra at the full cost`).toBe('118,118,41');
         expect(await costs(later), `${label}: a later receipt`).toBe('100,100,50');
-        await flow.expect(200, 'the typed one', 'GET', `/app/medicines/${waiting}`);
-        flow.expectValue(`${label}: typed on an order`, '.data.best_rate.rate', 59);
+        for (const typed of [waiting, missing]) {
+          await flow.expect(200, 'a typed one', 'GET', `/app/medicines/${typed}`);
+          flow.expectValue(`${label}: typed on an order`, '.data.best_rate.rate', 59);
+        }
       };
       await migrate();
       await expected('first run');
@@ -592,13 +682,17 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       const body = { medicine_batch_id: batch, quantity: 10 };
       await flow.expect(200, 'ten tablets', 'POST', credits, body);
       await flow.expect(200, 'ten more', 'POST', credits, body);
-      await operatorQuery`UPDATE app.supplier_credits SET units_per_pack = NULL WHERE medicine_batch_id = ${await idOf('app.medicine_batches', batch)}`;
-      await flow.expect(200, 'written by the previous release', 'GET', credits);
+      const batchId = await idOf('app.medicine_batches', batch);
+      // As the previous release left them: no units, no pack rate
+      await operatorQuery`
+        UPDATE app.supplier_credits SET units_per_pack = NULL, pack_rate = NULL
+        WHERE medicine_batch_id = ${batchId}`;
+      await flow.expect(200, 'read before the update', 'GET', credits);
       flow.expectValue('the medicine’s', units, '10,10');
       // One of them from when the medicine sold whole packs
       await operatorQuery`
         UPDATE app.supplier_credits SET rate = 100, amount = quantity * 100
-        WHERE id = (SELECT min(id) FROM app.supplier_credits WHERE medicine_batch_id = ${await idOf('app.medicine_batches', batch)})`;
+        WHERE id = (SELECT min(id) FROM app.supplier_credits WHERE medicine_batch_id = ${batchId})`;
       await migrate();
       await flow.expect(200, 'another pack size', 'PATCH', `/app/medicines/${id}`, {
         units_per_pack: 15,
@@ -611,7 +705,7 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
 
     it('the previous release’s writes are completed, under row-level security too', async () => {
       const om = await supplier();
-      const cream = await medicine();
+      const cream = await medicine({ units_per_pack: 10 });
       const { id, lines } = await order(om, [onTop(cream)]);
       const [orderId, creamId, supplierId] = [
         await idOf('app.medical_purchase_orders', id),
@@ -633,6 +727,28 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
               batch_number = 'OLD', expiry_month = '2030-01-01',
               medicine_batch_id = (SELECT id FROM app.medicine_batches WHERE organization_id = ${fixture.organization.id} AND public_id = ${`mbt_${'o'.repeat(21)}`})
           WHERE organization_id = ${fixture.organization.id} AND public_id = ${lines[0]}`);
+        // Its extra of the same medicine, saved as GST inside and written last
+        await transaction.execute(sql`
+          UPDATE app.medicine_batches SET purchase_rate = 100.00
+          WHERE organization_id = ${fixture.organization.id} AND medicine_id = ${creamId}`);
+        await transaction.execute(sql`
+          UPDATE app.medicine_supplier_prices SET rate = 100.00
+          WHERE organization_id = ${fixture.organization.id} AND medicine_id = ${creamId}`);
+        await transaction.execute(sql`
+          INSERT INTO app.medical_purchase_order_items
+            (public_id, organization_id, medical_purchase_order_id, line_number, medicine_id, quantity, free_quantity, rate, gst_percent, is_gst_inclusive, taxable_amount, gst_amount, amount)
+          VALUES (${`mpoi_${'e'.repeat(21)}`}, ${fixture.organization.id}, ${orderId}, 3, ${creamId}, 1, 0, 100.00, 18, true, 84.75, 15.25, 100.00)`);
+        await transaction.execute(sql`
+          UPDATE app.medical_purchase_order_items
+          SET is_received = true, received_quantity = 1, received_free_quantity = 0,
+              medicine_batch_id = (SELECT id FROM app.medicine_batches WHERE organization_id = ${fixture.organization.id} AND public_id = ${`mbt_${'o'.repeat(21)}`})
+          WHERE organization_id = ${fixture.organization.id} AND public_id = ${`mpoi_${'e'.repeat(21)}`}`);
+        // Its return of stock: no units per pack
+        await transaction.execute(sql`
+          INSERT INTO app.supplier_credits (public_id, organization_id, supplier_id, medicine_id, medicine_batch_id, quantity, rate, amount)
+          SELECT ${`scr_${'o'.repeat(21)}`}, organization_id, ${supplierId}, ${creamId}, id, 2, 11.80, 23.60
+          FROM app.medicine_batches
+          WHERE organization_id = ${fixture.organization.id} AND public_id = ${`mbt_${'o'.repeat(21)}`}`);
         // Its "add as typed": the medicine, its price, then the line
         await transaction.execute(sql`
           INSERT INTO app.medicines (public_id, organization_id, name, is_quick, mrp)
@@ -652,8 +768,9 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
         SELECT concat_ws(',',
           (SELECT purchase_rate FROM app.medicine_batches WHERE medicine_id = ${creamId}),
           (SELECT rate FROM app.medicine_supplier_prices WHERE medicine_id = ${creamId}),
-          (SELECT p.rate FROM app.medicine_supplier_prices p JOIN app.medicines m ON m.id = p.medicine_id WHERE m.name = ${quick})) AS rates`;
-      expect(rates[0]?.rates).toBe('118.00,118.00,59.00');
+          (SELECT p.rate FROM app.medicine_supplier_prices p JOIN app.medicines m ON m.id = p.medicine_id WHERE m.name = ${quick}),
+          (SELECT units_per_pack FROM app.supplier_credits WHERE public_id = ${`scr_${'o'.repeat(21)}`})) AS rates`;
+      expect(rates[0]?.rates).toBe('118.00,118.00,59.00,10');
     });
   });
 });

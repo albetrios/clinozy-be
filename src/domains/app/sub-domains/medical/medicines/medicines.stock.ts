@@ -2,7 +2,6 @@ import type { BaseRecordRow } from '@/domains/app/base-record.repository.js';
 import type { BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
 import { organizationToday } from '@/domains/app/sub-domains/patients/patients.rules.js';
 import { ConflictError } from '@/shared/errors/index.js';
-import { roundToPaise } from '@/shared/utils/validation/record-fields.util.js';
 import { MEDICINE_QUANTITY_MAX } from './medicines.constants.js';
 import { type MedicineBatchRow, MedicinesRepository } from './medicines.repository.js';
 
@@ -42,7 +41,24 @@ export function unitPurchaseRate({
   unitsPerPack: number;
 }): number {
   if (unitsPerPack <= 1) return packRate;
-  return roundToPaise(packRate / unitsPerPack);
+  // In whole paise, as the website works it out: 10.25 ÷ 10 is 1.03, never 1.02
+  return Math.round(Math.round(packRate * 100) / unitsPerPack) / 100;
+}
+
+/**
+ * MS18 (fix-medicine-stock-returns): what `quantity` units cost — their share of the pack rate, rounded
+ * to the paisa once, so a whole order sent back in tablets comes to what its packs cost.
+ */
+export function unitsPurchaseAmount({
+  quantity,
+  packRate,
+  unitsPerPack,
+}: {
+  quantity: number;
+  packRate: number;
+  unitsPerPack: number;
+}): number {
+  return Math.round((quantity * Math.round(packRate * 100)) / Math.max(1, unitsPerPack)) / 100;
 }
 
 /**

@@ -154,23 +154,28 @@ function purchaseLineMoney(options: {
   };
 }
 
-/** The GST an order was made with: on top of its rates or inside them, and each medicine's rate. */
+/** The GST an order was made with: on top of its rates or inside them, and each medicine's first line. */
 interface OrderGst {
   isInclusive: boolean;
-  percentByMedicine: ReadonlyMap<number, number>;
+  byMedicine: ReadonlyMap<number, { percent: number; isInclusive: boolean }>;
 }
 
 /**
  * MS10 (fix-medicine-stock-returns): the GST goods that were not ordered take from their order — on
  * top when every ordered line has it on top, else inside the rate (as the order's form reads it),
- * and the ordered line's rate for a medicine that is on the order.
+ * and all of the ordered line's GST for a medicine that is on the order.
  */
 function orderGst(lines: readonly MedicalPurchaseOrderItemRow[]): OrderGst {
   return {
     isInclusive: lines.length === 0 || lines.some((line) => line.is_gst_inclusive),
     // The first line of a medicine wins, as the form fills it in
-    percentByMedicine: new Map(
-      [...lines].reverse().map((line) => [line.medicine_id, line.gst_percent]),
+    byMedicine: new Map(
+      [...lines]
+        .reverse()
+        .map((line) => [
+          line.medicine_id,
+          { percent: line.gst_percent, isInclusive: line.is_gst_inclusive },
+        ]),
     ),
   };
 }
@@ -188,8 +193,13 @@ async function resolveLines(options: {
   context: BaseRecordWriteContext;
 }): Promise<MedicalPurchaseOrderItemValues[]> {
   const { items, context } = options;
-  const isInclusive = (item: MedicalPurchaseOrderItemInput) =>
-    item.is_gst_inclusive ?? options.gst?.isInclusive ?? true;
+  const isInclusive = (line: { item: MedicalPurchaseOrderItemInput; medicineId?: number }) =>
+    line.item.is_gst_inclusive ??
+    (line.medicineId === undefined
+      ? undefined
+      : options.gst?.byMedicine.get(line.medicineId)?.isInclusive) ??
+    options.gst?.isInclusive ??
+    true;
   const ids = await resolveRecordIds({
     table: medicines,
     organizationId: context.organizationId,
@@ -205,7 +215,7 @@ async function resolveLines(options: {
             rate: packCost({
               rate: item.rate,
               gstPercent: item.gst_percent ?? MEDICINE_DEFAULT_GST_PERCENT,
-              isGstInclusive: isInclusive(item),
+              isGstInclusive: isInclusive({ item }),
             }).toFixed(2),
             context,
           })
@@ -224,9 +234,9 @@ async function resolveLines(options: {
     const medicineId = medicineIds[index] as number;
     const gstPercent =
       item.gst_percent ??
-      options.gst?.percentByMedicine.get(medicineId) ??
+      options.gst?.byMedicine.get(medicineId)?.percent ??
       Number(live.get(medicineId)?.gst_percent ?? MEDICINE_DEFAULT_GST_PERCENT);
-    const isGstInclusive = isInclusive(item);
+    const isGstInclusive = isInclusive({ item, medicineId });
     return {
       line_number: index + 1,
       medicine_id: medicineId,
@@ -287,6 +297,7 @@ async function holdLines(options: {
   const items = values.items as MedicalPurchaseOrderItemInput[] | undefined;
   delete values.items;
   if (items === undefined) return;
+  await medicinesRepository.markCostsWithGst();
   const lines = await resolveLines({ items, supplierId: options.supplierId, context });
   Object.assign(
     values,
@@ -525,6 +536,7 @@ async function receiveOrder(input: BaseRecordActionInput): Promise<BaseRecordRow
     expected: body.expected_updated_at,
     resolveUserPublicId: () => Promise.resolve(null),
   });
+  await medicinesRepository.markCostsWithGst();
   const lines = await repository.lockItems(order.id);
   const sent = new Map<string, ReceivedLineChoice>();
   const unordered: (MedicalPurchaseOrderItemInput & ReceivedLineChoice)[] = [];
@@ -544,28 +556,16 @@ async function receiveOrder(input: BaseRecordActionInput): Promise<BaseRecordRow
     context,
   });
   let totals: OrderTotalsPaise = { taxable: 0, gst: 0, amount: 0 };
-  for (const line of lines) {
+  // By medicine (each one's lines in their order), so two receipts of the same medicines at once take
+  // their batches in the same order and wait for each other instead of locking each other out
+  const arriving = [
+    ...lines.map((line) => ({ line, choice: sent.get(line.public_id) })),
+    ...added.map((line, index) => ({ line, choice: { ...unordered[index], is_received: true } })),
+  ].sort((first, second) => first.line.medicine_id - second.line.medicine_id);
+  for (const { line, choice } of arriving) {
     totals = addLine({
       totals,
-      line: await receiveOrderLine({
-        repository,
-        order,
-        line,
-        choice: sent.get(line.public_id),
-        context,
-      }),
-    });
-  }
-  for (const [index, line] of added.entries()) {
-    totals = addLine({
-      totals,
-      line: await receiveOrderLine({
-        repository,
-        order,
-        line,
-        choice: { ...unordered[index], is_received: true },
-        context,
-      }),
+      line: await receiveOrderLine({ repository, order, line, choice, context }),
     });
   }
   if (totals.amount === 0) {

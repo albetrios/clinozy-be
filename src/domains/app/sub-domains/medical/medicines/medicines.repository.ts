@@ -1,5 +1,8 @@
 import { and, asc, eq, gt, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import {
+  getRequestDatabase,
+  setLocalDatabaseConfig,
+} from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   BaseRecordRepository,
@@ -392,6 +395,18 @@ export class MedicinesRepository extends BaseRecordRepository {
         organization_id: options.organizationId,
       })),
     );
+  }
+
+  /**
+   * MS14 (fix-medicine-stock-returns): tells the previous-release trigger that this transaction writes
+   * what a pack cost, GST included, itself. Goes with the trigger (docs/reference/data/migrations.md).
+   */
+  async markCostsWithGst(): Promise<void> {
+    await setLocalDatabaseConfig({
+      databaseHandle: getRequestDatabase(),
+      key: 'app.medicine_costs_with_gst',
+      value: 'on',
+    });
   }
 
   /** What one supplier charges for a pack of a medicine, or null when it has no price (MS8). */

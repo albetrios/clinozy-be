@@ -168,6 +168,9 @@ describe('unitPurchaseRate', () => {
   it('divides the pack rate by the units, to the paisa', () => {
     expect(unitPurchaseRate({ packRate: 80, unitsPerPack: 10 })).toBe(8);
     expect(unitPurchaseRate({ packRate: 100, unitsPerPack: 3 })).toBe(33.33);
+    // Half a paisa rounds up, as on the website
+    expect(unitPurchaseRate({ packRate: 10.25, unitsPerPack: 10 })).toBe(1.03);
+    expect(unitPurchaseRate({ packRate: 0.57, unitsPerPack: 2 })).toBe(0.29);
   });
 });
 

@@ -9,12 +9,13 @@ import {
   integer,
   numeric,
   pgPolicy,
+  smallint,
   timestamp,
   uniqueIndex,
   varchar,
 } from 'drizzle-orm/pg-core';
 import { appSchema } from '@/infrastructure/database/pg-schemas.js';
-import { sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
+import { sqlLiteral, sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
 import { users } from '@/domains/user/user.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
@@ -23,6 +24,7 @@ import {
   medicines,
 } from '@/domains/app/sub-domains/medical/medicines/medicines.schema.js';
 import { suppliers } from '@/domains/app/sub-domains/medical/suppliers/suppliers.schema.js';
+import { MEDICINE_UNITS_PER_PACK_MAX } from '@/domains/app/sub-domains/medical/medicines/medicines.constants.js';
 import { SUPPLIER_CREDIT_VOID_REASON_VALUES } from './supplier-credits.constants.js';
 
 /**
@@ -31,8 +33,8 @@ import { SUPPLIER_CREDIT_VOID_REASON_VALUES } from './supplier-credits.constants
  *
  * @remarks
  * - **Notes:** `quantity` counts units, `units_per_pack` of them to a pack when the stock went back
- *   (null on a credit the previous release wrote — the medicine's then, MS12); `amount` = quantity ×
- *   one unit's purchase rate; `applied_amount` is what has been
+ *   (MS12); `pack_rate` is what a pack cost, and `amount` the quantity's share of it, rounded once
+ *   (MS18) — on an older credit, without it, quantity × `rate`, one unit's rate; `applied_amount` is what has been
  *   set against the supplier's received orders (their `credited_amount`) — open until it reaches
  *   the amount. Never changed but for the applied amount; voided and undone (MD32 — `deleted_at`,
  *   `delete_reason`, `delete_note`), a voided credit kept, never purged; the supplier, medicine and
@@ -58,8 +60,9 @@ export const supplier_credits = appSchema
         .notNull()
         .references((): AnyPgColumn => medicine_batches.id, { onDelete: 'restrict' }),
       quantity: integer('quantity').notNull(),
-      units_per_pack: integer('units_per_pack'),
+      units_per_pack: smallint('units_per_pack'),
       rate: numeric('rate', { precision: 12, scale: 2 }).notNull(),
+      pack_rate: numeric('pack_rate', { precision: 12, scale: 2 }),
       amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
       applied_amount: numeric('applied_amount', { precision: 12, scale: 2 })
         .notNull()
@@ -104,11 +107,18 @@ export const supplier_credits = appSchema
         .on(table.updated_by_user_id)
         .where(sql`${table.updated_by_user_id} IS NOT NULL`),
       check('chk_supplier_credits_quantity', sql`${table.quantity} > 0`),
-      check('chk_supplier_credits_units_per_pack', sql`${table.units_per_pack} > 0`),
+      check(
+        'chk_supplier_credits_units_per_pack',
+        sql`${table.units_per_pack} >= 1 AND ${table.units_per_pack} <= ${sqlLiteral(MEDICINE_UNITS_PER_PACK_MAX)}`,
+      ),
+      check(
+        'chk_supplier_credits_pack_rate',
+        sql`${table.pack_rate} > 0 AND ${table.units_per_pack} IS NOT NULL OR ${table.pack_rate} IS NULL`,
+      ),
       check('chk_supplier_credits_rate', sql`${table.rate} >= 0`),
       check(
         'chk_supplier_credits_amount',
-        sql`${table.amount} = ${table.quantity} * ${table.rate}`,
+        sql`${table.amount} = CASE WHEN ${table.pack_rate} IS NULL THEN ${table.quantity} * ${table.rate} ELSE round(${table.quantity} * ${table.pack_rate} / ${table.units_per_pack}, 2) END`,
       ),
       check(
         'chk_supplier_credits_applied_amount',
