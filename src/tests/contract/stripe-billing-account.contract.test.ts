@@ -244,6 +244,7 @@ describe('Stripe billing-account read + setup contract (`stripe.client`)', () =>
     expect(payment).toEqual({
       state: 'unpaid',
       invoice: { id: 'in_1CONTRACTfixtureLATEST', status: 'open' },
+      isFirstBillVoid: false,
       clientSecret: 'pi_CONTRACTfixture01_secret_CONTRACTpaymentsecret',
     });
   });
