@@ -41,7 +41,7 @@
 | 3 | Bug 55: stock brings its medicine back; units received (BC1, BC5) | feature | — | `/be-build-requirement`, `be-i18n-message-guard` | A-7 – A-9 | Claude | done |
 | 4 | Bug 56: a kept batch's supplier (BC3) | feature | — | `/be-build-requirement` | A-10 | Claude | done |
 | 5 | Repair of stock in deleted medicines (BC6) | feature | 3 | `be-db-migration-maintainer` | A-11 | Claude | done |
-| 6 | Every card's steps on the running app; reviews, gates | flow | 1–5 | `be-kickoff-iteration` › Close | A-1 – A-11 | Claude | open |
+| 6 | Every card's steps on the running app; reviews, gates | flow | 1–5 | `be-kickoff-iteration` › Close | A-1 – A-11 | Claude | done |
 
 ## 6. Requirements index
 
