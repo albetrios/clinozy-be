@@ -10,15 +10,15 @@ Intake hash `4725642a3023` · 2026-12-29.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — waits for an ownership transfer; a role being deleted is refused | PATCH | `/api/v1/tenancy/organization/memberships/{membership_id}` | membership · update | change a member | `BRIEF.md:7, 9` | — |
-| RC-2 | CHANGED — waits for an ownership transfer | DELETE | `/api/v1/tenancy/organization/memberships/{membership_id}` | membership · delete | remove a member | `BRIEF.md:7` | — |
-| RC-3 | CHANGED — refused when a role is gone | POST | `/api/v1/tenancy/organization/memberships/{membership_id}/restore` | membership · delete | undo a removal | `BRIEF.md:8` | — |
-| RC-4 | CHANGED — a role being deleted is refused | POST | `/api/v1/tenancy/organization/memberships` | membership · create | invite a member | `BRIEF.md:9` | — |
-| RC-5 | CHANGED — a role being given is refused | DELETE | `/api/v1/tenancy/organization/roles/{role_id}` | role · manage | delete a role | `BRIEF.md:9` | — |
-| RC-6 | CHANGED — up to 200 codes | POST | `/api/v1/tenancy/organization/api-keys` | api key · manage | create a key | `BRIEF.md:10` | — |
-| RC-7 | CHANGED — the full list with the real state | GET | `/api/v1/users/me/notification-preferences` | self | read the switches | `BRIEF.md:11` | — |
-| RC-8 | CHANGED — answers as RC-7 | PUT | `/api/v1/users/me/notification-preferences` | self | save the switches | `BRIEF.md:11` | — |
-| RC-9 | CHANGED — refused, with nothing revoked, for a person just made owner | DELETE | `/api/v1/users/me` | self | delete the account | `BRIEF.md:7` | — |
+| RC-1 | CHANGED — waits for an ownership transfer; a role being deleted is refused | PATCH | `/api/v1/tenancy/organization/memberships/{membership_id}` | membership · update | change a member | `BRIEF.md:7, 9` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-2 | CHANGED — waits for an ownership transfer | DELETE | `/api/v1/tenancy/organization/memberships/{membership_id}` | membership · delete | remove a member | `BRIEF.md:7` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-3 | CHANGED — refused when a role is gone | POST | `/api/v1/tenancy/organization/memberships/{membership_id}/restore` | membership · delete | undo a removal | `BRIEF.md:8` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-4 | CHANGED — a role being deleted is refused | POST | `/api/v1/tenancy/organization/memberships` | membership · create | invite a member | `BRIEF.md:9` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-5 | CHANGED — a role being given is refused | DELETE | `/api/v1/tenancy/organization/roles/{role_id}` | role · manage | delete a role | `BRIEF.md:9` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-6 | CHANGED — up to 200 codes | POST | `/api/v1/tenancy/organization/api-keys` | api key · manage | create a key | `BRIEF.md:10` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-7 | CHANGED — the full list with the real state | GET | `/api/v1/users/me/notification-preferences` | self | read the switches | `BRIEF.md:11` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-8 | CHANGED — answers as RC-7 | PUT | `/api/v1/users/me/notification-preferences` | self | save the switches | `BRIEF.md:11` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-9 | CHANGED — refused, with nothing revoked, for a person just made owner | DELETE | `/api/v1/users/me` | self | delete the account | `BRIEF.md:7` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
 
 Leaving an organization and the ownership transfer keep their answers; both now take turns with the others.
 

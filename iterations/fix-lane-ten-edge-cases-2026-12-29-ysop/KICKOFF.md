@@ -36,12 +36,12 @@ Out of scope; bugs 42, 98, 100 have no server side.
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bug 13: the owner is an active member (BC1, BC7) | feature | — | `/be-build-requirement` | A-1 | Claude | planned |
-| 2 | Bugs 14, 15: nobody holds a deleted role (BC2, BC3) | feature | 1 | `/be-build-requirement` | A-3, A-4 | Claude | planned |
-| 3 | Bug 41: the switches show what is sent (BC5, BC6) | feature | — | `/be-build-requirement` | A-7, A-8 | Claude | planned |
-| 4 | Bug 16: one limit for permission codes (BC4) | feature | — | `/be-build-requirement` | A-6 | Claude | planned |
-| 5 | Repair of owners and roles | feature | 1, 2 | `be-db-migration-maintainer` | A-2, A-5 | Claude | planned |
-| 6 | Acceptance on the running app, reviews, gates | flow | 1–5 | `be-kickoff-iteration` › Close | A-1 – A-12 | Claude | planned |
+| 1 | Bug 13: the owner is an active member (BC1, BC7) | feature | — | `/be-build-requirement` | A-1 | Claude | done |
+| 2 | Bugs 14, 15: nobody holds a deleted role (BC2, BC3) | feature | 1 | `/be-build-requirement` | A-3, A-4 | Claude | done |
+| 3 | Bug 41: the switches show what is sent (BC5, BC6) | feature | — | `/be-build-requirement` | A-7, A-8 | Claude | done |
+| 4 | Bug 16: one limit for permission codes (BC4) | feature | — | `/be-build-requirement` | A-6 | Claude | done |
+| 5 | Repair of owners and roles | feature | 1, 2 | `be-db-migration-maintainer` | A-2, A-5 | Claude | done |
+| 6 | Acceptance on the running app, reviews, gates | flow | 1–5 | `be-kickoff-iteration` › Close | A-1 – A-12 | Claude | in progress |
 
 ## 6. Requirements index
 

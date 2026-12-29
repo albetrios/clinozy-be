@@ -7,6 +7,6 @@ Intake hash `4725642a3023` · 2026-12-29.
 | --- | --- | --- |
 | 0 | 1 | 0 |
 
-| # | Change | Work | Trigger | What changes |
-| --- | --- | --- | --- | --- |
-| WC-1 | CHANGED | seat check after a downgrade | as today | takes the organization's row first, so a person just made owner is never suspended ([LT4](decisions.md)) |
+| # | Change | Work | Trigger | What changes | Built |
+| --- | --- | --- | --- | --- | --- |
+| WC-1 | CHANGED | seat check after a downgrade | as today | takes the organization's row first, so a person just made owner is never suspended ([LT4](decisions.md)) | `suspendExcessActiveMembersToFitCeiling` ([AS-BUILT](../AS-BUILT.md)) |
