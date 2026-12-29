@@ -35,5 +35,9 @@ Bought only by invoicing it (sub-domain 8); its sessions are spent only by treat
 - **Sessions move only with treatments (PK5, TR7):** one guarded `sessions_used ± 1` per session
   recorded or reversed; `status` is derived — `active`, `used_up`, `expired` (the organization's
   today).
+- **It follows the person:** opening a patient file, at the desk or at a check-in, and bringing one
+  back move everything the person bought on their deleted files to it (`followPerson`), so paid
+  sessions are never left on a deleted file; the clinical records stay where they were written.
+  A session recorded on the deleted file is undone there: bring that file back first.
 - **A change (PK6):** `sessions_total` never below `sessions_used`, `valid_until` never before the
   invoice's date.

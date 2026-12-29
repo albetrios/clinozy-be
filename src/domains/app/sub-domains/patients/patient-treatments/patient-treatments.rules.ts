@@ -36,12 +36,15 @@ function assertPerformedNotFuture(performedAt: unknown): void {
 /**
  * TR7: spends one session of the bought offering the create names — the patient's, for the same
  * offering, not past `valid_until` (the organization's today), with a session left — in one guarded
- * `sessions_used + 1`; the session takes its offering and its new count.
+ * `sessions_used + 1`; the session takes its offering and its new count, or the lowest free number
+ * when a live session has that one.
  */
 async function spendBoughtSession({
+  repository,
   values,
   context,
 }: {
+  repository: PatientTreatmentsRepository;
   values: Record<string, unknown>;
   context: BaseRecordWriteContext;
 }): Promise<void> {
@@ -74,7 +77,10 @@ async function spendBoughtSession({
   });
   if (!spent) throw new ConflictError('errors:offeringUsedUp').withReason('offering_used_up');
   values.offering_id = bought.offering_id;
-  values.session_number = spent.sessions_used;
+  values.session_number = await repository.freeSessionNumber({
+    patientOfferingId: bought.id,
+    count: Number(spent.sessions_used),
+  });
 }
 
 /** TR7: a linked session keeps its number and its offering — reverse it and record it again. */
@@ -155,7 +161,7 @@ async function convertOnFirstSession({
  * @remarks
  * - **Algorithm:** a create checks `performed_at` (not in the future), the visit (the patient's,
  *   checked in or completed), a sent offering (active, O13), then spends one session of
- *   `patient_offering_id` (TR7) — its offering and count become the session's. An update refuses a
+ *   `patient_offering_id` (TR7) — its offering and a free number become the session's. An update refuses a
  *   reversed session and a linked session's `session_number` / `offering_id`. A reverse gives the
  *   session back and clears the link (TR6). After a create the patient's first session converts the
  *   file (P4); a create and a reverse write a `system` entry into the contact's activity (7.10).
@@ -176,7 +182,7 @@ export function createPatientTreatmentsRules(
         requireVisit: true,
       });
       await assertOfferingActive({ offeringId: values.offering_id });
-      await spendBoughtSession({ values, context });
+      await spendBoughtSession({ repository, values, context });
     },
     prepareUpdate: async (values, existing) => {
       if (existing.status === PATIENT_TREATMENT_STATUS.REVERSED) {

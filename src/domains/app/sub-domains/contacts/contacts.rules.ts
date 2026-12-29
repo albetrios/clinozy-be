@@ -24,6 +24,7 @@ import {
 import type { ContactPreviewOutput } from './contacts.types.js';
 import { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repository.js';
 import { AppointmentsRepository } from '@/domains/app/sub-domains/appointments/appointments.repository.js';
+import { PatientOfferingsRepository } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.repository.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 
 /** One number of a write's `phones` (the DTO's defaults applied). */
@@ -86,6 +87,7 @@ function primaryPhoneOf(phones: readonly ContactPhoneInput[]): string {
 
 const leadsRepository = new LeadsRepository();
 const appointmentsRepository = new AppointmentsRepository();
+const patientOfferingsRepository = new PatientOfferingsRepository();
 
 /** One appointment of a contact as its last or next visit. */
 type ContactVisit = {
@@ -134,18 +136,24 @@ async function applyTypedAge({
   delete values.age;
 }
 
-/** CT7: a live lead, patient file or appointment points at the contact. */
+/**
+ * CT7: a live lead, patient file or appointment points at the contact, or sessions they bought are
+ * still to use (their file was deleted — a new contact would be another person, without them).
+ */
 async function isInUse({
   repository,
+  organizationId,
   contactId,
 }: {
   repository: ContactsRepository;
+  organizationId: number;
   contactId: number;
 }): Promise<boolean> {
   return (
     (await leadsRepository.hasLiveLeadForContact(contactId)) ||
     (await repository.findPatientFile(contactId)) !== null ||
-    (await appointmentsRepository.hasLiveAppointmentForContact(contactId))
+    (await appointmentsRepository.hasLiveAppointmentForContact(contactId)) ||
+    (await patientOfferingsRepository.hasActiveOf({ organizationId, contactId }))
   );
 }
 
@@ -230,7 +238,7 @@ function readVisits({
 
 /**
  * Adds what a contact reads of the records about it to a page (4.A.6): its open lead (#131), its
- * patient file and its last and next visit (#132) — one read each, each only as far as the caller
+ * patient file (or the one removed last) and its last and next visit (#132) — one read each, each only as far as the caller
  * may read it (B1-5) — and its `age` on the organization's today (AG3).
  */
 async function decorateContacts({
@@ -248,6 +256,12 @@ async function decorateContacts({
   const patientFiles = access.patients
     ? await repository.findPatientFiles(ids, context.organizationId)
     : new Map<string, { id: string; patient_number: number }>();
+  const removedFiles = access.patients
+    ? await repository.findRemovedPatientFiles(
+        ids.filter((id) => !patientFiles.has(id)),
+        context.organizationId,
+      )
+    : new Map<string, { id: string; patient_number: number }>();
   const today = await organizationToday(context);
   const visits = await readVisits({ ids, access, context, today });
   for (const output of outputs) {
@@ -258,6 +272,8 @@ async function decorateContacts({
     output.open_lead_status = lead?.status ?? null;
     output.patient_id = patientFile?.id ?? null;
     output.patient_number = patientFile?.patient_number ?? null;
+    output.removed_patient_id = removedFiles.get(id)?.id ?? null;
+    output.removed_patient_number = removedFiles.get(id)?.patient_number ?? null;
     output.last_visit_on = visits.last.get(id)?.appointment_date ?? null;
     output.next_visit_on = visits.next.get(id)?.appointment_date ?? null;
     output.age =
@@ -417,8 +433,9 @@ export function createContactsRules(repository: ContactsRepository): BaseRecordR
         await replaceChildRows({ child: CONTACT_PHONES_CHILD, owner: existing, rows: [] });
       }
     },
-    prepareRemove: async (existing) => {
-      if (await isInUse({ repository, contactId: existing.id })) {
+    prepareRemove: async (existing, context) => {
+      const { organizationId } = context;
+      if (await isInUse({ repository, organizationId, contactId: existing.id })) {
         throw new ConflictError('errors:contactInUse').withReason('contact_in_use');
       }
     },
