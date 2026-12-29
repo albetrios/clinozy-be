@@ -302,8 +302,11 @@ export class OrganizationService {
   }
 
   /**
-   * Holds the organization's row for a change of its owner: call it before reading who the owner is.
-   * A second change waits, then reads the new owner and is refused as theirs to make.
+   * Holds the organization's row for a change of its owner, or for one that takes a member's access
+   * away (suspend, remove, leave, an account deleted): call it before reading who the owner is. The
+   * second of two such changes waits, then reads what the first left — so the owner is always an
+   * active member. A guard inside the write's own statement cannot do it: after waiting for a row,
+   * Postgres re-reads that row only, and every other table as it was before the wait.
    */
   async lockOrganizationForOwnerChange(public_id: string): Promise<void> {
     await this.repository.lockByPublicId(public_id);

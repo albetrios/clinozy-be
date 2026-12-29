@@ -429,7 +429,9 @@ export class MembershipService {
   }
 
   /**
-   * Resolves `role_ids` (main first) to live roles of the organization, in order.
+   * Resolves `role_ids` (main first) to live roles of the organization, in order, each held until
+   * the unit of work ends ({@link MemberRoleService.requireRoleToGive}) so it cannot be deleted while
+   * the member is given it.
    *
    * @remarks
    * - **Failure modes:** an id that is no live role here is a `ValidationError` on `role_ids`
@@ -446,7 +448,7 @@ export class MembershipService {
     for (const rolePublicId of rolePublicIds) {
       try {
         resolved.push(
-          await this.memberRoleService.requireRoleRecordForOrganization({
+          await this.memberRoleService.requireRoleToGive({
             organization_id: organizationId,
             role_public_id: rolePublicId,
           }),
@@ -806,9 +808,13 @@ export class MembershipService {
         last_name: null,
         avatar_url: null,
       };
-      const mainRolePublicId = roleSummaryRows.get(row.role_id)?.public_id ?? String(row.role_id);
+      // A role deleted since is left out: its internal number is never an id of the API.
+      const mainRolePublicId = roleSummaryRows.get(row.role_id)?.public_id;
       const access: MembershipAccessRefs = {
-        role_ids: [mainRolePublicId, ...(additionalRoleIds.get(row.id) ?? [])],
+        role_ids: [
+          ...(mainRolePublicId === undefined ? [] : [mainRolePublicId]),
+          ...(additionalRoleIds.get(row.id) ?? []),
+        ],
         branch_ids: branchIds.get(row.id) ?? [],
       };
       return serializeMembership({
@@ -1282,6 +1288,8 @@ export class MembershipService {
     const result = await withAppDatabaseContext({
       scope,
       callback: async () => {
+        // Before the owner is read: this member may be made the owner at this moment.
+        await this.organizationService.lockOrganizationForOwnerChange(organization_public_id);
         const organization =
           await this.organizationService.requireOrganizationRecordByPublicId(
             organization_public_id,
@@ -1469,6 +1477,8 @@ export class MembershipService {
     await withAppDatabaseContext({
       scope,
       callback: async () => {
+        // Before the owner is read: this member may be made the owner at this moment.
+        await this.organizationService.lockOrganizationForOwnerChange(organization_public_id);
         const organization =
           await this.organizationService.requireOrganizationRecordByPublicId(
             organization_public_id,
@@ -1568,13 +1578,15 @@ export class MembershipService {
    * @remarks
    * - **Algorithm:** inside the organization context, find the soft-deleted membership (404 when
    *   none; 409 when it is live), refuse an end that is not a manager's removal (B2-6: the person
-   *   left, deleted their account or declined, or the invite expired or was revoked), run role
+   *   left, deleted their account or declined, or the invite expired or was revoked) or a role
+   *   deleted since, run role
    *   ordering and the grant guard over the roles the row would bring back (B2-2), re-check the
    *   plan's seat limit when the row takes a seat, clear `deleted_at` and the removal reason; after
    *   commit, drop the person's cached permissions and reconcile the seat count.
    * - **Failure modes:** `NotFoundError('Membership')`; `ConflictError` (`membership_not_deleted`)
    *   for a live row, (`membership_not_restorable`) for an end only the person (or their invite)
-   *   can undo, (`membership_already_exists`) when the person already has a live membership again,
+   *   can undo, (`membership_role_deleted`) when a role they held is deleted — it is brought back
+   *   first, or the person is invited again with another role —, (`membership_already_exists`) when the person already has a live membership again,
    *   (`seat_limit_reached`) when no seat is free; `ForbiddenError` when the roles hold a code the
    *   caller does not.
    * - **Notes:** the API keys revoked at removal stay revoked.
@@ -1617,6 +1629,15 @@ export class MembershipService {
           throw new NotFoundError('Membership');
         }
         await this.assertMembershipRestorable(deleted);
+        const roleIds = [
+          deleted.role_id,
+          ...(await this.membershipAdditionalRolesRepository.listRoleIdsForMembership(deleted.id)),
+        ];
+        // A role may have been deleted since the removal: nobody comes back holding one.
+        await this.memberRoleService.assertRolesLiveForRestore({
+          organization_id: organization.id,
+          role_ids: roleIds,
+        });
         // B2-2: restoring hands the roles back, so it passes the same guards as giving them —
         // role ordering over the member and the grant guard over every role the row holds.
         await this.assertCallerHoldsMemberPermissions({
@@ -1626,12 +1647,7 @@ export class MembershipService {
           callerApiKeyScopes: options?.callerApiKeyScopes,
         });
         await this.assertCallerCanGrantRoles({
-          roleIds: [
-            deleted.role_id,
-            ...(await this.membershipAdditionalRolesRepository.listRoleIdsForMembership(
-              deleted.id,
-            )),
-          ],
+          roleIds,
           callerUserPublicId: restored_by_user_public_id,
           organizationPublicId: organization_public_id,
         });
@@ -1997,6 +2013,8 @@ export class MembershipService {
     await withAppDatabaseContext({
       scope,
       callback: async () => {
+        // Before the owner is read: the owner may hand the organization to this person right now.
+        await this.organizationService.lockOrganizationForOwnerChange(organization_public_id);
         const organization =
           await this.organizationService.requireOrganizationRecordByPublicId(
             organization_public_id,
@@ -2194,7 +2212,7 @@ export class MembershipService {
       roleId = admin?.id ?? options.newOwnerMainRoleId;
     } else {
       const requested = await this.memberRoleService
-        .requireRoleRecordForOrganization({
+        .requireRoleToGive({
           organization_id: options.organizationId,
           role_public_id: options.requestedRolePublicId,
         })
@@ -2356,6 +2374,8 @@ export class MembershipService {
     const suspended = await withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: options.organizationPublicId }),
       callback: async () => {
+        // Before the owner is read: a person just made owner is never suspended.
+        await this.organizationService.lockOrganizationForOwnerChange(options.organizationPublicId);
         const organization = await this.organizationService.requireOrganizationRecordByPublicId(
           options.organizationPublicId,
         );
@@ -2410,8 +2430,9 @@ export class MembershipService {
    *   organization's own context (API keys revoked, the app's part released, `membership.deleted`
    *   emitted), its permissions purged after the commit and its seat count reconciled. The personal
    *   organization is tombstoned whole by the organization service.
-   * - **Failure modes:** propagates; account deletion is re-runnable and every step is idempotent. A
-   *   membership the owner guard refuses is skipped (account deletion already refuses an owner).
+   * - **Failure modes:** propagates; account deletion is re-runnable and every step is idempotent.
+   *   `ConflictError` (`errors:userOwnsOrganizations`) when the person was made the owner of one of
+   *   them after the deletion's own check.
    * - **Side effects:** see {@link MembershipService} `endMembershipInContext`.
    */
   async removeAllForDepartingUser(
@@ -2432,9 +2453,14 @@ export class MembershipService {
       const ended = await withAppDatabaseContext({
         scope: PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: row.organization_public_id }),
         callback: async () => {
+          await this.organizationService.lockOrganizationForOwnerChange(row.organization_public_id);
           const organization = await this.organizationService.requireOrganizationRecordByPublicId(
             row.organization_public_id,
           );
+          if (organization.owner_user_id === userInternalId) {
+            // Made the owner since the deletion checked: the account stays, as for any owner.
+            throw new ConflictError('errors:userOwnsOrganizations');
+          }
           return this.endMembershipInContext({
             organization,
             membershipPublicId: row.membership_public_id,

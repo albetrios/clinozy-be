@@ -145,7 +145,8 @@ export type UserWebhookPayloadErasurePort = {
  *   row is `confirmed` inside the user-database context. Suspending a user (or any admin status
  *   change away from `ACTIVE`) revokes all of that user's sessions so an outstanding token cannot
  *   survive the deactivation. Account deletion runs
- *   `softDeleteUserWithOffboarding`: revoke all auth sessions, revoke all auth methods, then
+ *   `softDeleteUserWithOffboarding`: end the team memberships (refused for a person made an owner
+ *   meanwhile), revoke all auth sessions, revoke all auth methods, then
  *   sequentially tombstone uploads + purge data-export rows + soft-delete the user (each step owns
  *   its per-user RLS transaction; no wrapping transaction since the steps span S3 + multiple domains
  *   and cannot be made atomic).
@@ -278,6 +279,7 @@ export class UserService {
         userInternalId: user.id,
       });
       if (ownedCount > 0) {
+        await this.clearDeletionStarted(public_id);
         throw new ConflictError('errors:userOwnsOrganizations');
       }
     }
@@ -298,6 +300,9 @@ export class UserService {
     // transaction (FORCE RLS keys writes on app.current_user_public_id), so a single wrapping transaction
     // is not feasible — but ordering matters for correctness:
     //
+    //   (0) end the team memberships → takes turns with an ownership transfer: a person made owner
+    //       since the check above is refused here, before anything of the account is revoked, and
+    //       nobody can hand them an organization afterwards (they are no member of it).
     //   (1) revoke sessions → kills any in-flight bearer immediately, so no concurrent request
     //       can race the purge steps below and create orphan PENDING rows (sec-U8).
     //   (2) revoke auth methods → no fresh login can re-mint a session.
@@ -305,8 +310,8 @@ export class UserService {
     //       deletion can no longer mint a session for the soon-to-be-deleted user (sec-U1).
     //   (4) purge data-exports + uploads → now that sessions/tokens are dead, no concurrent
     //       writer can re-introduce rows.
-    //   (4b) leave every organization: team memberships removed (seat counts reconciled), the
-    //       personal organization tombstoned, and the user's details erased from the webhook
+    //   (4b) leave every organization: a membership gained since (0) removed (seat counts
+    //       reconciled), the personal organization tombstoned, and the user's details erased from the webhook
     //       payloads of each — otherwise the memberships kept their seats and the account could
     //       never be purged (the personal organization references it).
     //   (5) softDelete → flip deleted_at; this is the final DB-state mutation.
@@ -314,6 +319,7 @@ export class UserService {
     //
     // If an early DB step fails, sessions and avatar must remain intact (deletion is retryable
     // from `deletion_started_at`); S3 avatar deletion only runs after soft-delete succeeds.
+    await this.endTeamMemberships({ offboarding, user });
     await offboarding.authSessionService.revokeAllSessions(public_id);
     await offboarding.authMethodService.revokeAllForUser(public_id);
     await offboarding.authMethodService.invalidateAllVerificationTokensForUser(public_id);
@@ -322,9 +328,7 @@ export class UserService {
       userInternalId: user.id,
       userPublicId: public_id,
     });
-    const departure = (await offboarding.tenancyDeparture?.removeAllForDepartingUser(user.id)) ?? {
-      organizationPublicIds: [],
-    };
+    const departure = await this.endTeamMemberships({ offboarding, user });
     await offboarding.tenancyDeparture?.offboardPersonalOrganization({
       userInternalId: user.id,
       userPublicId: public_id,
@@ -341,6 +345,31 @@ export class UserService {
     });
     if (!deleted) throw new NotFoundError('User');
     await this.clearAvatarStorage({ public_id, avatar_url: user.avatar_url });
+  }
+
+  /**
+   * Ends the person's team memberships for their account deletion; a refusal (they were made an
+   * owner meanwhile) takes the deletion mark back, so the account goes on as it was.
+   */
+  private async endTeamMemberships(options: {
+    offboarding: UserOffboardingDependencies;
+    user: { id: number; public_id: string };
+  }): Promise<{ organizationPublicIds: string[] }> {
+    const { offboarding, user } = options;
+    if (!offboarding.tenancyDeparture) return { organizationPublicIds: [] };
+    try {
+      return await offboarding.tenancyDeparture.removeAllForDepartingUser(user.id);
+    } catch (error) {
+      if (error instanceof ConflictError) await this.clearDeletionStarted(user.public_id);
+      throw error;
+    }
+  }
+
+  private async clearDeletionStarted(public_id: string): Promise<void> {
+    await withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
+      callback: () => this.repository.clearDeletionStarted(public_id),
+    });
   }
 
   // ── Cross-domain read/write (auth, audit, notify, tenancy) ───

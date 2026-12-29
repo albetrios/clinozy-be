@@ -95,6 +95,7 @@ const uniqueViolation = () => Object.assign(new Error('duplicate key'), { code: 
 
 describe('MembershipService — directory, restore, wired ports and setup reads', () => {
   const organizationService = {
+    lockOrganizationForOwnerChange: vi.fn().mockResolvedValue(undefined),
     requireOrganizationRecordByPublicId: vi.fn().mockResolvedValue(organization),
     requireOrganizationByPublicId: vi.fn().mockResolvedValue({ id: 1, public_id: 'org_public' }),
     resolveUserInternalIdByPublicId: vi.fn().mockResolvedValue(10),
@@ -105,6 +106,8 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
   const memberRoleService = {
     requireRoleRecordByPublicId: vi.fn().mockResolvedValue(role),
     requireRoleRecordForOrganization: vi.fn().mockResolvedValue(role),
+    requireRoleToGive: vi.fn().mockResolvedValue(role),
+    assertRolesLiveForRestore: vi.fn().mockResolvedValue(undefined),
     resolveRolePublicIdByInternalId: vi.fn().mockResolvedValue('role_public'),
     resolveRolePublicIdForOrganization: vi.fn().mockResolvedValue('role_public'),
   } as unknown as MemberRoleService;
@@ -252,6 +255,7 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
     vi.mocked(organizationService.resolveUserInternalIdByPublicId).mockResolvedValue(10);
     vi.mocked(organizationService.resolveUserPublicIdByInternalId).mockResolvedValue('user_public');
     vi.mocked(memberRoleService.requireRoleRecordForOrganization).mockResolvedValue(role as never);
+    vi.mocked(memberRoleService.requireRoleToGive).mockResolvedValue(role as never);
     vi.mocked(membershipRepository.findByPublicId).mockResolvedValue(membershipRow as never);
     vi.mocked(membershipRepository.findAnyByPublicId).mockResolvedValue(membershipRow as never);
     vi.mocked(membershipRepository.findDeletedByPublicId).mockResolvedValue(endedRow as never);

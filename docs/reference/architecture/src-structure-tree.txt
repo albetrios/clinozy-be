@@ -1588,6 +1588,7 @@ src/
     │   │   │   │   │       ├── worker/
     │   │   │   │   │       │   └── notification-retention.worker.unit.test.ts
     │   │   │   │   │       └── membership-invitation.event-handlers.unit.test.ts
+    │   │   │   │   │   ├── notification-decision.util.unit.test.ts
     │   │   │   │   │   ├── notification-dispatch.service.unit.test.ts
     │   │   │   │   │   ├── notification-email-content.unit.test.ts
     │   │   │   │   │   ├── notification-email-idempotency.unit.test.ts
@@ -1620,6 +1621,7 @@ src/
     │   │   │   │   ├── notification-retention.worker.ts
     │   │   │   │   └── notification.worker.ts
     │   │   │   ├── notification-action-url.util.ts
+    │   │   │   ├── notification-decision.util.ts
     │   │   │   ├── notification-dispatch.service.ts
     │   │   │   ├── notification-unread-count.cache.ts
     │   │   │   ├── notification.controller.ts
@@ -1830,7 +1832,9 @@ src/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
     │   │   │   │   │   ├── membership-lifecycle-guards.integration.test.ts
+    │   │   │   │   │   ├── membership-owner-and-role-repair.integration.test.ts
     │   │   │   │   │   ├── membership-ownership-transfer.integration.test.ts
+    │   │   │   │   │   ├── membership-taking-turns.integration.test.ts
     │   │   │   │   │   └── membership.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── events/

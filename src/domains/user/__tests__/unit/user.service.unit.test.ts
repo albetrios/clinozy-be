@@ -110,6 +110,7 @@ describe('UserService', () => {
     insertOAuthUser: vi.fn().mockResolvedValue(userRow),
     softDelete: vi.fn().mockResolvedValue(userRow),
     markDeletionStarted: vi.fn().mockResolvedValue(userRow),
+    clearDeletionStarted: vi.fn().mockResolvedValue(undefined),
     findMany: vi.fn().mockResolvedValue({
       items: [userRow],
       total: null,

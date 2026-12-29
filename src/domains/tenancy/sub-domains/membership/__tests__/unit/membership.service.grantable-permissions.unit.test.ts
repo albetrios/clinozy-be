@@ -69,13 +69,14 @@ describe('MembershipService.create — grantable-permissions guard (sec-T1)', ()
   const membershipRow = membershipRowFixture({ status: 'invited', joined_at: null });
 
   const organizationService = {
+    lockOrganizationForOwnerChange: vi.fn().mockResolvedValue(undefined),
     requireOrganizationRecordByPublicId: vi.fn().mockResolvedValue(organization),
     resolveUserInternalIdByPublicId: vi.fn().mockResolvedValue(10),
     resolveUserPublicIdByInternalId: vi.fn().mockResolvedValue('user_public'),
   } as unknown as OrganizationService;
 
   const memberRoleService = {
-    requireRoleRecordForOrganization: vi.fn().mockResolvedValue(adminRole),
+    requireRoleToGive: vi.fn().mockResolvedValue(adminRole),
     resolveRolePublicIdByInternalId: vi.fn().mockResolvedValue('role_public_admin'),
   } as unknown as MemberRoleService;
 
@@ -153,9 +154,7 @@ describe('MembershipService.create — grantable-permissions guard (sec-T1)', ()
       organization as never,
     );
     vi.mocked(organizationService.resolveUserInternalIdByPublicId).mockResolvedValue(10);
-    vi.mocked(memberRoleService.requireRoleRecordForOrganization).mockResolvedValue(
-      adminRole as never,
-    );
+    vi.mocked(memberRoleService.requireRoleToGive).mockResolvedValue(adminRole as never);
     vi.mocked(memberRolePermissionService.listPermissionCodesForRole).mockResolvedValue(
       adminPermissionCodes,
     );
