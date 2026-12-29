@@ -37,7 +37,7 @@ One code set (launch T8): `membership:read|create|update|delete`; every `POST` t
 | `GET /tenancy/organization/memberships/{membership_id}` | `membership:read` | live or ended (D58) |
 | `PATCH /tenancy/organization/memberships/{membership_id}` | `membership:update` | live: `status` `active` ↔ `suspended` (T10), `role_ids`, profile; ended: `display_name` only (K6, D58); `expected_updated_at` (T14) |
 | `DELETE /tenancy/organization/memberships/{membership_id}?reason=&note=` | `membership:delete` | soft delete with `delete_reason` (+ `delete_note` for `other`) |
-| `POST /tenancy/organization/memberships/{membership_id}/restore` | `membership:delete` | undo a manager's removal; 409 when live, rejoined or no seat, and `membership_not_restorable` when the person left, deleted their account or declined, or the invite expired or was revoked; 403 when the roles hold a code you lack; API keys stay revoked |
+| `POST /tenancy/organization/memberships/{membership_id}/restore` | `membership:delete` | undo a manager's removal; 409 when live, rejoined or no seat, and `membership_not_restorable` when the person left, deleted their account or declined, or the invite expired or was revoked, and `membership_role_deleted` when a role they held is deleted; 403 when the roles hold a code you lack; API keys stay revoked |
 | `GET /tenancy/organization/memberships/{membership_id}/permissions` | `membership:read` | `{ permission_codes }` — every code of every role held (T15) |
 | `DELETE /tenancy/organization/memberships/{membership_id}/invitation` | `membership:delete` | revoke the pending invite; the invited membership ends (`not_needed`); role ordering as for a removal |
 | `POST /tenancy/organization/memberships/{membership_id}/invitation/resend` | `membership:update` | new token and expiry, an expired invite too (T11); returns the invitation (+ the dev-only `debug_invitation_token`, ROUTE #164) |
@@ -75,13 +75,26 @@ from the row; other rows have `invitation: null`. Status values are lowercase (T
   `former_owner_role_id`, never the Owner role), in one transaction; both permission caches are
   purged after commit (B2-1). The owner is written only while the caller still owns the organization,
   so of two transfers sent at once one lands and the other is 403 `errors:onlyOwnerCanTransfer`.
+- **The owner is always an active member**: a transfer and every write that takes a member's access
+  away — suspend, remove, leave, an account deleted, the seat check after a downgrade — hold the
+  organization's row first (`lockOrganizationForOwnerChange`), then read the owner. Of two sent at
+  once the second is refused. A guard inside one statement is not enough: after waiting for a row
+  Postgres re-reads that row only, and every other table as it was before the wait. Nor is anybody
+  made an owner once their account deletion has started: a transfer and a new organization take the
+  person's ownership lock and read the mark (`holdForNewOwner`), and the deletion counts what they own
+  and sets the mark under the same lock.
+- **A live member never holds a deleted role**: giving a role (invite, change, restore, the former
+  owner's at a transfer) holds it `FOR SHARE`, deleting it holds it `FOR UPDATE` before looking for
+  members — see [member-roles](../member-roles/member-roles.overview.md).
 - **Nothing else gives the Owner role**: naming it in an invitation's or a role change's `role_ids`,
   as the main or an extra role, is a 400 on `role_ids` — also for the owner, who holds every code the
   grant guard asks for. Only the owner's own row keeps it.
 - **A refused add provisions nothing**: the team, role, grant and seat checks run before the
   invitee's login is found or created, and again inside the write (B2-7).
 - **Restore is a manager's undo only**: it runs role ordering and the grant guard over the roles it
-  brings back (B2-2) and refuses an end only the person can undo (B2-6).
+  brings back (B2-2), refuses an end only the person can undo (B2-6), and a role deleted since (the
+  message names it): the role is brought back first, or the person is invited again with another
+  role, which gives them the same membership (K7). `role_ids` never carries a deleted role.
 - **Accept is gated on proven email control**: the accept route requires authentication, an email
   **matching** the invitee, **and a verified email** (`403 errors:invitationRequiresVerifiedEmail`
   otherwise). This stops a forwarded invite token from joining the organization.

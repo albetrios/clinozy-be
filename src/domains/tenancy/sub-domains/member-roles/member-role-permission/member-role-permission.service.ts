@@ -168,9 +168,10 @@ export class MemberRolePermissionService {
         if (!organization) throw new NotFoundError('Organization');
         // The lock comes before the current codes are read, so a save that waited sees what the save
         // before it wrote; a role deleted meanwhile is no longer found.
-        const role = await this.memberRoleRepository.findByPublicIdForUpdate(
+        const role = await this.memberRoleRepository.findByPublicId(
           role_public_id,
           organization.id,
+          { lock: 'update' },
         );
         if (!role) throw new NotFoundError('Role');
         // Launch RC-6 (D40, D81 (4)): a locked role's access is fixed — Owner and Admin are locked.

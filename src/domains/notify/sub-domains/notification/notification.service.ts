@@ -6,6 +6,13 @@ import {
 } from '@/infrastructure/database/contexts/database-context.js';
 import { PAGINATION } from '@/shared/constants/pagination.constants.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
+import {
+  NOTIFICATION_CHANNELS,
+  NOTIFICATION_TYPES,
+  type NotificationChannel,
+  type NotificationType,
+} from '@/shared/constants/notification.constants.js';
+import { decideNotificationChannel } from './notification-decision.util.js';
 import type { NotificationRepository } from './notification.repository.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import {
@@ -27,6 +34,26 @@ export interface NotificationListServiceOptions {
   after?: string;
   limit?: number;
   include_total?: boolean;
+}
+
+/**
+ * One notification switch as {@link NotificationService.describeSwitches} answers it.
+ *
+ * @remarks
+ * - **Algorithm:** none — a value shape, one per type and channel.
+ * - **Failure modes:** none.
+ * - **Side effects:** none.
+ * - **Notes:** `is_enabled` is what happens, `is_saved` what the person did about it.
+ */
+export interface NotificationSwitch {
+  notification_type: NotificationType;
+  channel: NotificationChannel;
+  /** Whether it is sent (`WEB_PUSH`: whether the website may show it) in the open organization. */
+  is_enabled: boolean;
+  /** Whether the person made a choice of their own. */
+  is_saved: boolean;
+  /** Whether a choice changes nothing: always sent, forced or muted by the organization, or never sent. */
+  is_locked: boolean;
 }
 
 /**
@@ -98,6 +125,47 @@ export class NotificationService {
           scope.organizationPublicId ?? null,
         ),
     });
+  }
+
+  /**
+   * What a person's notification switches show: for every type and channel, whether it is sent in
+   * the open organization, whether the person chose, and whether a choice could change it.
+   *
+   * @remarks
+   * - **Algorithm:** the organization's live rules (one read; none without an organization), then
+   *   {@link decideNotificationChannel} — the rule the dispatch sends by — per type and channel.
+   * - **Failure modes:** none beyond the query.
+   * - **Side effects:** none. Runs in the CALLER's database context: the user domain asks it beside
+   *   its own read of the stored choices.
+   */
+  async describeSwitches(options: {
+    organizationPublicId: string | undefined;
+    choices: readonly { notification_type: string; channel: string; is_enabled: boolean }[];
+  }): Promise<NotificationSwitch[]> {
+    const rules =
+      options.organizationPublicId === undefined
+        ? []
+        : await this.repository.listAllOrganizationNotificationRules(options.organizationPublicId);
+    return NOTIFICATION_TYPES.flatMap((type) =>
+      NOTIFICATION_CHANNELS.map((channel) => {
+        const isThisSwitch = (row: { notification_type: string; channel: string }) =>
+          row.notification_type === type && row.channel === channel;
+        const choice = options.choices.find(isThisSwitch);
+        const decision = decideNotificationChannel({
+          type,
+          channel,
+          choice: choice?.is_enabled,
+          rule: rules.find(isThisSwitch),
+        });
+        return {
+          notification_type: type,
+          channel,
+          is_enabled: decision.isEnabled,
+          is_saved: choice !== undefined,
+          is_locked: decision.isLocked,
+        };
+      }),
+    );
   }
 
   /** Lists notification metadata for a GDPR data-export bundle (capped by caller). */

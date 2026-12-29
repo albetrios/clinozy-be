@@ -301,7 +301,7 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Get my notification preferences',
         description:
-          "Returns the authenticated user's notification preferences per type and channel.",
+          'Returns every notification type and channel with what happens for the authenticated user in the open organization: `is_enabled` says whether it is sent (`WEB_PUSH`: whether the website may show it on the desktop), `is_saved` whether the user chose it, `is_locked` whether a choice changes nothing (always sent, forced or muted by the organization, or never sent).',
         tags: ['Notification Preferences'],
       },
     },
@@ -318,7 +318,7 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Replace notification preferences',
         description:
-          'Replaces all notification preferences for the authenticated user. Sends a complete set of preferences.',
+          'Replaces all saved choices of the authenticated user: a type and channel left out goes back to its default. A switch locked in the open organization keeps its saved choice, whatever the body says. Answers every type and channel, as the GET does.',
         tags: ['Notification Preferences'],
         body: PutNotificationPreferencesDto,
       },

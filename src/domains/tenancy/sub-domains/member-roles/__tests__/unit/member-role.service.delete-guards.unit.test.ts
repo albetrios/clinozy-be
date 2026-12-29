@@ -98,7 +98,7 @@ describe('MemberRoleService.delete — sec-T3 guards (route-audit C2 atomic)', (
   } as unknown as OrganizationService;
 
   const memberRoleRepository = {
-    findByPublicIdForUpdate: vi.fn(),
+    findByPublicId: vi.fn(),
     softDeleteIfNoActiveMembers: vi.fn(),
   } as unknown as MemberRoleRepository;
 
@@ -122,7 +122,7 @@ describe('MemberRoleService.delete — sec-T3 guards (route-audit C2 atomic)', (
   });
 
   it('refuses to delete a system role with ForbiddenError (is_system guard fires first)', async () => {
-    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue(systemRole as never);
+    vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValue(systemRole as never);
 
     await expect(
       service.delete({
@@ -138,9 +138,7 @@ describe('MemberRoleService.delete — sec-T3 guards (route-audit C2 atomic)', (
   });
 
   it('refuses to delete a non-system role that has active members (ConflictError)', async () => {
-    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue(
-      customRoleAssigned as never,
-    );
+    vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValue(customRoleAssigned as never);
     // Atomic guard matches zero rows because active members remain.
     vi.mocked(memberRoleRepository.softDeleteIfNoActiveMembers).mockResolvedValue(null as never);
 
@@ -157,9 +155,7 @@ describe('MemberRoleService.delete — sec-T3 guards (route-audit C2 atomic)', (
   });
 
   it('allows deletion of an unused non-system role (control case — happy path)', async () => {
-    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue(
-      customRoleEmpty as never,
-    );
+    vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValue(customRoleEmpty as never);
 
     await expect(
       service.delete({
@@ -179,7 +175,7 @@ describe('MemberRoleService.delete — sec-T3 guards (route-audit C2 atomic)', (
   });
 
   it('throws NotFoundError when the role does not exist (guarded delete is skipped)', async () => {
-    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue(null);
+    vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValue(null);
 
     await expect(
       service.delete({

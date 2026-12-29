@@ -53,7 +53,6 @@ describe('MemberRolePermissionService', () => {
 
   const memberRoleRepository = {
     findByPublicId: vi.fn(),
-    findByPublicIdForUpdate: vi.fn(),
   } as unknown as MemberRoleRepository;
 
   const memberRolePermissionRepository = {
@@ -98,10 +97,6 @@ describe('MemberRolePermissionService', () => {
       owner_user_id: 11,
     } as never);
     vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValue({
-      id: 2,
-      public_id: 'role_public',
-    } as never);
-    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue({
       id: 2,
       public_id: 'role_public',
     } as never);
@@ -182,7 +177,7 @@ describe('MemberRolePermissionService', () => {
     });
 
     it('throws NotFoundError when the role does not exist in the organization', async () => {
-      vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValueOnce(null as never);
+      vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValueOnce(null as never);
 
       await expect(
         service.put({
@@ -346,9 +341,11 @@ describe('MemberRolePermissionService', () => {
           created_by_user_public_id: 'admin_public',
         });
 
-        expect(memberRoleRepository.findByPublicIdForUpdate).toHaveBeenCalledWith('role_public', 1);
+        expect(memberRoleRepository.findByPublicId).toHaveBeenCalledWith('role_public', 1, {
+          lock: 'update',
+        });
         expect(
-          vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mock.invocationCallOrder[0],
+          vi.mocked(memberRoleRepository.findByPublicId).mock.invocationCallOrder[0],
         ).toBeLessThan(
           vi.mocked(memberRolePermissionRepository.findByRoleId).mock.invocationCallOrder[0]!,
         );
@@ -412,7 +409,7 @@ describe('MemberRolePermissionService', () => {
     });
 
     it('refuses a locked role with role_locked', async () => {
-      vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValueOnce({
+      vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValueOnce({
         id: 2,
         public_id: 'role_public',
         is_locked: true,
@@ -425,7 +422,7 @@ describe('MemberRolePermissionService', () => {
     });
 
     it('answers NotFoundError for a role that is gone', async () => {
-      vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValueOnce(null);
+      vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValueOnce(null);
 
       await expect(patch({ add_permission_codes: ['audit:read'] })).rejects.toBeInstanceOf(
         NotFoundError,

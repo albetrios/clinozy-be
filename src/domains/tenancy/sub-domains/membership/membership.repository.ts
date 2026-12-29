@@ -903,11 +903,15 @@ export class MembershipRepository {
    * Undoes a soft delete: clears `deleted_at` and the removal reason and note. Throws a Postgres
    * unique violation when the person already holds a live membership again
    * (`idx_memberships_user_org_unique`) — the caller maps it to a 409.
+   *
+   * `ended_at` is the end the caller checked: a person invited back and removed again meanwhile has a
+   * later one, with other roles perhaps, and then nothing matches and nothing is brought back.
    */
   async restore(
     public_id: string,
     organization_id: number,
     updated_by_user_id: number | null,
+    ended_at: Date,
   ): Promise<MembershipRow | null> {
     const rows = await getRequestDatabase()
       .update(memberships)
@@ -923,6 +927,8 @@ export class MembershipRepository {
           eq(memberships.public_id, public_id),
           eq(memberships.organization_id, organization_id),
           isNotNull(memberships.deleted_at),
+          // A `Date` holds milliseconds, the column microseconds.
+          sql`date_trunc('milliseconds', ${memberships.deleted_at}) = ${ended_at.toISOString()}::timestamptz`,
         ),
       )
       .returning();

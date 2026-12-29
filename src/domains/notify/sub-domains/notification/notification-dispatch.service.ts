@@ -5,15 +5,15 @@ import type {
   NotificationRepository,
   OrganizationNotificationRuleRow,
 } from '@/domains/notify/sub-domains/notification/notification.repository.js';
+import { decideNotificationChannel } from '@/domains/notify/sub-domains/notification/notification-decision.util.js';
 import { buildNotificationEmailHtml } from '@/domains/notify/sub-domains/notification/workers/notification-email-content.js';
 import { withSavepoint } from '@/infrastructure/database/transaction.js';
 import { buildMailCategoryTag, isMailConfigured } from '@/infrastructure/mail/mail.service.js';
 import { recordOutboxEmail } from '@/infrastructure/mail/queues/mail.queue.js';
 import type { SupportedLanguage } from '@/shared/constants/i18n.constants.js';
-import {
-  isAlwaysSentNotificationType,
-  type NotificationChannel,
-  type NotificationType,
+import type {
+  NotificationChannel,
+  NotificationType,
 } from '@/shared/constants/notification.constants.js';
 import { ConfigurationError, NotFoundError } from '@/shared/errors/index.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
@@ -23,7 +23,8 @@ import { logger } from '@/shared/utils/infrastructure/logger.util.js';
  * `data.channels`, which the notification worker reads.
  *
  * @remarks
- * `SMS` and `WEB_PUSH` are saved choices only — nothing sends them — so an emitter cannot offer them.
+ * `SMS` is never sent, and a `WEB_PUSH` choice is read by the website, which shows the inbox's new
+ * notices on the person's desktop — so an emitter can offer neither.
  */
 export type NotificationDeliveryChannel = 'in_app' | 'email';
 
@@ -119,12 +120,7 @@ interface RecipientChannels {
   email: boolean;
 }
 
-/**
- * The channels one recipient gets. Each channel the emitter offers is decided in this order: the
- * organization's live mute silences it; an always-sent type (`security.alert`, `system.*`) goes out;
- * the rule's `is_mandatory` sends it; the person's stored choice — on or off — decides; with none,
- * the rule's `default_enabled` decides when a rule exists; else it goes out.
- */
+/** The channels one recipient gets of those offered, each by {@link decideNotificationChannel}. */
 function decideRecipientChannels({
   offered,
   type,
@@ -136,13 +132,13 @@ function decideRecipientChannels({
   choices: readonly NotificationChoiceRow[];
   rulesByChannel: ReadonlyMap<string, OrganizationNotificationRuleRow>;
 }): RecipientChannels {
-  const isOn = (channel: NotificationChannel): boolean => {
-    const rule = rulesByChannel.get(channel);
-    if (rule?.is_muted) return false;
-    if (isAlwaysSentNotificationType(type) || rule?.is_mandatory) return true;
-    const choice = choices.find((stored) => stored.channel === channel);
-    return choice?.is_enabled ?? rule?.default_enabled ?? true;
-  };
+  const isOn = (channel: NotificationChannel): boolean =>
+    decideNotificationChannel({
+      type,
+      channel,
+      choice: choices.find((stored) => stored.channel === channel)?.is_enabled,
+      rule: rulesByChannel.get(channel),
+    }).isEnabled;
   return {
     inApp: offered.includes('in_app') && isOn('IN_APP'),
     email: offered.includes('email') && isOn('EMAIL'),

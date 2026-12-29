@@ -20,7 +20,7 @@ const MEMBER_ROLE_PERMISSION_MAX_ROWS_PER_ROLE = 256;
  * set semantics: it deletes every existing row for the role before inserting
  * the new set, so callers should pass the full desired permission list. {@link add} and
  * {@link remove} touch only the codes they are given. A caller changing an existing role holds the
- * role's row lock first (`MemberRoleRepository.findByPublicIdForUpdate`), so two saves of one
+ * role's row lock first (`MemberRoleRepository.findByPublicId` with `lock: 'update'`), so two saves of one
  * role never interleave.
  *
  * @remarks

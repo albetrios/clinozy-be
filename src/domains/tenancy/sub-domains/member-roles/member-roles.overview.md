@@ -44,6 +44,6 @@ stateDiagram-v2
 
 ## Failure modes
 
-- **Deleting a role someone holds** (any status) → 409; reassign the members first.
+- **Deleting a role someone holds** (any status) → 409; reassign the members first. Giving a role and deleting it take turns on the role's row (`requireRoleToGive` reads it `FOR SHARE`, the delete `FOR UPDATE`): of the two sent at once, either the delete is this 409 or the role is a 400 on `role_ids`.
 - **Granting a permission constant that doesn't exist** → 400.
 - **Concurrent role-permission writes** → they run one after the other on the role's row lock: a `PATCH` changes only the codes it names, a `PUT` replaces what the save before it left, and a role deleted meanwhile is a 404; the organization permission cache version is bumped so every affected member re-resolves.

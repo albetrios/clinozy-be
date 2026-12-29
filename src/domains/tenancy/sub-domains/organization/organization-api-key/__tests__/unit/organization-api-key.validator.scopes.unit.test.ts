@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { validateCreateOrganizationApiKey } from '@/domains/tenancy/sub-domains/organization/organization-api-key/organization-api-key.validator.js';
+import { SYSTEM_PERMISSIONS } from '@/domains/tenancy/sub-domains/permission/seed/permission.reference.seed.js';
+import { PERMISSION_CODES_MAX } from '@/domains/tenancy/tenancy.permissions.js';
 import { ValidationError } from '@/shared/errors/index.js';
 
 const baseValidPayload = {
@@ -28,17 +30,18 @@ describe('organization-api-key.validator scope edges', () => {
     ).toThrow(ValidationError);
   });
 
-  it('rejects more than 50 scopes (the cap is on what is sent)', () => {
-    const scopes = Array.from({ length: 51 }, (_, index) => `scope:${index}`);
+  it('rejects more codes than one request may name (the cap is on what is sent)', () => {
+    const scopes = Array.from({ length: PERMISSION_CODES_MAX + 1 }, (_, index) => `scope:${index}`);
     expect(() => validateCreateOrganizationApiKey({ ...baseValidPayload, scopes })).toThrow(
       ValidationError,
     );
   });
 
-  it('accepts exactly 50 scopes', () => {
-    const scopes = Array.from({ length: 50 }, (_, index) => `scope:${index}`);
-    expect(validateCreateOrganizationApiKey({ ...baseValidPayload, scopes }).scopes).toHaveLength(
-      50,
+  it('accepts every permission of the catalog in one key, as the form offers them (lane ten, bug 16)', () => {
+    const scopes = SYSTEM_PERMISSIONS.map((permission) => permission.code);
+    expect(scopes.length).toBeGreaterThan(50);
+    expect(validateCreateOrganizationApiKey({ ...baseValidPayload, scopes }).scopes).toEqual(
+      scopes,
     );
   });
 

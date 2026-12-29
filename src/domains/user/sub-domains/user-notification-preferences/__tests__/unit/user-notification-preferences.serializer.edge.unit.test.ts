@@ -5,7 +5,7 @@ import {
 } from '@/domains/user/sub-domains/user-notification-preferences/user-notification-preferences.serializer.js';
 
 // sec-T finding #17: the serializer is now a strip-only allowlist that emits
-// `(notification_type, channel, is_enabled)`. The bigserial `id` and bigint
+// `(notification_type, channel, is_enabled, is_saved, is_locked)`. The bigserial `id` and bigint
 // `organization_id` were dropped — preferences are addressed by
 // `(notification_type, channel)`, the PUT endpoint replaces the full set, and
 // no client needs a stable row id. The fixtures retain the wider input shape
@@ -17,6 +17,8 @@ function makeRow(overrides: Record<string, unknown> = {}) {
     channel: 'email',
     organization_id: null,
     is_enabled: true,
+    is_saved: true,
+    is_locked: false,
     ...overrides,
   } as never;
 }
@@ -29,6 +31,8 @@ describe('user-notification-preferences.serializer edge cases', () => {
       notification_type: 'security.alert',
       channel: 'email',
       is_enabled: true,
+      is_saved: true,
+      is_locked: false,
     });
     // Belt-and-braces: even when the input row carries a value, neither key
     // appears on the output.

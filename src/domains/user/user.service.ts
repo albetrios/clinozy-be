@@ -271,19 +271,23 @@ export class UserService {
     // route-audit-#2 follow-up: refuse to delete a user who still owns organizations — the organization (and
     // its members + active subscription) would be orphaned at a tombstoned owner. The user must
     // transfer ownership (or delete the organization, which now cancels its subscription) first. Checked
-    // before markDeletionStarted so a blocked delete leaves no half-state.
-    if (offboarding.organizationOwnership) {
-      const ownedCount = await offboarding.organizationOwnership.countOrganizationsOwnedByUser({
-        userPublicId: user.public_id,
-        userInternalId: user.id,
-      });
-      if (ownedCount > 0) {
-        throw new ConflictError('errors:userOwnsOrganizations');
-      }
-    }
+    // before markDeletionStarted so a blocked delete leaves no half-state — and in ONE unit with it:
+    // the count holds the person's ownership lock until the mark commits, and whoever makes them an
+    // owner takes the same lock and then reads the mark. So they are either counted here, or refused
+    // there; no organization is left with an owner whose account is going (lane ten, bug 13).
     const marked = await withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
-      callback: () => this.repository.markDeletionStarted(public_id),
+      callback: async () => {
+        const ownedCount =
+          (await offboarding.organizationOwnership?.countOrganizationsOwnedByUser({
+            userPublicId: user.public_id,
+            userInternalId: user.id,
+          })) ?? 0;
+        if (ownedCount > 0) {
+          throw new ConflictError('errors:userOwnsOrganizations');
+        }
+        return this.repository.markDeletionStarted(public_id);
+      },
     });
     if (!marked) {
       const current = await withAppDatabaseContext({

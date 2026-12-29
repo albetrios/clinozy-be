@@ -3,7 +3,7 @@ import {
   type CursorTimestampRow,
   cursorTimestampSelection,
 } from '@/shared/utils/http/pagination.util.js';
-import { getTableColumns, and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { getTableColumns, and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   databaseNowTimestamp,
   databaseUpdatedAtTimestamp,
@@ -193,8 +193,22 @@ export class MemberRoleRepository {
     return rows[0]?.member_count ?? 0;
   }
 
-  async findByPublicId(public_id: string, organization_id: number): Promise<MemberRoleRow | null> {
-    const rows = await getRequestDatabase()
+  /**
+   * A live role of the organization by public id, or null.
+   *
+   * @remarks
+   * `lock` holds the role until the transaction ends, so giving a role and deleting it take turns:
+   * `share` to give it (two people given one role never wait for each other), `update` to delete it,
+   * taken before the members are looked up, and to save its permissions, so saves of one role run one
+   * after the other. Whichever comes second waits, then reads what the first left — a role deleted
+   * meanwhile is null here.
+   */
+  async findByPublicId(
+    public_id: string,
+    organization_id: number,
+    options: { lock?: 'share' | 'update' } = {},
+  ): Promise<MemberRoleRow | null> {
+    const query = getRequestDatabase()
       .select()
       .from(roles)
       .where(
@@ -205,38 +219,26 @@ export class MemberRoleRepository {
         ),
       )
       .limit(1);
+    const rows = await (options.lock === undefined ? query : query.for(options.lock));
     return (rows[0] ?? null) as MemberRoleRow | null;
   }
 
   /**
-   * Like {@link findByPublicId} but takes the role's row `FOR UPDATE`, so saves of one role's
-   * permissions run one after the other.
-   *
-   * @remarks
-   * - **Algorithm:** must run inside the organization transaction opened by
-   *   `withAppDatabaseContext`; the lock is held until that transaction ends. A save that waited
-   *   re-checks the row, so a role deleted meanwhile is `null`, and its next read sees the codes
-   *   the save before it wrote.
-   * - **Failure modes:** none beyond Postgres errors; returns `null` when absent.
-   * - **Side effects:** a row lock — a rename, a delete or a new membership on the role waits for it.
+   * The names of the deleted roles among `role_ids`, holding every one of them `FOR SHARE` until the
+   * transaction ends — for bringing a member back with the roles they held.
    */
-  async findByPublicIdForUpdate(
-    public_id: string,
+  async listDeletedNamesForShare(
+    role_ids: readonly number[],
     organization_id: number,
-  ): Promise<MemberRoleRow | null> {
+  ): Promise<string[]> {
+    if (role_ids.length === 0) return [];
     const rows = await getRequestDatabase()
-      .select()
+      .select({ name: roles.name, deleted_at: roles.deleted_at })
       .from(roles)
-      .where(
-        and(
-          eq(roles.public_id, public_id),
-          eq(roles.organization_id, organization_id),
-          isNull(roles.deleted_at),
-        ),
-      )
-      .limit(1)
-      .for('update');
-    return (rows[0] ?? null) as MemberRoleRow | null;
+      .where(and(inArray(roles.id, [...role_ids]), eq(roles.organization_id, organization_id)))
+      .orderBy(asc(roles.id))
+      .for('share');
+    return rows.filter((row) => row.deleted_at !== null).map((row) => row.name);
   }
 
   /**
@@ -329,14 +331,15 @@ export class MemberRoleRepository {
   }
 
   /**
-   * Soft-deletes a role, with why (T12), ONLY if no live member holds it (any status), in ONE
-   * statement.
+   * Soft-deletes a role, with why (T12), ONLY if no live member holds it (any status).
    *
    * @remarks
-   * A `NOT EXISTS` over `memberships` is folded into the delete's WHERE so a concurrent
-   * member-assignment cannot slip between a separate count and the delete and leave a member pointing
-   * at a `deleted_at` role — which the permission-resolution join (`roles.deleted_at IS NULL`) would
-   * then silently strip of all permissions (route-audit C2). Returns the deleted row, or `null` when
+   * The caller holds the role's row first (`findByPublicId` with `lock: 'update'`): a member being
+   * given the role holds it `FOR SHARE`, so this statement starts after that write and its
+   * `NOT EXISTS` over `memberships` sees it. Without the lock the statement would wait for the row and
+   * still read the members from before, leaving one on a `deleted_at` role — which the
+   * permission-resolution join (`roles.deleted_at IS NULL`) silently strips of all permissions
+   * (route-audit C2, lane ten bug 15). Returns the deleted row, or `null` when
    * the role is missing/already-deleted OR still has active members; the caller distinguishes the
    * latter via a prior existence check.
    */

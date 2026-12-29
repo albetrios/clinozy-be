@@ -164,6 +164,50 @@ export class MemberRoleService {
   }
 
   /**
+   * The role to give a member, held until the unit of work ends so it cannot be deleted meanwhile.
+   *
+   * @remarks
+   * - **Algorithm:** reads the live role `FOR SHARE`; a delete of it waits for this write, and this
+   *   read waits for a delete that came first.
+   * - **Failure modes:** `NotFoundError('Role')` for an unknown role or one deleted a moment before.
+   * - **Side effects:** the row lock. MUST run inside the organization's context.
+   */
+  async requireRoleToGive(options: {
+    organization_id: number;
+    role_public_id: string;
+  }): Promise<MemberRoleRow> {
+    const role = await this.memberRoleRepository.findByPublicId(
+      options.role_public_id,
+      options.organization_id,
+      { lock: 'share' },
+    );
+    if (!role) throw new NotFoundError('Role');
+    return role;
+  }
+
+  /**
+   * Refuses to bring a member back while a role they held is deleted, and holds the roles until the
+   * unit of work ends so none is deleted meanwhile.
+   *
+   * @remarks
+   * - **Failure modes:** `ConflictError` (`membership_role_deleted`) naming the deleted roles.
+   * - **Side effects:** a `FOR SHARE` lock on each role. MUST run inside the organization's context.
+   */
+  async assertRolesLiveForRestore(options: {
+    organization_id: number;
+    role_ids: readonly number[];
+  }): Promise<void> {
+    const deletedNames = await this.memberRoleRepository.listDeletedNamesForShare(
+      options.role_ids,
+      options.organization_id,
+    );
+    if (deletedNames.length === 0) return;
+    throw new ConflictError('errors:membershipRoleDeleted', {
+      roles: deletedNames.join(', '),
+    }).withReason('membership_role_deleted');
+  }
+
+  /**
    * The organization's live system role with this name, or null when it has none — the Admin role
    * a former owner moves to on an ownership transfer. MUST run inside the organization's context.
    */
@@ -489,11 +533,12 @@ export class MemberRoleService {
           await this.organizationService.requireOrganizationRecordByPublicId(
             organization_public_id,
           );
-        // Locked first, so a delete that waited for a save of the role's permissions looks for members
-        // after it, not as they were before the wait.
-        const role = await this.memberRoleRepository.findByPublicIdForUpdate(
+        // Held before the members are looked up: a member being given this role, and a save of its
+        // permissions, finish first.
+        const role = await this.memberRoleRepository.findByPublicId(
           role_public_id,
           organization.id,
+          { lock: 'update' },
         );
         if (!role) throw new NotFoundError('Role');
         if (role.is_system) {
@@ -501,12 +546,9 @@ export class MemberRoleService {
         }
         const userId =
           await this.organizationService.resolveUserInternalIdByPublicId(deleted_by_user_public_id);
-        // Atomic guarded delete: the "no live members?" check and the soft-delete run in ONE
-        // statement (a NOT EXISTS over memberships), so a concurrent member-assignment to this role
-        // cannot interleave a separate count and the delete and leave a member on a deleted role —
-        // which permission resolution would then silently strip of all permissions (route-audit C2).
-        // `role` was found above, so a zero-row result means members remain (or a concurrent
-        // delete) → surface the actionable conflict rather than NotFound.
+        // The role is held, so nobody can be given it between this statement's "no live members?"
+        // and its write (route-audit C2). `role` was found above, so a zero-row result means members
+        // remain → surface the actionable conflict rather than NotFound.
         const deleted = await this.memberRoleRepository.softDeleteIfNoActiveMembers(
           role_public_id,
           organization.id,

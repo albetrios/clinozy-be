@@ -305,6 +305,7 @@
   "membershipAlreadyExists": "Este usuario ya es miembro de la organización",
   "membershipNotDeleted": "Este miembro no ha sido eliminado",
   "membershipNotRestorable": "Este miembro se fue, eliminó su cuenta, o rechazó o dejó caducar su invitación — invítalo de nuevo",
+  "membershipRoleDeleted": "Esta persona tenía un rol que se eliminó: {{roles}} — recupera primero el rol o vuelve a invitar a la persona con otro",
   "roleLocked": "El acceso de este rol es fijo y no se puede cambiar",
   "webhookUrlExists": "Ya existe un webhook para \"{{url}}\" en esta organización",
   "webhookMaxReached": "Se alcanzó el número máximo de webhooks ({{max}}) para esta organización. Elimina un webhook existente antes de agregar otro.",

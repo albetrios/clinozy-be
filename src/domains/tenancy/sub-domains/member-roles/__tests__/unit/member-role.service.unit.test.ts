@@ -69,7 +69,6 @@ describe('MemberRoleService', () => {
       .fn()
       .mockResolvedValue({ items: [roleRow], has_more: false, next_cursor: null }),
     findByPublicId: vi.fn().mockResolvedValue(roleRow),
-    findByPublicIdForUpdate: vi.fn().mockResolvedValue(roleRow),
     findByInternalId: vi.fn().mockResolvedValue(roleRow),
     // sec-r5-followup-ratelimit-dos-2: create() now consults this guard
     // before insert. Default to 0 so the lifecycle tests still reach create;
@@ -112,7 +111,6 @@ describe('MemberRoleService', () => {
     );
     vi.mocked(organizationService.resolveUserInternalIdByPublicId).mockResolvedValue(5);
     vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValue(roleRow as never);
-    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue(roleRow as never);
     vi.mocked(memberRoleRepository.findByInternalId).mockResolvedValue(roleRow as never);
     vi.mocked(memberRoleRepository.update).mockResolvedValue(roleRow as never);
     vi.mocked(memberRoleRepository.softDeleteIfNoActiveMembers).mockResolvedValue(roleRow as never);
