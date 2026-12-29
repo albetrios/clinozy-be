@@ -39,7 +39,7 @@
 | 2 | Bug 13: the sessions a unit was sold with; a package by its sale | table | 1 | `be-schema-generator`, `be-db-migration-maintainer` | A-4 – A-6 | Claude | done |
 | 3 | Bug 15: a preference may start with a number | feature | — | `/be-build-requirement`, `be-i18n-message-guard` | A-12 | Claude | done |
 | 4 | Repair of the records bugs 12 and 13 left wrong | feature | 1, 2 | `be-db-migration-maintainer` | A-7 | Claude | done |
-| 5 | Acceptance on the running app, a separate review, gates | flow | 1–4 | `be-kickoff-iteration` › Close | A-1 – A-13 | Claude | open |
+| 5 | Acceptance on the running app, a separate review, gates | flow | 1–4 | `be-kickoff-iteration` › Close | A-1 – A-13 | Claude | done |
 
 ## 6. Requirements index
 
