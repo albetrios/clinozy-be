@@ -40,6 +40,29 @@ describe('sessionsOf', () => {
     expect(sessionsOf({ ...line, kept: { quantity: 2, sessions_total: 9 } })).toBe(12);
   });
 
+  it('keeps what a kept line sold, whatever its offering is today', () => {
+    for (const offering of [
+      { ...pack, category: 'product' } as BaseRecordRow,
+      { ...pack, category: 'consultation', sessions: 1 } as BaseRecordRow,
+      null,
+    ]) {
+      const line = { offering, keepsItem: true, extraSessions: 0 };
+      expect(sessionsOf({ ...line, kept: { quantity: 1, sessions_total: 6 }, quantity: 1 })).toBe(
+        6,
+      );
+      expect(sessionsOf({ ...line, kept: { quantity: 2, sessions_total: 12 }, quantity: 1 })).toBe(
+        6,
+      );
+    }
+  });
+
+  it('sells none on a kept line that sold none, also once its offering is a package', () => {
+    const kept = { quantity: 1, sessions_total: null };
+    const line = { offering: pack, kept, keepsItem: true, extraSessions: 0 };
+    expect(sessionsOf({ ...line, quantity: 1 })).toBeNull();
+    expect(sessionsOf({ ...line, quantity: 2 })).toBeNull();
+  });
+
   it('sells none for an offering without sessions', () => {
     const consultation = { ...pack, category: 'consultation' } as BaseRecordRow;
     expect(

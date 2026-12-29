@@ -434,14 +434,15 @@ interface LinePlanContext {
 }
 
 /**
- * PK4: the sessions a line sells — a kept line keeps its own (what it was sold with, free sessions
- * included, B12, less what staff took off, PK6); another quantity adds or takes the changed units'
- * sessions, at least one left. A new or changed line sells the offering's sessions plus the best
- * live extra-sessions offer's (M26), per unit. Null for an offering that sells no sessions.
+ * PK4: the sessions a line sells. A kept line keeps its own whatever its offering is today (what it
+ * was sold with, free sessions included, B12, less what staff took off, PK6) — another quantity adds
+ * or takes the changed units' sessions, at least one left — and one that sold none sells none. A new
+ * or changed line sells the offering's sessions plus the best live extra-sessions offer's (M26), per
+ * unit; null for an offering that sells no sessions.
  *
  * @remarks
- * - **Algorithm:** a unit of a kept line is its stored sessions over its quantity, rounded, at
- *   least one.
+ * - **Algorithm:** the stored sessions of a kept line are its patient offering's, null without one;
+ *   one of its units is those over its quantity, rounded, at least one.
  * - **Failure modes:** none.
  */
 export function sessionsOf(options: {
@@ -452,12 +453,13 @@ export function sessionsOf(options: {
   extraSessions: number;
 }): number | null {
   const { offering, kept } = options;
-  if (!sellsSessions(offering)) return null;
-  const stored = kept?.sessions_total;
-  if (options.keepsItem && kept && typeof stored === 'number' && kept.quantity > 0) {
+  if (options.keepsItem && kept) {
+    const stored = kept.sessions_total;
+    if (stored === null) return null;
     const perUnit = Math.max(1, Math.round(stored / kept.quantity));
     return Math.max(1, stored + (options.quantity - kept.quantity) * perUnit);
   }
+  if (!sellsSessions(offering)) return null;
   return (Number(offering?.sessions ?? 1) + options.extraSessions) * options.quantity;
 }
 

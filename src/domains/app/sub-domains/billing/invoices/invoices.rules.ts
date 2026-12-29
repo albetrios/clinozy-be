@@ -245,10 +245,14 @@ async function replanChangedLines(options: {
   existing: BaseRecordRow;
   patientId: number | null;
   contactChanges: boolean;
+  /** A preview writes nothing, so it holds no patient offering. */
+  isPreview: boolean;
   context: BaseRecordWriteContext;
 }): Promise<InvoiceLinePlan> {
   const { values, existing } = options;
-  const stored = await options.repository.findItemsForWrite(existing.id);
+  const stored = await options.repository.findItemsForWrite(existing.id, {
+    forUpdate: !options.isPreview,
+  });
   if (options.contactChanges && stored.some((line) => (line.sessions_used ?? 0) > 0)) {
     throw new ConflictError('errors:invoiceOfferingInUse').withReason('offering_in_use');
   }
@@ -357,6 +361,7 @@ async function planInvoiceChange(options: {
         existing,
         patientId,
         contactChanges,
+        isPreview: options.replanAlways === true,
         context,
       })
     : null;

@@ -81,6 +81,7 @@ src/
     │   │   │   ├── __tests__/
     │   │   │   │   └── integration/
     │   │   │   │   │   ├── billing-desk.integration.test.ts
+    │   │   │   │   │   ├── billing-packages.integration.test.ts
     │   │   │   │   │   ├── billing-races.integration.test.ts
     │   │   │   │   │   ├── billing.integration.test.ts
     │   │   │   │   │   └── invoice-numbering.integration.test.ts
