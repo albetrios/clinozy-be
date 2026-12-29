@@ -38,7 +38,7 @@ export interface ContactOutput {
   instagram_handles: string[];
   /** `whatsapp` · `call` · `instagram` — follows the last channel used (CT4). */
   default_channel: string;
-  /** Lowercase snake_case keys (CT14). */
+  /** Lowercase snake_case keys, a letter or a digit first (CT14). */
   preference_tags: string[];
   has_marketing_consent: boolean;
   referral_source: string | null;

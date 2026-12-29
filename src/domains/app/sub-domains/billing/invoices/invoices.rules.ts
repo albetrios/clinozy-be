@@ -246,10 +246,14 @@ async function replanChangedLines(options: {
   existing: BaseRecordRow;
   patientId: number | null;
   contactChanges: boolean;
+  /** A preview writes nothing, so it holds no patient offering. */
+  isPreview: boolean;
   context: BaseRecordWriteContext;
 }): Promise<InvoiceLinePlan> {
   const { values, existing } = options;
-  const stored = await options.repository.findItemsForWrite(existing.id);
+  const stored = await options.repository.findItemsForWrite(existing.id, {
+    forUpdate: !options.isPreview,
+  });
   if (options.contactChanges && stored.some((line) => (line.sessions_used ?? 0) > 0)) {
     throw new ConflictError('errors:invoiceOfferingInUse').withReason('offering_in_use');
   }
@@ -358,6 +362,7 @@ async function planInvoiceChange(options: {
         existing,
         patientId,
         contactChanges,
+        isPreview: options.replanAlways === true,
         context,
       })
     : null;
@@ -605,7 +610,8 @@ export async function recordInvoice(options: {
  *   (`preview` — a bill, or a change of one) plan the same way
  *   and write nothing (D81, Q2); a page reads who billed each invoice (D81).
  * - **Failure modes:** `ValidationError` on `contact_id` (`patient_file_required`), `items`,
- *   `invoice_date`, `overall_discount`, `patient_treatment_ids`, `below_lowest_price`;
+ *   `invoice_date`, `overall_discount`, `patient_treatment_ids`, `below_lowest_price`,
+ *   `sessions_already_taken_off`;
  *   `ConflictError` `invoice_of_sale`, `invoice_settled`, `below_paid`, `offering_in_use`, `invoice_paid`,
  *   `treatment_billed`, `more_than_due`, `day_closed`.
  */
@@ -626,6 +632,7 @@ export function createInvoicesRules(repository: InvoicesRepository): BaseRecordR
       ) {
         throw new ConflictError('errors:invoicePaid').withReason('invoice_paid');
       }
+      await repository.holdOfferings(existing.id);
       if (await repository.hasSpentOffering(existing.id)) {
         throw new ConflictError('errors:invoiceOfferingInUse').withReason('offering_in_use');
       }

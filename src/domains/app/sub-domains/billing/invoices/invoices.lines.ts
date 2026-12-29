@@ -434,30 +434,36 @@ interface LinePlanContext {
 }
 
 /**
- * PK4: the sessions a line sells — a kept line keeps its own (what it was sold with, free sessions
- * included, B12, less what staff took off, PK6); another quantity adds or takes the changed units'
- * sessions, at least one left. A new or changed line sells the offering's sessions plus the best
- * live extra-sessions offer's (M26), per unit. Null for an offering that sells no sessions.
+ * PK4: the sessions a line sells. A kept line keeps its own whatever its offering is today (what it
+ * was sold with, free sessions included, B12, less what staff took off, PK6) — another quantity adds
+ * or takes what the changed units were sold with, below 1 when staff took too many off since (the
+ * plan refuses that) — and one that sold none sells
+ * none. A new or changed line sells the offering's sessions plus the best live extra-sessions offer's
+ * (M26), per unit; null for an offering that sells no sessions.
  *
  * @remarks
- * - **Algorithm:** a unit of a kept line is its stored sessions over its quantity, rounded, at
- *   least one.
+ * - **Algorithm:** the stored sessions of a kept line are its patient offering's, null without one,
+ *   and so are the sessions one unit was sold with (`sessions_per_unit`) — what staff took off says
+ *   nothing about the units added or taken (fix-bill-save-and-contact-form BF17). Not known (an old
+ *   sale, BF19): the stored sessions over the quantity, rounded, and at least one session left.
  * - **Failure modes:** none.
  */
 export function sessionsOf(options: {
   offering: BaseRecordRow | null;
-  kept: Pick<InvoiceItemWriteRow, 'quantity' | 'sessions_total'> | undefined;
+  kept: Pick<InvoiceItemWriteRow, 'quantity' | 'sessions_total' | 'sessions_per_unit'> | undefined;
   keepsItem: boolean;
   quantity: number;
   extraSessions: number;
 }): number | null {
   const { offering, kept } = options;
-  if (!sellsSessions(offering)) return null;
-  const stored = kept?.sessions_total;
-  if (options.keepsItem && kept && typeof stored === 'number' && kept.quantity > 0) {
-    const perUnit = Math.max(1, Math.round(stored / kept.quantity));
-    return Math.max(1, stored + (options.quantity - kept.quantity) * perUnit);
+  if (options.keepsItem && kept) {
+    const stored = kept.sessions_total;
+    if (stored === null) return null;
+    const units = options.quantity - kept.quantity;
+    if (kept.sessions_per_unit !== null) return stored + units * kept.sessions_per_unit;
+    return Math.max(1, stored + units * Math.max(1, Math.round(stored / kept.quantity)));
   }
+  if (!sellsSessions(offering)) return null;
   return (Number(offering?.sessions ?? 1) + options.extraSessions) * options.quantity;
 }
 
@@ -486,6 +492,28 @@ async function assertLineChangeAllowed(options: {
   if (spent > 0 && (changesItem || item.quantity !== kept?.quantity)) {
     throw new ConflictError('errors:invoiceOfferingInUse').withReason('offering_in_use');
   }
+}
+
+/**
+ * BF21: a unit is not taken off a line when fewer sessions are left than it was sold with — staff took
+ * them off before, and leaving one would give the rest away once the unit comes back. A 400
+ * `sessions_already_taken_off` on the line.
+ */
+function assertSessionsLeft({
+  sessionsTotal,
+  index,
+  name,
+}: {
+  sessionsTotal: number | null;
+  index: number;
+  name: unknown;
+}): void {
+  if (sessionsTotal === null || sessionsTotal >= 1) return;
+  throw fieldValidationError({
+    field: `items/${index}`,
+    messageKey: 'errors:validation.invoiceSessionsAlreadyTakenOff',
+    messageParams: { name: String(name) },
+  }).withReason('sessions_already_taken_off');
 }
 
 /** PK4: how long what a line sells lasts — its offering's days, counted from the bill's date. */
@@ -546,6 +574,7 @@ async function planLine(options: {
     quantity: item.quantity,
     extraSessions: billed?.extraSessions ?? 0,
   });
+  assertSessionsLeft({ sessionsTotal, index: options.index, name: snapshot.name });
   return {
     index: options.index,
     existing: kept,
@@ -637,7 +666,7 @@ function withAmounts({
  * - **Failure modes:** `ValidationError` on `items` (a line of another invoice, the wrong kind for
  *   the type, an inactive offering or one not offered here, another patient's plan row),
  *   `patient_treatment_ids`, `overall_discount` (more than the lines come to), and
- *   `below_lowest_price` (B10, on `items/<n>` — the line); `ConflictError` `offering_in_use` (a
+ *   `below_lowest_price` (B10) and `sessions_already_taken_off` (BF21), both on `items/<n>` — the line; `ConflictError` `offering_in_use` (a
  *   line whose patient offering has a spent session removed, or its offering or quantity changed).
  */
 export async function planInvoiceLines(options: {

@@ -26,7 +26,7 @@ import {
 /** True when every entry of a list is different. */
 const distinct = (values: readonly unknown[]) => new Set(values).size === values.length;
 
-/** One preference tag — a lowercase snake_case key (CT14). */
+/** One preference tag — a lowercase snake_case key, a letter or a digit first (CT14). */
 const preferenceTagSchema = z
   .string()
   .regex(new RegExp(CONTACT_PREFERENCE_TAG_PATTERN), 'errors:validation.lowercaseKey');

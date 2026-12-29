@@ -8,9 +8,11 @@ import { fieldValidationError, ForbiddenError } from '@/shared/errors/index.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { invoice_items } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
 import { PATIENT_OFFERING_STATUS } from './patient-offerings.constants.js';
+import { PatientOfferingsRepository } from './patient-offerings.repository.js';
 
 const invoicesRepository = new InvoicesRepository();
 const offeringsRepository = new OfferingsRepository();
+const patientOfferingsRepository = new PatientOfferingsRepository();
 
 /**
  * B1-4: a `sessions_total` above the stored one adds sessions nobody paid for — only a holder of
@@ -36,14 +38,15 @@ async function assertSessionsRaiseAllowed({
 
 /**
  * The patient offering rules (launch ROUTE #135, routes-final 7.L): a change keeps what was spent
- * and the bill's date; a page reads the offering's name and the expired status.
+ * and the bill's date; a page reads the offering's name, whether it is a package and the expired status.
  *
  * @remarks
  * - **Algorithm:** `sessions_total` is never below `sessions_used` (PK6 — a refund lowers it to what
  *   was spent); raising it gives sessions nobody paid for, so it needs `offering:update` — the code
  *   that sets what a package gives and costs (O2) — beyond the route's `payment:update` (B1-4);
  *   `valid_until` is never before its invoice's date (through its line). `decorate`
- *   names each offering and its invoice (one read each per page) and marks one with a session left
+ *   names each offering and its invoice, says whether it is a package by its sale (one read each per
+ *   page) and marks one with a session left
  *   past `valid_until` (the organization's today) `expired` (PK5).
  * - **Failure modes:** `ValidationError` on `sessions_total`, `valid_until`; `ForbiddenError`
  *   `field_permission_required` for a raise without `offering:update`.
@@ -87,9 +90,14 @@ export const patientOfferingsRules: BaseRecordRules = {
       ),
     });
     const invoicesOfItems = await invoicesRepository.findInvoicesOfItems([...itemIds.values()]);
+    const packages = await patientOfferingsRepository.findPackages(
+      outputs.map((output) => String(output.id)),
+      context.organizationId,
+    );
     const today = await organizationToday(context);
     for (const output of outputs) {
       output.offering_name = summaries.get(String(output.offering_id))?.name ?? '';
+      output.is_package = packages.has(String(output.id));
       const itemId = itemIds.get(String(output.invoice_item_id));
       output.invoice_id =
         itemId === undefined ? null : (invoicesOfItems.get(itemId)?.public_id ?? null);
