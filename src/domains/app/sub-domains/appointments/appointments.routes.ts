@@ -132,7 +132,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Change or move appointment',
           description:
-            "Changes any field of the booking but `contact_id` and `is_walk_in` (at least one; null clears an optional one). Changing the branch, date, start, length, doctor, room or machine moves it: only a scheduled or confirmed booking moves (a 409 `appointment_not_movable`), the slot rules apply again (the create's 409s), a new date or start stamps `rescheduled_from`, adds one to `move_count` and returns a confirmed booking to `scheduled` (A5) — a reschedule, so the contact's lead stays `appointment_scheduled` (L11). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires appointment:update.",
+            "Changes any field of the booking but `contact_id` and `is_walk_in` (at least one; null clears an optional one). Changing the branch, date, start, length, doctor, room or machine places it again: only a scheduled or confirmed booking (a 409 `appointment_not_movable`), with the slot rules again (the create's 409s) and a room and machine of its branch (a 400 otherwise — send null to drop the old branch's). A new branch, date or start is a move: it adds one to `move_count`, stamps `rescheduled_from` when the day or the start changed, and returns a confirmed booking to `scheduled` (A5); its open tasks go to a new branch with it — a reschedule, so the contact's lead stays `appointment_scheduled` (L11). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires appointment:update.",
           tags: ['Appointment'],
           params: appointmentsIdParamsDto,
           body: UpdateAppointmentDto,
@@ -166,7 +166,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Restore appointment',
           description:
-            "Undoes a booking's delete. A live booking is a 409 `record_not_deleted`; a slot booked meanwhile is a 409 `slot_taken` (A3). Requires appointment:delete.",
+            "Undoes a booking's delete. A live booking is a 409 `record_not_deleted`; a slot booked meanwhile is a 409 `slot_taken` (A3); a scheduled or confirmed one still to come at a branch closed since is a 409 `slot_closed`. Requires appointment:delete.",
           tags: ['Appointment'],
           params: appointmentsIdParamsDto,
         },
@@ -279,7 +279,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Undo check-in',
           description:
-            'Undoes a mistaken check-in while the visit is still `waiting` (a 409 `visit_started` after): the booking is `confirmed` again; the lead stays `clinic_visited` and the patient file stays. Requires appointment:update.',
+            'Undoes a mistaken check-in while the visit is still `waiting` (a 409 `visit_started` after): the booking is `confirmed` again — not at a branch closed since, a 409 `slot_closed`; the lead stays `clinic_visited` and the patient file stays. Requires appointment:update.',
           tags: ['Appointment'],
           params: appointmentsIdParamsDto,
         },

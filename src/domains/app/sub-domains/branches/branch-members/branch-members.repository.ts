@@ -1,5 +1,9 @@
 import { and, asc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import {
+  acquireResourceQuotaLock,
+  RESOURCE_QUOTA_LOCK_NAMESPACE,
+} from '@/infrastructure/database/resource-quota-lock.util.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { branch_members } from '@/domains/app/sub-domains/branches/branch-members/branch-members.schema.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
@@ -25,7 +29,8 @@ export class BranchMembersRepository {
   /**
    * Makes `membership_ids` the branch's exact list of live members: removes the other live members,
    * adds the missing (existing rows keep their `created_at`). An ended member's row is never touched
-   * — it is hidden while the membership is ended and comes back with a restore (D57).
+   * — it is hidden while the membership is ended and comes back with a restore (D57). Two saves of
+   * one branch take turns: neither would see the members the other adds, and both teams would stay.
    */
   async replaceForBranch(options: {
     branch_id: number;
@@ -34,6 +39,10 @@ export class BranchMembersRepository {
     created_by_user_id: number | undefined;
   }): Promise<void> {
     const database = getRequestDatabase();
+    await acquireResourceQuotaLock({
+      namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.BRANCH_TEAM,
+      key: options.branch_id,
+    });
     const removeOthers = and(
       eq(branch_members.branch_id, options.branch_id),
       inArray(

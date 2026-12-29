@@ -2,7 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import {
+  getOperatorPool,
+  operatorQuery,
+  waitForLockWait,
+} from '@/tests/helpers/operator-database.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   type AppFixture,
   createAppFixture,
@@ -504,6 +509,44 @@ describe('App — stock edge cases (fix-lane-eight-edge-cases)', () => {
     );
     expect(answers.map((answer) => answer.status)).toEqual([200, 200, 200, 200]);
     await expectPacks('four packs', shared, 4);
+  });
+
+  it('A-7: a delivery that waited while its batch was made does not block the next one', async () => {
+    const shared = await medicine('Taken in turn');
+    const [first, second] = [
+      await order({ medicine_id: shared, quantity: 1 }),
+      await order({ medicine_id: shared, quantity: 1 }),
+    ];
+    const receive = ({ path, line }: { path: string; line: string }) =>
+      flow.call('POST', `${path}/receive`, {
+        items: [{ id: line, batch_number: 'TURN', expiry_month: '2030-01' }],
+      });
+    // Holds the medicine as a delivery under way does, and lets its new batch be written beside it.
+    const holder = await getOperatorPool().connect();
+    const answers = [];
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM app.medicines WHERE public_id = $1 FOR NO KEY UPDATE', [
+        shared,
+      ]);
+      // The first finds no batch and waits; the second starts once there is one.
+      answers.push(receive(first));
+      await waitForLockWait({
+        tableName: 'medicines',
+        failureMessage: 'the first delivery never waited for the medicine',
+      });
+      await operatorQuery`
+        INSERT INTO app.medicine_batches (public_id, organization_id, medicine_id, batch_number, expiry_month)
+        SELECT ${generatePublicId('medicineBatch')}, organization_id, id, 'TURN', '2030-01-01'
+        FROM app.medicines WHERE public_id = ${shared}`;
+      answers.push(receive(second));
+      await new Promise((done) => setTimeout(done, 400));
+      await holder.query('COMMIT');
+    } finally {
+      holder.release();
+    }
+    expect((await Promise.all(answers)).map((answer) => answer.status)).toEqual([200, 200]);
+    await expectPacks('both packs', shared, 2);
   });
 
   it('A-8: a pack given free is returned alone, and no money moves', async () => {

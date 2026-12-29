@@ -1,3 +1,4 @@
+import { assertMoneyBranch } from '@/domains/app/sub-domains/billing/payments/payments.ledger.js';
 import { findMembershipIdOfUser, resolveRecordIds } from '@/domains/app/base-record.repository.js';
 import type { BaseRecordRow } from '@/domains/app/base-record.repository.js';
 import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
@@ -107,14 +108,20 @@ async function prepareDayOpen(options: {
   pendingEvents.set(context, events);
 }
 
-/** B25: reopens a closed day — the count cleared, the reason kept on its event. */
-function prepareDayReopen({
+/**
+ * B25: reopens a closed day — the count cleared, the reason kept on its event. A closed branch's day
+ * stays closed without `branch:read`: reopening is what lets its money change (LS20).
+ */
+async function prepareDayReopen({
   values,
+  existing,
   context,
 }: {
   values: Record<string, unknown>;
+  existing: BaseRecordRow;
   context: BaseRecordWriteContext;
-}): void {
+}): Promise<void> {
+  await assertMoneyBranch({ branchId: existing.branch_id as number, context });
   pendingEvents.set(context, [
     { kind: DAY_CLOSE_EVENT_KIND.REOPENED, text: String(values.reason) },
   ]);
@@ -182,7 +189,7 @@ export function createDayClosesRules(repository: DayClosesRepository): BaseRecor
     prepareCreate: (values, context) => prepareDayOpen({ repository, values, context }),
     prepareTransition: (action, values, existing, context) =>
       action === 'reopen'
-        ? prepareDayReopen({ values, context })
+        ? prepareDayReopen({ values, existing, context })
         : prepareDayClose({ repository, values, existing, context }),
     afterWrite: async (row, _change, context) => {
       const events = pendingEvents.get(context);

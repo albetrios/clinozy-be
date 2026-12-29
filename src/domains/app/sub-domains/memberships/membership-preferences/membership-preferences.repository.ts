@@ -65,8 +65,8 @@ export class MembershipPreferencesRepository {
   }
 
   /**
-   * The branch filter's branches (`brn_…`), by branch name — only those in `onlyBranchIds` when
-   * given (the branches the member can still see).
+   * The branch filter's open branches (`brn_…`), by branch name — only those in `onlyBranchIds` when
+   * given (the branches the member can still see). A closed one is never answered (LS10).
    */
   async listBranchPublicIds(
     membership_preference_id: number,
@@ -80,6 +80,7 @@ export class MembershipPreferencesRepository {
       .where(
         and(
           eq(membership_preference_branches.membership_preference_id, membership_preference_id),
+          eq(branches.is_active, true),
           onlyBranchIds === undefined
             ? undefined
             : inArray(membership_preference_branches.branch_id, [...onlyBranchIds]),
@@ -112,6 +113,24 @@ export class MembershipPreferencesRepository {
         organization_id: options.organization_id,
       })),
     );
+  }
+
+  /**
+   * Takes a branch out of every member's saved filter — when it closes, and when it opens again, so
+   * an old choice never comes back by itself (LS10).
+   */
+  async removeBranchFromEveryFilter(options: {
+    organization_id: number;
+    branch_id: number;
+  }): Promise<void> {
+    await getRequestDatabase()
+      .delete(membership_preference_branches)
+      .where(
+        and(
+          eq(membership_preference_branches.organization_id, options.organization_id),
+          eq(membership_preference_branches.branch_id, options.branch_id),
+        ),
+      );
   }
 
   /** Deletes the membership's preferences and branch filter — the leave step (K4). */

@@ -75,6 +75,8 @@ export function createAppContainer({
 }): AppContainer {
   const branchesRepository = new BranchesRepository();
   const branchMembersRepository = new BranchMembersRepository();
+  const appointmentsRepository = new AppointmentsRepository();
+  const membershipPreferencesRepository = new MembershipPreferencesRepository();
   const records = createAppRecordServices(organizationService);
   // What table rules may call outside the app records (BaseRecordPorts) — wired once here.
   const ports: BaseRecordPorts = {
@@ -116,6 +118,8 @@ export function createAppContainer({
       membershipService,
       branchesRepository,
       branchMembersRepository,
+      appointmentsRepository,
+      membershipPreferencesRepository,
     ),
     onboardingSetupService: new OnboardingSetupService(
       organizationService,
@@ -123,7 +127,7 @@ export function createAppContainer({
       organizationSettingsService,
       branchesRepository,
       new OfferingsRepository(),
-      new AppointmentsRepository(),
+      appointmentsRepository,
     ),
     branchMembersService: new BranchMembersService(
       organizationService,
@@ -134,7 +138,7 @@ export function createAppContainer({
     membershipPreferencesService: new MembershipPreferencesService(
       organizationService,
       branchesRepository,
-      new MembershipPreferencesRepository(),
+      membershipPreferencesRepository,
     ),
     membershipSavedViewsService: new MembershipSavedViewsService(
       organizationService,
