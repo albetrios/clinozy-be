@@ -29,8 +29,7 @@ fixed with tests ([LF19 – LF22](plans/decisions.md)). The website's review add
 
 - Planned, not built: none.
 - Built, not planned: LF19 – LF23.
-- Follow-ups for the next iteration: bug 66 (packs of one medicine with different MRPs), kept out by the user's word —
-  [pending-and-deferred](plans/pending-and-deferred.md).
+- Follow-ups for the next iteration: none. Bug 66 needs nothing on the server ([LF26](plans/decisions.md)).
 
 ## Standing deviations
 
