@@ -8,6 +8,7 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
+import { erasePackageOfLine } from '@/domains/app/__tests__/factories/app-repair.factory.js';
 import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 /**
@@ -273,9 +274,9 @@ describe('A package stays a package — integration (PK4, A-4 – A-6)', () => {
     const { line } = await bill(asha.contact, await offering('Old release pack', 5), 2);
     const single = await offering('Old release single', 1);
     const [sold] = await operatorQuery<{ organization_id: number; patient_id: number }[]>`
-      DELETE FROM app.patient_offerings WHERE invoice_item_id =
-        (SELECT id FROM app.invoice_items WHERE public_id = ${line})
-      RETURNING organization_id::int, patient_id::int`;
+      SELECT organization_id::int, patient_id::int FROM app.patient_offerings
+      WHERE invoice_item_id = (SELECT id FROM app.invoice_items WHERE public_id = ${line})`;
+    await erasePackageOfLine(line);
     await operatorQuery`
       INSERT INTO app.patient_offerings
         (public_id, organization_id, patient_id, offering_id, invoice_item_id, sessions_total)
@@ -299,5 +300,37 @@ describe('A package stays a package — integration (PK4, A-4 – A-6)', () => {
         offering_id = (SELECT id FROM app.offerings WHERE public_id = ${single})
       WHERE invoice_item_id = (SELECT id FROM app.invoice_items WHERE public_id = ${line})`;
     expect(await perUnit(), 'another item: what it sells').toBe(1);
+  });
+
+  it('the previous release cannot erase a package whose line stays; this one still removes it', async () => {
+    const asha = await patient('Asha');
+    const pack = await offering('Guarded pack', 6);
+    const { id, line } = await bill(asha.contact, pack);
+    const eraseAsBefore = () => operatorQuery`
+      DELETE FROM app.patient_offerings
+      WHERE invoice_item_id = (SELECT id FROM app.invoice_items WHERE public_id = ${line})`;
+    await eraseAsBefore();
+    await expectPackage('kept', asha.bought, '6,true,active');
+
+    await flow.expect(200, 'a product', 'POST', '/app/offerings', {
+      name: `Guarded product ${S}`,
+      category: 'product',
+      price: 500,
+    });
+    const product = flow.last('.data.id');
+    await flow.expect(200, 'the line sells a product now', 'PATCH', `/app/invoices/${id}`, {
+      items: [{ id: line, offering_id: product, quantity: 1 }],
+    });
+    await flow.expect(200, 'what they bought', 'GET', asha.bought);
+    flow.expectValue('the package went with its item', '.data | length', 0);
+    await flow.expect(200, 'a package again', 'PATCH', `/app/invoices/${id}`, {
+      items: [{ offering_id: pack, quantity: 1 }],
+    });
+    await expectPackage('its new line', asha.bought, '6,true,active');
+    await flow.expect(200, 'that line taken off', 'PATCH', `/app/invoices/${id}`, {
+      items: [{ offering_id: product, quantity: 1 }],
+    });
+    await flow.expect(200, 'what they bought', 'GET', asha.bought);
+    flow.expectValue('the package went with its line', '.data | length', 0);
   });
 });

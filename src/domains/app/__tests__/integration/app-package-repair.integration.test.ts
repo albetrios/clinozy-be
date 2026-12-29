@@ -11,12 +11,13 @@ import {
 import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import {
   drainAuditOutbox,
+  erasePackageOfLine,
   runRepairMigrations,
 } from '@/domains/app/__tests__/factories/app-repair.factory.js';
 
-const SESSIONS_PER_UNIT = '20261229064057_patient_offerings_sessions_per_unit.sql';
+const SESSIONS_PER_UNIT = '20261229092210_patient_offerings_sessions_per_unit.sql';
 const REWIND = ['ALTER TABLE app.patient_offerings DROP COLUMN sessions_per_unit'];
-const RESTORE = '20261229065056_restore_packages_erased_by_a_category_change.sql';
+const RESTORE = '20261229092220_restore_packages_erased_by_a_category_change.sql';
 
 /**
  * The packages bugs 12 and 13 left wrong before their fix (iteration
@@ -509,8 +510,8 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
     /** The reasons a bill was listed for. */
     const reasons = (sold: Erased): string[] =>
       left.flatMap((notice) =>
-        notice.startsWith(`left for a person: ${sold.invoice} `)
-          ? [notice.slice(`left for a person: ${sold.invoice} ${sold.line} `.length)]
+        notice.startsWith(`LOG why it was left: ${sold.invoice} `)
+          ? [notice.slice(`LOG why it was left: ${sold.invoice} ${sold.line} `.length)]
           : [],
       );
 
@@ -526,12 +527,6 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
 
     async function billSaved(invoice: string, body: Record<string, unknown>): Promise<void> {
       await flow.expect(200, 'the bill is saved', 'PATCH', `/app/invoices/${invoice}`, body);
-    }
-
-    async function erase(line: string): Promise<void> {
-      await operatorQuery`
-        DELETE FROM app.patient_offerings
-        WHERE invoice_item_id = (SELECT id FROM app.invoice_items WHERE public_id = ${line})`;
     }
 
     /** Changes a package as staff do. */
@@ -571,7 +566,7 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       if (options.soldToOthers !== false) await bill(others, sold.offeringId);
       await options.between?.(sold);
       await itemChanged(sold.offeringId, { category: options.category ?? 'product' });
-      await erase(sold.line);
+      await erasePackageOfLine(sold.line);
       await billSaved(sold.invoice, options.save?.(sold) ?? { overall_discount: 100 });
       return sold;
     }
@@ -591,7 +586,7 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
 
     /** Whether the deploy log names the bill as one that got its package back. */
     const namedRestored = (sold: Erased): boolean =>
-      left.includes(`package restored: ${sold.invoice} ${sold.line}`);
+      left.includes(`NOTICE package restored: ${sold.invoice} ${sold.line}`);
 
     /** Not restored, and listed for exactly this. */
     async function expectListed(sold: Erased, why: string): Promise<void> {
@@ -906,7 +901,7 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       const nisha = await patient('Nisha');
       const billed = await bill(nisha.contact, free);
       await itemChanged(free, { category: 'product' });
-      await erase(billed.line);
+      await erasePackageOfLine(billed.line);
       await billSaved(billed.id, { overall_discount: 100 });
       const offered = {
         ...nisha,
@@ -950,6 +945,20 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       await expectListed(twice, 'its item changed category more than once');
       await expectListed(resized, "its item's sessions changed since the sale");
       await expectListed(lines, 'its lines were changed after its item changed category');
+    });
+
+    it('names only the bill and the line in the public deploy log, never why', async () => {
+      const doubtful = await erased('Private reason', { save: () => ({ overall_discount: 100 }) });
+      await itemChanged(doubtful.offeringId, { sessions: 9 });
+      await restore();
+      expect(reasons(doubtful)).toHaveLength(1);
+      const printed = left.filter((line) => line.startsWith('NOTICE '));
+      expect(printed).toContain(`NOTICE left for a person: ${doubtful.invoice} ${doubtful.line}`);
+      for (const line of printed) {
+        expect(line).toMatch(
+          /^NOTICE (left for a person|package restored): invc_[a-z0-9]{21} iitm_[a-z0-9]{21}$/,
+        );
+      }
     });
 
     it('a re-run changes nothing', async () => {

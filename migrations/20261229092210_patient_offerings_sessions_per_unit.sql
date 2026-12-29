@@ -1,5 +1,5 @@
 -- Migration: patient_offerings_sessions_per_unit
--- Created: 2026-12-29T06:40:57.379Z
+-- Created: 2026-12-29T09:22:10.000Z
 -- Reference: docs/reference/data/migrations.md
 --
 -- fix-bill-save-and-contact-form (bug 13, BF8). A package is what was sold with more than one session,
@@ -28,7 +28,30 @@
 --      package because of this fill (BF6).
 --
 -- A re-run looks again only at rows still NULL. The tables are FORCE RLS and the migrator is RLS-subject: the fill runs
--- between NO FORCE and FORCE, one transaction, ACCESS EXCLUSIVE on them until commit — deploy off-peak.
+-- between NO FORCE and FORCE, one transaction, ACCESS EXCLUSIVE on them until commit — every request that
+-- reads its organization waits, not billing alone: deploy off-peak. Measured on a local database
+-- with 100,000 bought rows, 1,000 changed items and 100,000 log rows: 15 to 17 s.
+
+-- In the order the app touches them (a bill, its lines, their packages; the audit tables last), so a
+-- save in flight waits for this file or this file for it, never each for the other.
+ALTER TABLE tenancy.organizations NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.offerings NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.offers NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.offer_offerings NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.invoices NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.invoice_items NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.patient_offerings NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE audit.logs NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE audit.outbox NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
 
 ALTER TABLE app.patient_offerings ADD COLUMN IF NOT EXISTS sessions_per_unit SMALLINT;
 --> statement-breakpoint
@@ -60,24 +83,6 @@ BEFORE INSERT OR UPDATE OF offering_id ON app.patient_offerings
 FOR EACH ROW EXECUTE FUNCTION app.fn_patient_offerings_sessions_per_unit();
 --> statement-breakpoint
 
-ALTER TABLE audit.outbox NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE audit.logs NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE tenancy.organizations NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.offerings NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.offers NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.offer_offerings NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.invoices NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.invoice_items NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.patient_offerings NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
 
 -- Every join here is on equal ids: hashing stays fast whatever the planner's statistics say, where a
 -- loop over the audit entries of every row held the locks for minutes. This transaction only.

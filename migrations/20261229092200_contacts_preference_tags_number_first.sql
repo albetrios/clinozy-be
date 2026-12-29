@@ -1,5 +1,5 @@
 -- Migration: contacts_preference_tags_number_first
--- Created: 2026-12-29T06:36:36.814Z
+-- Created: 2026-12-29T09:22:00.000Z
 -- Reference: docs/reference/data/migrations.md
 --
 -- fix-bill-save-and-contact-form (bug 15, BF4): a custom preference may start with a number

@@ -1,5 +1,5 @@
 -- Migration: restore_packages_erased_by_a_category_change
--- Created: 2026-12-29T06:50:56.343Z
+-- Created: 2026-12-29T09:22:20.000Z
 -- Reference: docs/reference/data/migrations.md
 --
 -- fix-bill-save-and-contact-form (bug 12, BF5, BF11). A discount, a new contact or changed lines on a
@@ -22,20 +22,28 @@
 --
 -- Each bill that gets a package back is named with a NOTICE. What looks erased and misses one of these
 -- — the save that erased it may be missing from the log too — is left as it is and, on a live bill,
--- reported with a NOTICE: the bill's and the line's public ids, and why. So are sessions a line got after its sale, when its item had changed
+-- reported with a NOTICE: the bill's and the line's public ids. So are sessions a line got after its sale, when its item had changed
 -- category: the same bug gave them to lines that sold none. A line whose item never sold sessions while
 -- it was on the bill is neither restored nor reported; a consultation bill never sells any.
 --
 -- The audit log is read with what still waits in the audit outbox, or failed there.
 --
+-- The deploy log is public, so its NOTICEs name the bill and the line only. Why a line was left goes to
+-- the database server's own log (RAISE LOG), which a deploy does not print.
+--
+-- Last, a guard for the release before this one: it still erases such a package while the containers
+-- swap, and after a rollback. It is the only writer that deletes a package whose line stays with the
+-- same item, so that one delete is skipped (docs/reference/data/migrations.md › Previous-release write
+-- compatibility).
+--
 -- A re-run restores nothing twice. The tables are FORCE RLS and the migrator is RLS-subject: the
 -- statement runs between NO FORCE and FORCE, one transaction, ACCESS EXCLUSIVE on them until commit —
--- deploy off-peak.
+-- every request that reads its organization waits, not billing alone: deploy off-peak. Measured with
+-- 100,000 lines, 1,000 changed items and 20,000 lines to list: 3 to 5 s.
 
-ALTER TABLE audit.outbox NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE audit.logs NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
+
+-- In the order the app touches them (a bill, its lines, their packages; the audit tables last), so a
+-- save in flight waits for this file or this file for it, never each for the other.
 ALTER TABLE tenancy.organizations NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.patients NO FORCE ROW LEVEL SECURITY;
@@ -52,9 +60,13 @@ ALTER TABLE app.invoice_items NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.invoice_credit_notes NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
+ALTER TABLE app.patient_offerings NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
 ALTER TABLE app.patient_treatments NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
-ALTER TABLE app.patient_offerings NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE audit.logs NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE audit.outbox NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 
 -- Every join here is on equal ids: hashing stays fast whatever the planner's statistics say, where a
@@ -309,7 +321,8 @@ BEGIN
       RAISE NOTICE 'package restored: % %', finding.invoice_public_id, finding.public_id;
     END IF;
     IF finding.deleted_at IS NULL AND (finding.doubt IS NOT NULL OR NOT finding.is_end_known) THEN
-      RAISE NOTICE 'left for a person: % % %', finding.invoice_public_id, finding.public_id,
+      RAISE NOTICE 'left for a person: % %', finding.invoice_public_id, finding.public_id;
+      RAISE LOG 'why it was left: % % %', finding.invoice_public_id, finding.public_id,
         COALESCE(finding.doubt, 'came back without an end date: set it if it had one');
     END IF;
   END LOOP;
@@ -335,10 +348,39 @@ BEGIN
     WHERE bought.deleted_at IS NULL AND bought.created_at > item.created_at
     ORDER BY 1, 2
   LOOP
-    RAISE NOTICE 'left for a person: % % %', finding.invoice_public_id, finding.public_id,
+    RAISE NOTICE 'left for a person: % %', finding.invoice_public_id, finding.public_id;
+    RAISE LOG 'why it was left: % % %', finding.invoice_public_id, finding.public_id,
       'holds sessions given after its sale, when its item had changed category';
   END LOOP;
 END $$;
+--> statement-breakpoint
+
+CREATE OR REPLACE FUNCTION app.fn_patient_offerings_keep_sold_for_previous_release() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = app, pg_catalog
+AS $$
+BEGIN
+  -- A cascade (its line, its clinic) runs inside another trigger and always goes through.
+  IF pg_trigger_depth() > 1 THEN
+    RETURN OLD;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM app.invoice_items AS item
+    WHERE item.id = OLD.invoice_item_id AND item.offering_id = OLD.offering_id
+  ) THEN
+    RETURN NULL;
+  END IF;
+  RETURN OLD;
+END;
+$$;
+--> statement-breakpoint
+ALTER FUNCTION app.fn_patient_offerings_keep_sold_for_previous_release() OWNER TO clinozy_be_owner;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS trg_patient_offerings_keep_sold_for_previous_release ON app.patient_offerings;
+--> statement-breakpoint
+CREATE TRIGGER trg_patient_offerings_keep_sold_for_previous_release
+BEFORE DELETE ON app.patient_offerings
+FOR EACH ROW EXECUTE FUNCTION app.fn_patient_offerings_keep_sold_for_previous_release();
 --> statement-breakpoint
 
 ALTER TABLE audit.outbox FORCE ROW LEVEL SECURITY;

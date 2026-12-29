@@ -10,7 +10,8 @@ import {
 /**
  * Runs data-repair migrations again, each in its own transaction as the runner does — after
  * `rewind`, the statements that put the schema back to where the first file found it, in its
- * transaction. Answers the notices they raised (what a repair leaves for a person).
+ * transaction. Answers what they raised, each as `<severity> <message>`: a NOTICE is what the public
+ * deploy log prints, a LOG what only the database server's own log keeps.
  */
 export async function runRepairMigrations(options: {
   files: readonly string[];
@@ -18,8 +19,8 @@ export async function runRepairMigrations(options: {
 }): Promise<string[]> {
   const notices: string[] = [];
   const client = await getOperatorPool().connect();
-  const keepNotice = (notice: { message?: string | undefined }) => {
-    notices.push(notice.message ?? '');
+  const keepNotice = (notice: { severity?: string | undefined; message?: string | undefined }) => {
+    notices.push(`${notice.severity ?? ''} ${notice.message ?? ''}`);
   };
   client.on('notice', keepNotice);
   try {
@@ -32,6 +33,7 @@ export async function runRepairMigrations(options: {
       await client.query('BEGIN');
       // As a deploy runs them: a role row-level security applies to
       await client.query('SET LOCAL ROLE clinozy_be_owner');
+      await client.query("SET LOCAL client_min_messages = 'log'");
       for (const statement of index === 0 ? (options.rewind ?? []) : []) {
         await client.query(statement);
       }
@@ -81,4 +83,22 @@ export async function insertAuditRow(options: {
     SELECT ${generatePublicId('auditLog')}, id, ${options.action}, 'test',
       ${JSON.stringify(options.metadata)}::text::jsonb, clock_timestamp()
     FROM tenancy.organizations WHERE public_id = ${options.organizationPublicId}`;
+}
+
+/**
+ * Erases a bill line's package as the release before fix-bill-save-and-contact-form did (its bug 12)
+ * — with the guard that now skips that delete off for the moment.
+ */
+export async function erasePackageOfLine(linePublicId: string): Promise<void> {
+  const guard = 'trg_patient_offerings_keep_sold_for_previous_release';
+  await withOperatorTransaction(async (transaction) => {
+    await transaction.unsafe('SET LOCAL ROLE clinozy_be_owner');
+    await transaction.unsafe(`ALTER TABLE app.patient_offerings DISABLE TRIGGER ${guard}`);
+    await transaction.unsafe('RESET ROLE');
+    await transaction`
+      DELETE FROM app.patient_offerings
+      WHERE invoice_item_id = (SELECT id FROM app.invoice_items WHERE public_id = ${linePublicId})`;
+    await transaction.unsafe('SET LOCAL ROLE clinozy_be_owner');
+    await transaction.unsafe(`ALTER TABLE app.patient_offerings ENABLE TRIGGER ${guard}`);
+  });
 }
