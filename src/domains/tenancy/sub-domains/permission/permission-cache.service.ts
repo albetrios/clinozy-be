@@ -22,7 +22,7 @@ const PERMISSION_CACHE_JITTER_MAX_SECONDS = 61;
  * Sized to ~90% of the recompute-lock TTL (was a fixed 40 ≈ 2s) so waiters wait
  * for the lock holder's recompute — which can exceed 2s for a large organization or a DB
  * under load — instead of stampeding into N concurrent uncached 5-table joins.
- * Only a genuinely dead holder (lock expired at its TTL) makes a waiter recompute.
+ * A waiter that finds the lock free and the cache still empty takes the lock over at once.
  * Waiters still exit the moment the cache populates, so the common fast-recompute
  * path is unaffected.
  */
@@ -345,6 +345,29 @@ async function commitCachedPermissionsIfLockHeld(
   }
 }
 
+/** Claims the recompute lock when it is free; `false` while another caller holds it, or Redis fails. */
+async function tryAcquireRecomputeLock({
+  lockKey,
+  lockNonce,
+}: {
+  lockKey: string;
+  lockNonce: string;
+}): Promise<boolean> {
+  try {
+    const result = await redisConnection.set(
+      lockKey,
+      lockNonce,
+      'EX',
+      PERMISSION_CACHE_RECOMPUTE_LOCK_TTL_SECONDS,
+      'NX',
+    );
+    return result === 'OK';
+  } catch (error) {
+    logger.warn({ error }, 'permission-cache.lock.acquire.failed');
+    return false;
+  }
+}
+
 /**
  * Runs a cache-miss recompute under a short Redis lock. Waiters poll for the cached value
  * so only one request per (user, organization) hits the database during a stampede.
@@ -354,9 +377,10 @@ async function commitCachedPermissionsIfLockHeld(
  *   per-call nonce; on success runs `recompute()`, then commits the result via
  *   {@link commitCachedPermissionsIfLockHeld} (a compare-and-set guarded on the
  *   nonce) and returns. Waiters poll up to `STAMPEDE_POLL_ATTEMPTS` ×
- *   `PERMISSION_CACHE_STAMPEDE_POLL_MS` (≈2s) for the cache to populate; if still empty, they fall
- *   through to a fresh recompute as a safety net (without caching, since they do
- *   not own the lock).
+ *   `PERMISSION_CACHE_STAMPEDE_POLL_MS` (≈90% of the lock's lifetime) for the cache to populate; one that
+ *   finds the lock free while the cache is still empty (the holder's result went under the version
+ *   from before an invalidation, or the holder died) claims it and recomputes as the holder. If the
+ *   budget runs out they recompute as a safety net (without caching, since they do not own the lock).
  * - **Failure modes:** Redis `SET` failure is logged
  *   (`permission-cache.lock.acquire.failed`) and the caller falls back to a
  *   direct `recompute()` without locking — the database carries the load.
@@ -409,6 +433,10 @@ export async function withPermissionCacheRecomputeLock({
         if (waiterCached !== null) {
           return waiterCached;
         }
+        // The holder is done and nothing is cached: its result went under the version from before
+        // an invalidation. Waiting on would find nothing, so this caller becomes the holder.
+        acquiredLock = await tryAcquireRecomputeLock({ lockKey, lockNonce });
+        if (acquiredLock) break;
       }
     }
 
