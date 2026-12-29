@@ -15,6 +15,7 @@ import {
 } from '@/domains/app/__tests__/factories/app-repair.factory.js';
 
 const SESSIONS_PER_UNIT = '20261229064057_patient_offerings_sessions_per_unit.sql';
+const REWIND = ['ALTER TABLE app.patient_offerings DROP COLUMN sessions_per_unit'];
 const RESTORE = '20261229065056_restore_packages_erased_by_a_category_change.sql';
 
 /**
@@ -104,31 +105,30 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       offeringId: string;
     }
 
-    /** What each must read once filled — the sessions of one unit, and whether it is a package. */
-    const want = new Map<string, { sold: Sold; perUnit: number; isPackage: boolean }>();
+    /** What each must read once filled — the sessions of one unit (null: not known), and whether it is a package. */
+    const want = new Map<string, { sold: Sold; perUnit: number | null; isPackage: boolean }>();
+
+    /** Sells units of an item to Asha. */
+    async function soldOn(offeringId: string, quantity = 1): Promise<Sold> {
+      const { id: invoice, line } = await bill(asha.contact, offeringId, quantity);
+      const [row] = await operatorQuery<{ id: string }[]>`
+        SELECT o.public_id AS id FROM app.patient_offerings o
+          JOIN app.invoice_items i ON i.id = o.invoice_item_id WHERE i.public_id = ${line}`;
+      const id = row!.id;
+      return { id, path: `/app/patients/${asha.file}/offerings/${id}`, invoice, line, offeringId };
+    }
 
     /** Sells units of an item of `sessions` sessions, and what it must be filled with. */
     async function sell(
       name: string,
       options: { sessions: number; quantity?: number },
-      filled: { perUnit: number; isPackage: boolean },
+      filled: { perUnit: number | null; isPackage: boolean },
     ): Promise<Sold> {
       const offeringId = await offering(name, {
         sessions: options.sessions,
         category: options.sessions > 1 ? 'package' : 'treatment',
       });
-      const { id: invoice, line } = await bill(asha.contact, offeringId, options.quantity);
-      const [row] = await operatorQuery<{ id: string }[]>`
-        SELECT o.public_id AS id FROM app.patient_offerings o
-          JOIN app.invoice_items i ON i.id = o.invoice_item_id WHERE i.public_id = ${line}`;
-      const id = row!.id;
-      const sold = {
-        id,
-        path: `/app/patients/${asha.file}/offerings/${id}`,
-        invoice,
-        line,
-        offeringId,
-      };
+      const sold = await soldOn(offeringId, options.quantity);
       want.set(name, { sold, ...filled });
       return sold;
     }
@@ -136,6 +136,7 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
     const single = { sessions: 1 };
     const pack = { sessions: 5 };
     const asSingle = { perUnit: 1, isPackage: false };
+    const unknown = { perUnit: null, isPackage: false };
 
     async function setSessions(sold: Sold, sessions: number): Promise<void> {
       await flow.expect(200, `${sessions} sessions`, 'PATCH', sold.path, {
@@ -174,12 +175,12 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
           OR metadata ->> 'offering_public_id' = ${sold.offeringId}`;
     }
 
-    async function perUnits(): Promise<Record<string, number>> {
-      const rows = await operatorQuery<{ id: string; per_unit: number }[]>`
+    async function perUnits(): Promise<Record<string, number | null>> {
+      const rows = await operatorQuery<{ id: string; per_unit: number | null }[]>`
         SELECT public_id AS id, sessions_per_unit AS per_unit FROM app.patient_offerings`;
       const byId = new Map(rows.map((row) => [row.id, row.per_unit]));
       return Object.fromEntries(
-        [...want].map(([name, { sold }]) => [name, byId.get(sold.id) ?? 0]),
+        [...want].map(([name, { sold }]) => [name, byId.get(sold.id) ?? null]),
       );
     }
 
@@ -190,7 +191,7 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
     async function fill(): Promise<void> {
       await runRepairMigrations({
         files: [SESSIONS_PER_UNIT],
-        rewind: ['ALTER TABLE app.patient_offerings DROP COLUMN sessions_per_unit'],
+        rewind: REWIND,
       });
       expect(await perUnits()).toEqual(wanted());
     }
@@ -229,7 +230,7 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
         UPDATE app.offerings SET created_at = now() - interval '300 days',
           updated_at = now() - interval '300 days' WHERE public_id = ${old.offeringId}`;
       const oldWhole = await sell('sold long ago and whole, its item repriced', pack, {
-        perUnit: 5,
+        perUnit: null,
         isPackage: true,
       });
       await setItem(oldWhole, { price: 2500 });
@@ -267,7 +268,7 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       await setSessions(standing, 3);
 
       // The same four, their item changed since: nothing says any more what it sold
-      const swappedChanged = await sell('as swapped, item changed', pack, asSingle);
+      const swappedChanged = await sell('as swapped, item changed', pack, unknown);
       await setSessions(swappedChanged, 1);
       const other = await plainSingle();
       await setLine(swappedChanged, { offering_id: other });
@@ -277,17 +278,17 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       const correctedChanged = await sell(
         'as corrected, item changed',
         { ...single, quantity: 2 },
-        asSingle,
+        unknown,
       );
       await setSessions(correctedChanged, 1);
       await setLine(correctedChanged, { quantity: 1 });
       await setItem(correctedChanged, { sessions: 6 });
-      const raisedChanged = await sell('as raised, item changed', single, asSingle);
+      const raisedChanged = await sell('as raised, item changed', single, unknown);
       await setSessions(raisedChanged, 3);
       await setSessions(raisedChanged, 1);
       await setItem(raisedChanged, { sessions: 6 });
       const standingChanged = await sell('as standing, item changed', single, {
-        perUnit: 1,
+        perUnit: null,
         isPackage: true,
       });
       await setSessions(standingChanged, 3);
@@ -304,15 +305,15 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
     });
 
     it('hides what the records leave unclear', async () => {
-      const lost = await sell('sold and cut long ago, its item repriced since', pack, asSingle);
+      const lost = await sell('sold and cut long ago, its item repriced since', pack, unknown);
       await setSessions(lost, 1);
       await setItem(lost, { price: 2500 });
       await longAgo(lost);
-      const grown = await sell('single long ago, its item grew unseen', single, asSingle);
+      const grown = await sell('single long ago, its item grew unseen', single, unknown);
       await setItem(grown, { category: 'package', sessions: 6 });
       await longAgo(grown);
       const oldRaised = await sell('at 3 long ago, its item one session', single, {
-        perUnit: 1,
+        perUnit: null,
         isPackage: true,
       });
       await setSessions(oldRaised, 3);
@@ -322,10 +323,10 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       await operatorQuery`
         UPDATE app.offerings SET sessions = 6, category = 'package', updated_at = now()
         WHERE public_id = ${unlogged.offeringId}`;
-      const contradicts = await sell('at 1 with no change on record', pack, asSingle);
+      const contradicts = await sell('at 1 with no change on record', pack, unknown);
       await operatorQuery`
         UPDATE app.patient_offerings SET sessions_total = 1 WHERE public_id = ${contradicts.id}`;
-      const byKey = await sell('set to 1 by an API key, item changed', single, asSingle);
+      const byKey = await sell('set to 1 by an API key, item changed', single, unknown);
       await setSessions(byKey, 1);
       await operatorQuery`
         UPDATE audit.outbox SET actor_user_public_id = NULL, actor_api_key_public_id = 'key_test'
@@ -349,7 +350,7 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       const corrected = await sell(
         'two singles cut, then one, waiting',
         { ...single, quantity: 2 },
-        asSingle,
+        unknown,
       );
       await setSessions(corrected, 1);
       await setLine(corrected, { quantity: 1 });
@@ -376,6 +377,110 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       await setSessions(want.get('untouched pair')!.sold, 1);
       await runRepairMigrations({ files: [SESSIONS_PER_UNIT] });
       expect(await perUnits(), 'what staff cut since stays what it was sold as').toEqual(wanted());
+    });
+
+    it('another quantity after the fill is never worse than before it, for every kind of row', async () => {
+      await startClinic();
+      const kinds: {
+        name: string;
+        item: { sessions: number };
+        quantity: number;
+        prepare?: (sold: Sold) => Promise<void>;
+        free?: boolean;
+        next: number;
+        want: number;
+      }[] = [];
+      const product = { category: 'product', sessions: 1 };
+      const cutAndChanged = (left: number) => async (sold: Sold) => {
+        await setSessions(sold, left);
+        await setItem(sold, product);
+      };
+      const old = async (sold: Sold) => {
+        await setItem(sold, product);
+        await longAgo(sold);
+      };
+      const cut = (left: number) => (sold: Sold) => setSessions(sold, left);
+      const both = (
+        name: string,
+        item: { sessions: number },
+        [one, two]: [
+          Partial<(typeof kinds)[number]> & { want: number },
+          Partial<(typeof kinds)[number]> & { want: number },
+        ],
+      ) =>
+        kinds.push(
+          { name: `${name}, one more`, item, quantity: 1, next: 2, ...one },
+          { name: `${name}, one less`, item, quantity: 2, next: 1, ...two },
+        );
+      both('whole', pack, [{ want: 10 }, { want: 5 }]);
+      both('whole, long ago, its item now a product', pack, [
+        { want: 10, prepare: old },
+        { want: 5, prepare: old },
+      ]);
+      both('two free sessions', pack, [
+        { want: 14, free: true },
+        { want: 7, free: true },
+      ]);
+      both('two free sessions, long ago', pack, [
+        { want: 14, free: true, prepare: longAgo },
+        { want: 7, free: true, prepare: longAgo },
+      ]);
+      both('cut, its item as it was', pack, [
+        { want: 6, prepare: cut(1) },
+        { want: 3, prepare: cut(8) },
+      ]);
+      both('cut, its item changed', pack, [
+        { want: 8, prepare: cutAndChanged(4) },
+        { want: 4, prepare: cutAndChanged(8) },
+      ]);
+      both('cut to 1, its item changed', pack, [
+        { want: 3, prepare: cutAndChanged(1) },
+        { want: 1, prepare: cutAndChanged(1) },
+      ]);
+      both('free sessions and cut', pack, [
+        { want: 12, free: true, prepare: cut(6) },
+        { want: 6, free: true, prepare: cut(12) },
+      ]);
+      both('free sessions and cut below the item', pack, [
+        { want: 8, free: true, prepare: cut(3) },
+        { want: 3, free: true, prepare: cut(8) },
+      ]);
+      both('a single raised', single, [
+        { want: 4, prepare: cut(3) },
+        { want: 3, prepare: cut(4) },
+      ]);
+      both('a single', single, [{ want: 2 }, { want: 1 }]);
+
+      const sold: Sold[] = [];
+      for (const kind of kinds) {
+        const offeringId = await offering(kind.name, {
+          sessions: kind.item.sessions,
+          category: kind.item.sessions > 1 ? 'package' : 'treatment',
+        });
+        if (kind.free) {
+          await flow.expect(200, 'an offer', 'POST', '/app/offers', {
+            name: `Two free, ${kind.name}`,
+            kind: 'extra',
+            value: 2,
+            offering_ids: [offeringId],
+          });
+        }
+        const one = await soldOn(offeringId, kind.quantity);
+        await kind.prepare?.(one);
+        sold.push(one);
+      }
+      await drainAuditOutbox();
+      await runRepairMigrations({ files: [SESSIONS_PER_UNIT], rewind: REWIND });
+
+      for (const [index, kind] of kinds.entries()) {
+        const { invoice, line, path } = sold[index]!;
+        const items = [{ id: line, quantity: kind.next }];
+        await flow.expect(200, kind.name, 'POST', `/app/invoices/${invoice}/preview`, { items });
+        flow.expectValue(`${kind.name}: the preview`, '.data.items[0].sessions_total', kind.want);
+        await flow.expect(200, kind.name, 'PATCH', `/app/invoices/${invoice}`, { items });
+        await flow.expect(200, kind.name, 'GET', path);
+        flow.expectValue(kind.name, '.data.sessions_total', kind.want);
+      }
     });
 
     /** A treatment of one session, sold to nobody yet. */

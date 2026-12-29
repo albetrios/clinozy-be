@@ -32,7 +32,8 @@ import { PATIENT_OFFERING_SESSIONS_MAX } from '@/domains/app/sub-domains/patient
  *   columns only with its invoice; sessions move only with treatments (PK5) through one guarded
  *   update, `0 ≤ sessions_used ≤ sessions_total ≤ 999`; `sessions_per_unit` is what one unit of
  *   its line was sold with — a trigger writes it on an insert and when the row takes another
- *   offering, never when staff change the sessions; `valid_until` none = no expiry; one per
+ *   offering, never when staff change the sessions — null when a sale before the column does not
+ *   prove it; `valid_until` none = no expiry; one per
  *   invoice line (`invoice_item_id`, unique, `CASCADE` — held by its treatments' `RESTRICT`). The
  *   patient and the offering `ON DELETE RESTRICT`; the sessions-left index serves what a treatment
  *   can spend. RLS on the organization GUC with the retention-cleanup arm for the purge; not
@@ -53,8 +54,9 @@ export const patient_offerings = appSchema
       invoice_item_id: bigint('invoice_item_id', { mode: 'number' }).notNull(),
       sessions_total: smallint('sessions_total').notNull(),
       sessions_used: smallint('sessions_used').notNull().default(0),
-      // What one unit of its line was sold with — written by trg_patient_offerings_sessions_per_unit
-      sessions_per_unit: smallint('sessions_per_unit').notNull(),
+      // What one unit of its line was sold with — written by trg_patient_offerings_sessions_per_unit;
+      // null = not known (sold before the column, its records do not prove it)
+      sessions_per_unit: smallint('sessions_per_unit'),
       // The days it was sold with, so its end date follows the bill's date (none = no expiry, or unknown)
       validity_days: integer('validity_days'),
       // None = no expiry

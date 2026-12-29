@@ -436,14 +436,15 @@ interface LinePlanContext {
 /**
  * PK4: the sessions a line sells. A kept line keeps its own whatever its offering is today (what it
  * was sold with, free sessions included, B12, less what staff took off, PK6) — another quantity adds
- * or takes what the changed units were sold with, at least one left — and one that sold none sells none. A new
- * or changed line sells the offering's sessions plus the best live extra-sessions offer's (M26), per
- * unit; null for an offering that sells no sessions.
+ * or takes what the changed units were sold with, at least one left — and one that sold none sells
+ * none. A new or changed line sells the offering's sessions plus the best live extra-sessions offer's
+ * (M26), per unit; null for an offering that sells no sessions.
  *
  * @remarks
  * - **Algorithm:** the stored sessions of a kept line are its patient offering's, null without one,
  *   and so are the sessions one unit was sold with (`sessions_per_unit`) — what staff took off says
- *   nothing about the units added or taken (fix-bill-save-and-contact-form BF17).
+ *   nothing about the units added or taken (fix-bill-save-and-contact-form BF17). Not known (an old
+ *   sale, BF19): the stored sessions over the quantity, rounded, at least one.
  * - **Failure modes:** none.
  */
 export function sessionsOf(options: {
@@ -455,9 +456,10 @@ export function sessionsOf(options: {
 }): number | null {
   const { offering, kept } = options;
   if (options.keepsItem && kept) {
-    if (kept.sessions_total === null || kept.sessions_per_unit === null) return null;
-    const moved = (options.quantity - kept.quantity) * kept.sessions_per_unit;
-    return Math.max(1, kept.sessions_total + moved);
+    const stored = kept.sessions_total;
+    if (stored === null) return null;
+    const perUnit = kept.sessions_per_unit ?? Math.max(1, Math.round(stored / kept.quantity));
+    return Math.max(1, stored + (options.quantity - kept.quantity) * perUnit);
   }
   if (!sellsSessions(offering)) return null;
   return (Number(offering?.sessions ?? 1) + options.extraSessions) * options.quantity;

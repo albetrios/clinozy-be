@@ -78,7 +78,7 @@ export interface InvoiceItemWriteRow {
   patient_offering_id: number | null;
   /** The sessions its patient offering holds — the line's snapshot of what it sold (PK4). */
   sessions_total: number | null;
-  /** The sessions one unit of the line was sold with. */
+  /** The sessions one unit of the line was sold with; null without a patient offering, or not known. */
   sessions_per_unit: number | null;
   sessions_used: number | null;
 }

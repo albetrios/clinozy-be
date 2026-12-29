@@ -1,4 +1,3 @@
--- migration-safety: allow set_not_null_on_existing_column reason="the UPDATE just before, in the same transaction, fills every row, and the trigger fills every new one"
 -- Migration: patient_offerings_sessions_per_unit
 -- Created: 2026-12-29T06:40:57.379Z
 -- Reference: docs/reference/data/migrations.md
@@ -11,21 +10,24 @@
 --    over its line's quantity. So the previous release, which keeps writing during a deploy and after a
 --    rollback, writes it right too. A discount writes the same offering again and staff change the
 --    sessions alone: neither moves it.
+--    NULL = not known: an old row whose records do not prove it. It is a package while it has more than
+--    one session or its line more than one unit, and another quantity shares what it has, as before.
 -- 2. The rows already there, from their bill, the price list and the audit log — with what still waits
 --    in the audit outbox, or failed there:
---    - an item that sells sessions and has not changed since the sale: its sessions, whatever the row
---      has now. "Not changed" = not written since, or the log reaches back past the sale, holds the
---      item's last write and names no change of its category or sessions;
---    - an item that changed, a row whose sessions nobody changed: what it has over its line's quantity
---      — also for a sale older than the log, while the item sells more than one session today;
+--    - the log reaches back past the sale and names no change of the row's sessions: what it has over its
+--      line's quantity, free sessions included (every other write of them is a sale or a quantity) —
+--      unless that is no whole number, or less than an item unchanged since sells;
+--    - an item that sells sessions and has not changed since the sale — not written since, or the log
+--      reaches back past the sale, holds the item's last write and names no change of its category or
+--      sessions: its sessions, which free sessions can only have raised. When the row has more than
+--      that, only if staff raised it: the log names the change and no extra-sessions offer may apply;
 --    - an item that changed, one unit now with 1 session: 2, when one change of its sessions by a
 --      member is all the log holds since the sale, and no change of the bill's lines came after it —
 --      nothing but a cut from more than one explains that 1;
---    - anything else, or records that contradict each other: 1. An unclear row is never shown as a
---      package because of this fill (BF6); it still is one while it has more than one session, or its
---      line more than one unit.
+--    - anything else, or records that contradict each other: NULL. An unclear row is never shown as a
+--      package because of this fill (BF6).
 --
--- A re-run changes nothing. The tables are FORCE RLS and the migrator is RLS-subject: the fill runs
+-- A re-run looks again only at rows still NULL. The tables are FORCE RLS and the migrator is RLS-subject: the fill runs
 -- between NO FORCE and FORCE, one transaction, ACCESS EXCLUSIVE on them until commit — deploy off-peak.
 
 ALTER TABLE app.patient_offerings ADD COLUMN IF NOT EXISTS sessions_per_unit SMALLINT;
@@ -62,7 +64,13 @@ ALTER TABLE audit.outbox NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE audit.logs NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
+ALTER TABLE tenancy.organizations NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
 ALTER TABLE app.offerings NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.offers NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.offer_offerings NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.invoices NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
@@ -79,16 +87,21 @@ SET LOCAL jit = off;
 --> statement-breakpoint
 
 WITH entry AS MATERIALIZED (
-  SELECT logs.action, logs.metadata, logs.created_at, logs.actor_user_id IS NOT NULL AS by_member
+  SELECT logs.organization_id, logs.action, logs.metadata, logs.created_at,
+    logs.actor_user_id IS NOT NULL AS by_member
   FROM audit.logs AS logs
   WHERE logs.action IN ('app.offering.create', 'app.offering.update', 'app.offering.delete',
-    'app.offering.restore', 'app.patient_offering.update', 'app.invoice.update')
+    'app.offering.restore', 'app.patient_offering.update', 'app.invoice.update',
+    'app.offer.update', 'app.offer.delete')
   UNION ALL
-  SELECT staged.action, staged.metadata, staged.created_at, staged.actor_user_public_id IS NOT NULL
+  SELECT organization.id, staged.action, staged.metadata, staged.created_at,
+    staged.actor_user_public_id IS NOT NULL
   FROM audit.outbox AS staged
-  WHERE staged.status <> 'PROCESSED'
-    AND staged.action IN ('app.offering.create', 'app.offering.update', 'app.offering.delete',
-      'app.offering.restore', 'app.patient_offering.update', 'app.invoice.update')
+  JOIN tenancy.organizations AS organization
+    ON organization.public_id = staged.organization_public_id
+  WHERE staged.status <> 'PROCESSED' AND staged.action IN ('app.offering.create', 'app.offering.update', 'app.offering.delete',
+    'app.offering.restore', 'app.patient_offering.update', 'app.invoice.update',
+    'app.offer.update', 'app.offer.delete')
 ),
 item_log AS MATERIALIZED (
   SELECT entry.metadata ->> 'offering_public_id' AS public_id,
@@ -122,6 +135,16 @@ log_start AS MATERIALIZED (
   FROM audit.logs AS logs
   GROUP BY 1
 ),
+offer_log AS MATERIALIZED (
+  SELECT entry.organization_id, max(entry.created_at) AS changed_at
+  FROM entry WHERE entry.action LIKE 'app.offer.%'
+  GROUP BY 1
+),
+free_item AS MATERIALIZED (
+  SELECT DISTINCT named.offering_id
+  FROM app.offer_offerings AS named JOIN app.offers AS offer ON offer.id = named.offer_id
+  WHERE offer.kind = 'extra'
+),
 sale AS (
   SELECT bought.id, bought.sessions_total, item.quantity, offering.sessions AS item_sessions,
     COALESCE(log_start.created_at <= item.created_at, false) AS is_logged,
@@ -136,7 +159,9 @@ sale AS (
     COALESCE(sessions_log.by_member, false)
       AND bought.created_at = item.created_at
       AND (lines_log.changed_at IS NULL OR lines_log.changed_at < sessions_log.changed_at)
-      AS is_last_word
+      AS is_last_word,
+    free_item.offering_id IS NOT NULL
+      OR COALESCE(offer_log.changed_at >= item.created_at, false) AS is_maybe_free
   FROM app.patient_offerings AS bought
   JOIN app.invoice_items AS item ON item.id = bought.invoice_item_id
   JOIN app.invoices AS invoice ON invoice.id = item.invoice_id
@@ -145,18 +170,23 @@ sale AS (
   LEFT JOIN item_log ON item_log.public_id = offering.public_id
   LEFT JOIN sessions_log ON sessions_log.public_id = bought.public_id
   LEFT JOIN lines_log ON lines_log.public_id = invoice.public_id
+  LEFT JOIN free_item ON free_item.offering_id = bought.offering_id
+  LEFT JOIN offer_log ON offer_log.organization_id = bought.organization_id
   WHERE bought.sessions_per_unit IS NULL
 )
 UPDATE app.patient_offerings AS bought
 SET sessions_per_unit = CASE
-  WHEN sale.is_item_unchanged AND sale.is_logged AND sale.changes = 0
-    AND sale.sessions_total < sale.item_sessions * sale.quantity THEN 1
-  WHEN sale.is_item_unchanged THEN sale.item_sessions
-  WHEN sale.changes = 0 AND (sale.is_logged OR sale.item_sessions > 1)
-    THEN GREATEST(1, round(sale.sessions_total::numeric / sale.quantity))
+  WHEN sale.is_logged AND sale.changes = 0 THEN CASE
+    WHEN sale.sessions_total % sale.quantity = 0
+      AND NOT (sale.is_item_unchanged AND sale.sessions_total < sale.item_sessions * sale.quantity)
+      THEN sale.sessions_total / sale.quantity
+  END
+  WHEN sale.is_item_unchanged THEN CASE
+    WHEN sale.sessions_total <= sale.item_sessions * sale.quantity
+      OR (sale.is_logged AND NOT sale.is_maybe_free) THEN sale.item_sessions
+  END
   WHEN sale.changes = 1 AND sale.is_last_word AND sale.is_logged AND sale.is_item_changed
     AND sale.sessions_total = 1 AND sale.quantity = 1 THEN 2
-  ELSE 1
 END
 FROM sale
 WHERE sale.id = bought.id;
@@ -166,7 +196,13 @@ ALTER TABLE audit.outbox FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE audit.logs FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
+ALTER TABLE tenancy.organizations FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
 ALTER TABLE app.offerings FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.offers FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE app.offer_offerings FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.invoices FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
@@ -181,5 +217,3 @@ ALTER TABLE app.patient_offerings ADD CONSTRAINT chk_patient_offerings_sessions_
   CHECK (sessions_per_unit BETWEEN 1 AND 999) NOT VALID;
 --> statement-breakpoint
 ALTER TABLE app.patient_offerings VALIDATE CONSTRAINT chk_patient_offerings_sessions_per_unit;
---> statement-breakpoint
-ALTER TABLE app.patient_offerings ALTER COLUMN sessions_per_unit SET NOT NULL;

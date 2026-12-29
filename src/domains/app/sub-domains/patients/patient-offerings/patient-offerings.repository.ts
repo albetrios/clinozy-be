@@ -18,10 +18,11 @@ import { patient_offerings } from './patient-offerings.schema.js';
  *
  * @remarks
  * - **Algorithm:** both factors are at least 1, so their product passes 1 when either does — no
- *   arithmetic, and never null: `not (…)` is its exact complement.
+ *   arithmetic. Sessions per unit not known (null, a sale before the column) count as one, so what the
+ *   row has and its line's units decide; never null: `not (…)` is its exact complement.
  */
 export function isPackageCondition(): SQL {
-  return sql`(${patient_offerings.sessions_total} > 1 or ${patient_offerings.sessions_per_unit} > 1 or exists (select 1 from ${invoice_items} where ${invoice_items.id} = ${patient_offerings.invoice_item_id} and ${invoice_items.quantity} > 1))`;
+  return sql`(${patient_offerings.sessions_total} > 1 or coalesce(${patient_offerings.sessions_per_unit}, 1) > 1 or exists (select 1 from ${invoice_items} where ${invoice_items.id} = ${patient_offerings.invoice_item_id} and ${invoice_items.quantity} > 1))`;
 }
 
 /** Each derived status as a condition (PK5) — used up first, then expired, else active. */

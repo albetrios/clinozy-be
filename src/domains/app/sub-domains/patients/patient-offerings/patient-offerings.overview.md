@@ -37,7 +37,8 @@ Bought only by invoicing it (sub-domain 8); its sessions are spent only by treat
   down to 1 stays a package. One condition, `isPackageCondition`, serves the list filter, every
   answer and the renewal idea. The trigger `trg_patient_offerings_sessions_per_unit` writes
   `sessions_per_unit` on an insert and when the row takes another offering, so the previous
-  release's writes are right too.
+  release's writes are right too. Null = not known: an old sale its records do not prove (BF19); then
+  what it has and its line's units decide.
 - **Sessions move only with treatments (PK5, TR7):** one guarded `sessions_used ± 1` per session
   recorded or reversed; `status` is derived — `active`, `used_up`, `expired` (the organization's
   today).

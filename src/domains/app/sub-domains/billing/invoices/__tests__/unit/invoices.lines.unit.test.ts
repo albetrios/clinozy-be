@@ -8,7 +8,7 @@ const pack = { id: 1, category: 'package', sessions: 5 } as unknown as BaseRecor
 /** The sessions of a kept line of `quantity` units holding `stored`, saved with `next` units. */
 function kept(line: {
   stored: number;
-  perUnit: number;
+  perUnit: number | null;
   quantity: number;
   next: number;
 }): number | null {
@@ -46,6 +46,14 @@ describe('sessionsOf', () => {
     expect(kept({ ...pack, stored: 8, quantity: 2, next: 1 })).toBe(2);
     expect(kept({ ...pack, stored: 1, quantity: 3, next: 1 })).toBe(1);
     expect(kept({ stored: 3, perUnit: 1, quantity: 1, next: 2 })).toBe(4);
+  });
+
+  it('shares what is stored when the sessions a unit was sold with are not known', () => {
+    const old = { perUnit: null };
+    expect(kept({ ...old, stored: 9, quantity: 2, next: 2 })).toBe(9);
+    expect(kept({ ...old, stored: 5, quantity: 1, next: 2 })).toBe(10);
+    expect(kept({ ...old, stored: 14, quantity: 2, next: 1 })).toBe(7);
+    expect(kept({ ...old, stored: 1, quantity: 3, next: 1 })).toBe(1);
   });
 
   it('sells a new or changed line at the offering’s sessions plus the free ones', () => {
