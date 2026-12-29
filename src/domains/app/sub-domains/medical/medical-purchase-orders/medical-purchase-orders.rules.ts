@@ -85,27 +85,28 @@ async function quickMedicineId(options: {
   context: BaseRecordWriteContext;
 }): Promise<number> {
   const { name, supplierId, context } = options;
-  const existing = await medicinesRepository.findLiveIdByName({
-    organizationId: context.organizationId,
-    name,
+  const medicine = await medicinesRepository.findOrInsert({
+    find: () =>
+      medicinesRepository.findLiveIdByName({ organizationId: context.organizationId, name }),
+    values: async () => ({
+      organization_id: context.organizationId,
+      name,
+      is_quick: true,
+      mrp: '0.00',
+      manufacturer_id: await suppliersRepository.findFirstManufacturerId(supplierId),
+      created_by_user_id: context.userId,
+      updated_by_user_id: context.userId,
+    }),
   });
-  if (existing !== null) return existing;
-  const created = await medicinesRepository.insert({
-    organization_id: context.organizationId,
-    name,
-    is_quick: true,
-    mrp: '0.00',
-    manufacturer_id: await suppliersRepository.findFirstManufacturerId(supplierId),
-    created_by_user_id: context.userId,
-    updated_by_user_id: context.userId,
-  });
-  await medicinesRepository.upsertPrice({
-    medicineId: created.id,
-    supplierId,
-    organizationId: context.organizationId,
-    rate: options.rate,
-  });
-  return created.id;
+  if (medicine.isNew) {
+    await medicinesRepository.upsertPrice({
+      medicineId: medicine.id,
+      supplierId,
+      organizationId: context.organizationId,
+      rate: options.rate,
+    });
+  }
+  return medicine.id;
 }
 
 /** A line's money as stored — rupees with two decimals. */
@@ -214,20 +215,16 @@ interface OrderTotalsPaise {
   amount: number;
 }
 
-/** Adds one line's money to running totals (paise). */
-function addLine({
-  totals,
-  line,
-}: {
-  totals: OrderTotalsPaise;
-  line: PurchaseLineMoney | null;
-}): OrderTotalsPaise {
-  if (line === null) return totals;
-  return {
-    taxable: totals.taxable + paiseOf(line.taxable_amount),
-    gst: totals.gst + paiseOf(line.gst_amount),
-    amount: totals.amount + paiseOf(line.amount),
-  };
+/** What a list of lines comes to, in paise. */
+function totalsOf(lines: readonly PurchaseLineMoney[]): OrderTotalsPaise {
+  return lines.reduce<OrderTotalsPaise>(
+    (totals, line) => ({
+      taxable: totals.taxable + paiseOf(line.taxable_amount),
+      gst: totals.gst + paiseOf(line.gst_amount),
+      amount: totals.amount + paiseOf(line.amount),
+    }),
+    { taxable: 0, gst: 0, amount: 0 },
+  );
 }
 
 /** PG7: the totals an order row stores — `total = taxable_total + gst_total`. */
@@ -250,12 +247,7 @@ async function holdLines(options: {
   delete values.items;
   if (items === undefined) return;
   const lines = await resolveLines({ items, supplierId: options.supplierId, context });
-  Object.assign(
-    values,
-    totalsValues(
-      lines.reduce((totals, line) => addLine({ totals, line }), { taxable: 0, gst: 0, amount: 0 }),
-    ),
-  );
+  Object.assign(values, totalsValues(totalsOf(lines)));
   pendingLines.set(context, lines);
 }
 
@@ -291,28 +283,28 @@ async function receiveLine(options: {
     medical_purchase_order_id: order.id,
     ...(options.mrp === null ? {} : { mrp: options.mrp }),
   };
-  const existing = await medicinesRepository.findBatchByNumber({
-    medicineId: line.medicine_id,
-    batchNumber: options.batchNumber,
-  });
-  if (existing && existing.expiry_month !== options.expiryMonth) {
+  const byNumber = { medicineId: line.medicine_id, batchNumber: options.batchNumber };
+  let existing = await medicinesRepository.findBatchByNumber(byNumber);
+  const added = existing
+    ? null
+    : await medicinesRepository.insertBatch({
+        ...details,
+        medicine_id: line.medicine_id,
+        organization_id: context.organizationId,
+        batch_number: options.batchNumber,
+        expiry_month: options.expiryMonth,
+        created_by_user_id: context.userId,
+      });
+  // Another delivery added the same batch at this moment: this one joins it
+  if (!(existing || added)) existing = await medicinesRepository.findBatchByNumber(byNumber);
+  const batch = added ?? existing;
+  if (!batch || batch.expiry_month !== options.expiryMonth) {
     throw new ConflictError('errors:medicineBatchNumberTaken', {
       batch_number: options.batchNumber,
     }).withReason('record_already_exists');
   }
-  const batchId = existing
-    ? existing.id
-    : (
-        await medicinesRepository.insertBatch({
-          ...details,
-          medicine_id: line.medicine_id,
-          organization_id: context.organizationId,
-          batch_number: options.batchNumber,
-          expiry_month: options.expiryMonth,
-          created_by_user_id: context.userId,
-        })
-      ).id;
-  if (existing) {
+  const batchId = batch.id;
+  if (!added) {
     await medicinesRepository.updateBatch({ id: batchId, values: details, userId: context.userId });
   }
   const medicine = await medicinesRepository.findById(line.medicine_id);
@@ -497,38 +489,24 @@ async function receiveOrder(input: BaseRecordActionInput): Promise<BaseRecordRow
     items: unordered,
     context,
   });
-  let totals: OrderTotalsPaise = { taxable: 0, gst: 0, amount: 0 };
-  for (const line of lines) {
-    totals = addLine({
-      totals,
-      line: await receiveOrderLine({
-        repository,
-        order,
-        line,
-        choice: sent.get(line.public_id),
-        context,
-      }),
-    });
+  const arriving = [
+    ...lines.map((line) => ({ line, choice: sent.get(line.public_id) })),
+    ...added.map((line, index) => ({ line, choice: { ...unordered[index], is_received: true } })),
+  ];
+  const received: PurchaseLineMoney[] = [];
+  for (const { line, choice } of arriving) {
+    const money = await receiveOrderLine({ repository, order, line, choice, context });
+    if (money !== null) received.push(money);
   }
-  for (const [index, line] of added.entries()) {
-    totals = addLine({
-      totals,
-      line: await receiveOrderLine({
-        repository,
-        order,
-        line,
-        choice: { ...unordered[index], is_received: true },
-        context,
-      }),
-    });
-  }
-  if (totals.amount === 0) {
+  // SD8: free packs alone are a delivery too — of ₹0
+  if (received.length === 0) {
     throw fieldValidationError({
       field: 'items',
       messageKey: 'errors:validation.medicalPurchaseOrderNothingReceived',
     });
   }
-  const received = await repository.update(
+  const totals = totalsOf(received);
+  const updated = await repository.update(
     order.id,
     {
       stage: MEDICAL_PURCHASE_ORDER_STAGE.RECEIVED,
@@ -542,7 +520,7 @@ async function receiveOrder(input: BaseRecordActionInput): Promise<BaseRecordRow
     context.userId,
   );
   await applySupplierCredits({ context, supplierId: order.supplier_id as number });
-  return (await repository.findById(order.id)) ?? received ?? order;
+  return (await repository.findById(order.id)) ?? updated ?? order;
 }
 
 /** The lines, their counts and the supplier (name, phone, GSTIN — MD30 (c)) of a page's orders (11.E.6). */

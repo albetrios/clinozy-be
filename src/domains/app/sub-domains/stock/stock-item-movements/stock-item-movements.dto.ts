@@ -34,24 +34,34 @@ export const stockItemMovementsIdParamsDto = z
 
 /**
  * Body of `POST /app/stock-items/{stock_item_id}/movements` (9.B.8 #10): `type*` (`used` ·
- * `received` · `damaged` · `returned` · `adjust`), `quantity*` — how much was used, received,
- * damaged or returned (more than 0), or for `adjust` the counted quantity (0 or more; the server
- * writes the difference); `used_for` and `patient_treatment_id` only on `used`; optional `note`.
+ * `received` · `damaged` · `returned` · `adjust`) and one of `quantity` (in the item's units) and
+ * `measure_quantity` (in its measure — 10 g of a 30 g tube) — how much was used, received, damaged
+ * or returned (more than 0), or for `adjust` the counted amount (0 or more; the server writes the
+ * difference); `used_for` and `patient_treatment_id` only on `used`; optional `note`.
  */
 export const CreateStockItemMovementDto = z
   .object({
     type: z.enum(STOCK_ITEM_MOVEMENT_MANUAL_TYPE_VALUES),
-    quantity: stockQuantitySchema,
+    quantity: stockQuantitySchema.optional(),
+    measure_quantity: stockQuantitySchema.optional(),
     used_for: trimmedStringMinMax({ min: 1, max: STOCK_ITEM_MOVEMENT_USED_FOR_MAX }).optional(),
     patient_treatment_id: recordIdSchema.optional(),
     note: trimmedStringMinMax({ min: 1, max: STOCK_ITEM_MOVEMENT_NOTE_MAX }).optional(),
   })
   .strict()
   .superRefine((value, context) => {
-    if (value.type !== STOCK_ITEM_MOVEMENT_TYPE.ADJUST && value.quantity <= 0) {
+    const field = value.measure_quantity === undefined ? 'quantity' : 'measure_quantity';
+    const amount = value[field];
+    if (amount === undefined || (value.quantity !== undefined && field !== 'quantity')) {
       context.addIssue({
         code: 'custom',
-        path: ['quantity'],
+        path: [field],
+        message: 'errors:validation.stockMovementOneQuantity',
+      });
+    } else if (value.type !== STOCK_ITEM_MOVEMENT_TYPE.ADJUST && amount <= 0) {
+      context.addIssue({
+        code: 'custom',
+        path: [field],
         message: 'errors:validation.moreThanZero',
       });
     }

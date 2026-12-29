@@ -117,7 +117,7 @@ export function createStockCountsRules(repository: StockCountsRepository): BaseR
           context,
           stockItemId: line.stockItemId,
           type: STOCK_ITEM_MOVEMENT_TYPE.ADJUST,
-          changeMilli: line.countedMilli - line.systemMilli,
+          move: { kind: 'count_units', counted: quantityText(line.countedMilli) },
           links: { stock_count_id: row.id, note: STOCK_COUNT_MOVEMENT_NOTE },
         });
       }

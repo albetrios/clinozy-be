@@ -63,7 +63,7 @@ export function notEnoughMedicineStock(options: {
 
 /**
  * MD4: moves one batch by `change` and its medicine with it, in the write's transaction — below 0
- * is a 409 `not_enough_stock` (above 9999 a 409 `batch_full`).
+ * is a 409 `not_enough_stock` (above 9999 packs, as units, a 409 `batch_full`).
  *
  * @remarks
  * - **Failure modes:** `ConflictError` `not_enough_stock`, `batch_full`.

@@ -152,6 +152,13 @@ function assertBatchesOfMedicine({
   }
 }
 
+/** The medicine has a batch of that number — a 409 `record_already_exists`. */
+function batchNumberTaken(batchNumber: string): ConflictError {
+  return new ConflictError('errors:medicineBatchNumberTaken', {
+    batch_number: batchNumber,
+  }).withReason('record_already_exists');
+}
+
 /** MD13: a batch number a left-out batch keeps is not free — 409 `record_already_exists`. */
 function assertBatchNumbersFree({
   batches,
@@ -163,9 +170,7 @@ function assertBatchNumbersFree({
   const taken = new Set(leftOut.map((batch) => batch.batch_number.toLowerCase()));
   for (const batch of batches) {
     if (taken.has(batch.batch_number.toLowerCase())) {
-      throw new ConflictError('errors:medicineBatchNumberTaken', {
-        batch_number: batch.batch_number,
-      }).withReason('record_already_exists');
+      throw batchNumberTaken(batch.batch_number);
     }
   }
 }
@@ -240,6 +245,7 @@ async function syncBatches(options: {
       organization_id: context.organizationId,
       created_by_user_id: context.userId,
     });
+    if (!added) throw batchNumberTaken(batch.batch_number);
     await moveMedicineBatch({ context, batchId: added.id, change: batch.quantity, name });
   }
 }

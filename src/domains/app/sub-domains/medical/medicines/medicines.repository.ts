@@ -237,7 +237,10 @@ export class MedicinesRepository extends BaseRecordRepository {
       .for('update');
   }
 
-  /** Adds a batch at 0 — its stock arrives through {@link moveBatchStock} (MD4). */
+  /**
+   * Adds a batch at 0 — its stock arrives through {@link moveBatchStock} (MD4). Null when the
+   * medicine has a batch of that number already, one another save adds at this moment included.
+   */
   async insertBatch(
     values: MedicineBatchValues & {
       medicine_id: number;
@@ -246,7 +249,7 @@ export class MedicinesRepository extends BaseRecordRepository {
       expiry_month: string;
       created_by_user_id: number | null;
     },
-  ): Promise<MedicineBatchRow> {
+  ): Promise<MedicineBatchRow | null> {
     const rows = await getRequestDatabase()
       .insert(medicine_batches)
       .values({
@@ -255,8 +258,9 @@ export class MedicinesRepository extends BaseRecordRepository {
         updated_by_user_id: values.created_by_user_id,
         public_id: generatePublicId('medicineBatch'),
       } as never)
+      .onConflictDoNothing()
       .returning(BATCH_COLUMNS);
-    return rows[0]!;
+    return rows[0] ?? null;
   }
 
   /** Changes a batch's details (never its quantity — {@link moveBatchStock}). */
@@ -278,8 +282,9 @@ export class MedicinesRepository extends BaseRecordRepository {
 
   /**
    * MD4: moves a batch by `change` and its medicine with it, in one guarded statement each — the
-   * batch stays within 0–9999 and the medicine at or above 0. Returns the batch's medicine id, or
-   * null when a guard refuses (nothing moved).
+   * batch stays at or above 0, never filled past 9999 packs (× the medicine's units per pack), and
+   * the medicine at or above 0. Returns the batch's medicine id, or null when a guard refuses
+   * (nothing moved).
    */
   async moveBatchStock(options: {
     batchId: number;
@@ -298,7 +303,9 @@ export class MedicinesRepository extends BaseRecordRepository {
         and(
           eq(medicine_batches.id, options.batchId),
           sql`${moved} >= 0`,
-          sql`${moved} <= ${MEDICINE_QUANTITY_MAX}`,
+          options.change > 0
+            ? sql`${moved} <= ${MEDICINE_QUANTITY_MAX}::integer * (select ${medicines.units_per_pack} from ${medicines} where ${medicines.id} = ${medicine_batches.medicine_id})`
+            : undefined,
         ),
       )
       .returning({ medicine_id: medicine_batches.medicine_id });

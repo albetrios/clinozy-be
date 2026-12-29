@@ -6,7 +6,10 @@ import {
 import type { BaseRecordActionInput, BaseRecordRules } from '@/domains/app/base-record.types.js';
 import { PATIENT_TREATMENT_STATUS } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.constants.js';
 import { PatientTreatmentsRepository } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.repository.js';
-import { StockItemsRepository } from '@/domains/app/sub-domains/stock/stock-items/stock-items.repository.js';
+import {
+  type StockMove,
+  StockItemsRepository,
+} from '@/domains/app/sub-domains/stock/stock-items/stock-items.repository.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import { isPostgresUniqueViolation } from '@/shared/utils/infrastructure/postgres-error.util.js';
@@ -18,6 +21,7 @@ import { RevertStockItemMovementDto } from './stock-item-movements.dto.js';
 import {
   moveStock,
   quantityMilli,
+  oppositeChange,
   quantityText,
   writeStockMovement,
 } from './stock-item-movements.ledger.js';
@@ -43,26 +47,56 @@ async function assertTreatmentDone(treatmentId: unknown): Promise<void> {
   });
 }
 
+/** An amount in the item's measure needs an item that has one — else a 400 `measure_quantity`. */
+async function assertItemHasMeasure(stockItemId: number): Promise<void> {
+  const item = await itemsRepository.findById(stockItemId);
+  if (!item || item.size_per_unit !== null) return;
+  throw fieldValidationError({
+    field: 'measure_quantity',
+    messageKey: 'errors:validation.stockMovementItemWithoutMeasure',
+  });
+}
+
 /**
- * S7: the signed change a movement by hand makes — `adjust` from the counted quantity against the
- * balance (taken `FOR UPDATE`; equal is a 400 `quantity`), the others by their type's sign.
+ * S7: how a movement by hand moves the balance — an `adjust` to the counted amount, the others by
+ * their type's sign; the amount in the item's units, or in its measure as typed (never turned into
+ * a rounded part of a unit).
  */
-async function changeOf(values: Record<string, unknown>): Promise<number> {
-  const quantity = quantityMilli(values.quantity);
-  if (values.type !== STOCK_ITEM_MOVEMENT_TYPE.ADJUST) {
-    const taking = (STOCK_ITEM_MOVEMENT_TAKING_TYPE_VALUES as readonly unknown[]).includes(
-      values.type,
-    );
-    return taking ? -quantity : quantity;
+async function moveOf(values: Record<string, unknown>): Promise<StockMove> {
+  const inMeasure = values.measure_quantity !== undefined;
+  if (inMeasure) await assertItemHasMeasure(values.stock_item_id as number);
+  const amount = quantityMilli(inMeasure ? values.measure_quantity : values.quantity);
+  if (values.type === STOCK_ITEM_MOVEMENT_TYPE.ADJUST) {
+    return { kind: inMeasure ? 'count_measure' : 'count_units', counted: quantityText(amount) };
   }
-  const current = quantityMilli(await itemsRepository.lockQuantity(values.stock_item_id as number));
-  if (quantity === current) {
-    throw fieldValidationError({
-      field: 'quantity',
-      messageKey: 'errors:validation.stockMovementAdjustUnchanged',
-    });
-  }
-  return quantity - current;
+  const taking = (STOCK_ITEM_MOVEMENT_TAKING_TYPE_VALUES as readonly unknown[]).includes(
+    values.type,
+  );
+  return {
+    kind: inMeasure ? 'measure' : 'units',
+    change: quantityText(taking ? -amount : amount),
+  };
+}
+
+/**
+ * S7: a movement by hand changes something — a count of what is there already, or an amount too
+ * small to show in the balance, is a 400 on the amount sent.
+ */
+function assertChanged({
+  change,
+  values,
+}: {
+  change: string;
+  values: Record<string, unknown>;
+}): void {
+  if (Number(change) !== 0) return;
+  throw fieldValidationError({
+    field: values.measure_quantity === undefined ? 'quantity' : 'measure_quantity',
+    messageKey:
+      values.type === STOCK_ITEM_MOVEMENT_TYPE.ADJUST
+        ? 'errors:validation.stockMovementAdjustUnchanged'
+        : 'errors:validation.moreThanZero',
+  });
 }
 
 /**
@@ -84,7 +118,7 @@ async function revertMovement(input: BaseRecordActionInput): Promise<BaseRecordR
       context,
       stockItemId: existing.stock_item_id as number,
       type: STOCK_ITEM_MOVEMENT_TYPE.REVERTED,
-      changeMilli: -quantityMilli(existing.quantity_change),
+      move: { kind: 'exact', change: oppositeChange(existing.quantity_change) },
       links: {
         note: body.note ?? null,
         stock_purchase_id: (existing.stock_purchase_id as number | null) ?? null,
@@ -103,14 +137,15 @@ async function revertMovement(input: BaseRecordActionInput): Promise<BaseRecordR
  * sign, the revert, and what reverted each one.
  *
  * @remarks
- * - **Algorithm:** a movement by hand signs `quantity` by its type — an `adjust` writes the
- *   difference from the counted quantity (S7) — checks a use's treatment session (S14), moves the
- *   item's balance in one guarded statement and keeps the balance it left (S5); the caller is its
+ * - **Algorithm:** a movement by hand signs its amount (`quantity` in units, or `measure_quantity`
+ *   in the item's measure) by its type — an `adjust` writes the difference from the counted amount
+ *   (S7) — checks a use's treatment session (S14), moves the item's balance on its locked row and
+ *   keeps the change and the balance it left (S5); the caller is its
  *   author (K2). The revert action writes the opposite movement (S8). Every read adds
  *   `reverted_by_stock_item_movement_id`, and the row's text from what it points at — the
  *   purchase's `stock_purchase_number` and `bill_number`, a revert's `reverts_type` and
  *   `reverts_created_at` (D81) — two reads for the whole page.
- * - **Failure modes:** `ValidationError` on `quantity`, `patient_treatment_id`; `ConflictError`
+ * - **Failure modes:** `ValidationError` on `quantity`, `measure_quantity`, `patient_treatment_id`; `ConflictError`
  *   `not_enough_stock`, `already_reverted`.
  */
 export function createStockItemMovementsRules(
@@ -119,14 +154,15 @@ export function createStockItemMovementsRules(
   return {
     prepareCreate: async (values, context) => {
       await assertTreatmentDone(values.patient_treatment_id);
-      const change = await changeOf(values);
-      delete values.quantity;
-      const after = await moveStock({
+      const { change, after } = await moveStock({
         stockItemId: values.stock_item_id as number,
-        changeMilli: change,
+        move: await moveOf(values),
       });
-      values.quantity_change = quantityText(change);
-      values.quantity_after = quantityText(after);
+      assertChanged({ change, values });
+      delete values.quantity;
+      delete values.measure_quantity;
+      values.quantity_change = change;
+      values.quantity_after = after;
       values.author_membership_id = await findMembershipIdOfUser({
         organizationId: context.organizationId,
         userId: context.userId,

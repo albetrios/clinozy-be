@@ -16,6 +16,7 @@ import {
   MEDICINE_EXPIRY_WINDOW_DAYS_VALUES,
   MEDICINE_GST_PERCENT_VALUES,
   MEDICINE_NEAR_EXPIRY_DISCOUNT_MAX,
+  MEDICINE_BATCH_UNITS_MAX,
   MEDICINE_QUANTITY_MAX,
   MEDICINE_STOCK_LEVEL_VALUES,
   MEDICINE_SUPPLIER_PRICES_MAX,
@@ -27,6 +28,9 @@ const distinct = (values: readonly unknown[]) => new Set(values).size === values
 
 /** A stock count, 0–9999 — packs, or loose units when the medicine sells loose (the design's steppers). */
 const packsSchema = z.number().int().min(0).max(MEDICINE_QUANTITY_MAX);
+
+/** What a batch holds, in units — at most 9999 packs' worth, which the stock move checks (MD4). */
+const batchUnitsSchema = z.number().int().min(0).max(MEDICINE_BATCH_UNITS_MAX);
 
 /** An MRP as printed on a pack — above 0 (a batch's, an order line's). */
 export const printedMrpSchema = moneySchema.refine((mrp) => mrp > 0, {
@@ -53,7 +57,7 @@ const medicineBatchDto = z
     id: recordIdSchema.optional(),
     batch_number: trimmedStringMinMax({ min: 1, max: 20 }),
     expiry_month: expiryMonthSchema,
-    quantity: packsSchema,
+    quantity: batchUnitsSchema,
     purchase_rate: moneySchema.nullable().optional(),
     mrp: printedMrpSchema.nullable().optional(),
     supplier_id: recordIdSchema.nullable().optional(),

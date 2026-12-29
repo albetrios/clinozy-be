@@ -16,6 +16,7 @@ import {
   STOCK_ITEM_MOVEMENT_TYPE,
 } from '@/domains/app/sub-domains/stock/stock-item-movements/stock-item-movements.constants.js';
 import {
+  oppositeChange,
   quantityMilli,
   quantityText,
   writeStockMovement,
@@ -63,20 +64,22 @@ async function quickItemId(options: {
   repository: StockPurchasesRepository;
 }): Promise<number> {
   const { newItem, context } = options;
-  const existing = await options.repository.findLiveItemIdByName({
-    organizationId: context.organizationId,
-    name: newItem.name,
+  const item = await itemsRepository.findOrInsert({
+    find: () =>
+      options.repository.findLiveItemIdByName({
+        organizationId: context.organizationId,
+        name: newItem.name,
+      }),
+    values: async () => ({
+      organization_id: context.organizationId,
+      name: newItem.name,
+      ...(newItem.unit === undefined ? {} : { unit: newItem.unit }),
+      stock_vendor_id: options.stockVendorId,
+      created_by_user_id: context.userId,
+      updated_by_user_id: context.userId,
+    }),
   });
-  if (existing !== null) return existing;
-  const created = await itemsRepository.insert({
-    organization_id: context.organizationId,
-    name: newItem.name,
-    ...(newItem.unit === undefined ? {} : { unit: newItem.unit }),
-    stock_vendor_id: options.stockVendorId,
-    created_by_user_id: context.userId,
-    updated_by_user_id: context.userId,
-  });
-  return created.id;
+  return item.id;
 }
 
 /** S10: the lines with their items (live here, or added as typed) and amounts (quantity × rate). */
@@ -177,10 +180,17 @@ async function preparePurchase(options: {
   pendingPurchases.set(context, { lines, payment: pendingPayment });
 }
 
-/** S10: receives each line — a `received` movement and the item's latest rate. */
+/** What a purchase brings into stock for one item. */
+interface PurchaseReceipt {
+  stockItemId: number;
+  /** The quantity, as decimal text. */
+  quantity: string;
+}
+
+/** S10: receives each line — a `received` movement. */
 async function receiveLines(options: {
   purchase: BaseRecordRow;
-  lines: readonly PendingLine[];
+  lines: readonly PurchaseReceipt[];
   context: BaseRecordWriteContext;
 }): Promise<void> {
   for (const line of options.lines) {
@@ -188,7 +198,7 @@ async function receiveLines(options: {
       context: options.context,
       stockItemId: line.stockItemId,
       type: STOCK_ITEM_MOVEMENT_TYPE.RECEIVED,
-      changeMilli: line.quantityMilli,
+      move: { kind: 'units', change: line.quantity },
       links: { stock_purchase_id: options.purchase.id },
     });
   }
@@ -238,7 +248,14 @@ async function writePurchase(options: {
       amount: (line.amountPaise / 100).toFixed(2),
     })),
   );
-  await receiveLines({ purchase: row, lines: pending.lines, context });
+  await receiveLines({
+    purchase: row,
+    lines: pending.lines.map((line) => ({
+      stockItemId: line.stockItemId,
+      quantity: quantityText(line.quantityMilli),
+    })),
+    context,
+  });
   for (const line of pending.lines) {
     await itemsRepository.setLastRate({
       id: line.stockItemId,
@@ -267,7 +284,7 @@ async function revertReceived({
       context,
       stockItemId: movement.stock_item_id,
       type: STOCK_ITEM_MOVEMENT_TYPE.REVERTED,
-      changeMilli: -quantityMilli(movement.quantity_change),
+      move: { kind: 'exact', change: oppositeChange(movement.quantity_change) },
       links: {
         stock_purchase_id: existing.id,
         reverts_stock_item_movement_id: movement.id,
@@ -289,8 +306,8 @@ async function revertReceived({
  *   quantity with a `received` movement and sets the item's latest rate, and "Paid" records a
  *   supplier-bill payment pointing at it (its paid amount follows — S11). A change keeps the lines
  *   (409 `purchase_received`) and never puts the bill under what is paid. A delete wants nothing
- *   paid and takes back its received stock; a restore receives it again. Every read adds the
- *   lines and the payments.
+ *   paid and takes back its received stock; a restore receives again what that delete took — never
+ *   a line someone had reverted before. Every read adds the lines and the payments.
  * - **Failure modes:** `ValidationError` on `items`, `purchase_date`, `bill_amount`,
  *   `payment.branch_id`; `ConflictError` `more_than_due`, `purchase_received`, `purchase_paid`,
  *   `not_enough_stock`, `record_restore_conflict`.
@@ -317,6 +334,17 @@ export function createStockPurchasesRules(repository: StockPurchasesRepository):
       }
       await revertReceived({ existing, context });
     },
+    prepareRestore: async (deleted, context) => {
+      const taken = await movementsRepository.findTakenByPurchaseDelete(deleted.id);
+      await receiveLines({
+        purchase: deleted,
+        lines: taken.map((movement) => ({
+          stockItemId: movement.stock_item_id,
+          quantity: movement.quantity_change,
+        })),
+        context,
+      });
+    },
     afterWrite: async (row, change, context) => {
       if (change.kind === 'create') {
         await writePurchase({ row, context, repository });
@@ -325,20 +353,7 @@ export function createStockPurchasesRules(repository: StockPurchasesRepository):
       if (change.kind === 'update') {
         // A higher bill is owed again, perhaps to a vendor deleted since
         await bringBackOwedParty({ context, field: 'stock_purchase_id', purchase: row });
-        return;
       }
-      if (change.kind !== 'restore') return;
-      const lines = await repository.findItemQuantities(row.id);
-      await receiveLines({
-        purchase: row,
-        lines: lines.map((line) => ({
-          stockItemId: line.stock_item_id,
-          quantityMilli: quantityMilli(line.quantity),
-          ratePaise: 0,
-          amountPaise: 0,
-        })),
-        context,
-      });
     },
     decorate: async (outputs, context) => {
       const idsByPublicId = await resolveRecordIds({

@@ -1,0 +1,389 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { createTestApp } from '@/tests/helpers/test-app.js';
+import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import {
+  type AppFixture,
+  createAppFixture,
+} from '@/domains/app/__tests__/factories/app-fixture.factory.js';
+import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+
+/**
+ * Purchases, returns and stock that match the shelf and the bill (iteration
+ * fix-lane-eight-edge-cases-2026-12-29-hljl, A-1 – A-5, A-7, A-8): the last pack's refund, free
+ * packs, big batches, the undo of a purchase, amounts in grams, the same new name saved twice.
+ */
+describe('App — stock edge cases (fix-lane-eight-edge-cases)', () => {
+  const S = String(Date.now());
+  const REASON = '.error.reason';
+
+  let app: FastifyInstance;
+  let fixture: AppFixture;
+  let flow: AppFlow;
+  let branch = '';
+  let buyer = '';
+  let supplier = '';
+  let manufacturer = '';
+
+  /** A medicine with one batch in stock; its id. */
+  async function medicine(name: string, body: Record<string, unknown> = {}): Promise<string> {
+    await flow.expect(200, `medicine ${name}`, 'POST', '/app/medicines', {
+      name: `${name} ${S}`,
+      manufacturer_id: manufacturer,
+      mrp: 100,
+      gst_percent: 0,
+      ...body,
+    });
+    return flow.last('.data.id');
+  }
+
+  /** What a medicine holds in all. */
+  async function expectPacks(label: string, id: string, want: number): Promise<void> {
+    await flow.expect(200, label, 'GET', `/app/medicines/${id}`);
+    flow.expectValue(label, '.data.quantity', want);
+  }
+
+  /** A sale paid in full; its path and its lines' ids. */
+  async function paidSale(
+    items: Record<string, unknown>[],
+    total: number,
+  ): Promise<{ path: string; lines: string[] }> {
+    await flow.expect(200, 'a paid sale', 'POST', '/app/medical-sales', {
+      branch_id: branch,
+      contact_id: buyer,
+      items,
+      ...(total === 0 ? {} : { payment: { splits: [{ mode: 'cash', amount: total }] } }),
+    });
+    flow.expectValue('its total', '.data.invoice.total', total);
+    return {
+      path: `/app/medical-sales/${flow.last('.data.id')}`,
+      lines: flow.last('[.data.items[].invoice_item_id] | join(" ")').split(' '),
+    };
+  }
+
+  /** Returns `quantity` of one line, unused, for cash; the return's amount. */
+  async function giveBack(sale: { path: string }, line: string, quantity: number): Promise<string> {
+    await flow.expect(200, `return ${quantity}`, 'POST', `${sale.path}/returns`, {
+      items: [{ invoice_item_id: line, quantity }],
+      reason: 'unused',
+      refund_mode: 'cash',
+    });
+    return flow.last('.data.returns[-1].amount');
+  }
+
+  /** An order of one line; its path and the line's id. */
+  async function order(item: Record<string, unknown>): Promise<{ path: string; line: string }> {
+    await flow.expect(200, 'an order', 'POST', '/app/medical-purchase-orders', {
+      supplier_id: supplier,
+      items: [{ rate: 120, ...item }],
+    });
+    return {
+      path: `/app/medical-purchase-orders/${flow.last('.data.id')}`,
+      line: flow.last('.data.items[0].id'),
+    };
+  }
+
+  /** A stock item; its path. */
+  async function stockItem(name: string, body: Record<string, unknown>): Promise<string> {
+    await flow.expect(200, `item ${name}`, 'POST', '/app/stock-items', {
+      name: `${name} ${S}`,
+      ...body,
+    });
+    return `/app/stock-items/${flow.last('.data.id')}`;
+  }
+
+  /** An item's quantity and level, as `quantity,level`. */
+  async function expectStock(label: string, item: string, want: string): Promise<void> {
+    await flow.expect(200, label, 'GET', item);
+    flow.expectValue(
+      label,
+      '[.data.quantity, .data.stock_level] | map(tostring) | join(",")',
+      want,
+    );
+  }
+
+  /** Uses an amount of an item — in its measure, or its units; the movement's id. */
+  async function use(item: string, amount: Record<string, number>): Promise<string> {
+    await flow.expect(200, `use ${JSON.stringify(amount)}`, 'POST', `${item}/movements`, {
+      type: 'used',
+      ...amount,
+    });
+    return flow.last('.data.id');
+  }
+
+  beforeAll(async () => {
+    ({ app } = await createTestApp());
+    await cleanupDatabase();
+    fixture = await createAppFixture(app);
+    flow = new AppFlow(app, fixture).as('owner');
+    branch = fixture.branches.vesu;
+    await flow.expect(200, 'the buyer', 'POST', '/app/contacts', {
+      first_name: 'Riya',
+      phones: [{ phone: `+916${S.slice(-9)}`, is_primary: true }],
+    });
+    buyer = flow.last('.data.id');
+    await flow.expect(200, 'a manufacturer', 'POST', '/app/manufacturers', { name: `Sun ${S}` });
+    manufacturer = flow.last('.data.id');
+    await flow.expect(200, 'a supplier', 'POST', '/app/suppliers', { name: `Mehta ${S}` });
+    supplier = flow.last('.data.id');
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('A-1: returns one pack at a time give back exactly what the line cost', async () => {
+    const cream = await medicine('Moisturiser', {
+      mrp: 33.35,
+      batches: [{ batch_number: 'M1', expiry_month: '2030-01', quantity: 20 }],
+    });
+    const line = (quantity: number) => ({ medicine_id: cream, quantity, discount_percent: 10 });
+
+    const two = await paidSale([line(2)], 60.03);
+    expect(await giveBack(two, two.lines[0]!, 1)).toBe('30.02');
+    expect(await giveBack(two, two.lines[0]!, 1)).toBe('30.01');
+
+    const three = await paidSale([line(3)], 90.04);
+    const refunds = [];
+    for (let pack = 0; pack < 3; pack += 1) {
+      refunds.push(Number(await giveBack(three, three.lines[0]!, 1)));
+    }
+    expect(Math.round(refunds.reduce((sum, amount) => sum + amount * 100, 0))).toBe(9004);
+    await expectPacks('every pack is back', cream, 20);
+  });
+
+  it('A-2: a delivery of only free packs is received; nothing at all is not', async () => {
+    const wash = await medicine('Face wash');
+    const { path, line } = await order({ medicine_id: wash, quantity: 10, free_quantity: 2 });
+    const received = (paid: number, free: number) => ({
+      items: [
+        {
+          id: line,
+          received_quantity: paid,
+          received_free_quantity: free,
+          batch_number: 'F1',
+          expiry_month: '2030-01',
+        },
+      ],
+    });
+    await flow.expect(400, 'nothing came', 'POST', `${path}/receive`, received(0, 0));
+    await flow.expect(200, 'the free packs came', 'POST', `${path}/receive`, received(0, 2));
+    flow.expectValue(
+      'received, nothing owed',
+      '[.data.stage, .data.total, .data.due_amount, .data.payment_status] | map(tostring) | join(",")',
+      'received,0,0,paid',
+    );
+    await expectPacks('two packs in stock', wash, 2);
+  });
+
+  it('A-3: a big order is received in one batch, sold from, and its medicine changed', async () => {
+    const vitamin = await medicine('Vitamin', { units_per_pack: 100, mrp: 200 });
+    const big = await order({ medicine_id: vitamin, quantity: 100 });
+    await flow.expect(200, 'the bottles came', 'POST', `${big.path}/receive`, {
+      items: [{ id: big.line, batch_number: 'T1', expiry_month: '2030-01' }],
+    });
+    await expectPacks('10,000 tablets', vitamin, 10_000);
+    const batch = flow.last('.data.batches[0].id');
+    await flow.expect(200, 'the medicine is saved again', 'PATCH', `/app/medicines/${vitamin}`, {
+      batches: [{ id: batch, batch_number: 'T1', expiry_month: '2030-01', quantity: 10_000 }],
+      min_stock: 5,
+    });
+    await paidSale([{ medicine_id: vitamin, quantity: 10 }], 20);
+    await expectPacks('ten sold', vitamin, 9990);
+
+    const full = await order({ medicine_id: vitamin, quantity: 9999 });
+    await flow.expect(409, 'more than a batch holds', 'POST', `${full.path}/receive`, {
+      items: [{ id: full.line, batch_number: 'T1', expiry_month: '2030-01' }],
+    });
+    flow.expectValue('why', REASON, 'batch_full');
+    flow.expectValue('in packs', '.error.detail', 'Batch T1 would hold more than 9999 packs');
+    await flow.expect(200, 'a batch of its own', 'POST', `${full.path}/receive`, {
+      items: [{ id: full.line, batch_number: 'T2', expiry_month: '2030-01' }],
+    });
+
+    await flow.expect(400, 'too many with the free ones', 'POST', '/app/medical-purchase-orders', {
+      supplier_id: supplier,
+      items: [{ medicine_id: vitamin, quantity: 9999, free_quantity: 1, rate: 1 }],
+    });
+  });
+
+  it('A-4: the undo of a deleted purchase gives back only what the delete took', async () => {
+    await flow.expect(200, 'a vendor', 'POST', '/app/stock-vendors', { name: `Vendor ${S}` });
+    const vendor = flow.last('.data.id');
+    const mask = await stockItem('Face mask', {});
+    const gauze = await stockItem('Gauze', {});
+    await flow.expect(200, 'a purchase of both', 'POST', '/app/stock-purchases', {
+      stock_vendor_id: vendor,
+      items: [
+        { stock_item_id: mask.split('/').at(-1), quantity: 10, rate: 5 },
+        { stock_item_id: gauze.split('/').at(-1), quantity: 4, rate: 5 },
+      ],
+    });
+    const purchase = `/app/stock-purchases/${flow.last('.data.id')}`;
+    await flow.expect(200, 'the masks', 'GET', `${mask}/movements`);
+    await flow.expect(
+      200,
+      'the masks never came',
+      'POST',
+      `${mask}/movements/${flow.last('.data[0].id')}/revert`,
+      { reason: 'mistake' },
+    );
+    for (const round of ['first', 'second']) {
+      await flow.expect(204, `${round} delete`, 'DELETE', `${purchase}?reason=mistake`);
+      await expectStock('no gauze', gauze, '0,out');
+      await flow.expect(200, `${round} undo`, 'POST', `${purchase}/restore`);
+      await expectStock('no masks, as before', mask, '0,out');
+      await expectStock('the gauze is back', gauze, '4,ok');
+    }
+  });
+
+  it('A-5: an item used in grams or ml ends at zero', async () => {
+    const tube = await stockItem('Numbing cream', {
+      unit: 'tube',
+      size_per_unit: 30,
+      measure_unit: 'g',
+      opening_quantity: 1,
+    });
+    const uses = [];
+    for (let time = 0; time < 3; time += 1) uses.push(await use(tube, { measure_quantity: 10 }));
+    await expectStock('the tube is empty', tube, '0,out');
+    for (const movement of uses) {
+      await flow.expect(200, 'taken back', 'POST', `${tube}/movements/${movement}/revert`, {
+        reason: 'mistake',
+      });
+    }
+    await expectStock('a whole tube again', tube, '1,low');
+
+    const kit = await stockItem('PRP kit', {
+      unit: 'kit',
+      size_per_unit: 6,
+      measure_unit: 'ml',
+      opening_quantity: 1,
+    });
+    for (let time = 0; time < 6; time += 1) await use(kit, { measure_quantity: 1 });
+    await expectStock('the kit is empty', kit, '0,out');
+    await flow.expect(409, 'a seventh', 'POST', `${kit}/movements`, {
+      type: 'used',
+      measure_quantity: 1,
+    });
+    flow.expectValue('why', REASON, 'not_enough_stock');
+  });
+
+  it('A-5: amounts in units and in the measure mix, and a count takes the shown figure', async () => {
+    const tube = await stockItem('Peel', {
+      unit: 'tube',
+      size_per_unit: 30,
+      measure_unit: 'g',
+      opening_quantity: 2,
+    });
+    await use(tube, { measure_quantity: 10 });
+    await use(tube, { quantity: 1 });
+    await flow.expect(200, 'two thirds left', 'GET', tube);
+    expect(Math.round(Number(flow.last('.data.quantity')) * 30 * 1000)).toBe(20_000);
+    await flow.expect(400, 'a count of what is shown', 'POST', '/app/stock-counts', {
+      lines: [{ stock_item_id: tube.split('/').at(-1), counted_quantity: 0.667 }],
+    });
+    await flow.expect(200, '15 g counted', 'POST', `${tube}/movements`, {
+      type: 'adjust',
+      measure_quantity: 15,
+    });
+    await expectStock('half a tube', tube, '0.5,low');
+    await use(tube, { measure_quantity: 5 });
+    await use(tube, { quantity: 0.333 });
+    await expectStock('all that was shown', tube, '0,out');
+
+    for (const [label, body] of [
+      ['both amounts', { quantity: 1, measure_quantity: 1 }],
+      ['no amount', {}],
+      ['nothing', { measure_quantity: 0 }],
+    ] as const) {
+      await flow.expect(400, label, 'POST', `${tube}/movements`, { type: 'received', ...body });
+    }
+    const roll = await stockItem('Roll', { unit: 'roll', opening_quantity: 1 });
+    await flow.expect(400, 'an item without a measure', 'POST', `${roll}/movements`, {
+      type: 'used',
+      measure_quantity: 1,
+    });
+    flow.expectValue('on the amount', '.error.errors[0].field', 'measure_quantity');
+  });
+
+  it('A-7: the same new medicine or item typed by several people at once is one', async () => {
+    await flow.expect(200, 'a vendor', 'POST', '/app/stock-vendors', { name: `Rush ${S}` });
+    const vendor = flow.last('.data.id');
+    for (let round = 0; round < 3; round += 1) {
+      const orders = await Promise.all(
+        ['Kojic gel', 'KOJIC GEL', 'Kojic gel', 'kojic gel'].map((name, index) => {
+          const items = [
+            { new_medicine_name: `${name} ${round} ${S}`, quantity: 1, rate: 10 },
+            { new_medicine_name: `Azelaic ${round} ${S}`, quantity: 1, rate: 10 },
+          ];
+          return flow.call('POST', '/app/medical-purchase-orders', {
+            supplier_id: supplier,
+            items: index % 2 === 0 ? items : [...items].reverse(),
+          });
+        }),
+      );
+      expect(orders.map((answer) => answer.status)).toEqual([200, 200, 200, 200]);
+      const medicines = orders.flatMap((answer) =>
+        (answer.body as { data: { items: { medicine_id: string }[] } }).data.items.map(
+          (item) => item.medicine_id,
+        ),
+      );
+      expect(new Set(medicines).size).toBe(2);
+
+      const purchases = await Promise.all(
+        [0, 1, 2, 3].map(() =>
+          flow.call('POST', '/app/stock-purchases', {
+            stock_vendor_id: vendor,
+            items: [{ new_item: { name: `Swab ${round} ${S}` }, quantity: 1, rate: 1 }],
+          }),
+        ),
+      );
+      expect(purchases.map((answer) => answer.status)).toEqual([200, 200, 200, 200]);
+      await flow.expect(200, 'one swab', 'GET', `/app/stock-items?q=Swab%20${round}%20${S}`);
+      flow.expectValue('with all four', '[.data[].quantity] | map(tostring) | join(",")', '4');
+    }
+  });
+
+  it('A-7: two deliveries of one medicine into the same new batch are both received', async () => {
+    const shared = await medicine('Shared');
+    const orders = [];
+    for (let index = 0; index < 4; index += 1) {
+      orders.push(await order({ medicine_id: shared, quantity: 1 }));
+    }
+    const answers = await Promise.all(
+      orders.map(({ path, line }) =>
+        flow.call('POST', `${path}/receive`, {
+          items: [{ id: line, batch_number: 'SAME', expiry_month: '2030-01' }],
+        }),
+      ),
+    );
+    expect(answers.map((answer) => answer.status)).toEqual([200, 200, 200, 200]);
+    await expectPacks('four packs', shared, 4);
+  });
+
+  it('A-8: a pack given free is returned alone, and no money moves', async () => {
+    const batches = [{ batch_number: 'B1', expiry_month: '2030-01', quantity: 10 }];
+    const free = await medicine('Free wash', { batches });
+    const paid = await medicine('Paid cream', { batches });
+    const sale = await paidSale(
+      [
+        { medicine_id: free, quantity: 1, discount_percent: 100 },
+        { medicine_id: paid, quantity: 1 },
+      ],
+      100,
+    );
+    expect(await giveBack(sale, sale.lines[0]!, 1)).toBe('0');
+    flow.expectValue(
+      'no credit note, the bill still paid',
+      '[.data.status, .data.returns[0].invoice_credit_note_id, .data.invoice.paid_amount] | map(tostring) | join(",")',
+      'returned,null,100',
+    );
+    await expectPacks('the free pack is back', free, 10);
+    expect(await giveBack(sale, sale.lines[1]!, 1)).toBe('100');
+
+    const gift = await paidSale([{ medicine_id: free, quantity: 2, discount_percent: 100 }], 0);
+    expect(await giveBack(gift, gift.lines[0]!, 2)).toBe('0');
+    await expectPacks('a whole free sale is back', free, 10);
+  });
+});

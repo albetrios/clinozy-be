@@ -1,6 +1,7 @@
 import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
 import {
   quantityMilli,
+  quantityText,
   writeStockMovement,
 } from '@/domains/app/sub-domains/stock/stock-item-movements/stock-item-movements.ledger.js';
 import { STOCK_ITEM_MOVEMENT_TYPE } from '@/domains/app/sub-domains/stock/stock-item-movements/stock-item-movements.constants.js';
@@ -65,11 +66,11 @@ export function createStockItemsRules(): BaseRecordRules {
         context,
         stockItemId: row.id,
         type: STOCK_ITEM_MOVEMENT_TYPE.OPENING,
-        changeMilli: opening,
+        move: { kind: 'units', change: quantityText(opening) },
       });
     },
     prepareRemove: (existing) => {
-      if (quantityMilli(existing.quantity) !== 0) {
+      if (Number(existing.quantity) !== 0) {
         throw new ConflictError('errors:stockItemHasStock').withReason('item_has_stock');
       }
     },

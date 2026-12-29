@@ -59,7 +59,7 @@ What the store orders from its suppliers — ordered, then received into batches
   its lines' while ordered, the received lines' once received.
 - **Short deliveries (feat-short-delivery SD3–SD11):** receive takes each ordered line's
   `received_quantity` / `received_free_quantity` (what was ordered unless sent, 0…ordered — more is a
-  400 `items`; both 0 is not received); the batch takes the packs that came × `units_per_pack`; the
+  400 `items`; both 0 is not received, free packs alone are — of ₹0); the batch takes the packs that came × `units_per_pack`; the
   line's amount, taxable value and GST become the received quantity × rate's, and the totals and
   `due_amount` follow; `is_short` (generated) marks a line that came short — the order counts them in
   `short_line_count`. A short line closes: no later delivery.
