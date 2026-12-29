@@ -20,6 +20,7 @@ import { ContactMembersRepository } from '@/domains/app/sub-domains/contacts/con
 import { LEAD_STATUS } from '@/domains/app/sub-domains/leads/leads.constants.js';
 import { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repository.js';
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
+import { PatientOfferingsRepository } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.repository.js';
 import { PatientsRepository } from '@/domains/app/sub-domains/patients/patients.repository.js';
 import { TasksRepository } from '@/domains/app/sub-domains/tasks/tasks.repository.js';
 import { requestTaskRulesRun } from '@/domains/app/sub-domains/tasks/queues/task-rules.queue.js';
@@ -90,6 +91,7 @@ const contactActivitiesRepository = new ContactActivitiesRepository();
 const contactMembersRepository = new ContactMembersRepository();
 const leadsRepository = new LeadsRepository();
 const offeringsRepository = new OfferingsRepository();
+const patientOfferingsRepository = new PatientOfferingsRepository();
 const patientsRepository = new PatientsRepository();
 const tasksRepository = new TasksRepository();
 
@@ -376,7 +378,7 @@ async function convertAtCheckIn({
   }
   if ((await contactsRepository.findPatientFile(contactId)) !== null) return;
   // P4: opening the file does not convert it — the first treatment does (7.H)
-  await patientsRepository.insert({
+  const file = await patientsRepository.insert({
     organization_id: context.organizationId,
     contact_id: contactId,
     home_branch_id: row.branch_id,
@@ -384,6 +386,13 @@ async function convertAtCheckIn({
     lead_id: leadId,
     created_by_user_id: context.userId,
     updated_by_user_id: context.userId,
+  });
+  // What the person bought before their earlier file was deleted comes along
+  await patientOfferingsRepository.followPerson({
+    organizationId: context.organizationId,
+    contactId,
+    patientId: file.id,
+    userId: context.userId,
   });
 }
 

@@ -34,9 +34,12 @@ ROUTE #134 — routes-final 7.H, TR6–TR8, TR13). Table `app.patient_treatments
 
 - **Paid before the visit (TR7):** `patient_offering_id` (create only) spends one session in one
   guarded `sessions_used + 1` — the patient's, the same offering, not expired (409
-  `offering_expired`), a session left (409 `offering_used_up`); its count becomes `session_number`,
-  and a linked session's number and offering never change.
+  `offering_expired`), a session left (409 `offering_used_up`); its count becomes `session_number` —
+  or, when a live session has it since one in the middle was reversed, the lowest free number
+  (`freeSessionNumber`, a billed session's too) — and a linked session's number and offering never
+  change.
 - **Reversed, never deleted (TR6):** `reverse` is final, gives the session back and clears the link
   in the same write; a reversed session can't be changed (409 `treatment_reversed`).
+- **Live patients only:** a deleted patient's sessions leave the clinic-wide list with the file.
 - **The checks (TR8):** `performed_at` never in the future, the visit checked in or completed, a
   sent offering active (O13). The patient's first session converts the file (P4).

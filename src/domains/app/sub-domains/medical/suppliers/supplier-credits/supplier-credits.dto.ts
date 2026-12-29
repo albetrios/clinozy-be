@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { listSearchSortSchema } from '@/shared/utils/http/list-query.util.js';
 import {
   instantSchema,
+  moneySchema,
   recordDeleteQuerySchemaOf,
   recordIdSchema,
 } from '@/shared/utils/validation/record-fields.util.js';
@@ -28,12 +29,18 @@ export const supplierCreditsIdParamsDto = z
 
 /**
  * Body of `POST /app/suppliers/{supplier_id}/credits` (11.C.8 #15) — "Return expiring stock": the
- * batch and how many packs (up to what the batch holds); the supplier is the path's (MD34).
+ * batch and how many units (up to what the batch holds); the supplier is the path's (MD34).
+ * `pack_rate` is one pack's price, GST included, for stock with no price on file (MS8);
+ * `expected_amount` the credit the form showed — another one is refused (MS9).
  */
 export const CreateSupplierCreditDto = z
   .object({
     medicine_batch_id: recordIdSchema,
     quantity: z.number().int().min(1).max(MEDICINE_QUANTITY_MAX),
+    pack_rate: moneySchema
+      .refine((rate) => rate > 0, { message: 'errors:validation.moreThanZero' })
+      .optional(),
+    expected_amount: moneySchema.optional(),
   })
   .strict();
 

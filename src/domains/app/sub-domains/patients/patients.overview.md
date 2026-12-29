@@ -52,6 +52,9 @@ care, in the nested sub-domains below. **The person lives on the contact** (P1, 
   on create and restore; the partial unique index backs it up.
 - **Opened at check-in (P10, A14):** a check-in of a contact without a file opens one (home branch
   and doctor from the visit, `lead_id` the lead), not converted — the first treatment converts (P4).
+- **What was bought follows the person:** a file opened (create, check-in) or restored takes the
+  bought offerings of the contact's deleted files; a contact names the file removed last
+  (`removed_patient_id`) so the client can offer to bring it back.
 - **Never purged (P7):** soft delete only; out of `APP_RECORD_TABLES`; every table pointing at a
   patient does so `ON DELETE RESTRICT`.
 - **Links stay inside the clinic (B2-5):** the file's contact, home branch and lead, and each
@@ -60,7 +63,8 @@ care, in the nested sub-domains below. **The person lives on the contact** (P1, 
   database refuses a link to another clinic's record (`20261101101100_tenant_composite_foreign_keys.sql`).
 - **The clinical gates (P14):** clinical notes, photos and reports are read with
   `patient:clinical_record:read` and written with `patient:update` and it; a private photo also
-  needs `patient:private_album:read` (P23). Deleting or restoring a clinical note, photo, report or
+  needs `patient:private_album:read` (P23). A note's words inside a plan idea or a plan row's
+  `reason` need `patient:clinical_record:read` as well. Deleting or restoring a clinical note, photo, report or
   check-in also needs `patient:delete` — Owner and Admin, like every other delete (D12, B1-2).
 - **Clinical records are never purged (G2-4):** the visit, clinical notes, diagnoses,
   prescriptions, photos, reports, check-ins and the treatment plan are kept for good once deleted —

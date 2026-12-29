@@ -13,7 +13,10 @@ import {
   PATIENT_CHECK_IN_ACTION_SCORE_MAX,
   PATIENT_CHECK_IN_FEEL,
 } from './patient-check-ins.constants.js';
+import { PatientsRepository } from '@/domains/app/sub-domains/patients/patients.repository.js';
 import { patient_check_ins } from './patient-check-ins.schema.js';
+
+const patientsRepository = new PatientsRepository();
 
 /** A check-in needs a call (TR9): feel `worse` or a low score. */
 const isFlagged = sql`(${patient_check_ins.feel} = ${PATIENT_CHECK_IN_FEEL.WORSE} or ${patient_check_ins.score} <= ${PATIENT_CHECK_IN_ACTION_SCORE_MAX})`;
@@ -121,7 +124,7 @@ export class PatientCheckInsRepository extends BaseRecordRepository {
   /**
    * TR10: plans a check-in's next offerings — one `planned` suggestion each, linked by
    * `patient_check_in_id`, without a `reason`, the caller's membership suggesting it; an offering the patient's plan already holds
-   * (planned, next time or accepted) is skipped, not duplicated.
+   * (planned, next time or accepted) is skipped, not duplicated — also one added at the same moment.
    */
   async planNextOfferings(options: {
     organizationId: number;
@@ -133,6 +136,7 @@ export class PatientCheckInsRepository extends BaseRecordRepository {
     userId: number | null;
   }): Promise<void> {
     if (options.offeringIds.length === 0) return;
+    await patientsRepository.holdPlan(options.patientId);
     const database = getRequestDatabase();
     const held = await database
       .select({ offering_id: patient_offering_suggestions.offering_id })

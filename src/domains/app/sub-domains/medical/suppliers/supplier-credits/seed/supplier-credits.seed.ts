@@ -6,7 +6,7 @@ import { supplier_credits } from '@/domains/app/sub-domains/medical/suppliers/su
 export type SeedSupplierCreditValues = Omit<typeof supplier_credits.$inferInsert, 'public_id'>;
 
 /**
- * Inserts packs sent back to an agency and owed back (`amount` = quantity × rate); returns its id.
+ * Inserts packs sent back to an agency and owed back (no `pack_rate`: `amount` = quantity × rate); returns its id.
  * Taking the packs out of their batch and setting `applied_amount` against the agency's orders is
  * the caller's job.
  */

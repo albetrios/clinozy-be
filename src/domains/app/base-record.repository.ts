@@ -145,6 +145,11 @@ export interface BaseRecordTableConfig {
   sortKeys?: Readonly<Record<string, BaseRecordSortSpec>>;
   /** Filters the table works out itself (`BaseRecordListQuery.derived`), by name → the condition for a value. */
   derivedFilters?: Readonly<Record<string, (value: unknown, organizationId: number) => SQL>>;
+  /**
+   * The record these rows belong to: a list leaves out the rows of a soft-deleted one (a deleted
+   * patient's prescriptions), and they are back when it is.
+   */
+  listedWith?: { column: string; table: PgTable };
   defaultSort: string;
   defaultOrder: 'asc' | 'desc';
 }
@@ -940,9 +945,17 @@ export class BaseRecordRepository {
   private listWhere(query: BaseRecordListQuery, organizationId: number): SQL | undefined {
     return and(
       this.rowsInOrganization(organizationId, query.deletedRows),
+      this.ownerIsLive(),
       this.searchCondition(query.q),
       ...this.filterConditions(query, organizationId),
     );
+  }
+
+  /** Rows whose record they belong to is live ({@link BaseRecordTableConfig.listedWith}). */
+  private ownerIsLive(): SQL | undefined {
+    if (!this.config.listedWith) return undefined;
+    const { column, table } = this.config.listedWith;
+    return sql`exists (select 1 from ${table} where ${columnOf(table, 'id')} = ${this.column(column)} and ${columnOf(table, 'deleted_at')} is null)`;
   }
 
   /**

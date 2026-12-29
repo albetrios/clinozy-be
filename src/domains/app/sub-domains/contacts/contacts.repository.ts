@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNotNull, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
@@ -405,6 +405,34 @@ export class ContactsRepository extends BaseRecordRepository {
           isNull(patients.deleted_at),
         ),
       );
+    return new Map(rows.map(({ contact_public_id, ...file }) => [contact_public_id, file]));
+  }
+
+  /**
+   * The patient file removed last of each contact without a live one, by the contacts' public ids:
+   * what "Reopen file" brings back when the person returns.
+   */
+  async findRemovedPatientFiles(
+    contactPublicIds: readonly string[],
+    organizationId: number,
+  ): Promise<Map<string, { id: string; patient_number: number }>> {
+    if (contactPublicIds.length === 0) return new Map();
+    const rows = await getRequestDatabase()
+      .selectDistinctOn([patients.contact_id], {
+        contact_public_id: contacts.public_id,
+        id: patients.public_id,
+        patient_number: patients.patient_number,
+      })
+      .from(patients)
+      .innerJoin(contacts, eq(contacts.id, patients.contact_id))
+      .where(
+        and(
+          eq(patients.organization_id, organizationId),
+          inArray(contacts.public_id, [...contactPublicIds]),
+          isNotNull(patients.deleted_at),
+        ),
+      )
+      .orderBy(patients.contact_id, desc(patients.deleted_at), desc(patients.id));
     return new Map(rows.map(({ contact_public_id, ...file }) => [contact_public_id, file]));
   }
 

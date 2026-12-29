@@ -93,7 +93,7 @@ export function contactsRoutes(service: ContactsService): FastifyPluginAsync {
         schema: {
           summary: 'Delete contact',
           description:
-            "Soft-deletes a contact with why: `reason` (mistake, duplicate, not_needed, other) and a `note`, required for other. Its numbers leave with it, free for another household. A contact a live lead, patient file or appointment points at cannot be removed — a 409 `contact_in_use` (CT7). Restorable until the organization's purge window ends (D38). Requires contact:delete.",
+            "Soft-deletes a contact with why: `reason` (mistake, duplicate, not_needed, other) and a `note`, required for other. Its numbers leave with it, free for another household. A contact a live lead, patient file or appointment points at, or whose deleted patient file still has bought sessions to use, cannot be removed — a 409 `contact_in_use` (CT7). Restorable until the organization's purge window ends (D38). Requires contact:delete.",
           tags: ['Contact'],
           params: contactsIdParamsDto,
           querystring: recordDeleteQuerySchema,

@@ -63,7 +63,7 @@ export function patientsRoutes(service: PatientsService): FastifyPluginAsync {
         schema: {
           summary: 'Create patient',
           description:
-            'Adds a patient file — the clinical side of a contact: `contact_id`, or `contact` — a new contact (the contact create body) written in the same transaction (P1; needs contact:create too — a 403 otherwise). Exactly one of them (a 400 on `contact_id`). A contact has at most one live file: a second is a 409 `contact_is_patient` naming it; an inline number on another household is a 409 `contact_phone_exists`. `home_branch_id` is required; the usual doctor (`doctor_membership_id`) handles the contact. A check-in opens a file on its own (no patient:create needed). Requires patient:create.',
+            'Adds a patient file — the clinical side of a contact: `contact_id`, or `contact` — a new contact (the contact create body) written in the same transaction (P1; needs contact:create too — a 403 otherwise). Exactly one of them (a 400 on `contact_id`). A contact has at most one live file: a second is a 409 `contact_is_patient` naming it; an inline number on another household is a 409 `contact_phone_exists`. `home_branch_id` is required; the usual doctor (`doctor_membership_id`) handles the contact. A check-in opens a file on its own (no patient:create needed). What the person bought on an earlier, deleted file moves to the new one. Requires patient:create.',
           tags: ['Patient'],
           body: CreatePatientDto,
         },
@@ -129,7 +129,7 @@ export function patientsRoutes(service: PatientsService): FastifyPluginAsync {
         schema: {
           summary: 'Restore patient',
           description:
-            "Undoes a patient file's removal. A live file is a 409 `record_not_deleted`; a contact that has another live file meanwhile a 409 `contact_is_patient` (P1); a removed contact a 409 `record_restore_conflict`. Requires patient:delete.",
+            "Undoes a patient file's removal, with everything the person bought. A live file is a 409 `record_not_deleted`; a contact that has another live file meanwhile a 409 `contact_is_patient` (P1); a removed contact a 409 `record_restore_conflict`. Requires patient:delete.",
           tags: ['Patient'],
           params: patientsIdParamsDto,
         },
