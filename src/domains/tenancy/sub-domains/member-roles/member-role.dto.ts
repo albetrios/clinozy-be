@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PERMISSION_CODES_MAX } from '@/domains/tenancy/tenancy.permissions.js';
 import { listSearchSortSchema } from '@/shared/utils/http/list-query.util.js';
 import { trimmedString, trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 import {
@@ -36,7 +37,7 @@ export const createMemberRoleDto = z
     description: trimmedString().max(500).nullable().optional(),
     permission_codes: z
       .array(trimmedStringMinMax({ min: 1, max: 100 }))
-      .max(200)
+      .max(PERMISSION_CODES_MAX)
       .optional(),
     tone: chipToneSchema.optional(),
     // Launch RC-142: start from another role's access ("copy access from").

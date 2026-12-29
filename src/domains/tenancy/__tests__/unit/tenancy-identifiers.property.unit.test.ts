@@ -14,7 +14,10 @@ import {
   encodeListCursor,
   parseListCursor,
 } from '@/shared/utils/http/pagination.util.js';
-import { TENANCY_PERMISSIONS } from '@/domains/tenancy/tenancy.permissions.js';
+import {
+  PERMISSION_CODES_MAX,
+  TENANCY_PERMISSIONS,
+} from '@/domains/tenancy/tenancy.permissions.js';
 import {
   createOrganizationDto,
   organizationSlugParamsDto,
@@ -192,13 +195,16 @@ describe('permission-code vocabulary (property)', () => {
     );
   });
 
-  it('the api-key scopes array rejects an empty set and anything past the 50-entry cap', () => {
+  it('the api-key scopes array rejects an empty set and anything past the cap', () => {
     expect(createOrganizationApiKeyDto.safeParse({ name: 'ci', scopes: [] }).success).toBe(false);
     fc.assert(
-      fc.property(fc.integer({ min: 51, max: 120 }), (count) => {
-        const scopes = Array.from({ length: count }, (_, index) => `resource-${index}:read`);
-        expect(createOrganizationApiKeyDto.safeParse({ name: 'ci', scopes }).success).toBe(false);
-      }),
+      fc.property(
+        fc.integer({ min: PERMISSION_CODES_MAX + 1, max: PERMISSION_CODES_MAX + 70 }),
+        (count) => {
+          const scopes = Array.from({ length: count }, (_, index) => `resource-${index}:read`);
+          expect(createOrganizationApiKeyDto.safeParse({ name: 'ci', scopes }).success).toBe(false);
+        },
+      ),
       propertyOptions,
     );
   });
