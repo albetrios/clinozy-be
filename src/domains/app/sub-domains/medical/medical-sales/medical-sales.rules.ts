@@ -325,6 +325,8 @@ async function returnSale(input: BaseRecordActionInput): Promise<BaseRecordRow> 
   const { existing: sale, context } = input;
   const repository = input.repository as MedicalSalesRepository;
   const body = parseWithSchema({ schema: ReturnMedicalSaleDto, data: input.input });
+  // Here, not left to the refund: free packs alone give no money back, and still move stock
+  await assertMoneyBranch({ branchId: sale.branch_id as number, context });
   // One return at a time per sale: what is left of each line is read under the invoice's lock.
   await invoicesRepository.lockPaidAmount(sale.invoice_id as number);
   const invoice = await invoicesRepository.findById(sale.invoice_id as number);

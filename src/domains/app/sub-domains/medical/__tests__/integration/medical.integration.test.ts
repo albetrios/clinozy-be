@@ -1435,6 +1435,13 @@ describe('Medical store — integration (routes-final §11)', () => {
         await flow.expect(400, `returned as ${refund_mode}`, 'POST', `${paid.path}/returns`, body);
         flow.expectValue('why', '[.error.errors[].field] | join(",")', 'branch_id');
       }
+      // Asked before anything about the sale: a return without a refund stops here too.
+      await flow.expect(400, 'an unpaid sale’s return', 'POST', `${unpaid.path}/returns`, {
+        items: [{ invoice_item_id: unpaid.line, quantity: 1 }],
+        reason: 'unused',
+        refund_mode: 'cash',
+      });
+      flow.expectValue('the branch first', '[.error.errors[].field] | join(",")', 'branch_id');
       flow.as('owner');
       await flow.expect(200, 'nothing was written', 'GET', paid.path);
       flow.expectValue('no return', '.data.returns | length', 0);
