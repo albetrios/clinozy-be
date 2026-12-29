@@ -6,7 +6,7 @@ Baseline: none · KICKOFF.md approved 2026-12-29, again after LN16
 
 | # | Planned | Actually built | Difference | Why | Decision | Commit | Reviewed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bug 39: repeats of one browser (BC1, BC2, BC4) | `resolveSessionRenewal` decides each renewal on the locked row: the key last accepted is accepted again for 60 s, each time with a successor of its own; the first successor used moves the session on, the others are a replay | no new column and no migration; two holders of one cookie are caught | the two reviews | [LN19, LN20, LN22](plans/decisions.md) | `HASHES` | 2026-12-29 · review agents · standing answer |
+| 1 | Bug 39: repeats of one browser (BC1, BC2, BC4) | `resolveSessionRenewal` decides each renewal on the locked row: the key last accepted is accepted again for 60 s, each time with a successor of its own; the first successor used moves the session on, the others are a replay | no new column and no migration; two holders of one cookie are caught | the two reviews | [LN19, LN20, LN22](plans/decisions.md) | `f54c71b`, `7a798ab`, `b40ab6e` | 2026-12-29 · review agents · standing answer |
 | 2 | Bug 49: the reasons (BC3) | As planned | — | — | [LN13](plans/decisions.md) | `f54c71b` | 2026-12-29 · review agent · standing answer |
 | 3 | Bug 45: a blank first name (BC5) | As planned, on both profile routes, and for a name a sign-in provider sends | the provider's name | the review | [LN11, LN12, LN21](plans/decisions.md) | `f54c71b`, `7a798ab` | 2026-12-29 · review agent · standing answer |
 | 4 | Every card's steps on the running app; reviews, gates | `plans/acceptance.md`; one adversarial reviewer; the Close gates | — | — | — | the closing commits | 2026-12-29 · standing answer |
