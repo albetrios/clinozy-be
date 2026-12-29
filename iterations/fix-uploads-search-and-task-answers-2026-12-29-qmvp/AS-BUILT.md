@@ -18,6 +18,9 @@ None.
 
 ## Review
 
+`pnpm ci:local --selected` was green on `b77bbc8` (12,556 tests, 1 skipped), before the last merge of `main` (#292). After it: the
+suites of tasks, uploads, branches and the repair (456 tests); the pull request's CI runs everything on the merged tree.
+
 A second review, of the late `record_saved` and the final repair: one major — the answer silenced the rule, so a visit
 cancelled later was forgotten — fixed with a test of both orders (UA17), and two minors (UA18, the release order).
 
