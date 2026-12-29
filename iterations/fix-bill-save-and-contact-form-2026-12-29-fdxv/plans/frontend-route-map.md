@@ -376,7 +376,7 @@ or `204` for a `DELETE`. **What it does** is the OpenAPI summary.
 | POST | `/app/invoices` | `payment:create` | req |  |  | Bill |
 | GET | `/app/invoices/:invoice_id` | `payment:read` |  |  |  | Get an invoice |
 | PATCH | `/app/invoices/:invoice_id` | `payment:update` |  |  | 1.1 | Change an invoice |
-| DELETE | `/app/invoices/:invoice_id` | `payment:delete` |  |  |  | Delete an unpaid invoice |
+| DELETE | `/app/invoices/:invoice_id` | `payment:delete` |  |  | 1.6 | Delete an unpaid invoice |
 | GET | `/app/invoices/:invoice_id/credit-notes` | `payment:read` |  |  |  | List an invoice's credit notes |
 | POST | `/app/invoices/:invoice_id/credit-notes` | `payment:delete` | req |  |  | Refund with a credit note |
 | GET | `/app/invoices/:invoice_id/credit-notes/:invoice_credit_note_id` | `payment:read` |  |  |  | Get a credit note |

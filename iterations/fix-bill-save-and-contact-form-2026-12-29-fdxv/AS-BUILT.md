@@ -20,6 +20,8 @@ Baseline: none · KICKOFF.md approved 2026-12-29
 - A unit is not taken away when fewer sessions are left than it was sold with ([BF21](plans/decisions.md), `25207a4`); two limits of old rows are accepted ([BF22, BF23](plans/decisions.md)).
 - After the second review and the merge of `main` (`c272496`): an old unit whose sold sessions are not proven is null, not a cautious number ([BF19](plans/decisions.md), `1f77f49`); the restore lists what may have been replaced and names what it restored ([BF20](plans/decisions.md), `5fb66c3`).
 
+- After the pre-merge reviews: the guard against the previous release ([BF24](plans/decisions.md)), ids only in the public deploy log ([BF25](plans/decisions.md)), the migrations' names and lock order ([BF26](plans/decisions.md)). `KICKOFF.md` §10 says two migrations and A-13; it is three, and A-15.
+
 ## Summary
 
 - Planned, not built (deferred — user OK): —

@@ -9,7 +9,7 @@ Started from `main` at `4a6e322` on branch `fix/bill-save-and-contact-form`. Sha
 
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Bills and what they sold | `billing/invoices/`, `patients/patient-offerings/`, `patients/patient-ideas/` | 0 new, 5 changed | — | **final (rev 1, confirmed 2026-12-29)** |
+| 1 | Bills and what they sold | `billing/invoices/`, `patients/patient-offerings/`, `patients/patient-ideas/` | 0 new, 6 changed | — | **final (rev 1, confirmed 2026-12-29)** |
 | 2 | Contacts | `contacts/` | 0 new, 2 changed | — | **final (rev 1, confirmed 2026-12-29)** |
 
 App total: **0 routes added, 0 removed**; no field, permission or status changes.
@@ -20,7 +20,7 @@ App total: **0 routes added, 0 removed**; no field, permission or status changes
 
 ### 1.1 Decisions
 
-BF7–BF11 in [decisions.md](decisions.md).
+BF7–BF11, BF14–BF26 in [decisions.md](decisions.md).
 
 ### 1.2 Open questions
 
@@ -50,6 +50,7 @@ Unchanged shapes.
 | 2 | POST | `/invoices/{invoice_id}/preview` | Preview a change **(changed: kept lines)** | as today | as today |
 | 3 | GET | `/patients/{patient_id}/offerings` | List **(changed: `is_package`)** | `patient:read` | as today |
 | 4 | GET | `/patients/{patient_id}/offerings/{patient_offering_id}` | Read **(changed: `is_package`)** | `patient:read` | as today |
+| 6 | DELETE | `/invoices/{invoice_id}` | Delete **(changed: waits for a treatment spending its session)** | `payment:delete` | as today |
 | 5 | PATCH | `/patients/{patient_id}/offerings/{patient_offering_id}` | Change **(changed: `is_package`)** | `payment:update` | as today |
 
 ### 1.8 Request details
@@ -123,7 +124,7 @@ No new error.
 
 ### 2.11 Code changes
 
-`CONTACT_PREFERENCE_TAG_PATTERN`, its message in every language, the check migration.
+`CONTACT_PREFERENCE_TAG_PATTERN`; its message is still true; the check migration.
 
 ### 2.12 Nested sub-domains
 

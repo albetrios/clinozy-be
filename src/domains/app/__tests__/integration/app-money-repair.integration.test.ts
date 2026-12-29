@@ -9,6 +9,7 @@ import {
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import {
+  erasePackageOfLine,
   insertAuditRow,
   runRepairMigrations,
 } from '@/domains/app/__tests__/factories/app-repair.factory.js';
@@ -311,7 +312,10 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
     const lost = await bill(nisha.contact, old, 2);
     const never = await offering('Never a pack', pack);
     const without = await bill(nisha.contact, never);
-    await operatorQuery`DELETE FROM app.patient_offerings WHERE invoice_item_id IN (SELECT i.id FROM app.invoice_items i JOIN app.invoices v ON v.id = i.invoice_id WHERE v.public_id IN (${lost}, ${without}))`;
+    const lines = await operatorQuery<{ public_id: string }[]>`
+      SELECT i.public_id FROM app.invoice_items i JOIN app.invoices v ON v.id = i.invoice_id
+      WHERE v.public_id IN (${lost}, ${without})`;
+    for (const gone of lines) await erasePackageOfLine(gone.public_id);
     for (const gone of [old, never]) {
       await flow.expect(204, 'its service goes', 'DELETE', `/app/offerings/${gone}?reason=mistake`);
       await audited('app.offering.delete', { offering_public_id: gone });
