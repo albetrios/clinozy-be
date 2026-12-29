@@ -118,22 +118,15 @@ export const IP_FAILED_LOGIN_WINDOW_SECONDS = 15 * 60;
 export const RATE_LIMIT_IPV6_SUBNET_PREFIX_LENGTH = 64;
 
 /**
- * How long (ms) a refresh secret is still accepted after the session moved past it, measured from
- * its own retirement — a repeat never extends it.
+ * How long (ms) after a session moved to a new refresh secret the one before it is still accepted —
+ * and how long the session stays on the new one, whatever is presented.
  *
  * @remarks
- * A page reloaded on a slow connection, tabs opened together and the website's one retry all present
- * a secret whose answer never arrived. Within this window that is one browser, and the renewal
- * answers with the session's current secret; after it, the secret is a replay of a retired, possibly
- * stolen one, and reuse detection revokes the user's session family. The website waits 30 s for an
- * answer and then asks once more, so the window must outlast that; 60 s is the usual upper bound for
- * this relaxation of reuse detection.
+ * A page reloaded on a slow connection and tabs opened together present a secret whose answer never
+ * arrived. Within this window that is one browser, and the renewal answers with the session's current
+ * secret; after it, the secret is a replay of a retired, possibly stolen one, and reuse detection
+ * revokes the user's session family. The website gives up on an unanswered refresh after about 11 s
+ * (5 s, a pause, 5 s more), and only then does a person reload, so a few seconds are too short; 60 s
+ * is the usual upper bound for this relaxation of reuse detection.
  */
 export const REFRESH_TOKEN_REUSE_GRACE_MS = 60_000;
-
-/**
- * How many retired refresh secrets (hashes) a session remembers. Only a renewal that moved the
- * session on adds one, and {@link REFRESH_TOKEN_REUSE_GRACE_MS} drops it again, so a browser never
- * comes near this; it bounds the row.
- */
-export const MAX_RETIRED_REFRESH_TOKENS = 20;

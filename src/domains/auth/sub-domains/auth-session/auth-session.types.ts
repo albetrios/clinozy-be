@@ -24,9 +24,3 @@ export interface SessionLiveThresholds {
   /** `now` minus `AUTH_SESSION_IDLE_TIMEOUT_SECONDS`: a session last active at or before it has been idle too long. */
   lastActiveAfter: Date;
 }
-
-/** A refresh secret the session moved past: its hash, and when (ISO 8601). */
-export interface RetiredRefreshToken {
-  hash: string;
-  retired_at: string;
-}

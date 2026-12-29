@@ -8,4 +8,4 @@
 
 | Requirement | Before | After | Why |
 | --- | --- | --- | --- |
-| `quality.renewal-window` | 10 seconds, the last key only | 60 seconds, every key, from its own retirement | LN5, LN6 |
+| `quality.renewal-window` | 10 seconds; every renewal moves to a new key | 60 seconds; one new key per window | LN18, LN19 |

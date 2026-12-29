@@ -20,15 +20,15 @@ Total: **0 routes added, 0 removed**; no field or permission changes.
 
 ### 1.1 Decisions
 
-LN5–LN8, LN13, LN16 in [decisions.md](decisions.md).
+LN7, LN13, LN16, LN18–LN20 in [decisions.md](decisions.md).
 
 ### 1.2 Open questions
 
-None blocking; AMBER defaults LN6, LN8.
+None.
 
 ### 1.3 Tables and relations
 
-`auth.sessions` gains `retired_refresh_tokens` ([db-changes.md](db-changes.md)).
+Unchanged ([db-changes.md](db-changes.md)).
 
 ### 1.4 Permissions
 
@@ -72,9 +72,9 @@ Unchanged.
 | # | Change |
 | --- | --- |
 | BC1 | `auth.http.util.ts`: the next key is derived from the one before it |
-| BC2 | `auth-session`: the retired list, the renewal decided under a row lock |
+| BC2 | `auth-session`: the renewal decided under a row lock, one new key per window |
 | BC3 | `email-login.service.ts`, `captcha.middleware.ts`: the reasons |
-| BC4 | one migration |
+| BC4 | — (no migration, LN18) |
 
 ### 1.12 Nested sub-domains
 

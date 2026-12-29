@@ -1,10 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { deriveNextRefreshSecret, generateRefreshSecret } from '@/domains/auth/auth.http.util.js';
-import {
-  MAX_RETIRED_REFRESH_TOKENS,
-  REFRESH_TOKEN_REUSE_GRACE_MS,
-} from '@/shared/constants/security.constants.js';
-import type { RetiredRefreshToken } from './auth-session.types.js';
+import { deriveNextRefreshSecret } from '@/domains/auth/auth.http.util.js';
+import { REFRESH_TOKEN_REUSE_GRACE_MS } from '@/shared/constants/security.constants.js';
 
 /** The hash a refresh secret is stored and compared as. */
 export function hashRefreshSecret(refreshSecret: string): string {
@@ -21,40 +17,46 @@ export function refreshHashesEqual({ left, right }: { left: string; right: strin
 /** The renewal state of a session row — what {@link resolveSessionRenewal} reads. */
 export interface SessionRenewalState {
   refresh_token_hash: string | null;
-  retired_refresh_tokens: RetiredRefreshToken[];
   previous_refresh_token_hash: string | null;
   refresh_token_rotated_at: Date | null;
 }
 
 /** What a presented secret does to its session. */
 export type SessionRenewal =
-  /** The session moves on: `refreshSecret` becomes current, the one it replaces joins the list. */
-  | { kind: 'rotate'; refreshSecret: string; retiredRefreshTokens: RetiredRefreshToken[] }
-  /** The session already moved on: the answer carries its current secret again, nothing moves. */
+  /** The session moves on to `refreshSecret`; the current one becomes the previous one. */
+  | { kind: 'rotate'; refreshSecret: string }
+  /** The session moved on moments ago: the answer carries its current secret, nothing moves. */
   | { kind: 'repeat'; refreshSecret: string }
-  /** Neither current nor recently retired: a replay, or never this session's. */
+  /**
+   * The previous secret, moments after a renewal whose successor this server cannot name (the
+   * release before this one, or another encryption key, minted it): `refreshSecret` replaces that
+   * successor, and the presented secret stays the previous one so its next repeat finds it.
+   */
+  | { kind: 'replace'; refreshSecret: string }
+  /** Neither the current secret nor the one just retired: a replay, or never this session's. */
   | { kind: 'refused' };
 
-/** The retired secrets still inside the window at `now`, oldest first. */
-function recentlyRetired({
+/** Whether the session's last rotation is inside the window at `now`. */
+function rotatedMomentsAgo({ state, now }: { state: SessionRenewalState; now: number }): boolean {
+  const rotatedAt = state.refresh_token_rotated_at;
+  return rotatedAt !== null && rotatedAt.getTime() > now - REFRESH_TOKEN_REUSE_GRACE_MS;
+}
+
+/** Whether `refreshSecret` is the one the session retired moments ago: a repeat, never a theft. */
+export function isJustRetiredSecret({
   state,
+  refreshSecret,
   now,
 }: {
   state: SessionRenewalState;
+  refreshSecret: string;
   now: number;
-}): RetiredRefreshToken[] {
-  const listed = [...state.retired_refresh_tokens];
-  // A renewal answered by the release before the list wrote only the two single columns.
+}): boolean {
   const previousHash = state.previous_refresh_token_hash;
-  if (
+  return (
     previousHash !== null &&
-    state.refresh_token_rotated_at !== null &&
-    !listed.some((entry) => entry.hash === previousHash)
-  ) {
-    listed.push({ hash: previousHash, retired_at: state.refresh_token_rotated_at.toISOString() });
-  }
-  return listed.filter(
-    (entry) => Date.parse(entry.retired_at) > now - REFRESH_TOKEN_REUSE_GRACE_MS,
+    rotatedMomentsAgo({ state, now }) &&
+    refreshHashesEqual({ left: previousHash, right: hashRefreshSecret(refreshSecret) })
   );
 }
 
@@ -62,11 +64,13 @@ function recentlyRetired({
  * Decides one renewal from the session's row and the secret presented for it.
  *
  * @remarks
- * - **Algorithm:** the current secret rotates to its derived successor. One retired within
- *   {@link REFRESH_TOKEN_REUSE_GRACE_MS} is a repeat: its successors are derived one by one until one
- *   is the current secret, which the answer carries again. Whichever answer the browser keeps, its
- *   cookie is then the session's current one. When no successor is current — the release before this
- *   one, or another encryption key, minted it — the session moves on to a fresh secret instead.
+ * - **Algorithm:** a session moves to a new secret at most once per
+ *   {@link REFRESH_TOKEN_REUSE_GRACE_MS}. Inside that window every renewal — with the current secret
+ *   or with the one it replaced — is answered with the current one, so answers may be lost, repeated
+ *   or arrive out of order and the browser still ends up holding it. The server stores only hashes;
+ *   it names the current secret again because each is derived from the one before
+ *   ({@link deriveNextRefreshSecret}). One rotation per window is also why remembering a single
+ *   previous secret is enough.
  * - **Failure modes:** none thrown; `refused` leaves the caller to tell a replay from an invention.
  * - **Side effects:** none. Call it with the row locked, so two repeats never both rotate.
  */
@@ -83,31 +87,15 @@ export function resolveSessionRenewal({
 }): SessionRenewal {
   const currentHash = state.refresh_token_hash;
   if (currentHash === null) return { kind: 'refused' };
-  const presentedHash = hashRefreshSecret(refreshSecret);
-  const retired = recentlyRetired({ state, now });
-  const rotateTo = (nextSecret: string): SessionRenewal => ({
-    kind: 'rotate',
-    refreshSecret: nextSecret,
-    retiredRefreshTokens: [
-      ...retired,
-      { hash: currentHash, retired_at: new Date(now).toISOString() },
-    ].slice(-MAX_RETIRED_REFRESH_TOKENS),
-  });
+  const successor = deriveNextRefreshSecret({ userPublicId, refreshSecret });
 
-  if (refreshHashesEqual({ left: currentHash, right: presentedHash })) {
-    return rotateTo(deriveNextRefreshSecret({ userPublicId, refreshSecret }));
+  if (refreshHashesEqual({ left: currentHash, right: hashRefreshSecret(refreshSecret) })) {
+    return rotatedMomentsAgo({ state, now })
+      ? { kind: 'repeat', refreshSecret }
+      : { kind: 'rotate', refreshSecret: successor };
   }
-  if (!retired.some((entry) => refreshHashesEqual({ left: entry.hash, right: presentedHash }))) {
-    return { kind: 'refused' };
-  }
-  // Every secret between the presented one and the current one was retired after it, so it is still
-  // on the list: the walk is never longer than that.
-  let successor = refreshSecret;
-  for (const _step of retired) {
-    successor = deriveNextRefreshSecret({ userPublicId, refreshSecret: successor });
-    if (refreshHashesEqual({ left: hashRefreshSecret(successor), right: currentHash })) {
-      return { kind: 'repeat', refreshSecret: successor };
-    }
-  }
-  return rotateTo(generateRefreshSecret({ userPublicId }));
+  if (!isJustRetiredSecret({ state, refreshSecret, now })) return { kind: 'refused' };
+  return refreshHashesEqual({ left: currentHash, right: hashRefreshSecret(successor) })
+    ? { kind: 'repeat', refreshSecret: successor }
+    : { kind: 'replace', refreshSecret: successor };
 }

@@ -54,8 +54,6 @@ describe('refreshSessionCredentials under concurrency (database — audit-#2, bu
     const [row] = await database.select().from(sessions).where(eq(sessions.public_id, publicId));
     expect(row!.is_revoked).toBe(false);
     expect(row!.refresh_token_hash).toBe(hashRefreshSecret([...secrets][0]!));
-    expect(row!.retired_refresh_tokens.map((entry) => entry.hash)).toEqual([
-      hashRefreshSecret(refreshSecret),
-    ]);
+    expect(row!.previous_refresh_token_hash).toBe(hashRefreshSecret(refreshSecret));
   });
 });

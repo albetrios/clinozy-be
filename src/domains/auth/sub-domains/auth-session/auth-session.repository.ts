@@ -10,11 +10,7 @@ import { sessions } from '@/domains/auth/sub-domains/auth-session/auth-session.s
 import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
-import type {
-  AuthSessionCreateData,
-  RetiredRefreshToken,
-  SessionLiveThresholds,
-} from './auth-session.types.js';
+import type { AuthSessionCreateData, SessionLiveThresholds } from './auth-session.types.js';
 
 /** Row shape returned by {@link AuthSessionRepository.listForUserDataExport}. */
 export interface AuthSessionUserDataExportRow {
@@ -217,26 +213,40 @@ export class AuthSessionRepository {
   }
 
   /**
-   * Move the session on to its next access token and refresh secret. Call it with the row locked by
-   * {@link findLiveByPublicIdForUpdate}, which decided the rotation.
+   * Move the session on to its next access token and refresh secret; the current one becomes the
+   * previous one, retired now. Call it with the row locked by {@link findLiveByPublicIdForUpdate}.
    */
   async rotateSessionCredentials(
     publicId: string,
-    next: {
-      token_hash: string;
-      refresh_token_hash: string;
-      retired_refresh_tokens: RetiredRefreshToken[];
-    },
+    nextTokenHash: string,
+    nextRefreshTokenHash: string,
   ) {
     await getRequestDatabase()
       .update(sessions)
       .set({
-        token_hash: next.token_hash,
-        refresh_token_hash: next.refresh_token_hash,
-        retired_refresh_tokens: next.retired_refresh_tokens,
-        // For the release before the list, which reads these two while both run (see the schema).
         previous_refresh_token_hash: sql`${sessions.refresh_token_hash}`,
         refresh_token_rotated_at: databaseNowTimestamp,
+        token_hash: nextTokenHash,
+        refresh_token_hash: nextRefreshTokenHash,
+        last_active_at: databaseNowTimestamp,
+      })
+      .where(eq(sessions.public_id, publicId));
+  }
+
+  /**
+   * Put another refresh secret in the current one's place, leaving the previous one and the time of
+   * the rotation as they are. Call it with the row locked, like {@link rotateSessionCredentials}.
+   */
+  async replaceSessionCredentials(
+    publicId: string,
+    nextTokenHash: string,
+    nextRefreshTokenHash: string,
+  ) {
+    await getRequestDatabase()
+      .update(sessions)
+      .set({
+        token_hash: nextTokenHash,
+        refresh_token_hash: nextRefreshTokenHash,
         last_active_at: databaseNowTimestamp,
       })
       .where(eq(sessions.public_id, publicId));

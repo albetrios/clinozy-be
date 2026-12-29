@@ -14,7 +14,12 @@ import {
 import type { AuthSessionRepository } from './auth-session.repository.js';
 import type { AuthSessionCreateData } from './auth-session.types.js';
 import { sessionLiveThresholds } from './session-lifetime.js';
-import { hashRefreshSecret, refreshHashesEqual, resolveSessionRenewal } from './session-renewal.js';
+import {
+  hashRefreshSecret,
+  isJustRetiredSecret,
+  refreshHashesEqual,
+  resolveSessionRenewal,
+} from './session-renewal.js';
 import {
   getCachedSessionTokenValid,
   invalidateCachedSessionToken,
@@ -457,26 +462,35 @@ export class AuthSessionService {
           now: serverNow(),
         });
         if (renewal.kind === 'refused') return null;
+        const nextRefreshHash = hashRefreshSecret(renewal.refreshSecret);
         if (renewal.kind === 'rotate') {
-          await this.sessionRepository.rotateSessionCredentials(sessionPublicId, {
-            token_hash: nextTokenHash,
-            refresh_token_hash: hashRefreshSecret(renewal.refreshSecret),
-            retired_refresh_tokens: renewal.retiredRefreshTokens,
-          });
+          await this.sessionRepository.rotateSessionCredentials(
+            sessionPublicId,
+            nextTokenHash,
+            nextRefreshHash,
+          );
         } else {
-          await this.sessionRepository.rotateTokenHash(sessionPublicId, nextTokenHash);
+          // A repeat writes the current secret's own hash back.
+          await this.sessionRepository.replaceSessionCredentials(
+            sessionPublicId,
+            nextTokenHash,
+            nextRefreshHash,
+          );
         }
-        // Only an accepted renewal retires the previous access token, so only then is its
-        // cache entry dropped — a rejected secret must leave the session and its cache alone.
-        if (existing.token_hash) {
-          await invalidateCachedSessionToken(existing.token_hash);
-        }
-        // The organization the locked row names — a switch that committed after the caller read
-        // the session has moved it (see `AuthService.refreshToken`).
-        return { refreshSecret: renewal.refreshSecret, organizationId: existing.organization_id };
+        return {
+          refreshSecret: renewal.refreshSecret,
+          replacedTokenHash: existing.token_hash,
+          // The organization the locked row names — a switch that committed after the caller read
+          // the session has moved it (see `AuthService.refreshToken`).
+          organizationId: existing.organization_id,
+        };
       },
     });
     if (renewed !== null) {
+      // Only an accepted renewal retires the previous access token, so only then is its cache entry
+      // dropped — a rejected secret must leave the session and its cache alone. After the commit: a
+      // slow Redis must not hold the row lock the next repeat waits for.
+      await invalidateCachedSessionToken(renewed.replacedTokenHash);
       return { refresh_secret: renewed.refreshSecret, organization_id: renewed.organizationId };
     }
 
@@ -500,6 +514,9 @@ export class AuthSessionService {
         if (!existing?.refresh_token_hash) return null;
         if (refreshHashesEqual({ left: existing.refresh_token_hash, right: presentedHash }))
           return null;
+        // A repeat of the same browser that found the session just ended (signed out, expired):
+        // the 401 is right, but nothing was stolen.
+        if (isJustRetiredSecret({ state: existing, refreshSecret, now: serverNow() })) return null;
         const provenIssued =
           isIssuedRefreshSecret({ userPublicId, refreshSecret }) ||
           (existing.previous_refresh_token_hash !== null &&

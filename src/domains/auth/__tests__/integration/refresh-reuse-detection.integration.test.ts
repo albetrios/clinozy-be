@@ -95,22 +95,13 @@ describe('refresh-token reuse detection only acts on issued secrets', () => {
     expect(victimRefresh.statusCode).toBe(200);
   });
 
-  /** Moves every retirement of the session's secrets `milliseconds` into the past. */
-  async function ageRetiredSecrets(cookie: string, milliseconds: number): Promise<void> {
+  /** Moves the session's last rotation far enough into the past that its window is over. */
+  async function endRenewalWindow(cookie: string): Promise<void> {
     const sessionPublicId = cookie.slice('session_id='.length).split('.')[0]!;
-    const database = getOperatorDatabase();
-    const [row] = await database
-      .select()
-      .from(sessions)
-      .where(eq(sessions.public_id, sessionPublicId));
-    await database
+    await getOperatorDatabase()
       .update(sessions)
       .set({
-        retired_refresh_tokens: row!.retired_refresh_tokens.map((entry) => ({
-          ...entry,
-          retired_at: new Date(Date.parse(entry.retired_at) - milliseconds).toISOString(),
-        })),
-        refresh_token_rotated_at: new Date(row!.refresh_token_rotated_at!.getTime() - milliseconds),
+        refresh_token_rotated_at: new Date(Date.now() - REFRESH_TOKEN_REUSE_GRACE_MS - 1000),
       })
       .where(eq(sessions.public_id, sessionPublicId));
   }
@@ -142,7 +133,7 @@ describe('refresh-token reuse detection only acts on issued secrets', () => {
       expect(answers.map((answer) => answer.statusCode)).toEqual([200, 200, 200, 200, 200]);
       await expectSignedIn(otherDevice.accessToken);
       // Whichever answer the browser keeps, its cookie renews after the window too.
-      await ageRetiredSecrets(device.cookie, REFRESH_TOKEN_REUSE_GRACE_MS + 1);
+      await endRenewalWindow(device.cookie);
       const kept = await refresh(sessionCookiePair(answers[0]!.headers));
       expect(kept.statusCode).toBe(200);
       await expectSignedIn((kept.json() as { data: { access_token: string } }).data.access_token);
@@ -156,11 +147,10 @@ describe('refresh-token reuse detection only acts on issued secrets', () => {
 
     const firstRotation = await refresh(device.cookie);
     expect(firstRotation.statusCode).toBe(200);
+    await endRenewalWindow(device.cookie);
     const secondRotation = await refresh(sessionCookiePair(firstRotation.headers));
     expect(secondRotation.statusCode).toBe(200);
     const newestCookie = sessionCookiePair(secondRotation.headers);
-    // Retired longer ago than a repeat of the same browser can be.
-    await ageRetiredSecrets(device.cookie, REFRESH_TOKEN_REUSE_GRACE_MS + 1);
 
     const replay = await refresh(device.cookie);
     expect(replay.statusCode).toBe(401);

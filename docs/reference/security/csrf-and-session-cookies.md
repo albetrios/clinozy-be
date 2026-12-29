@@ -51,9 +51,9 @@ Routes that set or clear the cookie include login, email verification-code verif
 
 ### Refresh-secret rotation and reuse detection
 
-The `session_id` cookie value is `<session public id>.<refresh secret>`. Every refresh rotates the secret.
+The `session_id` cookie value is `<session public id>.<refresh secret>`. A refresh rotates the secret, at most once per 60 seconds (`REFRESH_TOKEN_REUSE_GRACE_MS`).
 
-**Repeats of one browser.** A page reloaded on a slow connection, tabs opened together and the website's one retry after an unanswered refresh (30 s) all present a secret the session has already moved past. Each secret retired within the last 60 seconds (`REFRESH_TOKEN_REUSE_GRACE_MS`, measured from its own retirement, never extended by a repeat) is accepted, and the answer carries the session's **current** secret again: the next secret is derived from the one before it (`deriveNextRefreshSecret`), so the server, which stores only hashes, can name it. Whichever answer the browser keeps, its cookie is the current one. The decision is `resolveSessionRenewal` (`auth-session/session-renewal.ts`), taken with the session row locked; the retired hashes live on the row (`retired_refresh_tokens`).
+**Repeats of one browser.** A page reloaded on a slow connection and tabs opened together present a secret whose answer never arrived. Within 60 seconds of a rotation, every refresh — with the current secret or with the one it replaced — is accepted and answered with the **current** secret, so answers may be lost, repeated or arrive out of order and the browser still ends up holding it. The next secret is derived from the one before it (`deriveNextRefreshSecret`), so the server, which stores only hashes, can name it again; one rotation per window is why a single previous hash on the row is enough. The decision is `resolveSessionRenewal` (`auth-session/session-renewal.ts`), taken with the session row locked.
 
 The cost of the window: a stolen cookie replayed within a minute of its retirement is accepted too, and both holders then share one secret. The next rotation separates them, and the one left behind trips reuse detection.
 
