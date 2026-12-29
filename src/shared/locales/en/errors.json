@@ -446,7 +446,7 @@
   "contactIsPatient": "{{name}} already has a patient file, PT-{{patient_number}} ({{patient_id}}) — open that one",
   "contactIsPatientGeneric": "This contact already has a patient file — open that one",
   "patientContactRemoved": "This patient file’s contact was removed — restore the contact first",
-  "contactInUse": "A lead, patient file, appointment or unused session still points at this contact — it cannot be removed",
+  "contactInUse": "A lead, patient file or appointment still points at this contact — it cannot be removed",
   "slotInPast": "This time has already passed — pick a later slot",
   "slotClosed": "No bookings on this day ({{reason}})",
   "slotOutsideHours": "Pick a time between {{opens_at}} and {{closes_at}}",

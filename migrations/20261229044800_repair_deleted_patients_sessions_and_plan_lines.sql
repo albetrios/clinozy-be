@@ -3,7 +3,7 @@
 -- Reference: docs/reference/data/migrations.md
 --
 -- fix-lane-four-edge-cases (bugs 20, 24, 25): the records those bugs left wrong. A statement changes only
--- what the records prove wrong; a plan line that needs a person's word is reported with a NOTICE and left.
+-- what the records prove wrong; two plan lines that say different things are left for a person.
 --
 -- 1. Bug 20 — what a person bought, left on a deleted patient file while they have a live one: it moves to
 --    the live file, as opening one does since.
@@ -25,90 +25,83 @@ ALTER TABLE app.patient_treatments NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE app.patient_offering_suggestions NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
-UPDATE app.patient_offerings AS bought
-SET patient_id = live.id,
-    updated_at = GREATEST(now(), bought.created_at)
-FROM app.patients AS gone, app.patients AS live
-WHERE gone.id = bought.patient_id
-  AND gone.deleted_at IS NOT NULL
-  AND live.organization_id = gone.organization_id
-  AND live.contact_id = gone.contact_id
-  AND live.deleted_at IS NULL;
+UPDATE app.patient_offerings
+SET patient_id = live_id, updated_at = GREATEST(now(), created_at)
+FROM (
+  SELECT bought_id, live_id
+  FROM (SELECT id AS bought_id, patient_id AS gone_id FROM app.patient_offerings) AS bought
+  JOIN (
+    SELECT id AS gone_id, contact_id FROM app.patients WHERE deleted_at IS NOT NULL
+  ) AS gone USING (gone_id)
+  JOIN (
+    SELECT id AS live_id, contact_id FROM app.patients WHERE deleted_at IS NULL
+  ) AS live USING (contact_id)
+) AS moves
+WHERE id = bought_id;
 --> statement-breakpoint
-WITH numbered AS (
-  SELECT id, patient_offering_id, session_number,
-         row_number() OVER (PARTITION BY patient_offering_id, session_number ORDER BY id) AS copy,
-         count(*) OVER (PARTITION BY patient_offering_id) AS sessions
-  FROM app.patient_treatments
-  WHERE patient_offering_id IS NOT NULL
-),
-repeated AS (
-  SELECT id, patient_offering_id,
-         row_number() OVER (PARTITION BY patient_offering_id ORDER BY id) AS place
-  FROM numbered
-  WHERE copy > 1
-),
-free AS (
-  SELECT package.patient_offering_id, candidate.session_number,
-         row_number() OVER (
-           PARTITION BY package.patient_offering_id ORDER BY candidate.session_number
-         ) AS place
-  FROM (SELECT DISTINCT patient_offering_id, sessions FROM numbered) AS package
-  CROSS JOIN LATERAL generate_series(1, package.sessions) AS candidate (session_number)
-  WHERE NOT EXISTS (
-    SELECT 1 FROM numbered
-    WHERE numbered.patient_offering_id = package.patient_offering_id
-      AND numbered.session_number = candidate.session_number
+UPDATE app.patient_treatments
+SET session_number = free_number::smallint, updated_at = GREATEST(now(), created_at)
+FROM (
+  WITH numbered AS (
+    SELECT id AS session_id, patient_offering_id AS package_id, session_number AS taken_number,
+           row_number() OVER (PARTITION BY patient_offering_id, session_number ORDER BY id) AS copy,
+           count(*) OVER (PARTITION BY patient_offering_id) AS sessions
+    FROM app.patient_treatments
+    WHERE patient_offering_id IS NOT NULL
+  ),
+  repeated AS (
+    SELECT session_id, package_id,
+           row_number() OVER (PARTITION BY package_id ORDER BY session_id) AS place
+    FROM numbered
+    WHERE copy > 1
+  ),
+  candidates AS (
+    SELECT package_id, taken_number
+    FROM (SELECT DISTINCT package_id, sessions FROM numbered) AS packages
+    CROSS JOIN LATERAL generate_series(1, sessions) AS series (taken_number)
+  ),
+  free AS (
+    SELECT package_id, taken_number AS free_number,
+           row_number() OVER (PARTITION BY package_id ORDER BY taken_number) AS place
+    FROM (
+      SELECT package_id, taken_number FROM candidates
+      EXCEPT
+      SELECT package_id, taken_number FROM numbered
+    ) AS untaken
   )
-)
-UPDATE app.patient_treatments AS session
-SET session_number = free.session_number::smallint,
-    updated_at = GREATEST(now(), session.created_at)
-FROM repeated
-JOIN free ON free.patient_offering_id = repeated.patient_offering_id AND free.place = repeated.place
-WHERE session.id = repeated.id;
+  SELECT session_id, free_number FROM repeated JOIN free USING (package_id, place)
+) AS renumbered
+WHERE id = session_id;
 --> statement-breakpoint
-UPDATE app.patient_offering_suggestions AS line
-SET deleted_at = GREATEST(now(), line.created_at),
+UPDATE app.patient_offering_suggestions
+SET deleted_at = GREATEST(now(), created_at),
     delete_reason = 'duplicate',
     delete_note = 'Added twice at the same moment',
-    updated_at = GREATEST(now(), line.created_at)
-WHERE line.deleted_at IS NULL
-  AND line.status = 'planned'
-  AND line.updated_at = line.created_at
-  AND NOT EXISTS (
-    SELECT 1 FROM app.invoice_items AS item WHERE item.patient_offering_suggestion_id = line.id
+    updated_at = GREATEST(now(), created_at)
+FROM (
+  WITH held AS (
+    SELECT id AS first_id, patient_id, offering_id, status AS first_status,
+           quantity AS first_quantity, price AS first_price, created_at AS first_at
+    FROM app.patient_offering_suggestions
+    WHERE deleted_at IS NULL AND status IN ('planned', 'next_time', 'accepted')
+  ),
+  untouched AS (
+    SELECT id AS line_id, patient_id, offering_id, quantity, price, created_at
+    FROM app.patient_offering_suggestions
+    WHERE deleted_at IS NULL AND status = 'planned' AND updated_at = created_at
+      AND id NOT IN (
+        SELECT patient_offering_suggestion_id FROM app.invoice_items
+        WHERE patient_offering_suggestion_id IS NOT NULL
+      )
   )
-  AND EXISTS (
-    SELECT 1 FROM app.patient_offering_suggestions AS first_line
-    WHERE first_line.patient_id = line.patient_id
-      AND first_line.offering_id = line.offering_id
-      AND first_line.deleted_at IS NULL
-      AND first_line.status IN ('planned', 'next_time', 'accepted')
-      AND first_line.id < line.id
-      AND line.created_at BETWEEN first_line.created_at - interval '10 seconds'
-        AND first_line.created_at + interval '10 seconds'
-      AND (first_line.status <> 'planned'
-        OR (first_line.quantity, first_line.price) IS NOT DISTINCT FROM (line.quantity, line.price))
-  );
---> statement-breakpoint
-DO $$
-DECLARE
-  doubled record;
-BEGIN
-  FOR doubled IN
-    SELECT patient.public_id AS patient, count(*) AS lines
-    FROM app.patient_offering_suggestions AS line
-    JOIN app.patients AS patient ON patient.id = line.patient_id
-    WHERE line.deleted_at IS NULL AND line.status IN ('planned', 'next_time')
-    GROUP BY patient.public_id, line.offering_id
-    HAVING count(*) > 1
-  LOOP
-    RAISE NOTICE 'Patient % has % open plan lines for one service: a person decides which stays',
-      doubled.patient, doubled.lines;
-  END LOOP;
-END
-$$;
+  SELECT DISTINCT line_id
+  FROM untouched JOIN held USING (patient_id, offering_id)
+  WHERE first_id < line_id
+    AND created_at BETWEEN first_at - interval '10 seconds' AND first_at + interval '10 seconds'
+    AND (first_status <> 'planned'
+      OR (first_quantity, first_price) IS NOT DISTINCT FROM (quantity, price))
+) AS doubled
+WHERE id = line_id;
 --> statement-breakpoint
 ALTER TABLE app.patients FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
