@@ -6,7 +6,7 @@ import {
   createStripeSubscription,
   getStripeClient,
   resumeStripeSubscription,
-  retrieveStripeSubscriptionPaymentClientSecret,
+  retrieveStripeSubscriptionFirstPayment,
   retrieveStripeSubscriptionSnapshot,
   updateStripeSubscriptionQuantity,
 } from '@/infrastructure/payment/stripe.client.js';
@@ -76,8 +76,12 @@ describe('Stripe sandbox (live)', () => {
       'incomplete',
     );
     expect(
-      await retrieveStripeSubscriptionPaymentClientSecret({ subscriptionId: subscription.id }),
-    ).toMatch(/_secret_/);
+      await retrieveStripeSubscriptionFirstPayment({ subscriptionId: subscription.id }),
+    ).toMatchObject({
+      state: 'unpaid',
+      invoice: { status: 'open' },
+      clientSecret: expect.stringMatching(/_secret_/),
+    });
 
     // Stand in for Stripe.js: pay the first invoice with the test card.
     const invoiceId =

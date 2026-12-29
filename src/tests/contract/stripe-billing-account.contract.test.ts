@@ -6,7 +6,7 @@ import {
   listStripeInvoices,
   listStripePaymentMethods,
   retrieveStripeDefaultPaymentMethodId,
-  retrieveStripeSubscriptionPaymentClientSecret,
+  retrieveStripeSubscriptionFirstPayment,
 } from '@/infrastructure/payment/stripe.client.js';
 import nock from 'nock';
 import { describe, expect, test } from 'vitest';
@@ -219,7 +219,7 @@ describe('Stripe billing-account read + setup contract (`stripe.client`)', () =>
     expect(clientSecret).toBe(setupIntentCreateFixture.client_secret);
   });
 
-  test('retrieveStripeSubscriptionPaymentClientSecret expands latest_invoice.confirmation_secret', async () => {
+  test('retrieveStripeSubscriptionFirstPayment expands latest_invoice.confirmation_secret', async () => {
     const subscriptionId = 'sub_CONTRACTfixture01';
     let capturedQuery: Record<string, unknown> | undefined;
     nock(stripeOutboundApiHostname)
@@ -231,7 +231,7 @@ describe('Stripe billing-account read + setup contract (`stripe.client`)', () =>
       .matchHeader('authorization', /^Bearer /)
       .reply(200, subscriptionConfirmationSecretFixture);
 
-    const clientSecret = await retrieveStripeSubscriptionPaymentClientSecret({ subscriptionId });
+    const payment = await retrieveStripeSubscriptionFirstPayment({ subscriptionId });
 
     // The expand param is the whole point: without it Stripe omits confirmation_secret and
     // the client would read null. Stripe encodes array params as expand[0]=...
@@ -241,10 +241,14 @@ describe('Stripe billing-account read + setup contract (`stripe.client`)', () =>
     expect(expandValues).toContain('latest_invoice.confirmation_secret');
 
     StripeSubscriptionConfirmationSecretContractSchema.parse(subscriptionConfirmationSecretFixture);
-    expect(clientSecret).toBe('pi_CONTRACTfixture01_secret_CONTRACTpaymentsecret');
+    expect(payment).toEqual({
+      state: 'unpaid',
+      invoice: { id: 'in_1CONTRACTfixtureLATEST', status: 'open' },
+      clientSecret: 'pi_CONTRACTfixture01_secret_CONTRACTpaymentsecret',
+    });
   });
 
-  test('retrieveStripeSubscriptionPaymentClientSecret returns null when the invoice carries no secret', async () => {
+  test('retrieveStripeSubscriptionFirstPayment answers a null secret when the invoice carries no secret', async () => {
     const subscriptionId = 'sub_no_secret';
     nock(stripeOutboundApiHostname)
       .get(`/v1/subscriptions/${subscriptionId}`)
@@ -252,12 +256,13 @@ describe('Stripe billing-account read + setup contract (`stripe.client`)', () =>
       .reply(200, {
         id: subscriptionId,
         object: 'subscription',
-        latest_invoice: { id: 'in_no_secret', object: 'invoice' },
+        status: 'incomplete',
+        latest_invoice: { id: 'in_no_secret', object: 'invoice', status: 'open' },
       });
 
-    await expect(
-      retrieveStripeSubscriptionPaymentClientSecret({ subscriptionId }),
-    ).resolves.toBeNull();
+    await expect(retrieveStripeSubscriptionFirstPayment({ subscriptionId })).resolves.toMatchObject(
+      { state: 'unpaid', clientSecret: null },
+    );
   });
 
   // ── The card routes ──

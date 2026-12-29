@@ -41,16 +41,31 @@ export type CreateSubscriptionInput = z.infer<typeof CreateSubscriptionDto>;
 
 /**
  * Zod schema for `POST /api/v1/billing/subscriptions/:subscription_id/change-plan`
- * — accepts the target plan's `public_id`.
+ * — the target plan's `public_id` and, while the subscription is not paid yet, another billing
+ * cycle (absent: the cycle it has). `only_if_unpaid` refuses once the subscription is paid.
  */
 export const ChangePlanDto = z
   .object({
     plan_id: trimmedString().max(255),
+    billing_cycle: z.enum(['monthly', 'yearly']).optional(),
+    only_if_unpaid: z.boolean().optional(),
   })
   .strict();
 
 /** Inferred input type from {@link ChangePlanDto}. */
 export type ChangePlanInput = z.infer<typeof ChangePlanDto>;
+
+/**
+ * Zod schema for the optional body of `POST /api/v1/billing/subscriptions/:subscription_id/cancel`:
+ * absent, `null` or `{}` cancels whatever the subscription is; `only_if_unpaid` refuses once it is paid.
+ */
+export const CancelSubscriptionDto = z
+  .object({ only_if_unpaid: z.boolean().optional() })
+  .strict()
+  .nullish();
+
+/** Inferred input type from {@link CancelSubscriptionDto}. */
+export type CancelSubscriptionInput = z.infer<typeof CancelSubscriptionDto>;
 
 /**
  * Zod schema for the `GET /api/v1/billing/invoices` cursor pagination query. Invoices are proxied

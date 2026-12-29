@@ -61,7 +61,11 @@ vi.mock('@/infrastructure/payment/stripe.client.js', async (importOriginal) => {
     ]),
     retrieveStripeDefaultPaymentMethodId: vi.fn(async () => 'pm_billing_e2e'),
     createStripeSetupIntent: vi.fn(async () => 'seti_test_client_secret_0123456789'),
-    retrieveStripeSubscriptionPaymentClientSecret: vi.fn(async () => 'pi_test_client_secret'),
+    retrieveStripeSubscriptionFirstPayment: vi.fn(async () => ({
+      state: 'unpaid',
+      invoice: { id: 'in_test_first', status: 'open' },
+      clientSecret: 'pi_test_client_secret',
+    })),
   };
 });
 
@@ -163,7 +167,10 @@ describe('Billing payment methods (e2e)', () => {
       token,
     });
     expect(response.statusCode).toBe(200);
-    expect((response.json() as { data: unknown }).data).toEqual({ client_secret: null });
+    expect((response.json() as { data: unknown }).data).toEqual({
+      client_secret: null,
+      payment_received: false,
+    });
   });
 
   it('GET /billing/subscriptions/:subscription_id/payment-setup returns the INCOMPLETE payment secret', async () => {
@@ -175,6 +182,7 @@ describe('Billing payment methods (e2e)', () => {
     expect(response.statusCode).toBe(200);
     expect((response.json() as { data: unknown }).data).toEqual({
       client_secret: 'pi_test_client_secret',
+      payment_received: false,
     });
   });
 

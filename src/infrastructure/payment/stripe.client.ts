@@ -5,6 +5,10 @@ import { PAGINATION } from '@/shared/constants/pagination.constants.js';
 import { buildOutboundCallOptions, outboundCall } from '@/infrastructure/outbound/index.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import { isStripeResourceMissing } from '@/infrastructure/payment/stripe-error.util.js';
+import {
+  readStripeCardDisplay,
+  type StripeCardDisplay,
+} from '@/infrastructure/payment/stripe-card.util.js';
 
 /** Pinned Stripe API version — bump deliberately and verify against Stripe's changelog. */
 const STRIPE_API_VERSION = '2026-12-16.endive';
@@ -518,43 +522,38 @@ export type StripeSubscriptionLatestInvoice = {
   invoice: Stripe.Invoice | null;
   /**
    * Whether a paying method is on file, in Stripe's own order: the invoice's default, the
-   * subscription's, then the customer's invoice default or default source.
+   * subscription's, then the customer's invoice default or default source. A customer left
+   * unexpanded answers `true`: Stripe decides.
    */
   hasPaymentMethod: boolean;
+  /** The card of that method, `null` when there is none or it is not a card. */
+  card: StripeCardDisplay | null;
 };
 
-/** Whether an expandable Stripe reference (an id or, expanded, the object) is set. */
-function isReferenceSet(reference: unknown): boolean {
-  return reference !== null && reference !== undefined;
-}
-
 /**
- * Whether Stripe has something to charge a subscription's invoice with — the invoice's
- * `default_payment_method` / `default_source`, the subscription's, or the customer's invoice default
- * or default source (the customer expanded). A customer left unexpanded answers `true`: Stripe decides.
+ * What Stripe would charge a subscription's invoice with: the first reference set, in Stripe's own
+ * order — the invoice's `default_payment_method` / `default_source`, the subscription's, then the
+ * customer's invoice default or default source (the customer expanded). `undefined` when none is set.
  */
-function hasPaymentMethodToCharge({
+function paymentMethodToCharge({
   subscription,
   invoice,
 }: {
   subscription: Stripe.Subscription;
   invoice: Stripe.Invoice | null;
-}): boolean {
-  if (
-    isReferenceSet(invoice?.default_payment_method) ||
-    isReferenceSet(invoice?.default_source) ||
-    isReferenceSet(subscription.default_payment_method) ||
-    isReferenceSet(subscription.default_source)
-  ) {
-    return true;
-  }
-  const { customer } = subscription;
-  if (typeof customer === 'string') return true;
-  if (customer.deleted) return false;
-  return (
-    isReferenceSet(customer.invoice_settings?.default_payment_method) ||
-    isReferenceSet(customer.default_source)
-  );
+}): unknown {
+  const customer =
+    typeof subscription.customer === 'string' || subscription.customer.deleted
+      ? null
+      : subscription.customer;
+  return [
+    invoice?.default_payment_method,
+    invoice?.default_source,
+    subscription.default_payment_method,
+    subscription.default_source,
+    customer?.invoice_settings?.default_payment_method,
+    customer?.default_source,
+  ].find((reference) => reference !== null && reference !== undefined);
 }
 
 /**
@@ -562,9 +561,9 @@ function hasPaymentMethodToCharge({
  * it — the first of the payment retry's two Stripe calls.
  *
  * @remarks
- * - **Algorithm:** one `subscriptions.retrieve` expanding `latest_invoice` and `customer`, so the
- *   invoice's status, id and `hosted_invoice_url` and every default payment method Stripe would charge
- *   come back in the same answer.
+ * - **Algorithm:** one `subscriptions.retrieve` expanding `latest_invoice`, `customer` and the three
+ *   default payment methods, so the invoice's status, id and `hosted_invoice_url` and the card Stripe
+ *   would charge come back in the same answer.
  * - **Failure modes:** Stripe's errors propagate unwrapped through {@link outboundCall} — a
  *   subscription Stripe no longer has is `resource_missing` (the caller's `409`).
  * - **Side effects:** none — a read, bounded by `STRIPE_HTTP_TIMEOUT_MS` and not retried by the SDK.
@@ -586,12 +585,26 @@ export async function retrieveStripeSubscriptionLatestInvoice({
         const stripe = getStripeClient();
         const subscription = await stripe.subscriptions.retrieve(
           subscriptionId,
-          { expand: ['latest_invoice', 'customer'] },
+          {
+            expand: [
+              'latest_invoice',
+              'latest_invoice.default_payment_method',
+              'default_payment_method',
+              'customer',
+              'customer.invoice_settings.default_payment_method',
+            ],
+          },
           { timeout: env.STRIPE_HTTP_TIMEOUT_MS, maxNetworkRetries: 0 },
         );
         const latestInvoice = subscription.latest_invoice;
         const invoice = latestInvoice && typeof latestInvoice !== 'string' ? latestInvoice : null;
-        return { invoice, hasPaymentMethod: hasPaymentMethodToCharge({ subscription, invoice }) };
+        const paymentMethod = paymentMethodToCharge({ subscription, invoice });
+        return {
+          invoice,
+          hasPaymentMethod:
+            paymentMethod !== undefined || typeof subscription.customer === 'string',
+          card: readStripeCardDisplay(paymentMethod),
+        };
       },
     }),
   );
@@ -854,19 +867,46 @@ export async function createStripeSetupIntent({
   );
 }
 
-// ── Webhook verification ──────────────────────────────────────
+// ── First payment of an unpaid subscription ───────────────────
 
 /**
- * Retrieves the PaymentIntent `client_secret` for an incomplete Stripe subscription so
- * the frontend can confirm the first payment via Stripe.js (`default_incomplete` flow).
+ * Where a new subscription's first payment stands at Stripe: `unpaid` (still `incomplete`),
+ * `payment_received` (its bill is paid, or it is already on) or `ended` (`canceled` or
+ * `incomplete_expired` — it can never be paid).
  */
-export async function retrieveStripeSubscriptionPaymentClientSecret({
+export type StripeFirstPaymentState = 'unpaid' | 'payment_received' | 'ended';
+
+/** A subscription's {@link StripeFirstPaymentState} and the bill behind it. */
+export type StripeFirstPayment = {
+  state: StripeFirstPaymentState;
+  /** The latest invoice, `null` when Stripe has none. */
+  invoice: { id: string; status: Stripe.Invoice.Status | null } | null;
+  /** The secret Stripe.js confirms the payment with; `null` unless the bill can still be paid. */
+  clientSecret: string | null;
+};
+
+const ENDED_STRIPE_SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set([
+  'canceled',
+  'incomplete_expired',
+]);
+
+/**
+ * Reads where an incomplete subscription's first payment stands.
+ *
+ * @remarks
+ * - **Algorithm:** one `subscriptions.retrieve` expanding `latest_invoice.confirmation_secret` (the
+ *   invoice comes with it). An ended subscription is `ended` whatever its bill says; then a paid
+ *   bill, or any status but `incomplete`, is `payment_received`; the rest is `unpaid`.
+ * - **Failure modes:** Stripe's errors propagate unwrapped through {@link outboundCall}.
+ * - **Side effects:** none — a read, bounded by `STRIPE_HTTP_TIMEOUT_MS` and not retried by the SDK.
+ */
+export async function retrieveStripeSubscriptionFirstPayment({
   subscriptionId,
   requestId,
 }: {
   subscriptionId: string;
   requestId?: string | undefined;
-}): Promise<string | null> {
+}): Promise<StripeFirstPayment> {
   return outboundCall(
     buildOutboundCallOptions({
       name: 'stripe',
@@ -875,19 +915,75 @@ export async function retrieveStripeSubscriptionPaymentClientSecret({
       rethrowIf: (error) => error instanceof Stripe.errors.StripeError,
       operation: async () => {
         const stripe = getStripeClient();
-        const subscription = await stripe.subscriptions.retrieve(subscriptionId, {
-          expand: ['latest_invoice.confirmation_secret'],
-        });
+        const subscription = await stripe.subscriptions.retrieve(
+          subscriptionId,
+          { expand: ['latest_invoice.confirmation_secret'] },
+          { timeout: env.STRIPE_HTTP_TIMEOUT_MS, maxNetworkRetries: 0 },
+        );
         const latestInvoice = subscription.latest_invoice;
-        if (!latestInvoice || typeof latestInvoice === 'string') return null;
-        // Stripe API 2026-05-27.dahlia removed `Invoice.payment_intent`; the
-        // `default_incomplete` PaymentIntent's client_secret is now exposed via
-        // the expandable `confirmation_secret` field.
-        return latestInvoice.confirmation_secret?.client_secret ?? null;
+        const invoice = latestInvoice && typeof latestInvoice !== 'string' ? latestInvoice : null;
+        const state = firstPaymentStateOf({ subscription, invoice });
+        return {
+          state,
+          invoice: invoice && { id: invoice.id, status: invoice.status },
+          // Stripe API 2026-05-27.dahlia removed `Invoice.payment_intent`; the
+          // `default_incomplete` PaymentIntent's client_secret is now exposed via
+          // the expandable `confirmation_secret` field.
+          clientSecret:
+            state === 'unpaid' && invoice?.status !== 'void'
+              ? (invoice?.confirmation_secret?.client_secret ?? null)
+              : null,
+        };
       },
     }),
   );
 }
+
+function firstPaymentStateOf({
+  subscription,
+  invoice,
+}: {
+  subscription: Stripe.Subscription;
+  invoice: Stripe.Invoice | null;
+}): StripeFirstPaymentState {
+  if (ENDED_STRIPE_SUBSCRIPTION_STATUSES.has(subscription.status)) return 'ended';
+  return invoice?.status === 'paid' || subscription.status !== 'incomplete'
+    ? 'payment_received'
+    : 'unpaid';
+}
+
+/**
+ * Voids a Stripe invoice, so it can never be paid.
+ *
+ * @remarks
+ * - **Algorithm:** one `invoices.voidInvoice`. Stripe voids only an `open` or `uncollectible`
+ *   invoice, so a bill that got paid refuses: that refusal is the gate that keeps a paid plan.
+ * - **Failure modes:** Stripe's errors propagate unwrapped through {@link outboundCall}; one on a
+ *   paid or already void invoice is a `StripeInvalidRequestError`.
+ * - **Side effects:** closes the invoice and its PaymentIntent.
+ * - **Notes:** takes no idempotency key on purpose. A key would make Stripe repeat its first answer
+ *   for 24 hours, an outage or a refusal included, while the invoice moved on; the invoice's own
+ *   status already makes a second void harmless.
+ */
+export async function voidStripeInvoice({
+  invoiceId,
+  requestId,
+}: {
+  invoiceId: string;
+  requestId?: string | undefined;
+}): Promise<Stripe.Invoice> {
+  return outboundCall(
+    buildOutboundCallOptions({
+      name: 'stripe',
+      requestId,
+      enforceAbortTimeout: false,
+      rethrowIf: (error) => error instanceof Stripe.errors.StripeError,
+      operation: async () => getStripeClient().invoices.voidInvoice(invoiceId),
+    }),
+  );
+}
+
+// ── Webhook verification ──────────────────────────────────────
 
 /**
  * Verifies the `Stripe-Signature` header against the raw body and returns the parsed

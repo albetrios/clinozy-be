@@ -36,7 +36,10 @@ business logic; this module owns the network primitive.
   [src/domains/billing/sub-domains/stripe-webhook/](src/domains/billing/sub-domains/stripe-webhook/)
   captures the raw body so the SDK verifies against the exact bytes.
 - **Idempotency key forwarding**: a mutating call forwards a key derived from the request's
-  `X-Idempotency-Key` as Stripe's native `Idempotency-Key`.
+  `X-Idempotency-Key` as Stripe's native `Idempotency-Key`. `voidStripeInvoice` takes none on purpose: a
+  replayed answer could hide a payment made since, and the invoice's own status makes a second void harmless.
+- **First payment of an unpaid subscription** (`retrieveStripeSubscriptionFirstPayment`): one read answers
+  `unpaid`, `payment_received` or `ended`, the bill, and the secret Stripe.js pays it with.
 
 ## Operational concerns
 

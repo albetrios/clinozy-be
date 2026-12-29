@@ -110,6 +110,8 @@ function buildService() {
     }),
     cancelSubscriptionAtPeriodEnd: vi.fn().mockResolvedValue(undefined),
     cancelSubscriptionImmediately: vi.fn().mockResolvedValue(undefined),
+    endUnpaidSubscription: vi.fn().mockResolvedValue('ended'),
+    isAwaitingFirstPayment: vi.fn().mockResolvedValue(true),
     resumeSubscription: vi.fn().mockResolvedValue(undefined),
     updateSubscriptionPrice: vi.fn().mockResolvedValue(undefined),
     updateSubscriptionQuantity: vi.fn().mockResolvedValue(undefined),
@@ -120,6 +122,7 @@ function buildService() {
     retryLatestInvoicePayment: vi.fn().mockResolvedValue({
       status: 'paid',
       invoiceId: 'in_provider',
+      card: null,
     } as PaymentRetryOutcome | null),
   } satisfies PaymentProvider;
 
@@ -161,8 +164,12 @@ describe('SubscriptionService cancel / resume / changePlan guards', () => {
     );
   });
 
-  it('reaudit-#6: cancel on an INCOMPLETE subscription cancels immediately and frees the slot', async () => {
+  it('reaudit-#6: cancel on an INCOMPLETE subscription ends it unless paid and frees the slot', async () => {
     const { service, repository, paymentProvider } = context;
+    vi.mocked(repository.findByPublicId).mockResolvedValueOnce({
+      ...baseSubscriptionRow,
+      status: 'INCOMPLETE',
+    } as never);
     vi.mocked(repository.findByPublicId).mockResolvedValueOnce({
       ...baseSubscriptionRow,
       status: 'INCOMPLETE',
@@ -174,11 +181,12 @@ describe('SubscriptionService cancel / resume / changePlan guards', () => {
 
     await service.cancel({ scope, subscription_public_id: 'sub_public' });
 
-    // Immediate Stripe cancel (not at-period-end, which is a no-op on an incomplete sub)...
-    expect(paymentProvider.cancelSubscriptionImmediately).toHaveBeenCalledWith({
+    // Ended with its bill closed first — neither a bare cancel, which would drop a payment landing
+    // at the same moment, nor at period end, which is a no-op on an incomplete sub...
+    expect(paymentProvider.endUnpaidSubscription).toHaveBeenCalledWith({
       providerSubscriptionId: 'sub_provider',
-      idempotencyKey: undefined,
     });
+    expect(paymentProvider.cancelSubscriptionImmediately).not.toHaveBeenCalled();
     expect(paymentProvider.cancelSubscriptionAtPeriodEnd).not.toHaveBeenCalled();
     // ...and the local row is set CANCELED, which releases the per-organization subscription slot.
     expect(repository.update).toHaveBeenCalledWith(
@@ -187,6 +195,64 @@ describe('SubscriptionService cancel / resume / changePlan guards', () => {
       expect.objectContaining({ status: 'CANCELED' }),
     );
   });
+
+  it('cancel of an INCOMPLETE subscription whose bill got paid is refused and writes nothing', async () => {
+    const { service, repository, paymentProvider } = context;
+    vi.mocked(repository.findByPublicId).mockResolvedValue({
+      ...baseSubscriptionRow,
+      status: 'INCOMPLETE',
+    } as never);
+    vi.mocked(paymentProvider.endUnpaidSubscription).mockResolvedValueOnce('payment_received');
+
+    await expect(
+      service.cancel({ scope, subscription_public_id: 'sub_public' }),
+    ).rejects.toMatchObject({ statusCode: 409, reason: 'subscription_payment_received' });
+    expect(repository.update).not.toHaveBeenCalled();
+  });
+
+  it('cancel reads the row again inside the lock: one that turned ACTIVE meanwhile is kept', async () => {
+    const { service, repository, paymentProvider } = context;
+    vi.mocked(repository.findByPublicId)
+      .mockResolvedValueOnce({ ...baseSubscriptionRow, status: 'INCOMPLETE' } as never)
+      .mockResolvedValueOnce({ ...baseSubscriptionRow, status: 'ACTIVE' } as never);
+
+    await expect(
+      service.cancel({ scope, subscription_public_id: 'sub_public' }),
+    ).rejects.toMatchObject({ reason: 'subscription_payment_received' });
+    expect(paymentProvider.endUnpaidSubscription).not.toHaveBeenCalled();
+    expect(paymentProvider.cancelSubscriptionAtPeriodEnd).not.toHaveBeenCalled();
+    expect(repository.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['ACTIVE', 'TRIALING', 'PAST_DUE', 'UNPAID', 'PAUSED'])(
+    'only_if_unpaid refuses a cancel and a plan change of a %s subscription, writing nothing',
+    async (status) => {
+      const { service, repository, paymentProvider } = context;
+      vi.mocked(repository.findByPublicId).mockResolvedValue({
+        ...baseSubscriptionRow,
+        status,
+      } as never);
+      const refusal = { statusCode: 409, reason: 'subscription_payment_received' };
+
+      await expect(
+        service.cancel({
+          scope,
+          subscription_public_id: 'sub_public',
+          body: { only_if_unpaid: true },
+        }),
+      ).rejects.toMatchObject(refusal);
+      await expect(
+        service.changePlan({
+          scope,
+          subscription_public_id: 'sub_public',
+          body: { plan_id: 'plan_public', only_if_unpaid: true },
+        }),
+      ).rejects.toMatchObject(refusal);
+      expect(paymentProvider.cancelSubscriptionAtPeriodEnd).not.toHaveBeenCalled();
+      expect(paymentProvider.updateSubscriptionPrice).not.toHaveBeenCalled();
+      expect(repository.update).not.toHaveBeenCalled();
+    },
+  );
 
   it('cancel throws NotFoundError when subscription is missing (no Stripe call)', async () => {
     const { service, repository, paymentProvider } = context;
@@ -359,7 +425,7 @@ describe('SubscriptionService.retryPayment guards', () => {
         providerSubscriptionId: 'sub_provider',
         idempotencyKey: 'invoice-pay:org_public:client-key-0123456789',
       });
-      expect(result.outcome).toEqual({ status: 'paid', invoiceId: 'in_provider' });
+      expect(result.outcome).toEqual({ status: 'paid', invoiceId: 'in_provider', card: null });
       expect(result.subscription.public_id).toBe('sub_public');
       // 5-D5: the status is Stripe's to move, through the webhook.
       expect(repository.update).not.toHaveBeenCalled();
@@ -419,6 +485,7 @@ describe('SubscriptionService.retryPayment guards', () => {
     const declined: PaymentRetryOutcome = {
       status: 'failed',
       invoiceId: 'in_provider',
+      card: null,
       failureReason: 'insufficient_funds',
     };
     vi.mocked(paymentProvider.retryLatestInvoicePayment).mockResolvedValueOnce(declined);

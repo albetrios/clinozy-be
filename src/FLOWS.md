@@ -229,6 +229,8 @@ Two paths:
 
 A plan change or cancel writes the local row right after Stripe accepts the call (stamping `last_stripe_event_created_at` so an older webhook cannot roll it back); the webhook that follows is authoritative and reconciles anything that drifted. Plan changes to one subscription run one at a time (a Redis lock per subscription; a concurrent one gets `409 subscription_change_in_progress`), and a plan change never writes the billing period — that is Stripe's, synced by the webhook.
 
+A plan that is still unpaid (`INCOMPLETE`) cannot be changed at Stripe, so change-plan replaces it: its bill is voided first — Stripe voids only an unpaid bill, so a payment that lands at the same moment wins and answers `409 subscription_payment_received` — then the subscription is cancelled and a new one started, with its own id. Cancel ends an unpaid plan the same way, at once.
+
 A new subscription bills every member the organization already has from its first invoice (Stripe `quantity` = ACTIVE + INVITED, at least 1). Only a failed local write cancels the just-created Stripe subscription; when the webhook's `.created` inserted the row first, the create returns that row instead.
 
 ### Sequence

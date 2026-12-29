@@ -9,28 +9,40 @@ import {
   createStripeSubscription,
   detachStripePaymentMethod,
   payStripeInvoice,
+  retrieveStripeSubscriptionFirstPayment,
   retrieveStripeSubscriptionLatestInvoice,
   setStripeCustomerDefaultPaymentMethod,
+  type StripeFirstPayment,
   type StripeSubscriptionLatestInvoice,
   cancelStripeSubscription,
   resumeStripeSubscription,
   updateStripeSubscription,
   updateStripeSubscriptionQuantity,
+  voidStripeInvoice,
 } from '@/infrastructure/payment/stripe.client.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import { AppError, ConfigurationError } from '@/shared/errors/index.js';
+import { AppError, ConfigurationError, ServiceUnavailableError } from '@/shared/errors/index.js';
 import { toClientFacingOutboundError } from '@/infrastructure/outbound/outbound-error.js';
 import { env } from '@/shared/config/env.config.js';
-import { classifyStripePaymentRefusal } from '@/infrastructure/payment/stripe-error.util.js';
+import {
+  classifyStripePaymentRefusal,
+  isStripeResourceMissing,
+  readStripeErrorCard,
+} from '@/infrastructure/payment/stripe-error.util.js';
 import { PAYMENT_RETRY_FAILURE_REASON, PAYMENT_RETRY_STATUS } from './subscription.constants.js';
 import { toPaymentRetryFailureReason } from './subscription-payment-retry.util.js';
-import type { PaymentRetryOutcome } from './subscription.types.js';
+import type { EndUnpaidSubscriptionOutcome, PaymentRetryOutcome } from './subscription.types.js';
 
 /**
  * The Stripe invoice statuses a payment retry charges: `open`, and `uncollectible` — Stripe pays those too. `paid` answers without a charge;
  * none, `draft` or `void` is no invoice to pay.
  */
 const RETRYABLE_INVOICE_STATUSES: ReadonlySet<string> = new Set(['open', 'uncollectible']);
+
+/** Whether a first bill can still be paid — which is also when Stripe lets it be voided. */
+function isBillOpen({ invoice }: Pick<StripeFirstPayment, 'invoice'>): boolean {
+  return Boolean(invoice?.status && RETRYABLE_INVOICE_STATUSES.has(invoice.status));
+}
 
 /**
  * The error a failed Stripe mutation surfaces as — the status it means rather than a blanket 503.
@@ -220,8 +232,6 @@ export class StripePaymentProvider implements PaymentProvider {
   }): Promise<void> {
     if (!isStripeConfigured()) return;
     try {
-      // reaudit-#6: `false` = cancel now (not at period end), the only meaningful cancel for a
-      // never-activated INCOMPLETE subscription.
       await cancelStripeSubscription({
         subscriptionId: providerSubscriptionId,
         cancelAtPeriodEnd: false,
@@ -229,6 +239,101 @@ export class StripePaymentProvider implements PaymentProvider {
       });
     } catch (error) {
       logger.error({ error }, 'stripe.subscription.cancel_immediate.failed');
+      throw toPaymentProviderFailure(error);
+    }
+  }
+
+  /**
+   * Ends a subscription that is not paid yet, closing its bill first.
+   *
+   * @remarks
+   * - **Algorithm:** read the subscription with its latest invoice; `payment_received` or already
+   *   `ended` is the answer. Else void the open invoice — the atomic gate: Stripe refuses it once the
+   *   bill is paid, while a `DELETE` of the subscription has no such guard — and only then cancel.
+   *   What a voided first bill turns the subscription into is not documented, so the cancel runs
+   *   whatever it is, and a subscription that is already gone (`resource_missing`) counts as ended.
+   * - **Failure modes:** a void that fails is settled by reading again: paid → `payment_received`,
+   *   void or ended after all → go on, still open → a retryable error. An outage throws a 503.
+   * - **Side effects:** at most one void and one cancel at Stripe.
+   * - **Notes:** a repeat after a crash starts from what Stripe has now, so no call carries the
+   *   client's idempotency key: a replayed first answer could hide a payment made since.
+   */
+  async endUnpaidSubscription({
+    providerSubscriptionId,
+  }: {
+    providerSubscriptionId: string;
+  }): Promise<EndUnpaidSubscriptionOutcome> {
+    if (!isStripeConfigured()) return 'ended';
+    try {
+      const payment = await retrieveStripeSubscriptionFirstPayment({
+        subscriptionId: providerSubscriptionId,
+      });
+      const state =
+        payment.state === 'unpaid' && payment.invoice && isBillOpen(payment)
+          ? await this.closeFirstBill({ providerSubscriptionId, invoiceId: payment.invoice.id })
+          : payment.state;
+      if (state !== 'unpaid') return state;
+    } catch (error) {
+      logger.error({ error, providerSubscriptionId }, 'stripe.subscription.end_unpaid.failed');
+      throw toPaymentProviderFailure(error);
+    }
+    try {
+      await cancelStripeSubscription({
+        subscriptionId: providerSubscriptionId,
+        cancelAtPeriodEnd: false,
+      });
+    } catch (error) {
+      if (!isStripeResourceMissing(error)) {
+        logger.error({ error, providerSubscriptionId }, 'stripe.subscription.end_unpaid.failed');
+        throw toPaymentProviderFailure(error);
+      }
+    }
+    return 'ended';
+  }
+
+  /** Voids the first bill and answers where the payment stands then: `unpaid` once it is closed. */
+  private async closeFirstBill({
+    providerSubscriptionId,
+    invoiceId,
+  }: {
+    providerSubscriptionId: string;
+    invoiceId: string;
+  }): Promise<StripeFirstPayment['state']> {
+    try {
+      await voidStripeInvoice({ invoiceId });
+      return 'unpaid';
+    } catch (error) {
+      const payment = await retrieveStripeSubscriptionFirstPayment({
+        subscriptionId: providerSubscriptionId,
+      });
+      logger.warn(
+        { error, providerSubscriptionId, state: payment.state },
+        'stripe.invoice.void.refused',
+      );
+      if (payment.state !== 'unpaid' || !isBillOpen(payment)) return payment.state;
+      // Still open, so nothing was ended: the same request can be sent again.
+      throw (
+        toClientFacingOutboundError(error) ??
+        (error instanceof AppError
+          ? error
+          : new ServiceUnavailableError('errors:paymentProviderUnavailable'))
+      );
+    }
+  }
+
+  async isAwaitingFirstPayment({
+    providerSubscriptionId,
+  }: {
+    providerSubscriptionId: string;
+  }): Promise<boolean> {
+    if (!isStripeConfigured()) return false;
+    try {
+      const payment = await retrieveStripeSubscriptionFirstPayment({
+        subscriptionId: providerSubscriptionId,
+      });
+      return payment.state === 'unpaid' && isBillOpen(payment);
+    } catch (error) {
+      logger.error({ error }, 'stripe.subscription.first_payment_read.failed');
       throw toPaymentProviderFailure(error);
     }
   }
@@ -355,7 +460,8 @@ export class StripePaymentProvider implements PaymentProvider {
 
   /**
    * Charges the subscription's latest invoice again: two Stripe calls — the subscription's latest invoice, then its pay — with the refusals
-   * mapped to outcomes before {@link toPaymentProviderFailure}.
+   * mapped to outcomes before {@link toPaymentProviderFailure}. The card named is the one in Stripe's error, else the default Stripe
+   * charges. Any other failure is settled by one more read: an invoice paid meanwhile answers `paid`.
    */
   async retryLatestInvoicePayment({
     providerSubscriptionId,
@@ -374,16 +480,17 @@ export class StripePaymentProvider implements PaymentProvider {
       logger.error({ error }, 'stripe.invoice.retry_read.failed');
       throw toPaymentProviderFailure(error);
     }
-    const { invoice, hasPaymentMethod } = latest;
+    const { invoice, hasPaymentMethod, card } = latest;
     if (!invoice) return null;
     if (invoice.status === 'paid') {
-      return { status: PAYMENT_RETRY_STATUS.PAID, invoiceId: invoice.id };
+      return { status: PAYMENT_RETRY_STATUS.PAID, invoiceId: invoice.id, card: null };
     }
     if (!(invoice.status && RETRYABLE_INVOICE_STATUSES.has(invoice.status))) return null;
     if (!hasPaymentMethod) {
       return {
         status: PAYMENT_RETRY_STATUS.FAILED,
         invoiceId: invoice.id,
+        card: null,
         failureReason: PAYMENT_RETRY_FAILURE_REASON.NO_PAYMENT_METHOD,
       };
     }
@@ -393,21 +500,24 @@ export class StripePaymentProvider implements PaymentProvider {
         options: omitUndefined({ idempotencyKey }),
       });
       if (paid.status === 'paid') {
-        return { status: PAYMENT_RETRY_STATUS.PAID, invoiceId: paid.id };
+        return { status: PAYMENT_RETRY_STATUS.PAID, invoiceId: paid.id, card };
       }
       // A card charge either pays or throws; an invoice still unpaid after the call is finished on
       // Stripe's hosted page, which shows its real state.
       return {
         status: PAYMENT_RETRY_STATUS.REQUIRES_ACTION,
         invoiceId: paid.id,
+        card,
         nextActionUrl: paid.hosted_invoice_url ?? invoice.hosted_invoice_url ?? null,
       };
     } catch (error) {
       const refusal = classifyStripePaymentRefusal(error);
+      const cardTried = readStripeErrorCard(error) ?? card;
       if (refusal?.kind === 'authentication_required') {
         return {
           status: PAYMENT_RETRY_STATUS.REQUIRES_ACTION,
           invoiceId: invoice.id,
+          card: cardTried,
           nextActionUrl: invoice.hosted_invoice_url ?? null,
         };
       }
@@ -419,11 +529,30 @@ export class StripePaymentProvider implements PaymentProvider {
         return {
           status: PAYMENT_RETRY_STATUS.FAILED,
           invoiceId: invoice.id,
+          card: cardTried,
           failureReason: toPaymentRetryFailureReason(refusal),
         };
       }
+      if (await this.isLatestInvoicePaid(providerSubscriptionId)) {
+        return { status: PAYMENT_RETRY_STATUS.PAID, invoiceId: invoice.id, card: null };
+      }
       logger.error({ error }, 'stripe.invoice.pay.failed');
       throw toPaymentProviderFailure(error);
+    }
+  }
+
+  /**
+   * Whether the invoice is paid after all: Stripe refuses to pay one that someone else, or its own
+   * dunning, paid since it was read. `false` when Stripe cannot be read — the charge's error stands.
+   */
+  private async isLatestInvoicePaid(providerSubscriptionId: string): Promise<boolean> {
+    try {
+      const { invoice } = await retrieveStripeSubscriptionLatestInvoice({
+        subscriptionId: providerSubscriptionId,
+      });
+      return invoice?.status === 'paid';
+    } catch {
+      return false;
     }
   }
 

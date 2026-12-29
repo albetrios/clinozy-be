@@ -1,0 +1,9 @@
+{
+  "id": "in_1CONTRACTfixtureLATEST",
+  "object": "invoice",
+  "status": "void",
+  "amount_due": 4900,
+  "amount_remaining": 4900,
+  "currency": "usd",
+  "hosted_invoice_url": "https://invoice.stripe.com/i/acct_contract/test_void01"
+}

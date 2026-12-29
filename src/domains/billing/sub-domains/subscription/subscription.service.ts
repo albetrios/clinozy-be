@@ -36,6 +36,13 @@ import {
  */
 const SUBSCRIPTION_CREATE_LOCK_TTL_SECONDS = 20;
 /**
+ * Lock TTL (seconds) of a plan change, of the end of an unpaid plan and of a payment retry: each is
+ * several Stripe round trips, each bounded by `STRIPE_HTTP_TIMEOUT_MS` (30 s by default). Were it to
+ * lapse all the same, the one-live-subscription index and Stripe's own refusal to void or pay a paid
+ * bill still hold.
+ */
+const SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS = 120;
+/**
  * Lock TTL (seconds) of a card change: the ownership read, the checks and the change are up to three
  * Stripe round trips, each bounded by `STRIPE_HTTP_TIMEOUT_MS` (30 s by default).
  */
@@ -61,6 +68,7 @@ const TERMINAL_STATUSES = new Set<string>(INACTIVE_SUBSCRIPTION_STATUSES);
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import { assertTeamOrganization } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import {
+  type PlanRecord,
   type PlanService,
   isPaidPlan,
   supportsPlanBillingCycle,
@@ -69,6 +77,7 @@ import type { PaymentProvider } from './payment-provider.port.js';
 import type { SubscriptionRepository } from './subscription.repository.js';
 import type {
   PaymentRetryOutcome,
+  PaymentSetupOutput,
   PlanAccess,
   StripeSubscriptionOrderingState,
   SubscriptionPublicState,
@@ -88,6 +97,7 @@ import {
   listStripePaymentMethods,
   retrieveStripeDefaultPaymentMethodId,
   retrieveStripePaymentMethod,
+  retrieveStripeSubscriptionFirstPayment,
 } from '@/infrastructure/payment/stripe.client.js';
 
 /**
@@ -118,13 +128,27 @@ export type MembershipSeatUsagePort = {
   }): Promise<number>;
 };
 
+/** What {@link SubscriptionService.changePlan} read before it calls the payment provider. */
+type PlanChangeContext = {
+  organization: Awaited<ReturnType<OrganizationService['requireOrganizationByPublicId']>>;
+  plan: PlanRecord;
+  subscription: NonNullable<Awaited<ReturnType<SubscriptionRepository['findByPublicId']>>>;
+  previousPlan: PlanRecord;
+  /** The cycle the subscription ends up with. */
+  billingCycle: 'monthly' | 'yearly';
+  /** The Stripe subscription to replace, or `null` when it is not an unpaid one. */
+  unpaidProviderSubscriptionId: string | null;
+};
+
 /** Repository row enriched with the REQ-4 seat counters before serialization. */
 type SubscriptionRowWithSeatState = {
   plan_included_seats: number | null;
   status: string;
   current_period_end: Date;
 };
+import type { ChangePlanInput, CreateSubscriptionInput } from './subscription.dto.js';
 import {
+  validateCancelSubscription,
   validateChangePlan,
   validateCreateSubscription,
   validateListInvoicesQuery,
@@ -233,6 +257,18 @@ function subscriptionPublicStateChanged({
     before.plan_id !== after.plan_id ||
     before.billing_cycle !== after.billing_cycle
   );
+}
+
+/** The `409` of an unpaid plan whose bill got paid meanwhile: it is kept as it is. */
+function subscriptionPaymentReceivedError(): ConflictError {
+  return new ConflictError('errors:subscriptionPaymentReceived').withReason(
+    'subscription_payment_received',
+  );
+}
+
+/** A row's stored billing cycle as the API and the price lookup name it. */
+function billingCycleOf(subscription: { billing_cycle: string }): 'monthly' | 'yearly' {
+  return subscription.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly';
 }
 
 /** The `409 no_open_invoice` of a payment retry with no invoice to pay. */
@@ -832,7 +868,8 @@ export class SubscriptionService {
 
   /**
    * Returns the Stripe PaymentIntent `client_secret` for an INCOMPLETE subscription so the
-   * frontend can confirm the first payment. Stripe network I/O runs outside RLS context.
+   * frontend can confirm the first payment, or `payment_received` once Stripe has it. Stripe network
+   * I/O runs outside RLS context. Writes nothing: the status turns with Stripe's event.
    */
   async getPaymentSetup({
     scope,
@@ -840,7 +877,7 @@ export class SubscriptionService {
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     subscription_public_id: string;
-  }) {
+  }): Promise<PaymentSetupOutput> {
     const organization_public_id = scope.organizationPublicId;
     const providerSubscriptionId = await withAppDatabaseContext({
       scope,
@@ -859,21 +896,17 @@ export class SubscriptionService {
       },
     });
 
-    if (!providerSubscriptionId) {
-      return { client_secret: null as string | null };
+    if (!(providerSubscriptionId && isStripeConfigured())) {
+      return { client_secret: null, payment_received: false };
     }
 
-    const { isStripeConfigured, retrieveStripeSubscriptionPaymentClientSecret } = await import(
-      '@/infrastructure/payment/stripe.client.js'
-    );
-    if (!isStripeConfigured()) {
-      return { client_secret: null };
-    }
-
-    const client_secret = await retrieveStripeSubscriptionPaymentClientSecret({
+    const payment = await retrieveStripeSubscriptionFirstPayment({
       subscriptionId: providerSubscriptionId,
     });
-    return { client_secret };
+    return {
+      client_secret: payment.clientSecret,
+      payment_received: payment.state === 'payment_received',
+    };
   }
 
   async create({
@@ -887,158 +920,39 @@ export class SubscriptionService {
     created_by_user_public_id: string | undefined;
     idempotencyKey?: string | undefined;
   }) {
-    const organization_public_id = scope.organizationPublicId;
     const parsed = validateCreateSubscription(body);
-    // B4: serialize concurrent creates for one organization across the pre-check → Stripe create → insert
-    // window so two requests with distinct idempotency keys cannot each mint a Stripe subscription
-    // (the loser was previously compensated via cancel). The partial unique index + compensating
-    // cancel below remain the durable correctness backstop if the lock ever lapses.
-    const runCreate = async () => {
-      const { organization, plan, createdByUserInternalId } = await withAppDatabaseContext({
-        scope,
-        callback: async () => {
-          const organization =
-            await this.organizationService.requireOrganizationByPublicId(organization_public_id);
-          // Personal organizations cannot manage billing (assertTeamOrganization → 422).
-          // Reject before the Stripe call so a personal organization gets 422, not a churned provider call.
-          assertTeamOrganization({ organization, capability: 'BILLING' });
-          // Reject before the Stripe call when a non-terminal subscription already
-          // exists, so a duplicate request never churns the payment provider.
-          const existingActive = await this.repository.findActiveByOrganization(organization.id);
-          if (existingActive) {
-            throw new ConflictError('errors:subscriptionAlreadyExists');
-          }
-          const plan = await this.planService.requireActivePlanByPublicId(parsed.plan_id);
-          if (!supportsPlanBillingCycle({ plan, billingCycle: parsed.billing_cycle })) {
-            throw planNotAvailableForBillingCycleError();
-          }
-          const createdByUserInternalId =
-            await this.organizationService.resolveUserInternalIdByPublicId(
-              created_by_user_public_id,
-            );
-          return { organization, plan, createdByUserInternalId };
-        },
-      });
-      // A configured provider cannot bill a cycle without a price: same 422 as changePlan,
-      // raised before any Stripe call.
-      if (
-        this.paymentProvider.isConfigured() &&
-        !this.paymentProvider.getProviderPriceId({ plan, billingCycle: parsed.billing_cycle })
-      ) {
-        throw planNotAvailableForBillingCycleError();
-      }
+    return this.withCreateLock({
+      organizationPublicId: scope.organizationPublicId,
+      ttlSeconds: SUBSCRIPTION_CREATE_LOCK_TTL_SECONDS,
+      fn: () =>
+        this.createHoldingLock({ scope, parsed, created_by_user_public_id, idempotencyKey }),
+    });
+  }
 
-      const now = new Date();
-      // addMonths clamps month-end dates (Jan 31 + 1mo → Feb 28/29, not Mar 3) instead of the raw
-      // Date.setMonth overflow. For Stripe-backed subs the webhook overwrites this with the
-      // authoritative period end; for local-only subs this is the persisted value.
-      const periodEnd = addMonths({
-        base: now,
-        months: parsed.billing_cycle === 'yearly' ? 12 : 1,
-      });
-
-      // Bill every seat from the first invoice: the members the organization already has (Stripe
-      // requires at least 1). A member who joins in between is reconciled by the seat sync after.
-      const seatsUsed = this.membershipSeatUsage
-        ? await this.membershipSeatUsage.countActiveMembers({
-            organizationPublicId: organization_public_id,
-          })
-        : 1;
-
-      // Stripe network call — outside any database context.
-      const paymentResult = await this.paymentProvider.createSubscription(
-        omitUndefined({
-          organization,
-          plan,
-          billingCycle: parsed.billing_cycle,
-          quantity: Math.max(1, seatsUsed),
-          // audit #3: namespace the client key by organization before it reaches Stripe's global key space.
-          idempotencyKey: buildStripeIdempotencyKey({
-            operation: 'sub-create',
-            organizationPublicId: organization_public_id,
-            clientKey: idempotencyKey,
-          }),
-        }),
-      );
-
-      let created: Awaited<ReturnType<SubscriptionRepository['create']>>;
-      try {
-        created = await withAppDatabaseContext({
-          scope,
-          callback: async () => {
-            const row = await this.repository.create(
-              omitUndefined({
-                organization_id: organization.id,
-                plan_id: plan.id,
-                billing_cycle: parsed.billing_cycle.toUpperCase() as 'MONTHLY' | 'YEARLY',
-                // Stripe's create response is authoritative: zero-price or already-paid
-                // subscriptions may be ACTIVE despite default_incomplete. Preserve unpaid
-                // INCOMPLETE and genuine TRIALING, without relying on an older creation
-                // event to reconcile a row whose watermark already supersedes that event.
-                // Disabled-provider subscriptions retain the repository's local default.
-                status: paymentResult.initialStatus,
-                current_period_start: now,
-                current_period_end: periodEnd,
-                created_by_user_id: createdByUserInternalId ?? undefined,
-                provider: paymentResult.providerSubscriptionId ? 'stripe' : undefined,
-                provider_subscription_id: paymentResult.providerSubscriptionId,
-                provider_customer_id: paymentResult.providerCustomerId,
-                // sec-B2: stamp the watermark when Stripe accepted the subscription so a
-                // late-arriving `customer.subscription.created` event (whose `created`
-                // timestamp predates this moment) is filtered by the monotonic guard and
-                // cannot regress the row to a stale earlier state. Unset when Stripe is
-                // not configured (no webhook to reconcile, no watermark needed).
-                last_stripe_event_created_at: paymentResult.providerSubscriptionId
-                  ? new Date()
-                  : undefined,
-              }),
-            );
-            await this.emitSubscriptionEvent({
-              type: SUBSCRIPTION_EVENT.CREATED,
-              organizationPublicId: organization_public_id,
-              subscription: row,
-            });
-            return row;
-          },
-        });
-      } catch (error) {
-        // The row for this Stripe subscription is already there: the webhook fallback inserted
-        // it from `customer.subscription.created` first. It is live — never cancel it.
-        const { providerSubscriptionId } = paymentResult;
-        if (
-          providerSubscriptionId &&
-          getPostgresConstraintName(error) === 'idx_subscriptions_provider_subscription_id_unique'
-        ) {
-          const existing = await withAppDatabaseContext({
-            scope,
-            callback: () => this.repository.findByProviderSubscriptionId(providerSubscriptionId),
-          });
-          if (existing)
-            return this.completeCreatedSubscription({ organization_public_id, created: existing });
-        }
-        // Only a failed write is compensated (the local row was not created): a failure after the
-        // commit must never cancel a subscription the organization now has.
-        if (paymentResult.providerSubscriptionId) {
-          await this.paymentProvider.compensateFailedCreate(paymentResult.providerSubscriptionId);
-        }
-        // A concurrent create that lost the race to the partial unique index
-        // surfaces as a 409 instead of a 500 (the Stripe sub is already rolled back above).
-        if (isPostgresUniqueViolation(error)) {
-          throw new ConflictError('errors:subscriptionAlreadyExists');
-        }
-        throw error;
-      }
-      return this.completeCreatedSubscription({ organization_public_id, created, idempotencyKey });
-    };
-
+  /**
+   * Runs `fn` as the organization's only subscription creation (audit-#B4).
+   *
+   * @remarks
+   * B4: serialize concurrent creates for one organization across the pre-check → Stripe create →
+   * insert window so two requests with distinct idempotency keys cannot each mint a Stripe
+   * subscription (the loser was previously compensated via cancel). The partial unique index +
+   * compensating cancel in {@link createHoldingLock} remain the durable correctness backstop if the
+   * lock ever lapses. Taken alone by a create, and inside the change lock by the replacement of an
+   * unpaid plan — never the other way round, so the two locks cannot deadlock.
+   */
+  private async withCreateLock<T>(options: {
+    organizationPublicId: string;
+    ttlSeconds: number;
+    fn: () => Promise<T>;
+  }): Promise<T> {
     try {
       return await withRedisLock({
         options: {
-          key: `billing:subscription:create:${organization_public_id}`,
-          ttlSeconds: SUBSCRIPTION_CREATE_LOCK_TTL_SECONDS,
+          key: `billing:subscription:create:${options.organizationPublicId}`,
+          ttlSeconds: options.ttlSeconds,
           waitTimeoutMs: SUBSCRIPTION_CREATE_LOCK_WAIT_MS,
         },
-        fn: runCreate,
+        fn: options.fn,
       });
     } catch (error) {
       if (error instanceof RedisLockUnavailableError) {
@@ -1051,6 +965,154 @@ export class SubscriptionService {
       }
       throw error;
     }
+  }
+
+  /** The creation itself: the checks, the Stripe subscription and its row. Needs {@link withCreateLock}. */
+  private async createHoldingLock({
+    scope,
+    parsed,
+    created_by_user_public_id,
+    idempotencyKey,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    parsed: CreateSubscriptionInput;
+    created_by_user_public_id: string | undefined;
+    idempotencyKey?: string | undefined;
+  }) {
+    const organization_public_id = scope.organizationPublicId;
+    const { organization, plan, createdByUserInternalId } = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization =
+          await this.organizationService.requireOrganizationByPublicId(organization_public_id);
+        // Personal organizations cannot manage billing (assertTeamOrganization → 422).
+        // Reject before the Stripe call so a personal organization gets 422, not a churned provider call.
+        assertTeamOrganization({ organization, capability: 'BILLING' });
+        // Reject before the Stripe call when a non-terminal subscription already
+        // exists, so a duplicate request never churns the payment provider.
+        const existingActive = await this.repository.findActiveByOrganization(organization.id);
+        if (existingActive) {
+          throw new ConflictError('errors:subscriptionAlreadyExists');
+        }
+        const plan = await this.planService.requireActivePlanByPublicId(parsed.plan_id);
+        if (!supportsPlanBillingCycle({ plan, billingCycle: parsed.billing_cycle })) {
+          throw planNotAvailableForBillingCycleError();
+        }
+        const createdByUserInternalId =
+          await this.organizationService.resolveUserInternalIdByPublicId(created_by_user_public_id);
+        return { organization, plan, createdByUserInternalId };
+      },
+    });
+    // A configured provider cannot bill a cycle without a price: same 422 as changePlan,
+    // raised before any Stripe call.
+    if (
+      this.paymentProvider.isConfigured() &&
+      !this.paymentProvider.getProviderPriceId({ plan, billingCycle: parsed.billing_cycle })
+    ) {
+      throw planNotAvailableForBillingCycleError();
+    }
+
+    const now = new Date();
+    // addMonths clamps month-end dates (Jan 31 + 1mo → Feb 28/29, not Mar 3) instead of the raw
+    // Date.setMonth overflow. For Stripe-backed subs the webhook overwrites this with the
+    // authoritative period end; for local-only subs this is the persisted value.
+    const periodEnd = addMonths({
+      base: now,
+      months: parsed.billing_cycle === 'yearly' ? 12 : 1,
+    });
+
+    // Bill every seat from the first invoice: the members the organization already has (Stripe
+    // requires at least 1). A member who joins in between is reconciled by the seat sync after.
+    const seatsUsed = this.membershipSeatUsage
+      ? await this.membershipSeatUsage.countActiveMembers({
+          organizationPublicId: organization_public_id,
+        })
+      : 1;
+
+    // Stripe network call — outside any database context.
+    const paymentResult = await this.paymentProvider.createSubscription(
+      omitUndefined({
+        organization,
+        plan,
+        billingCycle: parsed.billing_cycle,
+        quantity: Math.max(1, seatsUsed),
+        // audit #3: namespace the client key by organization before it reaches Stripe's global key space.
+        idempotencyKey: buildStripeIdempotencyKey({
+          operation: 'sub-create',
+          organizationPublicId: organization_public_id,
+          clientKey: idempotencyKey,
+        }),
+      }),
+    );
+
+    let created: Awaited<ReturnType<SubscriptionRepository['create']>>;
+    try {
+      created = await withAppDatabaseContext({
+        scope,
+        callback: async () => {
+          const row = await this.repository.create(
+            omitUndefined({
+              organization_id: organization.id,
+              plan_id: plan.id,
+              billing_cycle: parsed.billing_cycle.toUpperCase() as 'MONTHLY' | 'YEARLY',
+              // Stripe's create response is authoritative: zero-price or already-paid
+              // subscriptions may be ACTIVE despite default_incomplete. Preserve unpaid
+              // INCOMPLETE and genuine TRIALING, without relying on an older creation
+              // event to reconcile a row whose watermark already supersedes that event.
+              // Disabled-provider subscriptions retain the repository's local default.
+              status: paymentResult.initialStatus,
+              current_period_start: now,
+              current_period_end: periodEnd,
+              created_by_user_id: createdByUserInternalId ?? undefined,
+              provider: paymentResult.providerSubscriptionId ? 'stripe' : undefined,
+              provider_subscription_id: paymentResult.providerSubscriptionId,
+              provider_customer_id: paymentResult.providerCustomerId,
+              // sec-B2: stamp the watermark when Stripe accepted the subscription so a
+              // late-arriving `customer.subscription.created` event (whose `created`
+              // timestamp predates this moment) is filtered by the monotonic guard and
+              // cannot regress the row to a stale earlier state. Unset when Stripe is
+              // not configured (no webhook to reconcile, no watermark needed).
+              last_stripe_event_created_at: paymentResult.providerSubscriptionId
+                ? new Date()
+                : undefined,
+            }),
+          );
+          await this.emitSubscriptionEvent({
+            type: SUBSCRIPTION_EVENT.CREATED,
+            organizationPublicId: organization_public_id,
+            subscription: row,
+          });
+          return row;
+        },
+      });
+    } catch (error) {
+      // The row for this Stripe subscription is already there: the webhook fallback inserted
+      // it from `customer.subscription.created` first. It is live — never cancel it.
+      const { providerSubscriptionId } = paymentResult;
+      if (
+        providerSubscriptionId &&
+        getPostgresConstraintName(error) === 'idx_subscriptions_provider_subscription_id_unique'
+      ) {
+        const existing = await withAppDatabaseContext({
+          scope,
+          callback: () => this.repository.findByProviderSubscriptionId(providerSubscriptionId),
+        });
+        if (existing)
+          return this.completeCreatedSubscription({ organization_public_id, created: existing });
+      }
+      // Only a failed write is compensated (the local row was not created): a failure after the
+      // commit must never cancel a subscription the organization now has.
+      if (paymentResult.providerSubscriptionId) {
+        await this.paymentProvider.compensateFailedCreate(paymentResult.providerSubscriptionId);
+      }
+      // A concurrent create that lost the race to the partial unique index
+      // surfaces as a 409 instead of a 500 (the Stripe sub is already rolled back above).
+      if (isPostgresUniqueViolation(error)) {
+        throw new ConflictError('errors:subscriptionAlreadyExists');
+      }
+      throw error;
+    }
+    return this.completeCreatedSubscription({ organization_public_id, created, idempotencyKey });
   }
 
   /**
@@ -1164,161 +1226,72 @@ export class SubscriptionService {
     });
   }
 
+  /**
+   * Changes the plan of a subscription; one that is not paid yet is replaced by a new one.
+   *
+   * @remarks
+   * - **Algorithm:** one at a time per subscription ({@link withSubscriptionChangeLock}), on the row
+   *   read inside the lock. An `INCOMPLETE` Stripe-backed row goes to
+   *   {@link replaceUnpaidSubscription}, with `billing_cycle` or the cycle it has; every other one
+   *   moves its Stripe price, then its row, and keeps its cycle.
+   * - **Failure modes:** `404` / `422` for the lookups and a plan without a price for the cycle;
+   *   `422 billing_cycle_fixed` for another cycle on a subscription that is not unpaid;
+   *   `409 subscription_payment_received`, also with `only_if_unpaid` on one that is paid by now;
+   *   `409 subscription_change_in_progress` on contention.
+   * - **Side effects:** Stripe calls, the row, a subscription event, a seat sync.
+   */
   async changePlan({
     scope,
     subscription_public_id,
     body,
+    changed_by_user_public_id,
     idempotencyKey,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     subscription_public_id: string;
     body: unknown;
+    changed_by_user_public_id?: string | undefined;
     idempotencyKey?: string | undefined;
   }) {
-    const organization_public_id = scope.organizationPublicId;
     const parsed = validateChangePlan(body);
     // Two concurrent plan changes would both call Stripe and both write the plan from the same
     // snapshot — Stripe and the row could then disagree, and a failing one compensates Stripe back
     // to the price the OTHER request replaced. One at a time per subscription.
+    return this.withSubscriptionChangeLock({
+      subscription_public_id,
+      fn: async () => {
+        const context = await this.loadPlanChange({ scope, subscription_public_id, parsed });
+        const { unpaidProviderSubscriptionId } = context;
+        return unpaidProviderSubscriptionId === null
+          ? this.changePaidPlan({ scope, context, idempotencyKey })
+          : this.replaceUnpaidSubscription({
+              scope,
+              context,
+              unpaidProviderSubscriptionId,
+              parsed,
+              created_by_user_public_id: changed_by_user_public_id,
+              idempotencyKey,
+            });
+      },
+    });
+  }
+
+  /** Runs a plan change, or the end of an unpaid plan, alone for its subscription — else a retryable `409`. */
+  private async withSubscriptionChangeLock<T>({
+    subscription_public_id,
+    fn,
+  }: {
+    subscription_public_id: string;
+    fn: () => Promise<T>;
+  }): Promise<T> {
     try {
       return await withRedisLock({
         options: {
           key: `billing:subscription:change-plan:${subscription_public_id}`,
-          ttlSeconds: SUBSCRIPTION_CREATE_LOCK_TTL_SECONDS,
+          ttlSeconds: SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS,
           waitTimeoutMs: SUBSCRIPTION_CREATE_LOCK_WAIT_MS,
         },
-        fn: async () => {
-          const { organization, plan, subscription, previousPlan } = await withAppDatabaseContext({
-            scope,
-            callback: async () => {
-              const organization =
-                await this.organizationService.requireOrganizationByPublicId(
-                  organization_public_id,
-                );
-              // Personal organizations cannot manage billing — reject before the subscription
-              // lookup so a personal organization gets 422 (capability unavailable), not 404.
-              assertTeamOrganization({ organization, capability: 'BILLING' });
-              const plan = await this.planService.requireActivePlanByPublicId(parsed.plan_id);
-              const subscription = await this.repository.findByPublicId(
-                subscription_public_id,
-                organization.id,
-              );
-              if (!subscription) throw new NotFoundError('Subscription');
-              if (
-                !supportsPlanBillingCycle({
-                  plan,
-                  billingCycle: subscription.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly',
-                })
-              ) {
-                throw planNotAvailableForBillingCycleError();
-              }
-              // sec-new-B1: terminal subscriptions cannot have their plan changed
-              if (TERMINAL_STATUSES.has(subscription.status)) {
-                throw new UnprocessableEntityError('errors:subscriptionNotMutable');
-              }
-              const previousPlan = await this.planService.requirePlanRecordByInternalId(
-                subscription.plan_id,
-              );
-              return { organization, plan, subscription, previousPlan };
-            },
-          });
-
-          assertPaidPlanIsSubscribedTo({
-            isProviderConfigured: this.paymentProvider.isConfigured(),
-            providerSubscriptionId: subscription.provider_subscription_id,
-            previousPlan,
-            plan,
-          });
-
-          const providerPriceId = this.paymentProvider.getProviderPriceId({
-            plan,
-            billingCycle: subscription.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly',
-          });
-          let providerPlanUpdated = false;
-
-          // audit H2: fail closed before any local write when a Stripe-backed subscription
-          // would change to a plan with no Stripe price for its cycle (extracted to keep
-          // changePlan's cognitive complexity within budget).
-          assertProviderPriceForStripeBackedPlanChange({
-            providerSubscriptionId: subscription.provider_subscription_id,
-            providerPriceId,
-          });
-
-          // Stripe network call — outside any database context. Fail-closed: a provider
-          // failure throws ServiceUnavailableError here (before any local write), so the
-          // local plan never silently diverges from Stripe. Local-only subscriptions
-          // (no provider_subscription_id or no mapped price) skip the call and proceed.
-          if (subscription.provider_subscription_id && providerPriceId) {
-            await this.paymentProvider.updateSubscriptionPrice({
-              providerSubscriptionId: subscription.provider_subscription_id,
-              providerPriceId,
-              idempotencyKey: buildStripeIdempotencyKey({
-                operation: 'sub-change-plan',
-                organizationPublicId: organization_public_id,
-                clientKey: idempotencyKey,
-              }),
-            });
-            providerPlanUpdated = true;
-          }
-          let updated: Awaited<ReturnType<SubscriptionRepository['update']>>;
-          try {
-            updated = await withAppDatabaseContext({
-              scope,
-              callback: async () => {
-                const row = await this.repository.update(subscription_public_id, organization.id, {
-                  // The billing period is Stripe's (synced by the webhook): a plan change does not move it,
-                  // and writing back this request's snapshot could rewind a renewal synced meanwhile.
-                  plan_id: plan.id,
-                  // sec-B3: stamp the watermark so a stale `customer.subscription.updated` event
-                  // delivered after this HTTP mutation cannot regress the plan back to its prior
-                  // price (the webhook guard accepts an event only when its `created` > watermark).
-                  last_stripe_event_created_at: new Date(),
-                });
-                if (row) {
-                  await this.emitSubscriptionEvent({
-                    type: SUBSCRIPTION_EVENT.UPDATED,
-                    organizationPublicId: organization_public_id,
-                    subscription: row,
-                  });
-                }
-                return row;
-              },
-            });
-            if (!updated) throw new NotFoundError('Subscription');
-          } catch (error) {
-            if (providerPlanUpdated && subscription.provider_subscription_id) {
-              const previousProviderPriceId = this.paymentProvider.getProviderPriceId({
-                plan: previousPlan,
-                billingCycle: subscription.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly',
-              });
-              if (previousProviderPriceId) {
-                await this.paymentProvider.compensatePlanChange({
-                  providerSubscriptionId: subscription.provider_subscription_id,
-                  previousProviderPriceId,
-                });
-              }
-            }
-            throw error;
-          }
-          // Outside the try: a failure from here on must never move Stripe back, the row is committed.
-          // F2: the plan change is now committed, so the new ceiling is in effect. Auto-suspend the
-          // most-recently-joined non-owner members down to the new allowance (best-effort; never rolls
-          // back the committed plan change). Runs before the Stripe quantity sync so it reconciles to the
-          // post-suspension headcount.
-          await this.suspendExcessMembersForDowngrade({
-            organizationPublicId: organization_public_id,
-            newPlan: plan,
-          });
-          // REQ-4: a plan change can change the seat allowance and proration, so reconcile the
-          // Stripe subscription quantity to the current member count out-of-band (never inline —
-          // a Stripe outage must not fail the plan change). No-op for local-only subscriptions.
-          this.enqueueSeatQuantitySync({ organization_public_id, idempotencyKey });
-          const [decorated] = await this.decorateWithSeatCounts({
-            organization_public_id,
-            rows: [updated],
-          });
-          return decorated!;
-        },
+        fn,
       });
     } catch (error) {
       if (error instanceof RedisLockUnavailableError) {
@@ -1330,64 +1303,254 @@ export class SubscriptionService {
     }
   }
 
-  async cancel({
+  /** The rows a plan change works on, with every check that needs no payment provider call. */
+  private async loadPlanChange({
     scope,
     subscription_public_id,
-    idempotencyKey,
+    parsed,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     subscription_public_id: string;
-    idempotencyKey?: string | undefined;
+    parsed: ChangePlanInput;
   }) {
-    const organization_public_id = scope.organizationPublicId;
-    const { organization, subscription } = await withAppDatabaseContext({
+    const isProviderConfigured = this.paymentProvider.isConfigured();
+    return withAppDatabaseContext({
       scope,
       callback: async () => {
-        const organization =
-          await this.organizationService.requireOrganizationByPublicId(organization_public_id);
+        const organization = await this.organizationService.requireOrganizationByPublicId(
+          scope.organizationPublicId,
+        );
         // Personal organizations cannot manage billing — reject before the subscription
         // lookup so a personal organization gets 422 (capability unavailable), not 404.
         assertTeamOrganization({ organization, capability: 'BILLING' });
+        const plan = await this.planService.requireActivePlanByPublicId(parsed.plan_id);
         const subscription = await this.repository.findByPublicId(
           subscription_public_id,
           organization.id,
         );
         if (!subscription) throw new NotFoundError('Subscription');
-        // sec-new-B1: terminal subscriptions cannot be canceled (they are already non-billable)
-        if (TERMINAL_STATUSES.has(subscription.status)) {
-          throw new UnprocessableEntityError('errors:subscriptionNotMutable');
+        const isTerminal = TERMINAL_STATUSES.has(subscription.status);
+        // The click was meant for an unpaid plan; Stripe's event turned it on just before.
+        if (parsed.only_if_unpaid && !isTerminal && subscription.status !== 'INCOMPLETE') {
+          throw subscriptionPaymentReceivedError();
         }
-        return { organization, subscription };
+        // Unpaid at the provider: there is no price to move there, only a bill to replace.
+        const unpaidProviderSubscriptionId =
+          subscription.status === 'INCOMPLETE' && isProviderConfigured
+            ? subscription.provider_subscription_id
+            : null;
+        const currentCycle = billingCycleOf(subscription);
+        const billingCycle = parsed.billing_cycle ?? currentCycle;
+        if (!isTerminal && unpaidProviderSubscriptionId === null && billingCycle !== currentCycle) {
+          throw new UnprocessableEntityError('errors:billingCycleFixed').withReason(
+            'billing_cycle_fixed',
+          );
+        }
+        // sec-new-B1: terminal subscriptions cannot have their plan changed
+        if (
+          !supportsPlanBillingCycle({
+            plan,
+            billingCycle: isTerminal ? currentCycle : billingCycle,
+          })
+        ) {
+          throw planNotAvailableForBillingCycleError();
+        }
+        if (isTerminal) throw new UnprocessableEntityError('errors:subscriptionNotMutable');
+        const previousPlan = await this.planService.requirePlanRecordByInternalId(
+          subscription.plan_id,
+        );
+        return {
+          organization,
+          plan,
+          subscription,
+          previousPlan,
+          billingCycle,
+          unpaidProviderSubscriptionId,
+        };
       },
     });
+  }
 
-    // reaudit-#6: a never-activated INCOMPLETE subscription has no active period, so
-    // `cancel_at_period_end` is a no-op and the row would keep occupying the org's single
-    // subscription slot until a Stripe `incomplete_expired` webhook arrives — if that webhook
-    // never lands, the organization is permanently locked out of re-subscribing. Cancel it immediately
-    // (at Stripe and locally) so the slot is freed now, giving a programmatic exit.
-    if (subscription.status === 'INCOMPLETE') {
-      if (subscription.provider_subscription_id) {
-        await this.paymentProvider.cancelSubscriptionImmediately({
-          providerSubscriptionId: subscription.provider_subscription_id,
-          idempotencyKey: buildStripeIdempotencyKey({
-            operation: 'sub-cancel-now',
-            organizationPublicId: organization_public_id,
-            clientKey: idempotencyKey,
-          }),
+  /**
+   * Replaces a subscription that is not paid yet: its bill is closed, it ends, and a new one starts
+   * with the picked plan and cycle.
+   *
+   * @remarks
+   * - **Algorithm:** check the target's price first, so a plan that cannot be billed ends nothing.
+   *   The plan and cycle it already has, with a bill that can still be paid, answer the subscription
+   *   as it is — a new bill for the same thing would only break an open payment form. Otherwise take
+   *   the organization's creation lock (a busy one refuses before anything ended), end the old one
+   *   ({@link endUnpaidSubscription}) and create the new one as any other.
+   * - **Failure modes:** `409 subscription_payment_received` — nothing changed. A failure before the
+   *   old one ended leaves it, and the same change can be sent again. When the creation fails after
+   *   it ended, the organization has no plan: a new `create` works, and this id answers
+   *   `422` (not mutable).
+   * - **Side effects:** the Stripe void, cancel and create, both rows, a cancelled and a created event.
+   */
+  private async replaceUnpaidSubscription({
+    scope,
+    context,
+    unpaidProviderSubscriptionId,
+    parsed,
+    created_by_user_public_id,
+    idempotencyKey,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    context: PlanChangeContext;
+    unpaidProviderSubscriptionId: string;
+    parsed: ChangePlanInput;
+    created_by_user_public_id: string | undefined;
+    idempotencyKey?: string | undefined;
+  }) {
+    const { organization, plan, subscription, billingCycle } = context;
+    assertProviderPriceForStripeBackedPlanChange({
+      providerSubscriptionId: unpaidProviderSubscriptionId,
+      providerPriceId: this.paymentProvider.getProviderPriceId({ plan, billingCycle }),
+    });
+    const isSamePick =
+      plan.id === subscription.plan_id && billingCycle === billingCycleOf(subscription);
+    if (
+      isSamePick &&
+      (await this.paymentProvider.isAwaitingFirstPayment({
+        providerSubscriptionId: unpaidProviderSubscriptionId,
+      }))
+    ) {
+      const [decorated] = await this.decorateWithSeatCounts({
+        organization_public_id: scope.organizationPublicId,
+        rows: [subscription],
+      });
+      return decorated!;
+    }
+    return this.withCreateLock({
+      organizationPublicId: scope.organizationPublicId,
+      ttlSeconds: SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS,
+      fn: async () => {
+        await this.endUnpaidSubscription({ scope, organizationId: organization.id, subscription });
+        return this.createHoldingLock({
+          scope,
+          parsed: { plan_id: parsed.plan_id, billing_cycle: billingCycle },
+          created_by_user_public_id,
+          idempotencyKey,
         });
-      }
-      const canceled = await withAppDatabaseContext({
+      },
+    });
+  }
+
+  /**
+   * Ends a subscription that is not paid yet, at the provider and here, and answers its row.
+   *
+   * @remarks
+   * - **Algorithm:** the provider closes the bill, then the subscription; the row turns `CANCELED`.
+   *   A row Stripe's own event ended first is answered as it is — that event was announced already.
+   * - **Failure modes:** `409 subscription_payment_received` when the bill got paid: nothing is
+   *   written. Repeating after a crash between the two finds it ended at the provider and goes on.
+   * - **Side effects:** Stripe calls, one row, one `subscription.cancelled` event.
+   */
+  private async endUnpaidSubscription({
+    scope,
+    organizationId,
+    subscription,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    subscription: { public_id: string; provider_subscription_id: string | null };
+  }) {
+    // Stripe network calls — outside any database context.
+    if (subscription.provider_subscription_id) {
+      const outcome = await this.paymentProvider.endUnpaidSubscription({
+        providerSubscriptionId: subscription.provider_subscription_id,
+      });
+      if (outcome === 'payment_received') throw subscriptionPaymentReceivedError();
+    }
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const canceled = await this.repository.update(subscription.public_id, organizationId, {
+          status: 'CANCELED',
+          canceled_at: new Date(),
+          last_stripe_event_created_at: new Date(),
+        });
+        if (canceled) {
+          await this.emitSubscriptionEvent({
+            type: SUBSCRIPTION_EVENT.CANCELLED,
+            organizationPublicId: scope.organizationPublicId,
+            subscription: canceled,
+          });
+          return canceled;
+        }
+        const row = await this.repository.findByPublicId(subscription.public_id, organizationId);
+        if (!row) throw new NotFoundError('Subscription');
+        return row;
+      },
+    });
+  }
+
+  /** Moves the plan of a subscription that is not waiting for its first payment; its cycle stays. */
+  private async changePaidPlan({
+    scope,
+    context: { organization, plan, subscription, previousPlan },
+    idempotencyKey,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    context: PlanChangeContext;
+    idempotencyKey?: string | undefined;
+  }) {
+    const organization_public_id = scope.organizationPublicId;
+    const subscription_public_id = subscription.public_id;
+    assertPaidPlanIsSubscribedTo({
+      isProviderConfigured: this.paymentProvider.isConfigured(),
+      providerSubscriptionId: subscription.provider_subscription_id,
+      previousPlan,
+      plan,
+    });
+
+    const providerPriceId = this.paymentProvider.getProviderPriceId({
+      plan,
+      billingCycle: billingCycleOf(subscription),
+    });
+    let providerPlanUpdated = false;
+
+    // audit H2: fail closed before any local write when a Stripe-backed subscription
+    // would change to a plan with no Stripe price for its cycle (extracted to keep
+    // changePlan's cognitive complexity within budget).
+    assertProviderPriceForStripeBackedPlanChange({
+      providerSubscriptionId: subscription.provider_subscription_id,
+      providerPriceId,
+    });
+
+    // Stripe network call — outside any database context. Fail-closed: a provider
+    // failure throws ServiceUnavailableError here (before any local write), so the
+    // local plan never silently diverges from Stripe. Local-only subscriptions
+    // (no provider_subscription_id or no mapped price) skip the call and proceed.
+    if (subscription.provider_subscription_id && providerPriceId) {
+      await this.paymentProvider.updateSubscriptionPrice({
+        providerSubscriptionId: subscription.provider_subscription_id,
+        providerPriceId,
+        idempotencyKey: buildStripeIdempotencyKey({
+          operation: 'sub-change-plan',
+          organizationPublicId: organization_public_id,
+          clientKey: idempotencyKey,
+        }),
+      });
+      providerPlanUpdated = true;
+    }
+    let updated: Awaited<ReturnType<SubscriptionRepository['update']>>;
+    try {
+      updated = await withAppDatabaseContext({
         scope,
         callback: async () => {
           const row = await this.repository.update(subscription_public_id, organization.id, {
-            status: 'CANCELED',
-            canceled_at: new Date(),
+            // The billing period is Stripe's (synced by the webhook): a plan change does not move it,
+            // and writing back this request's snapshot could rewind a renewal synced meanwhile.
+            plan_id: plan.id,
+            // sec-B3: stamp the watermark so a stale `customer.subscription.updated` event
+            // delivered after this HTTP mutation cannot regress the plan back to its prior
+            // price (the webhook guard accepts an event only when its `created` > watermark).
             last_stripe_event_created_at: new Date(),
           });
           if (row) {
             await this.emitSubscriptionEvent({
-              type: SUBSCRIPTION_EVENT.CANCELLED,
+              type: SUBSCRIPTION_EVENT.UPDATED,
               organizationPublicId: organization_public_id,
               subscription: row,
             });
@@ -1395,10 +1558,84 @@ export class SubscriptionService {
           return row;
         },
       });
-      if (!canceled) throw new NotFoundError('Subscription');
+      if (!updated) throw new NotFoundError('Subscription');
+    } catch (error) {
+      if (providerPlanUpdated && subscription.provider_subscription_id) {
+        const previousProviderPriceId = this.paymentProvider.getProviderPriceId({
+          plan: previousPlan,
+          billingCycle: billingCycleOf(subscription),
+        });
+        if (previousProviderPriceId) {
+          await this.paymentProvider.compensatePlanChange({
+            providerSubscriptionId: subscription.provider_subscription_id,
+            previousProviderPriceId,
+          });
+        }
+      }
+      throw error;
+    }
+    // Outside the try: a failure from here on must never move Stripe back, the row is committed.
+    // F2: the plan change is now committed, so the new ceiling is in effect. Auto-suspend the
+    // most-recently-joined non-owner members down to the new allowance (best-effort; never rolls
+    // back the committed plan change). Runs before the Stripe quantity sync so it reconciles to the
+    // post-suspension headcount.
+    await this.suspendExcessMembersForDowngrade({
+      organizationPublicId: organization_public_id,
+      newPlan: plan,
+    });
+    // REQ-4: a plan change can change the seat allowance and proration, so reconcile the
+    // Stripe subscription quantity to the current member count out-of-band (never inline —
+    // a Stripe outage must not fail the plan change). No-op for local-only subscriptions.
+    this.enqueueSeatQuantitySync({ organization_public_id, idempotencyKey });
+    const [decorated] = await this.decorateWithSeatCounts({
+      organization_public_id,
+      rows: [updated],
+    });
+    return decorated!;
+  }
+
+  async cancel({
+    scope,
+    subscription_public_id,
+    body,
+    idempotencyKey,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    subscription_public_id: string;
+    body?: unknown;
+    idempotencyKey?: string | undefined;
+  }) {
+    const organization_public_id = scope.organizationPublicId;
+    const onlyIfUnpaid = validateCancelSubscription(body)?.only_if_unpaid === true;
+    const { organization, subscription } = await this.loadCancelableSubscription({
+      scope,
+      subscription_public_id,
+    });
+
+    // reaudit-#6: a never-activated INCOMPLETE subscription has no active period, so
+    // `cancel_at_period_end` is a no-op and the row would keep occupying the org's single
+    // subscription slot until a Stripe `incomplete_expired` webhook arrives — if that webhook
+    // never lands, the organization is permanently locked out of re-subscribing. End it immediately
+    // (at Stripe and locally) so the slot is freed now — unless its bill got paid.
+    // `only_if_unpaid` takes the same way whatever was read: the row inside the lock decides.
+    if (subscription.status === 'INCOMPLETE' || onlyIfUnpaid) {
+      const ended = await this.withSubscriptionChangeLock({
+        subscription_public_id,
+        fn: async () => {
+          // The row as it is now: a plan change or Stripe's event may have moved it while we waited.
+          const current = await this.loadCancelableSubscription({ scope, subscription_public_id });
+          if (current.subscription.status !== 'INCOMPLETE')
+            throw subscriptionPaymentReceivedError();
+          return this.endUnpaidSubscription({
+            scope,
+            organizationId: organization.id,
+            subscription: current.subscription,
+          });
+        },
+      });
       const [decoratedCanceled] = await this.decorateWithSeatCounts({
         organization_public_id,
-        rows: [canceled],
+        rows: [ended],
       });
       return decoratedCanceled!;
     }
@@ -1441,6 +1678,37 @@ export class SubscriptionService {
       rows: [updated],
     });
     return decorated!;
+  }
+
+  /** The subscription a cancel works on: `422` for a personal organization or an ended one, `404` when absent. */
+  private async loadCancelableSubscription({
+    scope,
+    subscription_public_id,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    subscription_public_id: string;
+  }) {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization = await this.organizationService.requireOrganizationByPublicId(
+          scope.organizationPublicId,
+        );
+        // Personal organizations cannot manage billing — reject before the subscription
+        // lookup so a personal organization gets 422 (capability unavailable), not 404.
+        assertTeamOrganization({ organization, capability: 'BILLING' });
+        const subscription = await this.repository.findByPublicId(
+          subscription_public_id,
+          organization.id,
+        );
+        if (!subscription) throw new NotFoundError('Subscription');
+        // sec-new-B1: terminal subscriptions cannot be canceled (they are already non-billable)
+        if (TERMINAL_STATUSES.has(subscription.status)) {
+          throw new UnprocessableEntityError('errors:subscriptionNotMutable');
+        }
+        return { organization, subscription };
+      },
+    });
   }
 
   /**
@@ -1580,11 +1848,13 @@ export class SubscriptionService {
    *   the lookup, as resume does), find the subscription (404) and require `PAST_DUE` or `UNPAID`
    *   (`PAYMENT_RETRY_SUBSCRIPTION_STATUSES`, else `409 subscription_not_past_due`); then, outside any
    *   database context, the payment provider reads the Stripe subscription's latest invoice and pays
-   *   it, the client's `X-Idempotency-Key` forwarded as `invoice-pay:<organization>:<key>`.
+   *   it, the client's `X-Idempotency-Key` forwarded as `invoice-pay:<organization>:<key>`. One at a
+   *   time per subscription: the second of two people waits, reads the invoice paid and charges nothing.
    * - **Failure modes:** no Stripe subscription, or no invoice to pay (none, draft or void) →
    *   `409 no_open_invoice`; a record Stripe no longer has → `409 payment_provider_resource_missing`;
    *   Stripe down → `503`. A refused card, no card on file and a 3-D Secure request are outcomes
-   *   (`failed`, `requires_action`), not errors.
+   *   (`failed`, `requires_action`), not errors. A
+   *   charge that outlasts the wait → `409 payment_in_progress`.
    * - **Side effects:** a Stripe charge. Nothing is written locally: Stripe's next
    *   `customer.subscription.updated` moves the status through the webhook. The controller audits it.
    * - **Notes:** returns the subscription row too, for the controller's audit event.
@@ -1619,18 +1889,46 @@ export class SubscriptionService {
     });
 
     if (!subscription.provider_subscription_id) throw noOpenInvoiceError();
+    const retry = {
+      providerSubscriptionId: subscription.provider_subscription_id,
+      idempotencyKey: buildStripeIdempotencyKey({
+        operation: 'invoice-pay',
+        organizationPublicId: organization_public_id,
+        clientKey: idempotencyKey,
+      }),
+    };
     // Stripe network calls — outside any database context.
-    const outcome: PaymentRetryOutcome | null =
-      await this.paymentProvider.retryLatestInvoicePayment({
-        providerSubscriptionId: subscription.provider_subscription_id,
-        idempotencyKey: buildStripeIdempotencyKey({
-          operation: 'invoice-pay',
-          organizationPublicId: organization_public_id,
-          clientKey: idempotencyKey,
-        }),
-      });
+    const outcome = await this.withPaymentRetryLock({
+      subscription_public_id,
+      charge: () => this.paymentProvider.retryLatestInvoicePayment(retry),
+    });
     if (!outcome) throw noOpenInvoiceError();
     return { subscription, outcome };
+  }
+
+  /** Runs one payment retry of a subscription at a time, its read of the invoice included. */
+  private async withPaymentRetryLock({
+    subscription_public_id,
+    charge,
+  }: {
+    subscription_public_id: string;
+    charge: () => Promise<PaymentRetryOutcome | null>;
+  }): Promise<PaymentRetryOutcome | null> {
+    try {
+      return await withRedisLock({
+        options: {
+          key: `billing:subscription:retry-payment:${subscription_public_id}`,
+          ttlSeconds: SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS,
+          waitTimeoutMs: SUBSCRIPTION_CREATE_LOCK_WAIT_MS,
+        },
+        fn: charge,
+      });
+    } catch (error) {
+      if (error instanceof RedisLockUnavailableError) {
+        throw new ConflictError('errors:resourceBusy').withReason('payment_in_progress');
+      }
+      throw error;
+    }
   }
 
   /**
