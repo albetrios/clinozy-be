@@ -9,7 +9,7 @@
 | Opened | 2026-12-29 |
 | Branch | fix/bill-save-and-contact-form |
 | Baseline | none |
-| Status | implementing |
+| Status | frozen |
 | Summary | Fix five bugs (11–15): a bill keeps the package it sold, a package cut to 1 stays, Edit contact never drops a number or typing |
 | Drop placed | 2026-12-29 |
 | Drop source | /tmp/claude-0/s/279033313631/scratchpad/BRIEF.md |
@@ -23,3 +23,5 @@
 - 2026-12-29 · planning → ready-for-approval · — · Claude
 - 2026-12-29 · ready-for-approval → approved · — · Claude
 - 2026-12-29 · approved → implementing · — · Claude
+- 2026-12-29 · implementing → done · — · Claude
+- 2026-12-29 · done → frozen · — · Claude
