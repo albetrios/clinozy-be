@@ -137,6 +137,7 @@ Table app.appointments {
   branch_id bigint [not null]
   branch_machine_id bigint
   branch_room_id bigint
+  check_in_undone_at timestamptz
   contact_id bigint [not null]
   doctor_membership_id bigint [not null]
   duration_minutes smallint [not null]

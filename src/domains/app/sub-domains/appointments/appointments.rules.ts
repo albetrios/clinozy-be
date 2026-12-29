@@ -4,6 +4,7 @@ import {
   findBranchBookingHours,
   findMembershipIdOfUser,
   findMembershipWorkingHours,
+  isInactiveMember,
 } from '@/domains/app/base-record.repository.js';
 import type {
   BaseRecordChange,
@@ -559,9 +560,14 @@ async function slotsOfDay({
   repository: AppointmentsRepository;
 }): Promise<unknown> {
   const scope = await branchScope([String(input.branch_id)]);
+  // One who has left is no reference any more, but the booking being moved still names them
+  const isDoctorInactive = await isInactiveMember({
+    organizationId: context.organizationId,
+    publicId: input.doctor_membership_id,
+  });
   const references: Record<string, unknown> = {
     branch_id: input.branch_id,
-    doctor_membership_id: input.doctor_membership_id,
+    doctor_membership_id: isDoctorInactive ? undefined : input.doctor_membership_id,
     branch_room_id: input.branch_room_id,
     branch_machine_id: input.branch_machine_id,
   };
@@ -592,14 +598,8 @@ async function slotsOfDay({
     slots: [],
   });
   if (date < now.today) return closed({ reason: 'past' });
+  if (isDoctorInactive) return closed({ reason: 'doctor_inactive' });
   const doctorId = idOf(references.doctor_membership_id);
-  if (doctorId !== null) {
-    const active = await findActiveMembershipIds({
-      organizationId: context.organizationId,
-      membershipIds: [doctorId],
-    });
-    if (!active.has(doctorId)) return closed({ reason: 'doctor_inactive' });
-  }
   const window = await bookingWindow({
     organizationId: context.organizationId,
     branchId,
@@ -850,8 +850,10 @@ async function prepareLifecycle({
     if (existing.visit_stage !== APPOINTMENT_VISIT_STAGE_VALUES[0]) {
       throw new ConflictError('errors:visitStarted').withReason('visit_started');
     }
-    // A visit checked in before the status was kept: nothing says it was confirmed
-    values.status = existing.status_before_check_in ?? APPOINTMENT_STATUS.SCHEDULED;
+    // Checked in before the status was kept: nothing says it was confirmed — a walk-in came in person
+    const unknown =
+      existing.is_walk_in === true ? APPOINTMENT_STATUS.CONFIRMED : APPOINTMENT_STATUS.SCHEDULED;
+    values.status = existing.status_before_check_in ?? unknown;
   } else if (action === 'stage') {
     const order = APPOINTMENT_VISIT_STAGE_VALUES as readonly unknown[];
     if (order.indexOf(values.visit_stage) <= order.indexOf(existing.visit_stage)) {

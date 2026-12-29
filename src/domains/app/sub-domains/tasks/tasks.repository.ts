@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, ne, or, type SQL, sql } from 'drizzle-orm';
-import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { buildContainsLikePattern } from '@/shared/utils/http/list-query.util.js';
@@ -28,12 +28,11 @@ import {
   TASK_OWNER_CHANGES_SHOWN,
   TASK_OWNER_ROLE_VALUES,
   TASK_RULE,
-  TASK_STATUS,
 } from './tasks.constants.js';
 import type { RuleTaskInput, TaskRecordLink } from './tasks.rule-tasks.js';
 import { task_owner_changes, tasks } from './tasks.schema.js';
 import type { TaskSearch, TaskTypeFilter } from './tasks.types.js';
-import { CALL_BACK_NEEDED } from './task-rule-conditions.repository.js';
+import { CALL_BACK_NEEDED_AGAIN, CALL_BACK_REOPENED } from './task-rule-conditions.repository.js';
 
 /** The person and branch a task's record carries (TK3, TK5). */
 export interface TaskRecordContext {
@@ -250,8 +249,8 @@ export class TasksRepository extends BaseRecordRepository {
 
   /**
    * The undo of a delete — a check-in's, a review's or their patient's — opens again the call-backs
-   * the rules closed when the record went (TR4): the same task, when its record needs it, unless a
-   * later one is there or a person finished one.
+   * the rules closed when the record went (TR4): the same task, when its record needs it and no later
+   * one is there.
    */
   async reopenCallBacks(
     of: { link: TaskCallBackLink; recordId: number } | { patientId: number },
@@ -265,33 +264,13 @@ export class TasksRepository extends BaseRecordRepository {
             sql`${tasks.patient_check_in_id} in ${ofPatient(patient_check_ins, of.patientId)}`,
             sql`${tasks.patient_review_id} in ${ofPatient(patient_reviews, of.patientId)}`,
           );
-    const other = alias(tasks, 'other');
     await getRequestDatabase()
       .update(tasks)
       .set({
-        status: TASK_STATUS.OPEN,
-        outcome: null,
-        result_text: null,
-        resolved_at: null,
-        is_resolved_automatically: false,
+        ...CALL_BACK_REOPENED,
         updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
       } as never)
-      .where(
-        and(
-          eq(tasks.rule_key, TASK_RULE.CALL_BACK),
-          about,
-          eq(tasks.status, TASK_STATUS.DONE),
-          eq(tasks.is_resolved_automatically, true),
-          isNull(tasks.deleted_at),
-          CALL_BACK_NEEDED,
-          sql`not exists (select 1 from ${tasks} as other
-            where ${other.organization_id} = ${tasks.organization_id}
-              and ${other.rule_key} = ${tasks.rule_key}
-              and ${other.source_key} = ${tasks.source_key}
-              and ${other.deleted_at} is null
-              and (${other.id} > ${tasks.id} or not ${other.is_resolved_automatically}))`,
-        ),
-      );
+      .where(and(about, CALL_BACK_NEEDED_AGAIN));
   }
 
   /** TK3, TK5: the person and branch of the record a task points at (null when it is not here). */

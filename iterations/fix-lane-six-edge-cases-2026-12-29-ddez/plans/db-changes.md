@@ -11,6 +11,7 @@ Intake hash `70cc70cb1635` · 2026-12-29.
 | --- | --- | --- | --- | --- | --- |
 | DB-1 | `app.appointments` | `slot_set_at` | — | when the booking last took its time: a booking, a move, a cancel brought back; not null, now by default | [LS9](decisions.md) |
 | DB-2 | `app.appointments` | `status_before_check_in` | — | `scheduled` or `confirmed` while checked in, or null | [LS15](decisions.md) |
+| DB-3 | `app.appointments` | `check_in_undone_at` | — | when a mistaken check-in was last undone, or null | [LS23](decisions.md) |
 
 RLS: `app.appointments` is already FORCE RLS with its organization policy; nothing changes.
 

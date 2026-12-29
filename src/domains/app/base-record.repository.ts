@@ -695,6 +695,30 @@ export async function findMembershipWorkingHours(options: {
   return rows[0] ?? null;
 }
 
+/**
+ * Whether a public id names a member of the organization who cannot work now — suspended, not joined
+ * yet, or gone; false for none and for an id that is no member's here (the reference check refuses it).
+ */
+export async function isInactiveMember(options: {
+  organizationId: number;
+  publicId: unknown;
+}): Promise<boolean> {
+  if (typeof options.publicId !== 'string') return false;
+  const rows = await getRequestDatabase()
+    .select({ status: memberships.status, deleted_at: memberships.deleted_at })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.public_id, options.publicId),
+        eq(memberships.organization_id, options.organizationId),
+      ),
+    )
+    .limit(1);
+  const member = rows[0];
+  if (!member) return false;
+  return member.status !== MEMBERSHIP_STATUS.ACTIVE || member.deleted_at !== null;
+}
+
 /** The members among `membershipIds` who are active in the organization — who a booking may name. */
 export async function findActiveMembershipIds(options: {
   organizationId: number;

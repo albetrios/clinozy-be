@@ -295,7 +295,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Copy appointment',
           description:
-            "Books again on another day (`appointment_date`, `start_time`): the booking's contact, branch, people, places, service and length, through the create path — every slot rule and refusal — with `copied_from_appointment_id` (A7). Works on any live booking; answers the new one. Requires appointment:create.",
+            "Books again on another day (`appointment_date`, `start_time`): the booking's contact, branch, people, places, service and length (a therapist who is no longer active is left out), through the create path — every slot rule and refusal — with `copied_from_appointment_id` (A7). Works on any live booking; answers the new one. Requires appointment:create.",
           tags: ['Appointment'],
           params: appointmentsIdParamsDto,
           body: copyAppointmentDto,

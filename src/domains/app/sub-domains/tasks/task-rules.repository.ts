@@ -31,6 +31,8 @@ import {
   type TaskRule,
 } from './tasks.constants.js';
 import {
+  CALL_BACK_NEEDED_AGAIN,
+  CALL_BACK_REOPENED,
   ruleStillHolds,
   TASK_SOURCE_KEY_PREFIX,
   type TaskRuleScope,
@@ -244,10 +246,26 @@ export class TaskRulesRepository {
     return rows.length;
   }
 
-  /** TK4: opens the rule's tasks for the records that qualify now — at most a batch per run. */
+  /** TR4: opens again the call-backs a run closed although their record's delete was undone. */
+  private async reopenCallBacks(organizationId: number): Promise<number> {
+    const rows = await this.databaseHandle
+      .update(tasks)
+      .set({
+        ...CALL_BACK_REOPENED,
+        updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
+      } as never)
+      .where(and(eq(tasks.organization_id, organizationId), CALL_BACK_NEEDED_AGAIN))
+      .returning({ id: tasks.id });
+    return rows.length;
+  }
+
+  /**
+   * TK4: opens the rule's tasks for the records that qualify now — at most a batch per run; a
+   * `call_back`, opened at write time, only again ({@link reopenCallBacks}).
+   */
   async openTasks(options: { scope: TaskRuleScope; source: TaskRuleSource }): Promise<number> {
     const { scope, source } = options;
-    if (!source.canOpen) return 0;
+    if (!source.canOpen) return this.reopenCallBacks(scope.organizationId);
     const candidates = (
       await this.databaseHandle.execute<CandidateRow>(candidatesQuery(scope, source))
     ).rows;

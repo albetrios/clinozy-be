@@ -13,7 +13,7 @@ import {
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
-const REPAIR = '20261229095404_repair_moved_walk_ins.sql';
+const REPAIR = '20261229102220_repair_moved_walk_ins.sql';
 const TREATMENT = 'Chemical peel for acne scars';
 const STATUS = '.data.status';
 const COUNT = '.data | length';
@@ -194,6 +194,11 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     branch = fixture.branches.vesu;
     doctor = fixture.members.doctor.membershipPublicId;
     [day = '', laterDay = ''] = workingDays(3, 2);
+    // A clinic may give Marketing the CSV — before anyone reads the role's permissions
+    await operatorQuery`
+      INSERT INTO tenancy.role_permissions (role_id, permission_code)
+      SELECT id, 'task:export' FROM tenancy.roles WHERE public_id = ${fixture.roles.marketing}
+      ON CONFLICT DO NOTHING`;
   });
 
   afterAll(async () => {
@@ -245,6 +250,12 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     flow.as('owner');
     await flow.expect(200, 'the owner searches it', 'GET', '/app/tasks?scope=everyone&q=Chemical');
     flow.expectValue('the owner finds both', COUNT, 2);
+    // The CSV: Marketing's own copy of the list, for a role given the export
+    flow.as('marketing');
+    await flow.expect(200, 'the CSV', 'GET', '/app/tasks/exports?scope=everyone');
+    flow.expectValue('with both tasks', '.data.row_count >= 2', true);
+    expect.soft(flow.last('.data.content')).not.toContain('peel');
+    flow.as('owner');
     // What a person wrote for the team is not the check-in's text
     await flow.expect(200, 'a task by hand', 'POST', '/app/tasks', {
       title: 'Send the leaflet',
@@ -313,6 +324,16 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     await openTasks('call_back', `contact_id=${kavya.contact}`);
     flow.expectValue('the file back, its call-back back', COUNT, 1);
 
+    // The undo landed while a run was closing it: the next run opens it again
+    await operatorQuery`
+      UPDATE app.tasks SET status = 'done', outcome = 'done', resolved_at = now(),
+        is_resolved_automatically = true
+      WHERE rule_key = 'call_back' AND status = 'open'
+        AND contact_id = (SELECT id FROM app.contacts WHERE public_id = ${kavya.contact})`;
+    await runTaskRules();
+    await openTasks('call_back', `contact_id=${kavya.contact}`);
+    flow.expectValue('the next run opens it again', COUNT, 1);
+
     await finishTask('call_back', `contact_id=${kavya.contact}`);
     await flow.expect(
       204,
@@ -323,6 +344,16 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     await flow.expect(200, 'undo again', 'POST', `${reviews(kavya.file)}/${deleted}/restore`);
     await openTasks('call_back', `contact_id=${kavya.contact}`);
     flow.expectValue('a call that was made is not asked for again', COUNT, 0);
+
+    // A second low rating after the first call: its own call-back comes back with the undo
+    const again = `${reviews(kavya.file)}/${deleted}`;
+    await flow.expect(200, 'good', 'PATCH', again, { rating: 5 });
+    await flow.expect(200, 'low again', 'PATCH', again, { rating: 2 });
+    await flow.expect(204, 'delete', 'DELETE', `${again}?reason=mistake`);
+    await runTaskRules();
+    await flow.expect(200, 'undo', 'POST', `${again}/restore`);
+    await openTasks('call_back', `contact_id=${kavya.contact}`);
+    flow.expectValue('the second call-back is back', COUNT, 1);
   });
 
   it('A-3 (bug 50): a finished visit task stays finished until the visit gets a new time', async () => {
@@ -356,6 +387,23 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     await openTasks('confirm', filter);
     flow.expectValue('booked again, asked again', COUNT, 1);
 
+    // Moved within the day: the due moment stays, the task still says the new time
+    const same = await book(await contact('Sam'), day, '14:00', {
+      doctor_membership_id: fixture.members.admin.membershipPublicId,
+    });
+    await place(same, 'soon');
+    await runTaskRules();
+    await openTasks('confirm', `appointment_id=${same}`);
+    const old = flow.last('.data[0].id');
+    await operatorQuery`UPDATE app.appointments SET slot_set_at = now() WHERE public_id = ${same}`;
+    await runTaskRules();
+    await openTasks('confirm', `appointment_id=${same}`);
+    flow.expectValue(
+      'one task, a fresh one',
+      `[(.data | length), (.data[0].id != "${old}")] | map(tostring) | join(",")`,
+      '1,true',
+    );
+
     // The other two tasks of a visit
     const late = await book(await contact('Late'), day, '12:00');
     await place(late, 'today');
@@ -365,6 +413,10 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     await runTaskRules();
     await openTasks('arrive', `appointment_id=${late}`);
     flow.expectValue('arrive stays finished', COUNT, 0);
+    await move(late, 'check-in');
+    await move(late, 'undo-check-in');
+    await runTaskRules();
+    await finishTask('arrive', `appointment_id=${late}`); // checked in by mistake: awaited again
     await move(late, 'no-show');
     await runTaskRules();
     await finishTask('rebook', `appointment_id=${late}`);
@@ -428,6 +480,10 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     await operatorQuery`UPDATE app.appointments SET status_before_check_in = NULL WHERE public_id = ${unconfirmed}`;
     await move(unconfirmed, 'undo-check-in');
     flow.expectValue('unknown is not confirmed', STATUS, 'scheduled');
+    const olderWalkIn = await walkIn(await contact('Wilma'));
+    await operatorQuery`UPDATE app.appointments SET status_before_check_in = NULL WHERE public_id = ${olderWalkIn}`;
+    await move(olderWalkIn, 'undo-check-in');
+    flow.expectValue('but a walk-in came', STATUS, 'confirmed');
   });
 
   it('A-6 (bug 37): a walk-in moved to another day holds its time', async () => {
@@ -578,5 +634,30 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     });
     flow.expectValue('named', '.error.errors[0].field', 'therapist_membership_id');
     await setMemberStatus('therapist', 'active');
+    await flow.expect(200, 'a therapist on it', 'PATCH', `/app/appointments/${cancelled}`, {
+      therapist_membership_id: therapist,
+    });
+    await setMemberStatus('therapist', 'suspended');
+    await flow.expect(200, 'the copy', 'POST', `/app/appointments/${cancelled}/copy`, {
+      appointment_date: laterDay,
+      start_time: '12:30',
+    });
+    flow.expectValue('leaves out a therapist who is away', '.data.therapist_membership_id', 'null');
+    await setMemberStatus('therapist', 'active');
+
+    // One who has left: the booking still names them
+    await flow.expect(
+      204,
+      'the therapist leaves',
+      'DELETE',
+      `/tenancy/organization/memberships/${therapist}?reason=not_needed`,
+    );
+    await flow.expect(
+      200,
+      'their free times',
+      'GET',
+      `/app/appointments/slots?branch_id=${branch}&doctor_membership_id=${therapist}&appointment_date=${laterDay}&duration_minutes=30`,
+    );
+    flow.expectValue('none, and why', '.data.closed_reason', 'doctor_inactive');
   });
 });

@@ -89,14 +89,15 @@ while it runs, so a write committed during a run is picked up by the next.
   step Clinozy took (`is_handled_by_clinozy`) or a person resolved keeps the rule from opening
   another for the same occasion.
 - **What an occasion is (fix-lane-six-edge-cases):** a visit's tasks (`confirm`, `arrive`, `rebook`) count
-  from when the booking took its time (`appointments.slot_set_at`); `aftercare` and `medical_rep_visit`
+  from when the booking took its time (`appointments.slot_set_at`; `arrive` also from the undo of a
+  check-in, `check_in_undone_at`), and an open one of before a move closes for a fresh one; `aftercare` and `medical_rep_visit`
   from their due moment (`anchorAt` null); a message, a visit or a follow-up date from its own time. Only
   `claim`, `payment_due` and `settle_by` count from the record's `updated_at`: any change there may
   change what is owed or who holds it.
 - **A call-back follows its record (TR4):** `call_back` stays open while its check-in or review is live, of
   a live patient, low and without an action (`CALL_BACK_NEEDED`); an edit rewords it, a delete or a
   correction asks for the run that closes it, and the undo of a delete opens the same task again
-  (`reopenCallBacks`) unless a person finished one. An `unhappy` visit's call-back has no record and
+  (`reopenCallBacks`, and the run for one it was closing at that moment) unless a person finished it. An `unhappy` visit's call-back has no record and
   waits for a person.
 - **A clinical reason stays private (B1-1):** a rule's `why` taken from a check-in or a session
   (`TASK_CLINICAL_REASON_READERS`) is null, with `is_why_hidden`, in every read and the CSV for a caller

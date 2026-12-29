@@ -100,6 +100,8 @@ const appointmentColumns = {
   status: varchar('status', { length: 10 }).notNull().default('scheduled'),
   // When it last took its time — booked, moved, brought back: a visit's tasks count from it (TK4)
   slot_set_at: timestamp('slot_set_at', { withTimezone: true }).notNull().defaultNow(),
+  // The last undo of a mistaken check-in: they are awaited again (the `arrive` task)
+  check_in_undone_at: timestamp('check_in_undone_at', { withTimezone: true }),
   // A walk-in: placed at now and checked in at once, exempt from the slot rules (A6)
   is_walk_in: boolean('is_walk_in').notNull().default(false),
   cancel_reason: varchar('cancel_reason', { length: 20 }),

@@ -109,6 +109,12 @@ async function createCallBackTask(options: {
   });
 }
 
+/** After the commit, the rules run: it closes a call-back not needed, or opens one closed meanwhile. */
+async function requestRulesRun(context: BaseRecordWriteContext): Promise<void> {
+  const { organizationPublicId } = context.scope;
+  await runEnqueueAfterCommit(() => requestTaskRulesRun(organizationPublicId));
+}
+
 /**
  * TR4: the doctor call-back follows its check-in or review — opened by the write that turns the need
  * on, saying what the record says now, closed by the rules run asked for when an edit or a delete
@@ -127,6 +133,7 @@ export async function followCallBackTask(options: {
   const { context, row, change, link, isFlagged, title, why } = options;
   if (change.kind === 'restore') {
     await tasksRepository.reopenCallBacks({ link, recordId: row.id });
+    await requestRulesRun(context);
     return;
   }
   const wasNeeded = change.before !== undefined && isFlagged(change.before);
@@ -138,9 +145,7 @@ export async function followCallBackTask(options: {
     await tasksRepository.rewordOpenCallBack({ link, recordId: row.id, why });
     return;
   }
-  if (!wasNeeded) return;
-  const { organizationPublicId } = context.scope;
-  await runEnqueueAfterCommit(() => requestTaskRulesRun(organizationPublicId));
+  if (wasNeeded) await requestRulesRun(context);
 }
 
 /** The links a check-in's write checks: the visit and the session are the patient's (TR3). */
