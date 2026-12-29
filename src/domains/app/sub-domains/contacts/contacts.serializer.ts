@@ -54,6 +54,8 @@ export function serializeContact({
     member_membership_ids: references.listOf({ field: 'member_membership_ids', row }),
     patient_id: null,
     patient_number: null,
+    removed_patient_id: null,
+    removed_patient_number: null,
     open_lead_id: null,
     open_lead_status: null,
     last_visit_on: null,

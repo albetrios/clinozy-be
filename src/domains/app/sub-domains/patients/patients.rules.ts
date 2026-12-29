@@ -7,6 +7,7 @@ import { ContactMembersRepository } from '@/domains/app/sub-domains/contacts/con
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import { calendarDateInTimeZone } from '@/shared/utils/validation/record-fields.util.js';
+import { PatientOfferingsRepository } from './patient-offerings/patient-offerings.repository.js';
 import { PatientTreatmentsRepository } from './patient-treatments/patient-treatments.repository.js';
 import { PatientsRepository } from './patients.repository.js';
 
@@ -15,6 +16,7 @@ const contactsRepository = new ContactsRepository();
 const contactActivitiesRepository = new ContactActivitiesRepository();
 const contactMembersRepository = new ContactMembersRepository();
 const offeringsRepository = new OfferingsRepository();
+const patientOfferingsRepository = new PatientOfferingsRepository();
 const patientsRepository = new PatientsRepository();
 const patientTreatmentsRepository = new PatientTreatmentsRepository();
 
@@ -171,7 +173,8 @@ async function assertNoPatientFile(contactId: number): Promise<void> {
  * @remarks
  * - **Algorithm:** a create and a restore check the contact has no live patient file (P1 — the
  *   partial unique index backs it up), naming the one it has; a restore also needs the contact
- *   live. After a create, update or restore the usual doctor handles the contact (7.10, CT11).
+ *   live. A file opened or brought back takes what the person bought on their deleted files, so
+ *   paid sessions are never lost. After a create, update or restore the usual doctor handles the contact (7.10, CT11).
  *   Nothing is decorated: the file carries `contact_id` only (P3) and the visit dates are the
  *   contact's (PC7).
  * - **Failure modes:** `ConflictError` `contact_is_patient`, `record_restore_conflict` (the contact
@@ -189,6 +192,14 @@ export const patientsRules: BaseRecordRules = {
     await assertNoPatientFile(deleted.contact_id as number);
   },
   afterWrite: async (row, change, context) => {
+    if (change.kind === 'create' || change.kind === 'restore') {
+      await patientOfferingsRepository.followPerson({
+        organizationId: context.organizationId,
+        contactId: row.contact_id as number,
+        patientId: row.id,
+        userId: context.userId,
+      });
+    }
     if (change.kind === 'delete' || typeof row.doctor_membership_id !== 'number') return;
     await contactMembersRepository.addForContact({
       organizationId: context.organizationId,

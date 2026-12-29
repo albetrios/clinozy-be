@@ -11,19 +11,9 @@ on:
         description: Protected branch that received the merge (main)
         required: true
         type: string
+  # A manual run takes no input: it tests the commit it was started on. A typed commit could be a
+  # fork's, run with this repository's caches in reach.
   workflow_dispatch:
-    inputs:
-      merge_commit_sha:
-        description: Commit SHA to test
-        required: false
-        type: string
-        default: ''
-      target_branch:
-        description: Branch context (main)
-        required: true
-        type: choice
-        options:
-          - main
 
 permissions:
   contents: read

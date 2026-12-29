@@ -17,7 +17,8 @@ import { validatePatientIdeasParams } from './patient-ideas.validator.js';
  * @remarks
  * - **Algorithm:** in one read context: the patient's live file, the organization's active
  *   offerings, the plan's offerings (any status but declined — never an idea) and the patient's
- *   history, through the prototype's rules ({@link ruleIdeas}).
+ *   history, through the prototype's rules ({@link ruleIdeas}). A caller who may not read clinical
+ *   notes gets the ideas without the notes' words.
  * - **Failure modes:** `ValidationError` for a malformed id; `NotFoundError('Patient')` for a
  *   patient not in the organization or deleted.
  * - **Side effects:** none — a read.
@@ -32,9 +33,12 @@ export class PatientIdeasService {
   async list({
     scope,
     params,
+    canReadNotes,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     params: unknown;
+    /** The caller holds `patient:clinical_record:read`. */
+    canReadNotes: boolean;
   }): Promise<PatientIdeasResult> {
     const { patient_id: patientPublicId } = validatePatientIdeasParams(params);
     return withAppDatabaseContext({
@@ -49,7 +53,7 @@ export class PatientIdeasService {
         const excluded = new Set(await this.repository.findPlannedOfferingIds(patient.id));
         const history = await this.repository.findHistory(patient);
         return {
-          data: ruleIdeas({ history, offerings, excluded }).map(serializePatientIdea),
+          data: ruleIdeas({ history, offerings, excluded, canReadNotes }).map(serializePatientIdea),
         };
       },
     });
