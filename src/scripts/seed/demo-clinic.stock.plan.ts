@@ -15,6 +15,7 @@ import {
   minutesOfClockTime,
   weekdayOfCalendarDate,
 } from '@/shared/utils/validation/record-fields.util.js';
+import { MEDICINE_NEAR_EXPIRY_DAYS } from '@/domains/app/sub-domains/medical/medicines/medicines.constants.js';
 import { STOCK_COUNT_MOVEMENT_NOTE } from '@/domains/app/sub-domains/stock/stock-counts/stock-counts.constants.js';
 import {
   DEMO_CASE_MEDICINES,
@@ -138,7 +139,7 @@ export interface DemoMedicalSaleLinePlan {
   /** `batches[index]` — the earliest unexpired one with stock, as a sale draws (MD5). */
   batch: number;
   quantity: number;
-  /** The medicine's near-expiry discount, else 0. */
+  /** The medicine's near-expiry discount on a batch near expiry at the sale, else 0. */
   discountPercent: number;
 }
 
@@ -517,6 +518,15 @@ function addMonths(options: { monthStart: string; months: number }): string {
     Number(options.monthStart.slice(0, 4)) * 12 + Number(options.monthStart.slice(5, 7)) - 1;
   const moved = index + options.months;
   return `${Math.floor(moved / 12)}-${String((moved % 12) + 1).padStart(2, '0')}-01`;
+}
+
+/** MD14: whether a batch's month ends within the near-expiry window of `on`. */
+export function isNearExpiry(options: { expiryMonth: string; on: string }): boolean {
+  const monthEnd = addDaysToCalendarDate({
+    date: addMonths({ monthStart: options.expiryMonth, months: 1 }),
+    days: -1,
+  });
+  return monthEnd <= addDaysToCalendarDate({ date: options.on, days: MEDICINE_NEAR_EXPIRY_DAYS });
 }
 
 /** A date the clinic is open: a Sunday moves to the Saturday before. */
@@ -961,7 +971,7 @@ class MedicalStorePlanner {
   /**
    * MD5: takes packs of a medicine from its unexpired batches that have stock — the earliest
    * expiry first, then the oldest batch — as many as there are; one line per batch drawn, at the
-   * medicine's near-expiry discount.
+   * medicine's near-expiry discount on the batches near expiry then.
    */
   private drawSale(options: {
     medicine: DemoMedicineKey;
@@ -993,7 +1003,9 @@ class MedicalStorePlanner {
         medicine: options.medicine,
         batch: index,
         quantity,
-        discountPercent: demoMedicine(options.medicine).nearExpiryDiscountPercent ?? 0,
+        discountPercent: isNearExpiry({ expiryMonth: batch.expiryMonth, on: options.at.date })
+          ? (demoMedicine(options.medicine).nearExpiryDiscountPercent ?? 0)
+          : 0,
       });
       left -= quantity;
     }

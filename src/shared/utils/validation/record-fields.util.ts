@@ -584,3 +584,18 @@ export function instantInTimeZone(options: { date: string; time: string; timeZon
   const firstGuess = naive - offsetAt(naive);
   return new Date(naive - offsetAt(firstGuess));
 }
+
+/**
+ * Answers whether a value may still be taken: each as often as `values` lists it. A save's lines that
+ * carry no id are matched to the stored ones this way — as many as there were are kept, one more is new.
+ */
+export function takeAsListed<TValue>(values: readonly TValue[]): (value: TValue) => boolean {
+  const left = new Map<TValue, number>();
+  for (const value of values) left.set(value, (left.get(value) ?? 0) + 1);
+  return (value) => {
+    const count = left.get(value) ?? 0;
+    if (count === 0) return false;
+    left.set(value, count - 1);
+    return true;
+  };
+}

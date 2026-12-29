@@ -22,7 +22,7 @@ type MedicineParams = { Params: { medicine_id: string } };
 
 /** What every list and export description says about the query. */
 const LIST_QUERY_TEXT =
-  '`q` searches the name and composition, or the number (`#458`); filters `manufacturer_id` and `stock_level` (`ok`, `low` — at or under "Reorder at" — `out`; several, comma-separated), `expiring_within_days` (30, 60, 90 — a stocked batch\'s month ends within it), `supplier_id` (a price from them), `is_quick`, the created range; sort `name` (default, A–Z), `medicine_number`, `quantity`, `mrp`, `nearest_expiry` (none last), `manufacturer_name` (A–Z, none last), `margin_percent` (highest first, none last) or `created_at`.';
+  '`q` searches the name and composition, or the number (`#458`); filters `manufacturer_id` and `stock_level` (of the unexpired packs: `ok`, `low` — at or under "Reorder at" — `out`; several, comma-separated), `expiring_within_days` (30, 60, 90 — a stocked batch\'s month ends within it), `supplier_id` (a price from them), `is_quick`, the created range; sort `name` (default, A–Z), `medicine_number`, `quantity`, `sellable_quantity` (the unexpired packs, lowest first), `mrp`, `nearest_expiry` (none last), `manufacturer_name` (A–Z, none last), `margin_percent` (highest first, none last) or `created_at`.';
 
 /** Registers the `medicines` routes (prefix `/api/v1/app`) — routes-final 11.D, routes 17–24. */
 export function medicinesRoutes(service: MedicinesService): FastifyPluginAsync {
@@ -38,7 +38,7 @@ export function medicinesRoutes(service: MedicinesService): FastifyPluginAsync {
         ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
         schema: {
           summary: 'List medicines',
-          description: `Returns one page of the store's medicines — the Medicines tab and the pickers — each with \`hsn_code\`, \`pack_label\`, \`units_per_pack\`, its stock (\`quantity\` — in units, packs while \`units_per_pack\` is 1 — and \`stock_level\`), batches with stock (each with the \`mrp\` printed on it, earliest expiry first), \`nearest_expiry\`, supplier prices, \`best_rate\` and \`margin_percent\`. ${LIST_QUERY_TEXT} Requires medicine:read.`,
+          description: `Returns one page of the store's medicines — the Medicines tab and the pickers — each with \`hsn_code\`, \`pack_label\`, \`units_per_pack\`, its stock (\`quantity\` — in units, packs while \`units_per_pack\` is 1, expired ones too — and \`stock_level\`, of the unexpired ones), batches with stock (each with the \`mrp\` printed on it and \`is_expired\`, earliest expiry first), its \`manufacturer\` (null when it has none or that one was deleted), \`nearest_expiry\`, supplier prices, \`best_rate\` and \`margin_percent\`. ${LIST_QUERY_TEXT} Requires medicine:read.`,
           tags: ['Medical store'],
           querystring: listMedicinesQueryDto,
         },
@@ -85,7 +85,7 @@ export function medicinesRoutes(service: MedicinesService): FastifyPluginAsync {
         schema: {
           summary: 'Set the near-expiry discount',
           description:
-            '"Sell all at 20% off": sets `discount_percent*` (1–90, or `null` to remove it) as the near-expiry discount of every live medicine with a stocked batch whose month ends within `expiring_within_days*` (30, 60 or 90) — a new sale line\'s default discount. Answers `{ updated_count }`. Requires medicine:update.',
+            '"Sell all at 20% off": sets `discount_percent*` (1–90, or `null` to remove it) as the near-expiry discount of every live medicine with a stocked batch whose month ends within `expiring_within_days*` (30, 60 or 90); removing it also clears a discount left on a medicine with no pack within 90 days. A new sale gives it to packs whose month ends within 90 days, never to fresher ones. Answers `{ updated_count }`. Requires medicine:update.',
           tags: ['Medical store'],
           body: NearExpiryDiscountDto,
         },
@@ -117,7 +117,7 @@ export function medicinesRoutes(service: MedicinesService): FastifyPluginAsync {
         schema: {
           summary: 'Change a medicine',
           description:
-            "Changes any field of the add but `is_quick` (a quick medicine loses the flag once its MRP and composition are set; `null` clears the composition, the HSN code, the pack label and the discount; `units_per_pack` changes only while the medicine holds no stock — a 409 `medicine_has_stock`). `batches` is the whole list: a kept batch (its `id` — another medicine's is a 400) changes its details and its quantity moves by the difference, a new one is added, one left out goes to zero; a batch number the medicine already holds is a 409 `record_already_exists`. `supplier_prices` replaces the prices. Send `expected_updated_at` and a save over a newer change (a sale meanwhile) is a 409 `record_changed`. Requires medicine:update.",
+            "Changes any field of the add but `is_quick` (a quick medicine loses the flag once its MRP and composition are set; `null` clears the composition, the HSN code, the pack label and the discount; `units_per_pack` changes only while the medicine holds no stock — a 409 `medicine_has_stock`). `batches` is the whole list: a kept batch (its `id` — another medicine's is a 400) changes its details and its quantity moves by the difference (its `supplier_id` sent back unchanged is kept, deleted since or not; a new or changed one, and every price, needs a live supplier — a 400), a new one is added, one left out goes to zero; a batch number the medicine already holds is a 409 `record_already_exists`. `supplier_prices` replaces the prices. Send `expected_updated_at` and a save over a newer change (a sale meanwhile) is a 409 `record_changed`. Requires medicine:update.",
           tags: ['Medical store'],
           params: medicinesIdParamsDto,
           body: UpdateMedicineDto,
@@ -151,7 +151,7 @@ export function medicinesRoutes(service: MedicinesService): FastifyPluginAsync {
         schema: {
           summary: 'Restore a medicine',
           description:
-            "Undoes a medicine's delete. A live one is a 409 `record_not_deleted`; its name taken meanwhile a 409 `record_restore_conflict`. Requires medicine:delete.",
+            "Undoes a medicine's delete. A live one is a 409 `record_not_deleted`; its name taken meanwhile a 409 `record_restore_conflict`. Its manufacturer deleted meanwhile, it comes back with `manufacturer` null. Requires medicine:delete.",
           tags: ['Medical store'],
           params: medicinesIdParamsDto,
         },

@@ -430,6 +430,7 @@
   "recordRestoreConflict": "This record cannot be restored — an active record with the same details exists",
   "recordRestoreReferenceDeleted": "This record cannot be restored — its {{label}} was deleted",
   "owedPartyNameTaken": "This money is owed again to someone who was deleted, and another record now has their name — rename that one first",
+  "stockedMedicineNameTaken": "This medicine was deleted and another one now has its name, so its packs have nowhere to go — rename the other one first",
   "offeringGroupHasOfferings": "This group still has offerings — move or ungroup them first",
   "offerCodeInUse": "Another live offer already uses this code",
   "offeringNameTaken": "Another offering already has this name",
