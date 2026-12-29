@@ -243,6 +243,20 @@ describe('Contacts — integration (routes-final §4.A–4.B)', () => {
       contactBody('Tag', primaryPhone(sparePhone), { preference_tags: ['No Calls'] }),
     );
     flow.expectValue('bad tag: field', FIELDS, 'body.preference_tags/0');
+    for (const tag of ['फ़ोन', 'सुबह', 'સવાર', 'a', '_ten', 'ten-six', 'a'.repeat(41)]) {
+      await flow.expect(
+        400,
+        `create with the tag ${tag} (BF4: English letters and numbers, 2–40)`,
+        'POST',
+        '/app/contacts',
+        contactBody('Tag', primaryPhone(sparePhone), { preference_tags: [tag] }),
+      );
+      flow.expectValue(
+        `${tag}: field and message`,
+        '.error.errors[0] | [.field, .message] | join(": ")',
+        'body.preference_tags/0: Use a lowercase key such as no_calls',
+      );
+    }
     await flow.expect(
       400,
       'create with a repeated tag',
@@ -455,6 +469,22 @@ describe('Contacts — integration (routes-final §4.A–4.B)', () => {
       `/app/contacts?preference_tags=prefers_whatsapp&ids=${thisRun}`,
     );
     flow.expectValue('custom tag: Aanya', NAMES, 'Aanya');
+    const [timed, numbers] = ['10_to_11_am_only', '24'];
+    await flow.expect(200, 'tags that start with a number', 'PATCH', `/app/contacts/${aanya}`, {
+      preference_tags: ['prefers_whatsapp', timed, numbers],
+    });
+    flow.expectValue(
+      'kept whole',
+      '.data.preference_tags | join(",")',
+      `prefers_whatsapp,${timed},${numbers}`,
+    );
+    await flow.expect(
+      200,
+      'filter on one',
+      'GET',
+      `/app/contacts?preference_tags=${timed}&ids=${thisRun}`,
+    );
+    flow.expectValue('number first: Aanya', NAMES, 'Aanya');
     await flow.expect(
       400,
       'tag filter not a key',

@@ -343,7 +343,7 @@ export const contactSchema = {
     preference_tags: {
       type: 'array',
       maxItems: 12,
-      items: { type: 'string', pattern: '^[a-z][a-z0-9_]{1,39}$' },
+      items: { type: 'string', pattern: '^[a-z0-9][a-z0-9_]{1,39}$' },
     },
     has_marketing_consent: { type: 'boolean' },
     referral_source: {

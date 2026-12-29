@@ -44,8 +44,11 @@ export const CONTACT_KNOWN_PREFERENCE_TAGS = [
   'female_doctor',
 ] as const;
 
-/** A preference tag: lowercase snake_case, 2–40 characters, starting with a letter (CT14). */
-export const CONTACT_PREFERENCE_TAG_PATTERN = '^[a-z][a-z0-9_]{1,39}$';
+/**
+ * A preference tag: 2–40 small English letters, digits and `_`, a letter or a digit first (CT14,
+ * widened by fix-bill-save-and-contact-form-2026-12-29-fdxv BF4 — `10_to_11_am_only`).
+ */
+export const CONTACT_PREFERENCE_TAG_PATTERN = '^[a-z0-9][a-z0-9_]{1,39}$';
 
 /** Most preference tags on a contact (CT14). */
 export const CONTACT_PREFERENCE_TAGS_MAX = 12;
