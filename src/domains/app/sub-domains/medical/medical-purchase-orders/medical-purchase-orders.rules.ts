@@ -17,7 +17,11 @@ import { SuppliersRepository } from '@/domains/app/sub-domains/medical/suppliers
 import { organizationToday } from '@/domains/app/sub-domains/patients/patients.rules.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
-import { paiseOf, toAmount } from '@/shared/utils/validation/record-fields.util.js';
+import {
+  assertRecordNotChangedSince,
+  paiseOf,
+  toAmount,
+} from '@/shared/utils/validation/record-fields.util.js';
 import {
   MEDICAL_PURCHASE_ORDER_DEFAULT_EXPIRY_MONTHS,
   MEDICAL_PURCHASE_ORDER_ITEMS_MAX,
@@ -505,13 +509,19 @@ async function addUnorderedLines(options: {
  * MD16, MD26: "Receive goods" — each ordered line ticked (default) goes into its batch, and goods
  * that came but were not ordered become received lines of the order; the order is received, its
  * total the received lines', the bill number may come with the goods, and the supplier's open
- * credits are applied.
+ * credits are applied. An order changed since it was opened is a 409 `record_changed` (MS11).
  */
 async function receiveOrder(input: BaseRecordActionInput): Promise<BaseRecordRow> {
   const { existing: order, context } = input;
   const repository = input.repository as MedicalPurchaseOrdersRepository;
   assertNotReceived({ existing: order, action: 'receive' });
   const body = parseWithSchema({ schema: ReceiveMedicalPurchaseOrderDto, data: input.input });
+  // MS11: a receive of an order someone changed since it was opened is refused, never guessed
+  await assertRecordNotChangedSince({
+    row: { updated_at: order.updated_at, updated_by_user_id: null },
+    expected: body.expected_updated_at,
+    resolveUserPublicId: () => Promise.resolve(null),
+  });
   const lines = await repository.lockItems(order.id);
   const sent = new Map<string, ReceivedLineChoice>();
   const unordered: (MedicalPurchaseOrderItemInput & ReceivedLineChoice)[] = [];
@@ -519,13 +529,9 @@ async function receiveOrder(input: BaseRecordActionInput): Promise<BaseRecordRow
     if ('id' in item) sent.set(item.id, item);
     else unordered.push(item);
   }
-  const unknown = [...sent.keys()].find((id) => !lines.some((line) => line.public_id === id));
-  if (unknown !== undefined) {
-    throw fieldValidationError({
-      field: 'items',
-      messageKey: 'errors:validation.medicalPurchaseOrderItemNotOnOrder',
-      messageParams: { id: unknown },
-    });
+  // A save replaces the lines, so an id that is gone is a change too (a page that sends no version)
+  if ([...sent.keys()].some((id) => !lines.some((line) => line.public_id === id))) {
+    throw new ConflictError('errors:medicalPurchaseOrderChanged').withReason('record_changed');
   }
   const added = await addUnorderedLines({
     repository,

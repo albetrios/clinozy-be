@@ -80,6 +80,11 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
     );
   }
 
+  async function stock(medicineId: string): Promise<string> {
+    await flow.expect(200, 'the medicine', 'GET', `/app/medicines/${medicineId}`);
+    return flow.last('.data.quantity');
+  }
+
   async function due(orderId: string): Promise<string> {
     await flow.expect(200, 'the order', 'GET', `${ORDERS}/${orderId}`);
     return flow.last('.data.due_amount');
@@ -236,6 +241,83 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       });
       expect(bill()).toBe('2565,386.87 18/false 5/false 28/true');
       expect(await costs(soap), 'its batch and price: the last line’s').toBe('100,100,50');
+    });
+  });
+
+  describe('an order changed meanwhile (bug 9)', () => {
+    const line = (id: string | undefined) => ({
+      items: [{ id, batch_number: 'R1', expiry_month: soon }],
+    });
+
+    it('A-12: changed lines, supplier or note — refused in plain words, without a code', async () => {
+      const [om, mehta] = [await supplier(), await supplier()];
+      const [gel, cream] = [await medicine(), await medicine()];
+      const items = [{ medicine_id: gel, quantity: 10, rate: 100 }];
+      for (const change of [
+        { items: [...items, { medicine_id: cream, quantity: 3, rate: 50 }] },
+        { supplier_id: mehta },
+        { note: '30 DAYS DUE' },
+      ]) {
+        const { id, lines, updatedAt } = await order(om, items);
+        await flow.expect(200, 'a colleague', 'PATCH', `${ORDERS}/${id}`, change);
+        await flow.expect(409, 'the open form', 'POST', `${ORDERS}/${id}/receive`, {
+          ...line(lines[0]),
+          expected_updated_at: updatedAt,
+        });
+        flow.expectValue('why', REASON, 'record_changed');
+        expect(flow.last('.error.detail')).not.toMatch(/mpoi_/);
+        expect(await stock(gel), 'nothing was received').toBe('0');
+      }
+      const { id, lines } = await order(om, items);
+      await flow.expect(200, 'the lines are saved again', 'PATCH', `${ORDERS}/${id}`, { items });
+      await flow.expect(409, 'an old page', 'POST', `${ORDERS}/${id}/receive`, line(lines[0]));
+      flow.expectValue('why', REASON, 'record_changed');
+      expect(flow.last('.error.detail')).toMatch(/reload and try again/);
+      expect(flow.last('.error.detail')).not.toMatch(/_[a-z0-9]{21}/);
+    });
+
+    it('A-14: an order nobody changed is received; two at once receive it once', async () => {
+      const om = await supplier();
+      const gel = await medicine();
+      const { id, lines, updatedAt } = await order(om, [
+        { medicine_id: gel, quantity: 10, rate: 100 },
+      ]);
+      const body = { ...line(lines[0]), expected_updated_at: updatedAt };
+      const path = `${ORDERS}/${id}/receive`;
+      expect(
+        await atOnce([
+          { as: 'owner', path, body },
+          { as: 'pharmacist', path, body },
+        ]),
+      ).toEqual(['200', '409 transition_not_allowed']);
+      expect(await stock(gel)).toBe('10');
+      expect(await due(id)).toBe('1000');
+
+      const cancelled = await order(om, [{ medicine_id: gel, quantity: 1, rate: 1 }]);
+      await flow.expect(204, 'cancel', 'DELETE', `${ORDERS}/${cancelled.id}?reason=mistake`);
+      await flow.expect(404, 'cancelled', 'POST', `${ORDERS}/${cancelled.id}/receive`, {
+        ...line(cancelled.lines[0]),
+        expected_updated_at: cancelled.updatedAt,
+      });
+    });
+
+    it('a change and a receive at once: one of the two is told', async () => {
+      const om = await supplier();
+      const gel = await medicine();
+      const items = [{ medicine_id: gel, quantity: 10, rate: 100 }];
+      const { id, lines, updatedAt } = await order(om, items);
+      const [changed, received] = await Promise.all([
+        new AppFlow(app, fixture).as('owner').call('PATCH', `${ORDERS}/${id}`, {
+          items: [{ ...items[0], quantity: 4 }],
+          expected_updated_at: updatedAt,
+        }),
+        new AppFlow(app, fixture).as('pharmacist').call('POST', `${ORDERS}/${id}/receive`, {
+          ...line(lines[0]),
+          expected_updated_at: updatedAt,
+        }),
+      ]);
+      expect([changed.status, received.status].sort()).toEqual([200, 409]);
+      expect(await stock(gel)).toBe(received.status === 200 ? '10' : '0');
     });
   });
 });
