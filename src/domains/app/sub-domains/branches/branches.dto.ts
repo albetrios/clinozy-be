@@ -13,6 +13,8 @@ import {
 import { BRANCH_MEMBERSHIP_IDS_MAX, BRANCH_POSTAL_CODE_PATTERN } from './branches.constants.js';
 
 const membershipPublicId = trimmedStringMinMax({ min: 1, max: 28 });
+/** Who works at the branch, as its exact list (D13, LS11). */
+const branchMembershipIds = z.array(membershipPublicId).max(BRANCH_MEMBERSHIP_IDS_MAX);
 const httpsLink = httpsLinkSchema(512);
 /** Fields a create accepts (required ones without `.optional()`). */
 const branchCreateFields = {
@@ -78,14 +80,15 @@ export const listBranchesQueryDto = z
 export const CreateBranchDto = z
   .object({
     ...branchCreateFields,
-    membership_ids: z.array(membershipPublicId).max(BRANCH_MEMBERSHIP_IDS_MAX).optional(),
+    membership_ids: branchMembershipIds.optional(),
   })
   .strict()
   .superRefine((value, context) => closesAfterOpens({ value, context }));
 
 /**
  * Body of `PATCH /app/branches/{branch_id}` — any field, at least one; `expected_updated_at` refuses
- * a stale save (C12). Who works there changes through `PUT …/members` (D2).
+ * a stale save (C12). `membership_ids` makes that list who works there in the same save (LS11), as
+ * `PUT …/members` does on its own (D2); absent leaves the team alone.
  */
 export const UpdateBranchDto = z
   .object({
@@ -97,6 +100,7 @@ export const UpdateBranchDto = z
     postal_code: branchCreateFields.postal_code.optional(),
     phone: branchCreateFields.phone.optional(),
     email: branchCreateFields.email.optional(),
+    membership_ids: branchMembershipIds.optional(),
     expected_updated_at: expectedUpdatedAtSchema,
   })
   .strict()

@@ -12,8 +12,8 @@ import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js'
  * pointer is composite `(organization_id, membership_id)` so a branch only lists a member of its
  * own organization (K8). The rows stay when a membership ends — an ended member is hidden from
  * every read and comes back with a restore (D57); the membership purge cascades them. Read by
- * `GET /app/branches/my` and `GET …/members`; written by `POST /app/branches` (`membership_ids`),
- * `PUT /app/branches/{branch_id}/members` and the membership's `branch_ids`. RLS is the
+ * `GET /app/branches/my` and `GET …/members`; written by `POST` and `PATCH /app/branches`
+ * (`membership_ids`), `PUT /app/branches/{branch_id}/members` and the membership's `branch_ids`. RLS is the
  * `branch_members_tenant_isolation` policy on the organization GUC.
  */
 export const branch_members = appSchema

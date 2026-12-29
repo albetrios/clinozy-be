@@ -3,6 +3,10 @@ import {
   getRequestDatabase,
   setLocalDatabaseConfig,
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import {
+  acquireResourceQuotaLock,
+  RESOURCE_QUOTA_LOCK_NAMESPACE,
+} from '@/infrastructure/database/resource-quota-lock.util.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   BaseRecordRepository,
@@ -230,9 +234,17 @@ export class MedicinesRepository extends BaseRecordRepository {
   /**
    * MS23 (fix-medicine-stock-returns): makes a receipt of goods wait for another of the same
    * medicines — every batch, then every medicine, in one order (a sale too takes a batch first).
+   * The turn comes first of all: a receipt that waited for the medicine alone would not hold the
+   * batch the one before it made, and the next one would.
    */
   async lockForReceipt(medicineIds: number[]): Promise<void> {
     if (medicineIds.length === 0) return;
+    for (const key of [...new Set(medicineIds)].sort((first, second) => first - second)) {
+      await acquireResourceQuotaLock({
+        namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.MEDICINE_RECEIPT,
+        key,
+      });
+    }
     const database = getRequestDatabase();
     await database
       .select({ id: medicine_batches.id })

@@ -26,8 +26,8 @@ export function membershipNotFoundError(options: {
  * a 400 naming it on `field`.
  *
  * @remarks The one resolver for a list of team members an app record takes: who works at a branch
- * (`POST /branches`, `PUT /branches/{branch_id}/members` — launch D13) and who handles a contact
- * (`PUT /contacts/{contact_id}/members` — CT11).
+ * (`POST` and `PATCH /branches`, `PUT /branches/{branch_id}/members` — launch D13, LS11) and who
+ * handles a contact (`PUT /contacts/{contact_id}/members` — CT11).
  */
 export async function resolveMembershipIds(options: {
   membershipService: MembershipService;

@@ -137,6 +137,22 @@ describe('BaseRecordRepository keeps every organization-scoped statement to the 
     },
   );
 
+  it('a booking holds the branch it reads; the slots read does not (LS9)', async () => {
+    const branch = { organizationId: ORGANIZATION_ID, branchId: 3 };
+    const [held] = await statementsOf(() => findBranchBookingHours({ ...branch, forShare: true }));
+    expect(held?.text).toMatch(/for share$/);
+    const [read] = await statementsOf(() => findBranchBookingHours(branch));
+    expect(read?.text).not.toMatch(/for share/);
+  });
+
+  it("a member's branches are the closed ones too, unless only the open ones are asked (LS7)", async () => {
+    const member = { organizationId: ORGANIZATION_ID, userId: 5 };
+    const [every] = await statementsOf(() => listVisibleBranchIds(member));
+    expect(every?.text).not.toMatch(/"is_active"/);
+    const [open] = await statementsOf(() => listVisibleBranchIds({ ...member, openOnly: true }));
+    expect(open?.text).toMatch(/"is_active" = /);
+  });
+
   it('a live list leaves deleted rows out; a deleted-only list keeps only them', async () => {
     const [live] = await statementsOf(() => repository.list(ORGANIZATION_ID, { limit: 10 }));
     expect(live?.text).toMatch(/"deleted_at" is null/);

@@ -10,6 +10,8 @@ import { roles } from '@/domains/tenancy/sub-domains/member-roles/member-role.sc
 import { role_permissions } from '@/domains/tenancy/sub-domains/member-roles/member-role-permission/member-role-permission.schema.js';
 import { BaseRecordRepository, nullsLastSortKeys } from '@/domains/app/base-record.repository.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { branch_members } from '@/domains/app/sub-domains/branches/branch-members/branch-members.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js';
 import { leads } from '@/domains/app/sub-domains/leads/leads.schema.js';
 import { appointments } from '@/domains/app/sub-domains/appointments/appointments.schema.js';
@@ -211,7 +213,11 @@ export class TasksRepository extends BaseRecordRepository {
     return rows.length > 0;
   }
 
-  /** TK3, TK5: the person and branch of the record a task points at (null when it is not here). */
+  /**
+   * TK3, TK5: the person and branch of the record a task points at (null when it is not here). A
+   * visit is read `FOR SHARE`: a move to another branch waits, then takes the new task along, or
+   * is waited for (LS18).
+   */
   async findRecordContext(options: {
     link: TaskRecordLink;
     id: number;
@@ -233,7 +239,8 @@ export class TasksRepository extends BaseRecordRepository {
           database
             .select({ contactId: appointments.contact_id, branchId: appointments.branch_id })
             .from(appointments)
-            .where(eq(appointments.id, options.id)),
+            .where(eq(appointments.id, options.id))
+            .for('share'),
         );
       case 'invoice_id':
         return single(
@@ -409,13 +416,129 @@ export class TasksRepository extends BaseRecordRepository {
   }
 
   /**
+   * A visit moved to another branch takes its open tasks along, so the desk there sees them. One
+   * whose owner does not read that branch goes back to a role queue ({@link releaseForMembership}):
+   * it would leave their list and still look taken to the desk.
+   */
+  async moveOpenTasksOfAppointment(options: {
+    organizationId: number;
+    appointmentId: number;
+    branchId: number;
+  }): Promise<void> {
+    const { organizationId, appointmentId, branchId } = options;
+    const moved = await getRequestDatabase()
+      .update(tasks)
+      .set({
+        branch_id: branchId,
+        updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
+      } as never)
+      .where(
+        and(
+          eq(tasks.organization_id, organizationId),
+          eq(tasks.appointment_id, appointmentId),
+          inArray(tasks.status, [...TASK_OPEN_STATUS_VALUES]),
+          isNull(tasks.deleted_at),
+        ),
+      )
+      .returning({ owner: tasks.owner_membership_id });
+    for (const membershipId of new Set(moved.map((task) => task.owner))) {
+      if (membershipId === null) continue;
+      if (await this.membershipReadsBranch({ organizationId, membershipId, branchId })) continue;
+      await this.releaseForMembership({ organizationId, membershipId, appointmentId });
+    }
+  }
+
+  /** The visit of a task, held as a move of it would take it — before the task (LS18). */
+  async holdAppointmentOf(options: { organizationId: number; publicId: string }): Promise<void> {
+    const database = getRequestDatabase();
+    await database
+      .select({ id: appointments.id })
+      .from(appointments)
+      .where(
+        eq(
+          appointments.id,
+          database
+            .select({ id: tasks.appointment_id })
+            .from(tasks)
+            .where(
+              and(
+                eq(tasks.organization_id, options.organizationId),
+                eq(tasks.public_id, options.publicId),
+              ),
+            ),
+        ),
+      )
+      .for('share');
+  }
+
+  /**
+   * A restored open task goes where its visit is now — it was not there to be moved along (LS18) —
+   * and leaves an owner who does not read that branch, as a move does. Answers what changed on it.
+   */
+  async placeAtAppointment(task: {
+    id: number;
+    organizationId: number;
+    appointmentId: number;
+    branchId: number | null;
+    ownerMembershipId: number | null;
+  }): Promise<Partial<typeof tasks.$inferSelect>> {
+    const { organizationId, ownerMembershipId: membershipId } = task;
+    const visit = await this.findRecordContext({ link: 'appointment_id', id: task.appointmentId });
+    const branchId = visit?.branchId ?? null;
+    if (branchId === null || branchId === task.branchId) return {};
+    await getRequestDatabase()
+      .update(tasks)
+      .set({ branch_id: branchId } as never)
+      .where(eq(tasks.id, task.id));
+    if (
+      membershipId === null ||
+      (await this.membershipReadsBranch({ organizationId, membershipId, branchId }))
+    ) {
+      return { branch_id: branchId };
+    }
+    const [released] = await this.releaseForMembership({
+      organizationId,
+      membershipId,
+      taskId: task.id,
+    });
+    return {
+      branch_id: branchId,
+      ...(released ? { owner_membership_id: null, owner_role: released.owner_role } : {}),
+    };
+  }
+
+  /** Whether a member reads a branch's records: they work there, or a role of theirs reads every branch. */
+  private async membershipReadsBranch(options: {
+    organizationId: number;
+    membershipId: number;
+    branchId: number;
+  }): Promise<boolean> {
+    const rows = await getRequestDatabase()
+      .select({ id: branch_members.membership_id })
+      .from(branch_members)
+      .where(
+        and(
+          eq(branch_members.organization_id, options.organizationId),
+          eq(branch_members.membership_id, options.membershipId),
+          eq(branch_members.branch_id, options.branchId),
+        ),
+      )
+      .limit(1);
+    if (rows.length > 0) return true;
+    return this.membershipHolds({ ...options, code: APP_PERMISSIONS.BRANCH_READ });
+  }
+
+  /**
    * K4: a member who leaves — their open tasks go back to their role queue (the task's, else the
-   * member's main role's, else Admin's), each with an owner-change row by the server.
+   * member's main role's, else Admin's), each with an owner-change row by the server. With
+   * `appointmentId`, that visit's tasks alone; with `taskId`, that one. Answers the released ones.
    */
   async releaseForMembership(options: {
     organizationId: number;
     membershipId: number;
-  }): Promise<void> {
+    appointmentId?: number;
+    taskId?: number;
+  }): Promise<Pick<typeof tasks.$inferSelect, 'id' | 'owner_role'>[]> {
     const fallbackRole = (await this.findRoleKeyOfMembership(options.membershipId)) ?? 'admin';
     const released = await getRequestDatabase()
       .update(tasks)
@@ -428,6 +551,10 @@ export class TasksRepository extends BaseRecordRepository {
         and(
           eq(tasks.organization_id, options.organizationId),
           eq(tasks.owner_membership_id, options.membershipId),
+          options.appointmentId === undefined
+            ? undefined
+            : eq(tasks.appointment_id, options.appointmentId),
+          options.taskId === undefined ? undefined : eq(tasks.id, options.taskId),
           inArray(tasks.status, [...TASK_OPEN_STATUS_VALUES]),
           isNull(tasks.deleted_at),
         ),
@@ -443,5 +570,6 @@ export class TasksRepository extends BaseRecordRepository {
         userId: null,
       });
     }
+    return released;
   }
 }

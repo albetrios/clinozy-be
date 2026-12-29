@@ -12,7 +12,9 @@ import {
 } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { assertRecordNotChangedSince } from '@/shared/utils/validation/record-fields.util.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
+import type { AppointmentsRepository } from '@/domains/app/sub-domains/appointments/appointments.repository.js';
 import type { BranchMembersRepository } from './branch-members/branch-members.repository.js';
+import type { MembershipPreferencesRepository } from '@/domains/app/sub-domains/memberships/membership-preferences/membership-preferences.repository.js';
 import {
   membershipNotFoundError,
   resolveMembershipIds,
@@ -53,11 +55,16 @@ const UNIQUE_CONFLICT_KEYS: Record<string, string> = {
  * - **Algorithm:** every call runs inside `withAppDatabaseContext` with the caller's
  *   organization scope, resolves the organization, then reads or writes through the repositories.
  *   `listMine` returns every active branch to a caller who may read all branches, else the
- *   branches in `app.branch_members` for the caller's membership (D9).
+ *   branches in `app.branch_members` for the caller's membership (D9). An `update` writes the branch
+ *   and, with `membership_ids`, its team in one transaction, holding the branch row while it checks
+ *   (LS9, LS11): any refusal leaves both as they were.
  * - **Failure modes:** `NotFoundError('Branch')` for an unknown or foreign branch;
  *   `ValidationError` for a bad body, a default-staff id that is no member here, or a closing time
- *   at or before the opening time; `ConflictError` for a taken name or a second main branch.
- * - **Side effects:** a create gives its creator access to the new branch.
+ *   at or before the opening time; `ConflictError` for a taken name, a second main branch, a stale
+ *   save (`record_changed`) or a close with visits still to come (`branch_has_coming_visits`).
+ * - **Side effects:** a create gives its creator access to the new branch; a new team clears a
+ *   default who is not on it (LS12); a close or a reopen takes the branch out of every member's saved
+ *   branch filter (LS10).
  */
 export class BranchesService {
   constructor(
@@ -65,6 +72,8 @@ export class BranchesService {
     private readonly membershipService: MembershipService,
     private readonly branchesRepository: BranchesRepository,
     private readonly branchMembersRepository: BranchMembersRepository,
+    private readonly appointmentsRepository: AppointmentsRepository,
+    private readonly membershipPreferencesRepository: MembershipPreferencesRepository,
   ) {}
 
   async listMine(options: {
@@ -227,22 +236,8 @@ export class BranchesService {
         const organization = await this.organizationService.requireOrganizationByPublicId(
           scope.organizationPublicId,
         );
-        const existing = await this.branchesRepository.findByPublicId(
-          branchPublicId,
-          organization.id,
-        );
-        if (!existing) throw new NotFoundError('Branch');
-        // C12 / D43: a save based on an older version is refused with who and when.
-        await assertRecordNotChangedSince({
-          row: existing,
-          expected: parsed.expected_updated_at,
-          resolveUserPublicId: (userInternalId) =>
-            this.organizationService.resolveUserPublicIdByInternalId(userInternalId),
-        });
-        assertClosesAfterOpens({
-          opens_at: parsed.opens_at ?? existing.opens_at.slice(0, 5),
-          closes_at: parsed.closes_at ?? existing.closes_at.slice(0, 5),
-        });
+        const found = await this.branchesRepository.findByPublicId(branchPublicId, organization.id);
+        if (!found) throw new NotFoundError('Branch');
         const userId =
           (await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId)) ??
           undefined;
@@ -250,8 +245,42 @@ export class BranchesService {
           organizationId: organization.id,
           input: parsed,
         });
+        const {
+          expected_updated_at: expectedUpdatedAt,
+          membership_ids: membershipPublicIds,
+          ...fields
+        } = parsed;
+        // LS11: the team and the branch in one save. The team is written before the branch is held —
+        // the order a member's own save takes the two in, so the two never wait for each other; a
+        // refusal below undoes it with everything else.
+        if (membershipPublicIds !== undefined) {
+          const memberIds = await this.resolveMemberIds({
+            organizationId: organization.id,
+            membershipPublicIds,
+          });
+          await this.branchMembersRepository.replaceForBranch({
+            branch_id: found.id,
+            organization_id: organization.id,
+            membership_ids: [...memberIds],
+            created_by_user_id: userId,
+          });
+        }
+        const existing = await this.holdForSave({ organizationId: organization.id, branch: found });
+        // C12 / D43: a save based on an older version is refused with who and when.
+        await assertRecordNotChangedSince({
+          row: existing,
+          expected: expectedUpdatedAt,
+          resolveUserPublicId: (userInternalId) =>
+            this.organizationService.resolveUserPublicIdByInternalId(userInternalId),
+        });
+        assertClosesAfterOpens({
+          opens_at: parsed.opens_at ?? existing.opens_at.slice(0, 5),
+          closes_at: parsed.closes_at ?? existing.closes_at.slice(0, 5),
+        });
         await this.assertDefaultStaffAreMembers({ branchId: existing.id, defaultStaff });
-        const { expected_updated_at: _expectedUpdatedAt, ...fields } = parsed;
+        if (parsed.is_active === false && existing.is_active) {
+          await this.assertNoComingVisits({ organizationId: organization.id, branch: existing });
+        }
         const changes: BranchUpdateData = omitUndefined({
           ...withoutDefaultStaff(fields),
           ...defaultStaff,
@@ -261,6 +290,19 @@ export class BranchesService {
           write: () => this.branchesRepository.update(existing.id, changes, userId),
         });
         if (!updated) throw new NotFoundError('Branch');
+        if (membershipPublicIds !== undefined) {
+          // LS12: a stored default who left with the new team is cleared, as `PUT …/members` does.
+          await this.branchesRepository.clearDefaultStaffNotWorkingThere({
+            organization_id: organization.id,
+            branch_id: existing.id,
+          });
+        }
+        if (parsed.is_active !== undefined && parsed.is_active !== existing.is_active) {
+          await this.membershipPreferencesRepository.removeBranchFromEveryFilter({
+            organization_id: organization.id,
+            branch_id: existing.id,
+          });
+        }
         const branch = await this.branchesRepository.findByPublicId(
           branchPublicId,
           organization.id,
@@ -268,6 +310,42 @@ export class BranchesService {
         return BranchesSerializer.one(branch!);
       },
     });
+  }
+
+  /**
+   * The branch as it stands once this save holds its row (LS9) — a booking or another save made
+   * meanwhile is waited for, then read.
+   */
+  private async holdForSave({
+    organizationId,
+    branch,
+  }: {
+    organizationId: number;
+    branch: { id: number; public_id: string };
+  }) {
+    await this.branchesRepository.lockForSave(branch.id, organizationId);
+    const held = await this.branchesRepository.findByPublicId(branch.public_id, organizationId);
+    if (!held) throw new NotFoundError('Branch');
+    return held;
+  }
+
+  /** LS5, LS6: a branch with visits still to come does not close — a 409 with the number. */
+  private async assertNoComingVisits({
+    organizationId,
+    branch,
+  }: {
+    organizationId: number;
+    branch: { id: number; name: string };
+  }): Promise<void> {
+    const count = await this.appointmentsRepository.countComingAtBranch({
+      organizationId,
+      branchId: branch.id,
+    });
+    if (count === 0) return;
+    throw new ConflictError('errors:branchHasComingVisits', {
+      name: branch.name,
+      count,
+    }).withReason('branch_has_coming_visits');
   }
 
   /**

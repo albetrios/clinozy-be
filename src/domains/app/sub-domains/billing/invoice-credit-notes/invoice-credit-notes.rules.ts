@@ -6,9 +6,10 @@ import {
   PAYMENT_KIND,
 } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
 import {
-  type PaymentSplit,
+  assertMoneyBranch,
   recordPayment,
   splitsToColumns,
+  type PaymentSplit,
 } from '@/domains/app/sub-domains/billing/payments/payments.ledger.js';
 import { PaymentsRepository } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
 import { ConflictError } from '@/shared/errors/index.js';
@@ -65,7 +66,8 @@ export async function assertCreditNoteRefundable(options: {
  * caller's `give` pending credit.
  *
  * @remarks
- * - **Failure modes:** `ConflictError` `more_than_paid`, `day_closed`.
+ * - **Failure modes:** `ValidationError` on `branch_id` ({@link assertMoneyBranch}); `ConflictError`
+ *   `more_than_paid`, `day_closed`.
  */
 export async function recordCreditNote(options: {
   context: BaseRecordWriteContext;
@@ -77,6 +79,8 @@ export async function recordCreditNote(options: {
   note: string | null;
 }): Promise<BaseRecordRow> {
   const { context, invoice } = options;
+  // Before the note is written: store credit moves no payment, which would have refused it.
+  await assertMoneyBranch({ branchId: invoice.branch_id as number, context });
   await assertCreditNoteRefundable({ invoice, amount: options.amount });
   const creditNote = await creditNotesRepository.insert({
     organization_id: context.organizationId,
