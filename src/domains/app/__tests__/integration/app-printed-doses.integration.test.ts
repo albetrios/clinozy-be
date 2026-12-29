@@ -215,6 +215,47 @@ describe('App — printed doses, dates and days', () => {
       expect(await noticesOf('front_desk', id)).toHaveLength(1);
     });
 
+    it('handing over a lead’s task tells the new owner too, and keeps the old one involved', async () => {
+      const id = await lead('Sana');
+      const [found] = await operatorQuery<{ contact_id: string }[]>`
+        SELECT c.public_id AS contact_id FROM app.leads l JOIN app.contacts c ON c.id = l.contact_id
+        WHERE l.public_id = ${id}`;
+      await flow.as('owner').expect(200, 'a task of the lead', 'POST', '/app/tasks', {
+        title: 'Call Sana',
+        due_at: new Date(Date.now() + 3_600_000).toISOString(),
+        owner_membership_id: memberOf('owner'),
+        contact_id: found?.contact_id,
+        lead_id: id,
+      });
+      const task = flow.last('.data.id');
+      await flow.expect(200, 'hand it over', 'POST', `/app/tasks/${task}/reassign`, {
+        owner_membership_id: memberOf('counsellor'),
+      });
+      expect(await noticesOf('counsellor', id)).toHaveLength(1);
+      await flow.expect(200, 'the lead', 'GET', `/app/leads/${id}`);
+      flow.expectValue('the new owner', '.data.owner_membership_id', memberOf('counsellor'));
+      flow.expectValue(
+        'the old owner stays involved',
+        '.data.involved_membership_ids[0]',
+        memberOf('owner'),
+      );
+    });
+
+    it('a member who does not work at the lead’s branch is not told a name they may not read', async () => {
+      const id = await lead('Hidden');
+      await flow.as('owner').expect(200, 'another branch', 'PATCH', `/app/leads/${id}`, {
+        branch_id: fixture.branches.adajan,
+      });
+      expect((await assign('owner', id, memberOf('counsellor'))).status).toBe(200);
+      await new AppFlow(app, fixture)
+        .as('counsellor')
+        .expect(404, 'the lead', 'GET', `/app/leads/${id}`);
+      expect(await noticesOf('counsellor', id)).toHaveLength(0);
+      // An admin reads every branch.
+      expect((await assign('owner', id, memberOf('admin'))).status).toBe(200);
+      expect(await noticesOf('admin', id)).toHaveLength(1);
+    });
+
     it('a member who may not open leads gets no notice, and the lead is still given', async () => {
       const id = await lead('Isha');
       await operatorQuery`

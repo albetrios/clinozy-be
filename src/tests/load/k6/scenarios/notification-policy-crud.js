@@ -14,6 +14,8 @@ const NOTIFICATION_TYPES = [
   'billing.payment_succeeded',
   'billing.payment_failed',
   'membership.invite_accepted',
+  'membership.invite_declined',
+  'lead.assigned',
   'subscription.updated',
   'webhook.delivery_failed',
 ];

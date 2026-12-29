@@ -15,3 +15,5 @@ long-term option, and count this as the go for every approval and review. Every 
 | **PD6** — 46: who is told | every new owner · one who can act on it | **An active member who may read leads,** on a new lead made for them too; never the person who assigned it, a claim or a restore | 2026-12-29 | standing answer | RED |
 | **PD7** — 46: the same moment | a unique key · the row lock that is there | **The lock:** a `PATCH` holds the lead, so the second write compares with the first one's owner | 2026-12-29 | standing answer | RED |
 | **PD8** — Route review and plan approval | — | Final and approved | 2026-12-29 | the user (standing go) | RED |
+| **PD9** — A lead given away through its task (review) | leave · the same step | **The same step** as an assignment of the lead: the replaced owner stays involved, the new one is told. Every route that changes the owner now runs it | 2026-12-29 | standing answer | SCOPE |
+| **PD10** — A new owner who does not read the lead's branch (review) | tell them · not | **Not told:** the notice names a person and its link would open nothing. The lead is still given, as before | 2026-12-29 | standing answer | SCOPE |

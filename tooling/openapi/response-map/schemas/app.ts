@@ -75,7 +75,6 @@ export const branchContactSchema = {
     phone: { type: 'string' },
     gst_number: { type: 'string', nullable: true },
   },
-  required: ['id', 'phone', 'gst_number'],
 };
 
 export const branchContactExample = {

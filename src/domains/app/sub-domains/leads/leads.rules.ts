@@ -12,6 +12,7 @@ import type {
 import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
 import { contactAwaitsReply } from '@/domains/app/sub-domains/contacts/contacts.serializer.js';
 import { ContactMembersRepository } from '@/domains/app/sub-domains/contacts/contact-members/contact-members.repository.js';
+import { TasksRepository } from '@/domains/app/sub-domains/tasks/tasks.repository.js';
 import { ConflictError, ForbiddenError } from '@/shared/errors/index.js';
 import { toInstant } from '@/shared/utils/validation/record-fields.util.js';
 import {
@@ -26,6 +27,8 @@ import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { serverDate, serverNow } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const contactsRepository = new ContactsRepository();
+const contactMembersRepository = new ContactMembersRepository();
+const tasksRepository = new TasksRepository();
 
 /** Whether a status is an open one (L6). */
 function isOpen(status: unknown): boolean {
@@ -225,9 +228,44 @@ async function decorateLeads({
   }
 }
 
+/** The owner is not also involved, the owner it replaced stays involved, both handle the contact. */
+async function settleTeam({
+  repository,
+  row,
+  before,
+  context,
+}: {
+  repository: LeadsRepository;
+  row: BaseRecordRow;
+  before: BaseRecordRow | undefined;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const owner = row.owner_membership_id as number | null;
+  const previous = (before?.owner_membership_id as number | null | undefined) ?? null;
+  if (previous !== null && previous !== owner) {
+    await repository.addInvolvedMemberships({
+      organizationId: context.organizationId,
+      leadId: row.id,
+      membershipIds: [previous],
+      userId: context.userId,
+    });
+  }
+  if (owner !== null) {
+    await repository.removeInvolvedMembership({ leadId: row.id, membershipId: owner });
+  }
+  const involved = await repository.listInvolvedMembershipIds(row.id);
+  await contactMembersRepository.addForContact({
+    organizationId: context.organizationId,
+    contactId: row.contact_id as number,
+    membershipIds: owner === null ? involved : [owner, ...involved],
+    userId: context.userId,
+  });
+}
+
 /**
- * Tells a member that a lead was given to them: a new owner — on create or `PATCH` — other than the
- * caller, who is active and may open leads. It never fails the write it follows.
+ * Tells a member that a lead was given to them: a new owner other than the caller, who is active
+ * and may open this lead — it names a person, so its permission and its branch both count. It never
+ * fails the write it follows.
  */
 async function tellNewOwner({
   row,
@@ -250,6 +288,15 @@ async function tellNewOwner({
         permissionCode: APP_PERMISSIONS.LEAD_READ,
       });
       if (notice === null || notice.recipientUserId === context.userId) return;
+      const branchId = row.branch_id as number | null;
+      const readsBranch =
+        branchId === null ||
+        (await tasksRepository.membershipReadsBranch({
+          organizationId: context.organizationId,
+          membershipId: owner,
+          branchId,
+        }));
+      if (!readsBranch) return;
       const contact = await contactsRepository.findById(row.contact_id as number);
       await eventBus.emit(
         buildDomainEvent({
@@ -270,6 +317,20 @@ async function tellNewOwner({
   } catch (error) {
     logger.error({ err: error, leadPublicId: row.public_id }, 'app.lead.assigned.notify_failed');
   }
+}
+
+/**
+ * What follows every change of a lead's owner, whichever route made it: the team is settled (the
+ * replaced owner stays involved, L9) and the new owner is told ({@link LEAD_EVENT}).
+ */
+export async function followLeadOwner(change: {
+  repository: LeadsRepository;
+  row: BaseRecordRow;
+  before: BaseRecordRow | undefined;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  await settleTeam(change);
+  await tellNewOwner(change);
 }
 
 /**
@@ -297,8 +358,6 @@ async function tellNewOwner({
  *   `lead_not_yours`.
  */
 export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
-  const contactMembersRepository = new ContactMembersRepository();
-
   /** Refuses a second open lead for the contact, naming the one it has (L6). */
   const assertNoOtherOpenLead = async ({
     contactId,
@@ -315,38 +374,6 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
       lead_number: open.lead_number,
       lead_id: open.public_id,
     }).withReason('lead_open_exists');
-  };
-
-  /** The owner is not also involved, the owner it replaced stays involved, both handle the contact. */
-  const settleTeam = async ({
-    row,
-    before,
-    context,
-  }: {
-    row: BaseRecordRow;
-    before: BaseRecordRow | undefined;
-    context: BaseRecordWriteContext;
-  }): Promise<void> => {
-    const owner = row.owner_membership_id as number | null;
-    const previous = (before?.owner_membership_id as number | null | undefined) ?? null;
-    if (previous !== null && previous !== owner) {
-      await repository.addInvolvedMemberships({
-        organizationId: context.organizationId,
-        leadId: row.id,
-        membershipIds: [previous],
-        userId: context.userId,
-      });
-    }
-    if (owner !== null) {
-      await repository.removeInvolvedMembership({ leadId: row.id, membershipId: owner });
-    }
-    const involved = await repository.listInvolvedMembershipIds(row.id);
-    await contactMembersRepository.addForContact({
-      organizationId: context.organizationId,
-      contactId: row.contact_id as number,
-      membershipIds: owner === null ? involved : [owner, ...involved],
-      userId: context.userId,
-    });
   };
 
   return {
@@ -405,8 +432,9 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
     },
     afterWrite: async (row, change, context) => {
       if (change.kind === 'delete') return;
-      await settleTeam({ row, before: change.before, context });
-      if (change.kind !== 'restore') await tellNewOwner({ row, before: change.before, context });
+      const written = { repository, row, before: change.before, context };
+      if (change.kind === 'restore') await settleTeam(written);
+      else await followLeadOwner(written);
       const statusSet =
         change.kind === 'create' ||
         change.kind === 'restore' ||

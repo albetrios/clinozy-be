@@ -43,7 +43,7 @@ const REAUTH = (__ENV.REAUTH || 'false') === 'true'; // re-login on 401 (off for
 const WRITE_EVERY = Number(__ENV.WRITE_EVERY || '1'); // run write phases every Nth iteration (read-dominant when >1)
 
 // Notification vocabulary — mirrors src/shared/constants/notification.constants.ts, a strict enum
-// since #964 (free-form types are 422'd). Each VU takes a distinct (type, channel) pair from the 9x4
+// since #964 (free-form types are 422'd). Each VU takes a distinct (type, channel) pair from the 11x4
 // grid so concurrent policy creates rarely collide on the unique (notification_type, channel) key;
 // phasePolicy's create->delete lifecycle frees the pair each iteration.
 const NOTIFICATION_TYPES = [
@@ -54,6 +54,8 @@ const NOTIFICATION_TYPES = [
   'billing.payment_succeeded',
   'billing.payment_failed',
   'membership.invite_accepted',
+  'membership.invite_declined',
+  'lead.assigned',
   'subscription.updated',
   'webhook.delivery_failed',
 ];
