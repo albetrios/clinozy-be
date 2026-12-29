@@ -1,3 +1,4 @@
+import { assertMoneyBranch } from '@/domains/app/sub-domains/billing/payments/payments.ledger.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
 import {
@@ -515,11 +516,14 @@ export function createMedicalSalesRules(repository: MedicalSalesRepository): Bas
   return {
     prepareCreate: (values, context) => prepareSale({ values, context }),
     prepareRemove: async (existing, context) => {
+      await assertMoneyBranch({ branchId: existing.branch_id as number, context });
       await assertVoidable({ repository, sale: existing });
       await moveSaleStock({ repository, sale: existing, sign: 1, context });
     },
-    prepareRestore: (deleted, context) =>
-      moveSaleStock({ repository, sale: deleted, sign: -1, context }),
+    prepareRestore: async (deleted, context) => {
+      await assertMoneyBranch({ branchId: deleted.branch_id as number, context });
+      await moveSaleStock({ repository, sale: deleted, sign: -1, context });
+    },
     actions: { returns: returnSale },
     decorate: (outputs, context) => decorateSales({ repository, outputs, context }),
     collectionViews: { dues: (collection) => listDues({ repository, collection }) },

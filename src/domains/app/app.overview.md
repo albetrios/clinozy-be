@@ -19,7 +19,9 @@ as the launch's ROUTE builds them.
   management routes by the resource's codes.
 - What a member reads follows where they work, open or closed; what they create or move goes to an
   open branch — `listVisibleBranchIds`, with `openOnly` for a write or a pick
-  (fix-lane-seven-edge-cases LS7, LS8). Money is taken or given at an open branch only.
+  (fix-lane-seven-edge-cases LS7, LS8); a task about a record goes where the record is. Money at a
+  closed branch — its bills, payments, returns, reopened days — is read, not changed, without
+  `branch:read` (LS20).
 - A person's branches are `app.branch_members` rows on their membership (D9) — an ended
   membership's rows stay but drop out of every list (D57); a restore brings them back.
 - Every write (POST / PUT / PATCH / DELETE) passes one guard registered on the routes plugin

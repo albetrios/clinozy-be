@@ -323,7 +323,7 @@ export class BranchesService {
     organizationId: number;
     branch: { id: number; public_id: string };
   }) {
-    await this.branchesRepository.lockForSave(branch.id);
+    await this.branchesRepository.lockForSave(branch.id, organizationId);
     const held = await this.branchesRepository.findByPublicId(branch.public_id, organizationId);
     if (!held) throw new NotFoundError('Branch');
     return held;

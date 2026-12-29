@@ -569,6 +569,16 @@ export function createTasksRules(repository: TasksRepository): BaseRecordRules {
       }
     },
     actions: { resolve: resolveTask, reassign: reassignTask },
+    // A resolve writes a follow-up that points at the visit; a move locks the visit, then its tasks.
+    holdBeforeAction: (options) => repository.holdAppointmentOf(options),
+    afterWrite: async (row, change) => {
+      if (change.kind !== 'restore' || typeof row.appointment_id !== 'number') return;
+      const branchId = await repository.placeAtAppointment({
+        id: row.id,
+        appointmentId: row.appointment_id,
+      });
+      if (branchId !== null) row.branch_id = branchId;
+    },
     decorate: (outputs, context) => decorateTasks({ outputs, repository, context }),
   };
 }

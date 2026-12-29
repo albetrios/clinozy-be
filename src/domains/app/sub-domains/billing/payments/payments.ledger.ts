@@ -105,6 +105,21 @@ export async function canWriteInBranch(options: {
 }
 
 /**
+ * LS8, LS20: money moves at a branch the caller may write in — a bill or a payment of their closed
+ * branch is theirs to read, not to take, give, change or put back money on: a 400 on `branch_id`.
+ */
+export async function assertMoneyBranch(options: {
+  branchId: number;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  if (await canWriteInBranch(options)) return;
+  throw fieldValidationError({
+    field: 'branch_id',
+    messageKey: 'errors:validation.branchNotYours',
+  });
+}
+
+/**
  * B4, D9: the branch money moves at — live here and, without `branch:read`, one of the caller's
  * (as on `POST /payments`); a 400 on `field` otherwise. A stock purchase's "Paid" (S11), paying a
  * supplier (MD10), settling a pending credit with money (B24).
@@ -466,9 +481,7 @@ export async function writePaymentActivity(options: {
  * purchase's "Paid" (S11, MD7): the day lock, the row, what it points at, the activity entry.
  *
  * @remarks
- * - **Failure modes:** `ValidationError` on `branch_id` at a branch the caller may not write in — a
- *   bill or payment of their closed branch is theirs to read, not to take or give money on (LS8);
- *   `ConflictError` `day_closed`, `more_than_due`, `more_than_paid`, `credit_closed`.
+ * - **Failure modes:** `ValidationError` on `branch_id` ({@link assertMoneyBranch}); `ConflictError` `day_closed`, `more_than_due`, `more_than_paid`, `credit_closed`.
  */
 export async function recordPayment(options: {
   context: BaseRecordWriteContext;
@@ -476,12 +489,7 @@ export async function recordPayment(options: {
   reversed?: BaseRecordRow;
 }): Promise<BaseRecordRow> {
   const { context, values } = options;
-  if (!(await canWriteInBranch({ branchId: values.branch_id, context }))) {
-    throw fieldValidationError({
-      field: 'branch_id',
-      messageKey: 'errors:validation.branchNotYours',
-    });
-  }
+  await assertMoneyBranch({ branchId: values.branch_id, context });
   await assertPaymentDayOpen({ context, branchId: values.branch_id, paidAt: values.paid_at });
   const row = await paymentsRepository.insert({
     ...values,

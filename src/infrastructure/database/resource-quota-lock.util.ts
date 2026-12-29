@@ -61,6 +61,11 @@ export const RESOURCE_QUOTA_LOCK_NAMESPACE = {
    * `TaskRulesRepository.lockRun`.
    */
   TASK_RULES_RUN: 0x54_52_55_4e,
+  /**
+   * Per-branch team replace, keyed by branch id. ASCII `BTEA`. Two saves of one branch's team take
+   * turns: neither would see the members the other adds, and the branch would keep both teams.
+   */
+  BRANCH_TEAM: 0x42_54_45_41,
 } as const;
 
 /**

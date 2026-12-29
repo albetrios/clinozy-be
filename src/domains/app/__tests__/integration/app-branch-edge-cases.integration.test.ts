@@ -134,6 +134,33 @@ describe('App — branch edge cases (fix-lane-seven-edge-cases)', () => {
     return Number(row?.count);
   }
 
+  /**
+   * Sends calls that all need one row, one after the other, while the row is held — then lets them
+   * through: they meet in this order every time.
+   */
+  async function inOrder<Answer>(options: {
+    hold: { table: 'branches' | 'appointments'; id: string };
+    calls: readonly (() => Promise<Answer>)[];
+  }): Promise<Answer[]> {
+    const holder = await getOperatorPool().connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(
+        `SELECT 1 FROM app.${options.hold.table} WHERE public_id = $1 FOR NO KEY UPDATE`,
+        [options.hold.id],
+      );
+      const sent: Promise<Answer>[] = [];
+      for (const send of options.calls) {
+        sent.push(send());
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      await holder.query('COMMIT');
+      return await Promise.all(sent);
+    } finally {
+      holder.release();
+    }
+  }
+
   beforeAll(async () => {
     ({ app } = await createTestApp());
     await cleanupDatabase();
@@ -346,18 +373,40 @@ describe('App — branch edge cases (fix-lane-seven-edge-cases)', () => {
     }
   });
 
-  it('A-4: a filter saved while its branch closes never keeps it, and neither waits forever', async () => {
-    const branch = await openBranch('Filtered');
-    const choose = () => as('owner').call('PATCH', PREFERENCES, { branch_ids: [branch] });
-    expect((await choose()).status).toBe(200);
-    const [saved, closed] = await Promise.all([
-      choose(),
-      as('owner').call('PATCH', `/app/branches/${branch}`, { is_active: false }),
-    ]);
-    expect([saved.status, closed.status]).toEqual([200, 200]);
-    await owner.expect(200, 'reopen it', 'PATCH', `/app/branches/${branch}`, { is_active: true });
-    await owner.expect(200, 'the filter', 'GET', PREFERENCES);
-    owner.expectValue('gone', '.data.branch_ids | length', 0);
+  it('A-4: a filter saved while its branch closes never keeps it, whichever comes first', async () => {
+    for (const first of ['save', 'close'] as const) {
+      const branch = await openBranch(`Filtered ${first}`);
+      const send = {
+        save: () => as('front_desk').call('PATCH', PREFERENCES, { branch_ids: [branch] }),
+        close: () => as('owner').call('PATCH', `/app/branches/${branch}`, { is_active: false }),
+      };
+      const [answer] = await inOrder({
+        hold: { table: 'branches', id: branch },
+        calls: [send[first], send[first === 'save' ? 'close' : 'save']],
+      });
+      expect(answer?.status, first).toBe(200);
+      // Read behind the app: a reopen would clear the choice by itself.
+      const [row] = await operatorQuery<{ count: string }[]>`
+        SELECT count(*)::text AS count FROM app.membership_preference_branches p
+          JOIN app.branches b ON b.id = p.branch_id
+        WHERE b.public_id = ${branch}
+      `;
+      expect(Number(row?.count), first).toBe(0);
+    }
+  });
+
+  it('A-6: two saves of one team at once leave one of them, never both together', async () => {
+    const branch = await openBranch('Two teams', [frontDesk]);
+    const path = `/app/branches/${branch}`;
+    const answers = await inOrder({
+      hold: { table: 'branches', id: branch },
+      calls: [
+        () => as('owner').call('PATCH', path, { membership_ids: [doctor] }),
+        () => as('owner').call('PATCH', path, { membership_ids: [accountant] }),
+      ],
+    });
+    expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+    expect(await teamOf(branch)).toEqual([accountant]);
   });
 
   it('A-5: who works at a closed branch sees its records and moves or cancels its visits', async () => {
@@ -476,6 +525,25 @@ describe('App — branch edge cases (fix-lane-seven-edge-cases)', () => {
     books.expectValue('refund: field', FIELDS, 'branch_id');
     await books.expect(200, 'no note either', 'GET', creditNotes);
     books.expectValue('none', '.data | length', 0);
+    // Nor does the money already there change, leave or come back (LS20).
+    const paid = `/app/payments/${payment}`;
+    const more = { splits: [{ mode: 'cash', amount: 700 }] };
+    const refusals = [
+      [desk, 'more on a receipt', 'PATCH', paid, more],
+      [desk, 'more on a bill', 'PATCH', `/app/invoices/${invoice}`, { items: bill(branch).items }],
+      [books, 'a receipt taken out', 'DELETE', `${paid}?reason=mistake`, undefined],
+    ] as const;
+    for (const [who, label, method, path, body] of refusals) {
+      await who.expect(400, label, method, path, body);
+      who.expectValue(`${label}: field`, FIELDS, 'branch_id');
+    }
+    await owner.expect(200, 'every branch’s reader corrects it', 'PATCH', paid, {
+      splits: [{ mode: 'cash', amount: 150 }],
+    });
+    await owner.expect(204, 'and takes it out', 'DELETE', `${paid}?reason=mistake`);
+    await books.expect(400, 'a receipt put back', 'POST', `${paid}/restore`);
+    books.expectValue('put back: field', FIELDS, 'branch_id');
+    await owner.expect(200, 'the owner puts it back', 'POST', `${paid}/restore`);
     await owner.expect(200, 'every branch’s reader may', 'POST', creditNotes, refund);
   });
 
@@ -561,6 +629,64 @@ describe('App — branch edge cases (fix-lane-seven-edge-cases)', () => {
     await owner.expect(200, 'its done task', 'GET', `/app/tasks/${doneTask}`);
     owner.expectValue('stays where it was done', '.data.branch_id', from);
     await close(from);
+  });
+
+  it('LS18: a moved visit’s task leaves an owner who does not work there, and a restored one follows', async () => {
+    const [from, to] = [await openBranch('Task from'), await openBranch('Task to', [doctor])];
+    const visit = await book(from);
+    const task = async (label: string, member: string) => {
+      await owner.expect(200, label, 'POST', '/app/tasks', {
+        title: label,
+        due_at: `${calendarDay(fixture, 1)}T05:00:00.000Z`,
+        owner_membership_id: member,
+        appointment_id: visit,
+      });
+      return owner.last('.data.id');
+    };
+    const [desk, kept, removed] = [
+      await task('The desk’s', frontDesk),
+      await task('The doctor’s', doctor),
+      await task('Taken back', doctor),
+    ];
+    await owner.expect(204, 'remove one', 'DELETE', `/app/tasks/${removed}?reason=mistake`);
+    await owner.expect(200, 'the move', 'PATCH', `/app/appointments/${visit}`, { branch_id: to });
+    await owner.expect(200, 'put it back', 'POST', `/app/tasks/${removed}/restore`);
+
+    const OWNER =
+      '[.data.branch_id, .data.owner_membership_id, .data.owner_role] | map(tostring) | join(",")';
+    for (const [id, holder] of [
+      [desk, 'null,front_desk'],
+      [kept, `${doctor},null`],
+      [removed, `${doctor},null`],
+    ] as const) {
+      await owner.expect(200, 'the task', 'GET', `/app/tasks/${id}`);
+      owner.expectValue('where, and whose', OWNER, `${to},${holder}`);
+    }
+  });
+
+  it('LS18: a visit moved while its task is resolved — neither is refused', async () => {
+    const [from, to] = [await openBranch('Busy from'), await openBranch('Busy to')];
+    const visit = await book(from);
+    const due_at = `${calendarDay(fixture, 1)}T05:00:00.000Z`;
+    await owner.expect(200, 'a task', 'POST', '/app/tasks', {
+      title: 'Call first',
+      due_at,
+      owner_role: 'front_desk',
+      appointment_id: visit,
+    });
+    const path = `/app/tasks/${owner.last('.data.id')}/resolve`;
+    const answers = await inOrder({
+      hold: { table: 'appointments', id: visit },
+      calls: [
+        () => as('owner').call('PATCH', `/app/appointments/${visit}`, { branch_id: to }),
+        () =>
+          as('owner').call('POST', path, {
+            outcome: 'done',
+            next: { title: 'Again', due_at, owner_role: 'front_desk' },
+          }),
+      ],
+    });
+    expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
   });
 
   it('A-6: a refused save leaves the team, the defaults and every field as they were', async () => {

@@ -21,7 +21,7 @@ import {
   PAYMENT_KIND,
 } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
 import {
-  canWriteInBranch,
+  assertMoneyBranch,
   recordPayment,
   splitsToColumns,
   writeBillingActivity,
@@ -372,6 +372,7 @@ async function prepareInvoiceUpdate(options: {
   context: BaseRecordWriteContext;
 }): Promise<void> {
   const { values, existing, context } = options;
+  await assertMoneyBranch({ branchId: existing.branch_id as number, context });
   const { plan, patientId, contactChanges } = await planInvoiceChange(options);
   if (plan) Object.assign(values, plan.totals);
   const from = toText(existing.invoice_date);
@@ -490,12 +491,7 @@ async function previewInvoice(input: BaseRecordCollectionInput): Promise<Invoice
   const values: Record<string, unknown> = { ...parsed };
   refuseStoreSale(values);
   await input.resolveReferences(values);
-  if (!(await canWriteInBranch({ branchId: values.branch_id as number, context: input.context }))) {
-    throw fieldValidationError({
-      field: 'branch_id',
-      messageKey: 'errors:validation.branchNotYours',
-    });
-  }
+  await assertMoneyBranch({ branchId: values.branch_id as number, context: input.context });
   const { plan } = await planNewInvoice({ values, context: input.context, contactOptional: true });
   return previewOf({
     plan,
@@ -621,7 +617,8 @@ export function createInvoicesRules(repository: InvoicesRepository): BaseRecordR
     },
     prepareUpdate: (values, existing, context) =>
       prepareInvoiceUpdate({ repository, values, existing, context }),
-    prepareRemove: async (existing) => {
+    prepareRemove: async (existing, context) => {
+      await assertMoneyBranch({ branchId: existing.branch_id as number, context });
       await assertNotSaleInvoice({ repository, invoiceId: existing.id });
       if (
         (toAmount(existing.paid_amount) ?? 0) > 0 ||
@@ -633,7 +630,10 @@ export function createInvoicesRules(repository: InvoicesRepository): BaseRecordR
         throw new ConflictError('errors:invoiceOfferingInUse').withReason('offering_in_use');
       }
     },
-    prepareRestore: (deleted) => assertNotSaleInvoice({ repository, invoiceId: deleted.id }),
+    prepareRestore: async (deleted, context) => {
+      await assertMoneyBranch({ branchId: deleted.branch_id as number, context });
+      await assertNotSaleInvoice({ repository, invoiceId: deleted.id });
+    },
     afterWrite: (row, change, context) =>
       afterInvoiceWrite({ repository, row, kind: change.kind, context }),
     collectionViews: { preview: previewInvoice },

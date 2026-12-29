@@ -113,11 +113,11 @@ export class BranchesRepository {
    * - **Notes:** `FOR NO KEY UPDATE`, the lock the update itself takes — a bill or a lead that only
    *   points at the branch never waits for it.
    */
-  async lockForSave(id: number): Promise<void> {
+  async lockForSave(id: number, organization_id: number): Promise<void> {
     await getRequestDatabase()
       .select({ id: branches.id })
       .from(branches)
-      .where(eq(branches.id, id))
+      .where(and(eq(branches.id, id), inOrganization(organization_id)))
       .for('no key update');
   }
 
