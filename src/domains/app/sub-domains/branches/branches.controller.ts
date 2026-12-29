@@ -19,6 +19,12 @@ import { validateListBranchesQuery } from './branches.validator.js';
 
 type BranchParams = { Params: { branch_id: string } };
 
+/** How many members a save puts on the branch's team; null when it leaves the team alone. */
+function teamSizeOf(body: unknown): number | null {
+  if (body === null || typeof body !== 'object' || !('membership_ids' in body)) return null;
+  return Array.isArray(body.membership_ids) ? new Set(body.membership_ids).size : null;
+}
+
 /**
  * HTTP handlers for `/app/branches` — they coordinate (scope, ids, audit) and leave every rule
  * to {@link BranchesService}.
@@ -101,6 +107,21 @@ export function createBranchesController(service: BranchesService) {
           },
         },
       });
+      const teamSize = teamSizeOf(request.body);
+      // The team decides who reads the branch: its change is the event `PUT …/members` leaves.
+      if (teamSize !== null) {
+        await recordScopedAuditEvent({
+          request,
+          input: {
+            ...buildAuditActorFields(auth),
+            action: 'app.branch.members.replace',
+            resource_type: 'branch',
+            organizationPublicId: scope.organizationPublicId,
+            severity: 'WARNING',
+            metadata: { branch_public_id: branchId, membership_count: teamSize },
+          },
+        });
+      }
       return successResponse({ data, request_id: getRequestIdentifier(request) });
     },
   };

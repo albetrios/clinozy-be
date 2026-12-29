@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { runOrganizationScopedWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { runTaskRulesJob } from '@/domains/app/sub-domains/tasks/workers/task-rules.processor.js';
 import {
@@ -1404,6 +1405,60 @@ describe('Medical store — integration (routes-final §11)', () => {
     flow.as('accountant');
     await flow.expect(200, 'the accountant refunds the return', 'POST', returns, body);
     flow.expectValue('returned', '.data.status', 'returned');
+  });
+
+  it('a closed branch’s sale is not returned or voided by who works there (LS20)', async () => {
+    flow.as('owner');
+    const sell = async (payment?: Record<string, unknown>) => {
+      await flow.expect(200, 'sell one', 'POST', '/app/medical-sales', {
+        branch_id: vesu,
+        contact_id: bela,
+        items: [{ medicine_id: glycolac, quantity: 1 }],
+        ...(payment ? { payment } : {}),
+      });
+      return {
+        path: `/app/medical-sales/${flow.last('.data.id')}`,
+        line: flow.last('.data.items[0].invoice_item_id'),
+      };
+    };
+    const paid = await sell({ splits: [{ mode: 'cash', amount: 369 }] });
+    const unpaid = await sell();
+    const setOpen = (isOpen: boolean) =>
+      operatorQuery`UPDATE app.branches SET is_active = ${isOpen} WHERE public_id = ${vesu}`;
+    const items = [{ invoice_item_id: paid.line, quantity: 1 }];
+    await setOpen(false);
+    try {
+      flow.as('accountant');
+      // Store credit moves no payment, so the payment's own check would never see it.
+      for (const refund_mode of ['credit', 'cash']) {
+        const body = { items, reason: 'unused', refund_mode };
+        await flow.expect(400, `returned as ${refund_mode}`, 'POST', `${paid.path}/returns`, body);
+        flow.expectValue('why', '[.error.errors[].field] | join(",")', 'branch_id');
+      }
+      // Asked before anything about the sale: a return without a refund stops here too.
+      await flow.expect(400, 'an unpaid sale’s return', 'POST', `${unpaid.path}/returns`, {
+        items: [{ invoice_item_id: unpaid.line, quantity: 1 }],
+        reason: 'unused',
+        refund_mode: 'cash',
+      });
+      flow.expectValue('the branch first', '[.error.errors[].field] | join(",")', 'branch_id');
+      flow.as('owner');
+      await flow.expect(200, 'nothing was written', 'GET', paid.path);
+      flow.expectValue('no return', '.data.returns | length', 0);
+      await flow.expect(
+        204,
+        'every branch’s reader voids',
+        'DELETE',
+        `${unpaid.path}?reason=wrong_items`,
+      );
+      await flow.expect(200, 'and returns', 'POST', `${paid.path}/returns`, {
+        items,
+        reason: 'unused',
+        refund_mode: 'cash',
+      });
+    } finally {
+      await setOpen(true);
+    }
   });
 
   it('who owes on sales, the Created filter and the customer sort (MD25, MD27, MD30)', async () => {

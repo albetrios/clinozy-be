@@ -35,7 +35,7 @@ const BRANCH_NOT_VISIBLE_KEY = 'errors:validation.preferenceBranchNotVisible';
  * - **Algorithm:** inside the caller's `withAppDatabaseContext`, resolve the caller's own membership
  *   (403 for an API key); a read returns the row or the defaults before the first save; a save is
  *   one upsert on `membership_id`, then the branch filter is replaced when sent. Every answer
- *   lists only the branches the member can still see.
+ *   lists only the open branches the member can still see.
  * - **Failure modes:** `ForbiddenError('errors:ownMembershipRequired')`; `ValidationError` for a
  *   bad body or a branch the member can't see; `ConflictError` `record_changed` for a stale save.
  * - **Side effects:** the first save inserts the member's row; `branch_ids` rewrites
@@ -52,8 +52,8 @@ export class MembershipPreferencesService {
    * The caller's preferences, or the defaults (`id` null) before their first save.
    *
    * @remarks
-   * - **Algorithm:** one read of the caller's row and its branch filter — only the branches the
-   *   member can still see (a branch taken away since the save drops out, D9).
+   * - **Algorithm:** one read of the caller's row and its branch filter — only the open
+   *   branches the member can still see (one taken away or closed since the save drops out, D9, LS10).
    * - **Failure modes:** `ForbiddenError` without a membership.
    */
   async getMine({
@@ -89,7 +89,8 @@ export class MembershipPreferencesService {
    *
    * @remarks
    * - **Algorithm:** parse; check `expected_updated_at` against a saved row; resolve `branch_ids`
-   *   to branches the caller can see (every branch with `branch:read`, else their own); upsert the
+   *   to branches the caller can pick (every branch with `branch:read`, else their own open ones),
+   *   held so one that is closing is waited for; upsert the
    *   sent fields, `recent_picks` trimmed to the newest 3 per `room:field`; replace the branch
    *   filter when sent.
    * - **Failure modes:** `ValidationError` (`branch_ids` naming a branch they can't see);
@@ -166,7 +167,7 @@ export class MembershipPreferencesService {
     });
   }
 
-  /** The saved branch filter, without the branches the caller can no longer see (D9). */
+  /** The saved branch filter, without closed branches or those the caller can no longer see (D9, LS10). */
   private async visibleBranchFilter(options: {
     caller: CallerMembership;
     rowId: number;
@@ -176,6 +177,7 @@ export class MembershipPreferencesService {
     const visible = await listVisibleBranchIds({
       organizationId: options.caller.organizationId,
       userId: options.caller.userId,
+      openOnly: true,
     });
     return this.repository.listBranchPublicIds(options.rowId, visible);
   }
@@ -194,7 +196,7 @@ export class MembershipPreferencesService {
     });
   }
 
-  /** `brn_` ids → internal ids of branches the caller can see; any other is a 400 naming it. */
+  /** `brn_` ids → internal ids of branches the caller can pick; any other is a 400 naming it. */
   private async resolveVisibleBranchIds(options: {
     caller: CallerMembership;
     branchPublicIds: readonly string[];
@@ -203,6 +205,7 @@ export class MembershipPreferencesService {
     const resolved = await this.branchesRepository.findIdsByPublicIds(
       options.caller.organizationId,
       options.branchPublicIds,
+      { forShare: true },
     );
     const visible = options.allBranches
       ? undefined
@@ -210,6 +213,7 @@ export class MembershipPreferencesService {
           await listVisibleBranchIds({
             organizationId: options.caller.organizationId,
             userId: options.caller.userId,
+            openOnly: true,
           }),
         );
     const notVisible = options.branchPublicIds.filter((publicId) => {

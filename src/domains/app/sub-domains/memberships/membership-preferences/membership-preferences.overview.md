@@ -35,7 +35,12 @@ ROUTE #127) with its branch filter `app.membership_preference_branches`.
 - **One row per membership, upserted (U4):** `INSERT … ON CONFLICT (membership_id) DO UPDATE`, so
   two first saves at once both land.
 - **Branch filter:** `branch_ids` names branches the caller can see — every branch with
-  `branch:read`, otherwise their own (`app.branch_members`); empty = every branch. A read lists only the branches the member can still see — one taken away since the save drops out, and comes back if access returns.
+  `branch:read`, otherwise their own open ones (`app.branch_members`); empty = every branch. A read
+  lists only the open branches the member can still see — one taken away since the save drops out,
+  and comes back if access returns.
+- **A closed branch is never answered (fix-lane-seven-edge-cases LS10):** for any role; closing or
+  reopening a branch deletes it from every member's filter (`removeBranchFromEveryFilter`), so an
+  old choice never comes back by itself. A save holds the branches it names, so it waits for a close.
 - **Recent picks:** `room:field:value`, newest first; the server keeps the newest 3 per
   `room:field` and drops repeats.
 - **No soft delete:** the leave step deletes the row and its branch filter (K4,

@@ -36,6 +36,7 @@ import {
   applyInvoicePaid,
   applyPaymentEffects,
   applyPurchasePaid,
+  assertMoneyBranch,
   assertPaymentDayOpen,
   columnsToSplits,
   invoiceEffect,
@@ -559,7 +560,8 @@ async function attachLinkNumbers({
  *   is still its contact's. The reverse action undoes a settled payment (B21); while its reversal
  *   is live the payment is neither changed nor deleted. A page reads who recorded each row and the numbers of what it
  *   points at (D81).
- * - **Failure modes:** `ValidationError` on `splits`, `contact_id`, `invoice_id`, `payee_name`,
+ * - **Failure modes:** `ValidationError` on `branch_id` (a closed branch's payment, without
+ *   `branch:read` — LS20), `splits`, `contact_id`, `invoice_id`, `payee_name`,
  *   `expense_category`, `attachment_keys`; `ConflictError` `day_closed`, `more_than_due`,
  *   `more_than_paid`, `credit_closed`, `day_open`, `already_reversed`, `record_restore_conflict`.
  */
@@ -583,6 +585,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       });
     },
     prepareUpdate: async (values, existing, context) => {
+      await assertMoneyBranch({ branchId: existing.branch_id as number, context });
       await assertPaymentDayOpen({
         context,
         branchId: existing.branch_id as number,
@@ -608,6 +611,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       }
     },
     prepareRemove: async (existing, context) => {
+      await assertMoneyBranch({ branchId: existing.branch_id as number, context });
       await assertPaymentDayOpen({
         context,
         branchId: existing.branch_id as number,
@@ -618,6 +622,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       if (existing.kind === PAYMENT_KIND.REVERSAL) await assertInvoiceStillPayers(existing);
     },
     prepareRestore: async (deleted, context) => {
+      await assertMoneyBranch({ branchId: deleted.branch_id as number, context });
       await assertPaymentDayOpen({
         context,
         branchId: deleted.branch_id as number,
