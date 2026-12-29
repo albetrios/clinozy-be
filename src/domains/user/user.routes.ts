@@ -318,7 +318,7 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Replace notification preferences',
         description:
-          'Replaces all saved choices of the authenticated user: a type and channel left out goes back to its default. Answers every type and channel, as the GET does.',
+          'Replaces all saved choices of the authenticated user: a type and channel left out goes back to its default. A switch locked in the open organization keeps its saved choice, whatever the body says. Answers every type and channel, as the GET does.',
         tags: ['Notification Preferences'],
         body: PutNotificationPreferencesDto,
       },

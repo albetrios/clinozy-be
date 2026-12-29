@@ -23,3 +23,4 @@ never ask. Every row marked "standing answer" rests on it.
 | **LT14** — Rows in parallel | worktree lanes · one checkout | **One checkout for the server,** the website beside it in its own repository: rows 1 and 2 share the membership service | 2026-12-29 | Claude | AMBER |
 | **LT15** — Route review | confirm · change | **Confirmed, final (rev 1)** — 0 routes new, 0 removed; two answer fields and one reason added | 2026-12-29 | standing answer | RED |
 | **LT16** — Approval | approve · send back | **Approved** | 2026-12-29 | standing answer | RED |
+| **LT17** — Found while building the website: a save and a switch the clinic has locked | store what the body says · keep the stored choice | **Keep it,** whatever the body says or leaves out: the switch shows the clinic's decision, so a body that repeats it is not the person's choice (completes LT9) | 2026-12-29 | Claude (website side) | SCOPE |

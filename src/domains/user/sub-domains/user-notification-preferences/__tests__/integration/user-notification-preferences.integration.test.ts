@@ -247,6 +247,58 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
       ]);
     });
 
+    it('keeps the choice of a switch the organization mutes, for when the mute ends', async () => {
+      const user = await createTestUser();
+      const clinic = await createTestOrganization({ ownerUserId: user.id });
+      const token = await generateTestToken({
+        userId: user.public_id,
+        organizationPublicId: clinic.public_id,
+      });
+      const save = async (preferences: Record<string, unknown>[]) => {
+        const response = await injectAuthenticated(app, {
+          method: 'PUT',
+          url: testApiPath('/users/me/notification-preferences'),
+          token,
+          payload: { preferences },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+      };
+      const invite = {
+        notification_type: 'membership.invite_accepted',
+        channel: 'EMAIL',
+        is_enabled: true,
+      };
+      const other = {
+        notification_type: 'billing.payment_failed',
+        channel: 'EMAIL',
+        is_enabled: false,
+      };
+      await save([invite]);
+      const rule = await createTestNotificationPolicy({
+        organizationId: clinic.id,
+        notificationType: invite.notification_type,
+        channel: 'EMAIL',
+        defaultEnabled: false,
+      });
+      const muteUntil = (muted_until: Date | null) =>
+        getOperatorDatabase()
+          .update(organization_notification_policies)
+          .set({ muted_until })
+          .where(eq(organization_notification_policies.id, rule.id));
+      await muteUntil(new Date(Date.now() + 3_600_000));
+
+      // Left out, then sent back as it reads while muted: neither is the person's choice.
+      await save([other]);
+      await save([other, { ...invite, is_enabled: false }]);
+
+      await muteUntil(null);
+      expect(switchOf(await readSwitches(token), invite.notification_type, 'EMAIL')).toEqual({
+        ...invite,
+        is_saved: true,
+        is_locked: false,
+      });
+    });
+
     it('reads back the preference set written by PUT', async () => {
       const user = await createTestUser();
       const token = await generateTestToken({ userId: user.public_id });

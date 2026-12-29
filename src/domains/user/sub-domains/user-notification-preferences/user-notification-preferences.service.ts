@@ -1,6 +1,9 @@
 import { ConfigurationError, NotFoundError, ValidationError } from '@/shared/errors/index.js';
 import type { UserService } from '@/domains/user/user.service.js';
-import type { UserNotificationPreferencesRepository } from './user-notification-preferences.repository.js';
+import type {
+  PreferenceRow,
+  UserNotificationPreferencesRepository,
+} from './user-notification-preferences.repository.js';
 import { serializeUserNotificationPreferenceList } from './user-notification-preferences.serializer.js';
 import type {
   NotificationPreferenceOutput,
@@ -28,7 +31,8 @@ import {
  *   the notification dispatch reads the recipients' rows before each send
  *   (`auth.resolve_notification_choices_by_user_ids`).
  * - **Notes:** replace-all semantics intentionally deletes preferences not present in the request,
- *   so partial updates require sending the full set.
+ *   so partial updates require sending the full set. A switch locked in the open organization is the
+ *   exception: its stored choice is kept, whatever the body says or leaves out.
  */
 export class UserNotificationPreferencesService {
   constructor(
@@ -73,6 +77,32 @@ export class UserNotificationPreferencesService {
     return userId;
   }
 
+  /**
+   * The choices to store for a save: the ones asked for, except that a switch locked in the open
+   * organization keeps the stored choice, or stays without one. The person sees what the
+   * organization decided there, not their own choice, so neither naming the switch nor leaving it
+   * out says anything about it — the choice counts again when the lock goes.
+   */
+  private async withLockedChoicesKept(options: {
+    scope: UserPrincipalDatabaseScope;
+    userId: number;
+    asked: readonly PreferenceRow[];
+  }): Promise<PreferenceRow[]> {
+    const stored = await this.repository.listByUserId(options.userId);
+    const switches = await this.describeSwitches({ scope: options.scope, choices: stored });
+    const keyOf = (row: { notification_type: string; channel: string }) =>
+      `${row.notification_type} ${row.channel}`;
+    const locked = new Set(switches.filter((one) => one.is_locked).map(keyOf));
+    return [
+      ...stored.filter((row) => locked.has(keyOf(row))),
+      ...options.asked.filter((row) => !locked.has(keyOf(row))),
+    ].map(({ notification_type, channel, is_enabled }) => ({
+      notification_type,
+      channel,
+      is_enabled,
+    }));
+  }
+
   async get(scope: UserPrincipalDatabaseScope): Promise<NotificationPreferenceOutput[]> {
     const user_public_id = scope.userPublicId;
     const rows = await withAppDatabaseContext({
@@ -103,11 +133,7 @@ export class UserNotificationPreferencesService {
         const userId = await this.requireUserIdInContext(user_public_id);
         const saved = await this.repository.replaceAll(
           userId,
-          parsed.preferences.map((preference) => ({
-            notification_type: preference.notification_type,
-            channel: preference.channel,
-            is_enabled: preference.is_enabled,
-          })),
+          await this.withLockedChoicesKept({ scope, userId, asked: parsed.preferences }),
           userId,
         );
         return this.describeSwitches({ scope, choices: saved });
