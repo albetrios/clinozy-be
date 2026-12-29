@@ -58,7 +58,7 @@ Unchanged.
 
 ### 1.9 Errors
 
-No new error.
+One new reason: a 400 `sessions_already_taken_off` on `items/<n>` — `PATCH /invoices/{invoice_id}` and its preview (BF21).
 
 ### 1.10 Rules worth knowing
 

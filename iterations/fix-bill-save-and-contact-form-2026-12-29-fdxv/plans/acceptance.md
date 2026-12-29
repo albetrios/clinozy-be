@@ -15,5 +15,5 @@
 | A-11 A colleague saved the contact meanwhile: the typing stays, their other changes are brought in, and the next Done keeps both. | `BRIEF.md:45` |  |  |
 | A-12 "10 to 11 am only" is kept whole. Hindi, Gujarati, marks, one letter, over 40 letters and a thirteenth preference are refused with a message and stay in the box; Done does not save past a refused one. | `BRIEF.md:46` |  |  |
 | A-13 Every new text exists in the eleven languages, and the screens work at 375px and 1440px. | `BRIEF.md:47` |  |  |
-| A-14 A changed quantity moves the sessions one unit was sold with: a 6-session package cut to 1 and billed twice has 7; the preview says the same. | [BF17](decisions.md) |  |  |
+| A-14 A changed quantity moves the sessions one unit was sold with: a 6-session package cut to 1 and billed twice has 7; a unit taken away with fewer sessions left than it was sold with is refused, so lowering and raising gives no free session; the preview says the same. | [BF17, BF21](decisions.md) |  |  |
 | A-15 A bill deleted at the instant a session of its package is spent: one of the two is refused, and no used package is deleted. | [BF18](decisions.md) |  |  |
