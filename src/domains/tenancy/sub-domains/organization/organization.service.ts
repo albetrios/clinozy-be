@@ -331,6 +331,32 @@ export class OrganizationService {
   }
 
   /**
+   * Refuses a TEAM organization over the owner's cap, holding their ownership lock until the caller's
+   * unit of work ends, so two creates at once cannot both pass the same count (TEN-02 / audit-#8 /
+   * audit-R12). Personal organizations are exempt: only `type = 'TEAM'` is counted.
+   *
+   * @throws `NotFoundError('User')` when the owner's account deletion has started; `ConflictError` at
+   *   the cap.
+   */
+  private async assertMayOwnAnotherTeam(options: {
+    ownerUserId: number;
+    ownerUserPublicId: string;
+  }): Promise<void> {
+    const mayOwn = await this.holdForNewOwner({
+      userInternalId: options.ownerUserId,
+      userPublicId: options.ownerUserPublicId,
+    });
+    if (!mayOwn) throw new NotFoundError('User');
+    const ownedTeamCount = await this.repository.countActiveOwnedByUser(options.ownerUserId);
+    if (ownedTeamCount < env.MAX_TEAM_ORGANIZATIONS_PER_OWNER) return;
+    throw new ConflictError(
+      'errors:maxTeamOrganizationsReached',
+      { max: env.MAX_TEAM_ORGANIZATIONS_PER_OWNER },
+      `Maximum number of team organizations (${env.MAX_TEAM_ORGANIZATIONS_PER_OWNER}) reached for this account`,
+    );
+  }
+
+  /**
    * Holds the organization's row for a change of its owner, or for one that takes a member's access
    * away (suspend, remove, leave, an account deleted): call it before reading who the owner is. The
    * second of two such changes waits, then reads what the first left — so the owner is always an
@@ -701,26 +727,10 @@ export class OrganizationService {
       callback: async () => {
         const ownerId = await this.repository.resolveUserIdByPublicId(owner_user_public_id);
         if (ownerId === null) throw new NotFoundError('User');
-        // Anti-abuse: cap the number of TEAM organizations a single account may own (personal is
-        // exempt — countActiveOwnedByUser already counts only type='TEAM').
-        // TEN-02 / audit-#8 / audit-R12: serialize the count + insert with ONE per-owner
-        // transaction-scoped advisory lock (the canonical resource-quota lock; releases at COMMIT) so
-        // concurrent creates by the same owner cannot both pass the same count and overshoot the cap.
-        // Previously this path ALSO took a second, redundant lock from the parallel resource-cap-lock
-        // module (now removed) — either lock alone fully serializes, so the second was dead weight.
-        const mayOwn = await this.holdForNewOwner({
-          userInternalId: ownerId,
-          userPublicId: owner_user_public_id,
+        await this.assertMayOwnAnotherTeam({
+          ownerUserId: ownerId,
+          ownerUserPublicId: owner_user_public_id,
         });
-        if (!mayOwn) throw new NotFoundError('User');
-        const ownedTeamCount = await this.repository.countActiveOwnedByUser(ownerId);
-        if (ownedTeamCount >= env.MAX_TEAM_ORGANIZATIONS_PER_OWNER) {
-          throw new ConflictError(
-            'errors:maxTeamOrganizationsReached',
-            { max: env.MAX_TEAM_ORGANIZATIONS_PER_OWNER },
-            `Maximum number of team organizations (${env.MAX_TEAM_ORGANIZATIONS_PER_OWNER}) reached for this account`,
-          );
-        }
         // A chosen slug is checked and kept (a clash is 409); without one the slug is made from the
         // name and a clash moves on to a suffixed candidate. Only the caller's own organizations are
         // visible here (`organizations_user_discovery`), so the live-slug unique index is the real
