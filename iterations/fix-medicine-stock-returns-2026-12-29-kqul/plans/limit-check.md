@@ -1,7 +1,7 @@
 # fix-medicine-stock-returns-2026-12-29-kqul — limit check
 
 What could still go wrong after each fix, written before any code. Every line is fixed and tested, or was answered by the
-user ([MS4–MS6](decisions.md)).
+user ([MS4–MS6, MS18–MS20](decisions.md)).
 
 | Bug | Situation | What happens after the fix | Acceptance |
 | --- | --- | --- | --- |
@@ -29,3 +29,17 @@ user ([MS4–MS6](decisions.md)).
 | 10 | Units per pack changed after the credit | The credit keeps its own (MS12) | A-15 |
 | 10 | Exactly whole packs, or less than one pack | "3 packs", "4 loose" | A-15, A-16 |
 | all | Other roles and branches | No permission changes; the store is one per clinic; proven with a pharmacist and with a member who may not edit | A-14 |
+
+## Found by the reviews
+
+| Bug | Situation | What happens | Test |
+| --- | --- | --- | --- |
+| 6 | Half a paisa rounded differently by the form and the server: refused for ever | One rule on both sides | "tablets add up …", the form's own table |
+| 6, 7 | A whole order sent back in tablets | Exact (MS18) | the same |
+| 7 | A typed medicine whose line never came, or whose order was saved again | Its price is corrected too | A-9 |
+| 7 | The old release receives an extra, or returns stock, during the update | Completed (MS22) | "the previous release's writes …" |
+| 7 | An open old page | Told to update (MS20) | `minimum-version.policy.test.ts` |
+| 7 | Old extras of another medicine | Stay (MS19) | — |
+| 7, 8 | The GST percent changed before or after the switch | The same cost either way | the order drawer's tests |
+| 8 | An order with both kinds of GST | The line's own (MS21) | A-11 |
+| 9 | Two people receive the same medicines from two orders | Both go in (MS23) | "two orders … in opposite order", "one medicine into the same batches …" |

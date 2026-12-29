@@ -20,7 +20,7 @@ App total: **0 routes added, 0 removed**; no permission changes.
 
 ### 1.1 Decisions
 
-MS5–MS7, MS10, MS11, MS13, MS14 in [decisions.md](decisions.md).
+MS5–MS7, MS10, MS11, MS13, MS14, MS21–MS23 in [decisions.md](decisions.md).
 
 ### 1.2 Open questions
 
@@ -47,7 +47,7 @@ Unchanged.
 | Route | Field | Rule |
 | --- | --- | --- |
 | 3 | `expected_updated_at` | optional; the order's `updated_at` as read — another one is refused |
-| 3 | `items[].is_gst_inclusive` of a line without `id` | the order's unless sent: on top when every ordered line is, else inside |
+| 3 | `items[].is_gst_inclusive` of a line without `id` | unless sent: the first ordered line's of that medicine, else on top when every ordered line is, else inside |
 | 3 | `items[].gst_percent` of a line without `id` | the ordered line's of that medicine unless sent, else the medicine's |
 
 ### 1.9 Errors
@@ -80,7 +80,7 @@ None.
 
 ### 2.1 Decisions
 
-MS4, MS8, MS9, MS12.
+MS4, MS8, MS9, MS12, MS18.
 
 ### 2.2 Open questions
 
@@ -88,7 +88,7 @@ None.
 
 ### 2.3 Tables and relations
 
-`supplier_credits.units_per_pack integer NULL`, above 0 ([db-changes.md](db-changes.md) DB-1).
+`supplier_credits.units_per_pack smallint NULL` (1–1000) and `pack_rate numeric(12,2) NULL`, above 0 ([db-changes.md](db-changes.md) DB-1, DB-2).
 
 ### 2.4 Permissions · 2.5 Common to every route
 
@@ -122,7 +122,8 @@ A credit gains `units_per_pack` (number): `quantity` counts units, this many to 
 
 ### 2.10 Rules worth knowing
 
-- A batch rate of 0 counts as none.
+- A price that leaves the return at ₹0 counts as none.
+- The amount is the units' share of the pack's price, rounded once; `rate` is one unit's, for reading.
 
 ### 2.11 Code changes
 

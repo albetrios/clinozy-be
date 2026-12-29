@@ -36,13 +36,13 @@
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bug 7: a rate is the cost with GST (BC1) | feature | — | `/be-build-requirement` | A-5, A-7, A-8 | Claude | open |
-| 2 | Bug 7: old rates, the old release (BC2) | feature | 1 | `be-db-migration-maintainer` | A-9 | Claude | open |
-| 3 | Bug 8: an extra line's GST (BC3) | feature | 1 | `/be-build-requirement` | A-10, A-11 | Claude | open |
-| 4 | Bug 9: a changed order (BC4) | feature | — | `/be-build-requirement`, `be-i18n-message-guard` | A-12, A-14 | Claude | open |
-| 5 | Bug 10: units per pack on a credit (BC6) | table | 2 | `be-schema-generator`, `/be-schema-complete` | A-15 | Claude | open |
-| 6 | Bug 6: the price of a return (BC5) | feature | 1, 5 | `/be-build-requirement` | A-1 – A-4 | Claude | open |
-| 7 | Reviews, gates, the running app | flow | 1–6 | `be-kickoff-iteration` › Close | A-1 – A-16 | Claude | open |
+| 1 | Bug 7: a rate is the cost with GST (BC1) | feature | — | `/be-build-requirement` | A-5, A-7, A-8 | Claude | done |
+| 2 | Bug 7: old rates, the old release (BC2) | feature | 1 | `be-db-migration-maintainer` | A-9 | Claude | done |
+| 3 | Bug 8: an extra line's GST (BC3) | feature | 1 | `/be-build-requirement` | A-10, A-11 | Claude | done |
+| 4 | Bug 9: a changed order (BC4) | feature | — | `/be-build-requirement`, `be-i18n-message-guard` | A-12, A-14 | Claude | done |
+| 5 | Bug 10: units per pack on a credit (BC6) | table | 2 | `be-schema-generator`, `/be-schema-complete` | A-15 | Claude | done |
+| 6 | Bug 6: the price of a return (BC5) | feature | 1, 5 | `/be-build-requirement` | A-1 – A-4 | Claude | done |
+| 7 | Reviews, gates, the running app | flow | 1–6 | `be-kickoff-iteration` › Close | A-1 – A-16 | Claude | done |
 
 ## 6. Requirements index
 

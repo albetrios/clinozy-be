@@ -24,3 +24,9 @@ found while planning were asked together (MS4–MS6).
 | MS15 | Where new texts come from | one person for all iterations / here | Here, in all eleven languages: the bugs cannot be finished without them | 2026-12-29 | as iteration 1 | AMBER |
 | MS16 | Route review | — | Final: medicines, suppliers and purchase orders | 2026-12-29 | the user's go | RED |
 | MS17 | Approval | — | Approved | 2026-12-29 | the user's go | RED |
+| MS18 | A whole order sent back in tablets: one tablet's rounded rate × the tablets, or exact (6, 7) | accept half a paisa a tablet / exact | Exact: the units' share of the pack's price, rounded once; the credit keeps the pack's price | 2026-12-29 | the user, asked after the review | RED |
+| MS19 | Old extras of another medicine saved as GST inside on a "GST on top" order (7) | leave / add the GST | Leave: nothing stored proves which was meant | 2026-12-29 | the user, asked after the review | RED |
+| MS20 | Open old pages after the update: the supplier's price now has its GST (7) | must-have update / normal | A must-have update: the website's minimum version is its next release | 2026-12-29 | the user, asked after the review | RED |
+| MS21 | An order with GST inside on one line and on top on another (8) | the order's choice / the line's | An extra of an ordered medicine takes that line's own GST; the first line wins | 2026-12-29 | review finding | SCOPE |
+| MS22 | How the old release's writes are told apart (7) | by their shape / this release says so | This release marks its own transactions; the trigger completes the others, extras included | 2026-12-29 | review finding | SCOPE |
+| MS23 | Two receipts of the same medicines at once (9) | the database refuses one / they wait for each other | A receipt first locks its medicines' batches, then the medicines, in one order: the second waits and both go in | 2026-12-29 | review finding | SCOPE |
