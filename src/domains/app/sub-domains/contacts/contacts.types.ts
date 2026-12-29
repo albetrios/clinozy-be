@@ -51,6 +51,9 @@ export interface ContactOutput {
   member_membership_ids: string[];
   patient_id: string | null;
   patient_number: number | null;
+  /** `pat_…` — the deleted file last removed, when the person has no live one: "Reopen file". */
+  removed_patient_id: string | null;
+  removed_patient_number: number | null;
   open_lead_id: string | null;
   open_lead_status: string | null;
   last_visit_on: string | null;

@@ -2,6 +2,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { BaseRecordRepository } from '@/domains/app/base-record.repository.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { patients } from '@/domains/app/sub-domains/patients/patients.schema.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { PATIENT_TREATMENT_STATUS } from './patient-treatments.constants.js';
 import { patient_treatments } from './patient-treatments.schema.js';
@@ -19,13 +20,14 @@ function performedDay(organizationId: number) {
  * @remarks
  * - **Algorithm:** `q` on the name; sorts `performed_at` (newest first) and `created_at`; derived
  *   filters `is_billed` (TR13 — the not-billed index) and the performed days, read in the
- *   organization's time zone, both ends inclusive.
+ *   organization's time zone, both ends inclusive. A deleted patient's leave every list with the file.
  */
 export class PatientTreatmentsRepository extends BaseRecordRepository {
   constructor() {
     super({
       table: patient_treatments,
       entity: 'patientTreatment',
+      listedWith: { column: 'patient_id', table: patients },
       searchColumns: ['name'],
       sortColumns: { created_at: 'created_at', performed_at: 'created_at' },
       derivedFilters: {
@@ -53,8 +55,25 @@ export class PatientTreatmentsRepository extends BaseRecordRepository {
   }
 
   /**
-   * TR13, B28: bills a done, unbilled session to a patient offering — its number becomes the
-   * offering's count; false when it was billed or reversed meanwhile.
+   * TR7: the number of the session that takes a bought offering's use to `count` — the count itself,
+   * else (a session in the middle was reversed) the lowest number no live session of it has. The
+   * caller has just counted the use, which holds the offering's row until its write commits.
+   */
+  async freeSessionNumber(options: { patientOfferingId: number; count: number }): Promise<number> {
+    const rows = await getRequestDatabase()
+      .select({ session_number: patient_treatments.session_number })
+      .from(patient_treatments)
+      .where(eq(patient_treatments.patient_offering_id, options.patientOfferingId));
+    const taken = new Set(rows.map((row) => row.session_number));
+    if (!taken.has(options.count)) return options.count;
+    let free = 1;
+    while (taken.has(free)) free += 1;
+    return free;
+  }
+
+  /**
+   * TR13, B28: bills a done, unbilled session to a patient offering, with the number
+   * {@link freeSessionNumber} gives it; false when it was billed or reversed meanwhile.
    */
   async linkToPatientOffering(options: {
     treatmentId: number;

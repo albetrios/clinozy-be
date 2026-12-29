@@ -40,7 +40,7 @@ export function patientPrescriptionsRoutes(
         ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
         schema: {
           summary: 'List prescriptions — the pharmacy queue',
-          description: `Returns one page of the organization's prescriptions across patients — the pharmacy queue (\`status=approved\`), with the total count on the first page. ${LIST_FILTERS} \`patient_id\` keeps one patient's. Requires patient_prescription:read.`,
+          description: `Returns one page of the organization's prescriptions across its live patients (a deleted patient's are left out) — the pharmacy queue (\`status=approved\`), with the total count on the first page. ${LIST_FILTERS} \`patient_id\` keeps one patient's. Requires patient_prescription:read.`,
           tags: ['Patient file'],
           querystring: listPatientPrescriptionsQueryDto,
         },

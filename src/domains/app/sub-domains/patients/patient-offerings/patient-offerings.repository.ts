@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
   BaseRecordRepository,
@@ -6,6 +6,8 @@ import {
   organizationTodaySql,
 } from '@/domains/app/base-record.repository.js';
 import { invoice_items } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
+import { patients } from '@/domains/app/sub-domains/patients/patients.schema.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { PATIENT_OFFERING_STATUS } from './patient-offerings.constants.js';
 import { patient_offerings } from './patient-offerings.schema.js';
 
@@ -87,6 +89,53 @@ export class PatientOfferingsRepository extends BaseRecordRepository {
         ),
       );
     return new Set(rows.map((row) => row.id));
+  }
+
+  /**
+   * What a person bought follows them: their deleted files' offerings — used, unused or deleted with
+   * their bill — move to `patientId`, the file just opened or brought back (P1 — the only live one).
+   */
+  async followPerson(options: {
+    organizationId: number;
+    contactId: number;
+    patientId: number;
+    userId: number | null;
+  }): Promise<void> {
+    const database = getRequestDatabase();
+    const otherFiles = database
+      .select({ id: patients.id })
+      .from(patients)
+      .where(and(eq(patients.contact_id, options.contactId), ne(patients.id, options.patientId)));
+    await database
+      .update(patient_offerings)
+      .set({
+        patient_id: options.patientId,
+        updated_at: databaseUpdatedAtTimestamp(patient_offerings.created_at),
+        updated_by_user_id: options.userId,
+      } as never)
+      .where(
+        and(
+          eq(patient_offerings.organization_id, options.organizationId),
+          inArray(patient_offerings.patient_id, otherFiles),
+        ),
+      );
+  }
+
+  /** Whether the person still has sessions to use — on a deleted file too. */
+  async hasActiveOf(options: { organizationId: number; contactId: number }): Promise<boolean> {
+    const rows = await getRequestDatabase()
+      .select({ id: patient_offerings.id })
+      .from(patient_offerings)
+      .innerJoin(patients, eq(patients.id, patient_offerings.patient_id))
+      .where(
+        and(
+          this.liveInOrganization(options.organizationId),
+          eq(patients.contact_id, options.contactId),
+          statusCondition(PATIENT_OFFERING_STATUS.ACTIVE, options.organizationId),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
   }
 
   /** Removes a patient offering whose line no longer sells sessions (nothing spent — PK4, B12). */

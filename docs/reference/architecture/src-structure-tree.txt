@@ -36,6 +36,7 @@ src/
     │   │   │   ├── app-money-edge-cases.integration.test.ts
     │   │   │   ├── app-money-repair.integration.test.ts
     │   │   │   ├── app-package-repair.integration.test.ts
+    │   │   │   ├── app-patient-edge-cases.integration.test.ts
     │   │   │   ├── app-previous-release-writes.integration.test.ts
     │   │   │   ├── app-races.integration.test.ts
     │   │   │   ├── app-read-only-mode.integration.test.ts

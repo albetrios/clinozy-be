@@ -745,7 +745,7 @@ function amountColumns(amounts: InvoiceLineAmounts): Record<string, number> {
 
 /**
  * B28, TR13: links each treatment a line bills to its patient offering and spends a session for
- * it — the session's number becomes the offering's count; one billed meanwhile is a 409
+ * it — the session takes a free number of the offering's; one billed meanwhile is a 409
  * `treatment_billed`.
  */
 async function billTreatments(options: {
@@ -766,7 +766,10 @@ async function billTreatments(options: {
       (await treatmentsRepository.linkToPatientOffering({
         treatmentId,
         patientOfferingId: options.patientOfferingId,
-        sessionNumber: Number(spent.sessions_used),
+        sessionNumber: await treatmentsRepository.freeSessionNumber({
+          patientOfferingId: options.patientOfferingId,
+          count: Number(spent.sessions_used),
+        }),
         userId: options.context.userId,
       }));
     if (!linked)

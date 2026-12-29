@@ -79,6 +79,18 @@ export class PatientsRepository extends BaseRecordRepository {
   }
 
   /**
+   * PK9: holds the patient's plan until the write commits, so an add at the same moment waits and
+   * then sees this one's line — the file itself may still be pointed at meanwhile.
+   */
+  async holdPlan(patientId: number): Promise<void> {
+    await getRequestDatabase()
+      .select({ id: patients.id })
+      .from(patients)
+      .where(eq(patients.id, patientId))
+      .for('no key update');
+  }
+
+  /**
    * MD29: the patients records name, by public id — the number, the contact and its first and
    * last name; a deleted file's too (a prescription keeps naming its patient).
    */
