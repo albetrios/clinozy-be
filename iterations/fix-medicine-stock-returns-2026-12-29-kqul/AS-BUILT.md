@@ -27,6 +27,12 @@ Round one (server, website, tenant isolation, SQL and idempotency): no critical 
 typed medicine whose line never came, the old release's extras, and half a paisa rounded differently by the form and the
 server, which refused some tablet returns for ever. Every minor was fixed. Round two covered what changed since: no wrong amount in 213,000 combinations; one minor (two receipts of one medicine into the same batches locked each other out) and three nits, all fixed.
 
+## Verification
+
+`pnpm ci:local --selected` (every static step; 12,460 tests, 1 skipped), `pnpm test:rls-role` (2,035, 16 skipped) and
+`pnpm sonar:scan` (0 issues) are green. The running app was driven with the website's branch: every step of the five
+bugs and the situations of [limit-check](plans/limit-check.md) marked live.
+
 ## Summary
 
 - Planned, not built: none.
