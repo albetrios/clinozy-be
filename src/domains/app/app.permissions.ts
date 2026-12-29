@@ -92,3 +92,17 @@ export const APP_PERMISSIONS = {
   PATIENT_CLINICAL_RECORD_READ: 'patient:clinical_record:read',
   PATIENT_PRIVATE_ALBUM_READ: 'patient:private_album:read',
 } as const;
+
+/** Whether the caller holds the code, or any one of a list. */
+export async function canAny({
+  can,
+  codes,
+}: {
+  can: (code: string) => Promise<boolean>;
+  codes: string | readonly string[];
+}): Promise<boolean> {
+  for (const code of typeof codes === 'string' ? [codes] : codes) {
+    if (await can(code)) return true;
+  }
+  return false;
+}

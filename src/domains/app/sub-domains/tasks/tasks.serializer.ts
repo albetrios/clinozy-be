@@ -6,7 +6,7 @@ import type { TaskOutput } from './tasks.types.js';
 
 /**
  * Shapes an `app.tasks` row as the API returns it (routes-final 10.A.6). The person's summary and
- * the owner changes are the rules' `decorate`.
+ * the owner changes are the rules' `decorate`, which also hides a clinical reason.
  */
 export function serializeTask({
   row,
@@ -22,6 +22,7 @@ export function serializeTask({
     rule_key: (row.rule_key as string | null) ?? null,
     title: row.title as string,
     why: (row.why as string | null) ?? null,
+    is_why_hidden: false,
     owner_membership_id: references.publicIdOf({ field: 'owner_membership_id', row }),
     owner_role: (row.owner_role as string | null) ?? null,
     contact:

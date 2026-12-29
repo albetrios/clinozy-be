@@ -36,6 +36,7 @@ import {
   APPOINTMENT_DURATION_MAX,
   APPOINTMENT_DURATION_MIN,
   APPOINTMENT_DURATION_STEP,
+  APPOINTMENT_MOVABLE_STATUS_VALUES,
   APPOINTMENT_NOTES_MAX,
   APPOINTMENT_REMINDER_STATUS_VALUES,
   APPOINTMENT_STATUS_VALUES,
@@ -97,6 +98,10 @@ const appointmentColumns = {
     sql`tsrange("appointment_date" + "start_time", "appointment_date" + "start_time" + "duration_minutes" * interval '1 minute', '[)')`,
   ),
   status: varchar('status', { length: 10 }).notNull().default('scheduled'),
+  // When it last took its time — booked, moved, brought back: a visit's tasks count from it (TK4)
+  slot_set_at: timestamp('slot_set_at', { withTimezone: true }).notNull().defaultNow(),
+  // The last undo of a mistaken check-in: they are awaited again (the `arrive` task)
+  check_in_undone_at: timestamp('check_in_undone_at', { withTimezone: true }),
   // A walk-in: placed at now and checked in at once, exempt from the slot rules (A6)
   is_walk_in: boolean('is_walk_in').notNull().default(false),
   cancel_reason: varchar('cancel_reason', { length: 20 }),
@@ -104,6 +109,8 @@ const appointmentColumns = {
   // The visit's start and end (A10)
   checked_in_at: timestamp('checked_in_at', { withTimezone: true }),
   completed_at: timestamp('completed_at', { withTimezone: true }),
+  // What the undo of the check-in puts back (A5); null on a visit of before the column
+  status_before_check_in: varchar('status_before_check_in', { length: 10 }),
   // The floor stage while checked in (A10, A11)
   visit_stage: varchar('visit_stage', { length: 11 }),
   visit_stage_changed_at: timestamp('visit_stage_changed_at', { withTimezone: true }),
@@ -208,6 +215,10 @@ function appointmentChecks(table: AppointmentTable) {
     check(
       'chk_appointments_status',
       sql`${table.status} IN (${joinValues(APPOINTMENT_STATUS_VALUES)})`,
+    ),
+    check(
+      'chk_appointments_status_before_check_in',
+      sql`${table.status_before_check_in} IN (${joinValues(APPOINTMENT_MOVABLE_STATUS_VALUES)})`,
     ),
     check(
       'chk_appointments_cancel_reason',

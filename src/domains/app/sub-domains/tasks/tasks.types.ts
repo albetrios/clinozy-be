@@ -1,3 +1,5 @@
+import type { TaskClinicalLink } from './tasks.constants.js';
+
 /** The person a task is about, as the drawer shows them (the screen warns on `no_calls`). */
 export interface TaskContactOutput {
   id: string;
@@ -14,6 +16,12 @@ export interface TaskContactOutput {
 export interface TaskTypeFilter {
   ruleKeys: string[];
   kinds: string[];
+}
+
+/** A list's `q`, with the links whose reasons the caller may not read — the search skips those. */
+export interface TaskSearch {
+  text: string;
+  hiddenReasonLinks: readonly TaskClinicalLink[];
 }
 
 /** One owner change of a task (TK8). */
@@ -40,6 +48,8 @@ export interface TaskOutput {
   rule_key: string | null;
   title: string;
   why: string | null;
+  /** The task has a reason taken from a clinical record the caller may not read (`why` is null). */
+  is_why_hidden: boolean;
   owner_membership_id: string | null;
   owner_role: string | null;
   contact: TaskContactOutput | null;

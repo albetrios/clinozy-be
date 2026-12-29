@@ -48,6 +48,10 @@ no nested sub-domains (`visits/` went).
   resource — on create, move, reinstate, copy and restore.
 - **The slot rules (6.9):** a past start, a closed day (`branch_inactive`, `closed_day`, `holiday`,
   `doctor_off` — the doctor's days and hours, A4) and a time outside the branch's hours are 409s.
+- **An active doctor (fix-lane-six-edge-cases):** a booking, a walk-in, a move, a copy and a reinstate
+  with a doctor who is suspended, has not joined or has left are a 400 on `doctor_membership_id`, and
+  the slots read answers `is_open: false`, `doctor_inactive`; a therapist is checked when a write names
+  one, and a copy leaves out one who is not active. A visit already booked with them stays: a note saves, it can be checked in or cancelled.
 - **No coming visit at a closed branch (fix-lane-seven-edge-cases LS5, LS9):** a branch with visits
   still to come does not close (`countComingAtBranch`), and every write that leaves one there — a
   create, a move, a reinstate, a copy, a restore, an undone check-in — holds the branch row
@@ -64,9 +68,16 @@ no nested sub-domains (`visits/` went).
 - **The lifecycle (A5):** `scheduled` → `confirmed` · `checked_in` · `cancelled` · `no_show`;
   `confirmed` → `checked_in` · `cancelled` · `no_show`; `checked_in` → `completed`; a move —
   another day, start or branch, even at the same hour (LS17) — returns a confirmed booking to
-  `scheduled`, counts in `move_count` and, when the slot changed, stamps `rescheduled_from`;
+  `scheduled`, counts in `move_count`, stamps `slot_set_at` and, when the slot changed, `rescheduled_from`;
   its open tasks go to the new branch with it; another doctor, room, machine or
-  length does not; `checked_in_at` / `completed_at` set exactly with their status.
+  length does not; `checked_in_at` / `completed_at` set exactly with their status. A
+  check-in keeps the status it came from in `status_before_check_in`, and undo-check-in puts it back
+  (null, from the release before the column: `scheduled`; a walk-in: `confirmed`) and stamps
+  `check_in_undone_at`.
+- **A moved walk-in is a planned booking:** a move turns `is_walk_in` off, so the busy
+  spans and the exclusion constraints hold its time.
+- **When it took its time (`slot_set_at`):** a booking, a move and a reinstate stamp it; the
+  `confirm`, `arrive` and `rebook` tasks count from it, so any other edit opens no finished one again.
 - **The booking's messages (D34, D78):** the rules run queues the confirm request (WC-5,
   `confirm_requested`) and the day-before reminder (WC-6, `reminder_queued` → `reminder_sent`, or
   `failed`) when the clinic's WhatsApp is connected; a move and a reinstate start them over

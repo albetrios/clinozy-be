@@ -21,9 +21,9 @@ import { pending_credits } from '@/domains/app/sub-domains/billing/pending-credi
 import { medical_reps } from '@/domains/app/sub-domains/medical/medical-reps/medical-reps.schema.js';
 import { TASK_OPEN_STATUS_VALUES, TASK_STATUS } from './tasks.constants.js';
 import type { TasksRepository } from './tasks.repository.js';
-import { createTasksRules } from './tasks.rules.js';
+import { createTasksRules, hiddenReasonLinks } from './tasks.rules.js';
 import { serializeTask } from './tasks.serializer.js';
-import type { TaskOutput } from './tasks.types.js';
+import type { TaskOutput, TaskSearch } from './tasks.types.js';
 import {
   validateCreateTask,
   validateListTasksQuery,
@@ -51,7 +51,7 @@ type TaskListOptions = {
  *   record's branch (`branch_id`, no branch = every branch, TK3); the owner, the person, the record
  *   and the resolver are references; the rules hold the owner, the record, the outcomes and the
  *   reassign (TK5–TK9). `scope=mine` (default) keeps the caller's tasks and their roles' queues
- *   (TK3). Reading needs `task:read`, adding `task:create`, changing, snoozing, resolving and
+ *   (TK3); `q` skips the clinical reasons the caller may not read. Reading needs `task:read`, adding `task:create`, changing, snoozing, resolving and
  *   reassigning `task:update`, deleting and restoring `task:delete`, the CSV `task:export` (the
  *   routes' gates, TK2).
  * - **Failure modes:** `NotFoundError('Task')`; `ValidationError` for a bad body or query, a
@@ -107,9 +107,15 @@ export class TasksService extends BaseRecordService<TaskOutput> {
     options?: TaskListOptions | undefined;
   }): Promise<BaseRecordListResult<TaskOutput>> {
     // A bad query is refused before the caller's membership is looked up
-    validateListTasksQuery(query);
+    const { derived } = validateListTasksQuery(query);
+    const text = derived?.search as string | undefined;
+    const search: TaskSearch | undefined =
+      text === undefined
+        ? undefined
+        : { text, hiddenReasonLinks: await hiddenReasonLinks(options.visibility?.can) };
+    const searching = { ...options, derived: { ...options.derived, search } };
     if ((query as { scope?: string } | null)?.scope === 'everyone') {
-      return super.list({ scope, query, options });
+      return super.list({ scope, query, options: searching });
     }
     const worker = await withAppDatabaseContext({
       scope,
@@ -122,7 +128,7 @@ export class TasksService extends BaseRecordService<TaskOutput> {
     return super.list({
       scope,
       query,
-      options: { ...options, derived: { ...options.derived, mine: worker } },
+      options: { ...searching, derived: { ...searching.derived, mine: worker } },
     });
   }
 }

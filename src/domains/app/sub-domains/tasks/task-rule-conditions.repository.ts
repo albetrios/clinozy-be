@@ -20,7 +20,8 @@ import { patients } from '@/domains/app/sub-domains/patients/patients.schema.js'
 import { patient_treatments } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.schema.js';
 import { patient_check_ins } from '@/domains/app/sub-domains/patients/patient-check-ins/patient-check-ins.schema.js';
 import { patient_reviews } from '@/domains/app/sub-domains/patients/patient-reviews/patient-reviews.schema.js';
-import { patient_feedback_actions } from '@/domains/app/sub-domains/patients/patient-feedback-actions/patient-feedback-actions.schema.js';
+import { PATIENT_CHECK_IN_NEEDS_ACTION } from '@/domains/app/sub-domains/patients/patient-check-ins/patient-check-ins.repository.js';
+import { PATIENT_REVIEW_NEEDS_ACTION } from '@/domains/app/sub-domains/patients/patient-reviews/patient-reviews.repository.js';
 import { patient_offerings } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.schema.js';
 import {
   invoice_members,
@@ -28,7 +29,7 @@ import {
 } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
 import { pending_credits } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.schema.js';
 import { medical_reps } from '@/domains/app/sub-domains/medical/medical-reps/medical-reps.schema.js';
-import { TASK_OWNER_ROLE, TASK_RULE, type TaskRule } from './tasks.constants.js';
+import { TASK_OWNER_ROLE, TASK_RULE, TASK_STATUS, type TaskRule } from './tasks.constants.js';
 import type { TaskRecordLink } from './tasks.rule-tasks.js';
 import { tasks } from './tasks.schema.js';
 
@@ -46,8 +47,12 @@ export interface TaskRuleColumns {
   ownerMembershipId: SQL;
   title: SQL;
   why: SQL;
-  /** When the condition last began — a task a person resolved after it keeps the rule quiet. */
-  anchorAt: SQL;
+  /**
+   * When what the task is about last began — a task a person resolved after it keeps the rule quiet.
+   * Never the record's `updated_at` where a note there is no new reason to ask; null — the due moment
+   * itself names the occasion: a task resolved for the same one keeps the rule quiet.
+   */
+  anchorAt: SQL | null;
 }
 
 /**
@@ -59,8 +64,12 @@ export interface TaskRuleColumns {
  *   open (its record changed otherwise — the worker closes it as done by the app); `opens` narrows
  *   when a new one opens (a window such as "within 48 h"). `due(reference)` is the due time, for
  *   rules timed off the record's own moment independent of `reference`; a rule with `tracksDue`
- *   closes a task whose record moved (its due no longer matches) so a fresh one opens.
- * - **Notes:** `canOpen` false — `call_back` — is opened at write time only (8 TR4, 10.10).
+ *   closes a task whose record moved (its due no longer matches) so a fresh one opens;
+ *   `tracksAnchor` does the same for one opened before what it is about began again whose words
+ *   (`why`) are old: a visit moved within the day keeps its due, not its time; one moved to another
+ *   branch at the same time keeps its task, and the task finished after the move is finished.
+ * - **Notes:** `canOpen` false — `call_back` — is opened at write time only (8 TR4, 10.10); a run opens
+ *   again one it closed whose record needs it after all ({@link CALL_BACK_NEEDED_AGAIN}).
  */
 export interface TaskRuleSource {
   rule: TaskRule;
@@ -77,6 +86,7 @@ export interface TaskRuleSource {
   opens: SQL;
   due: (reference: SQL) => SQL;
   tracksDue: boolean;
+  tracksAnchor?: boolean;
   columns: TaskRuleColumns;
 }
 
@@ -322,13 +332,14 @@ function confirmRule(scope: TaskRuleScope): TaskRuleSource {
       sql`case when ${start} - ${reference} < interval '20 hours' then ${start} - interval '2 hours'
         else ${localAt(scope, dayBefore, '18:00')} end`,
     tracksDue: true,
+    tracksAnchor: true,
     columns: {
       contactId: sql`${appointments.contact_id}`,
       branchId: sql`${appointments.branch_id}`,
       ownerMembershipId: taskMember(branches.default_front_desk_membership_id),
       title: sql`'Confirm ' || ${contacts.first_name} || '''s visit'`,
       why: sql`'Visit on ' || to_char(${appointments.appointment_date}, 'DD Mon') || ' at ' || to_char(${appointments.start_time}, 'HH24:MI')`,
-      anchorAt: sql`${appointments.updated_at}`,
+      anchorAt: sql`${appointments.slot_set_at}`,
     },
   };
 }
@@ -349,13 +360,15 @@ function arriveRule(scope: TaskRuleScope): TaskRuleSource {
     opens: sql`${appointments.appointment_date} = ${today(scope)} and ${start} + interval '15 minutes' <= now()`,
     due: () => sql`${start} + interval '15 minutes'`,
     tracksDue: true,
+    tracksAnchor: true,
     columns: {
       contactId: sql`${appointments.contact_id}`,
       branchId: sql`${appointments.branch_id}`,
       ownerMembershipId: sql`null::bigint`,
       title: sql`'Has ' || ${contacts.first_name} || ' arrived?'`,
       why: sql`'Booked for ' || to_char(${appointments.start_time}, 'HH24:MI')`,
-      anchorAt: sql`${appointments.updated_at}`,
+      // The undo of a mistaken check-in: they are awaited again
+      anchorAt: sql`greatest(${appointments.slot_set_at}, ${appointments.check_in_undone_at})`,
     },
   };
 }
@@ -391,7 +404,7 @@ function rebookRule(scope: TaskRuleScope): TaskRuleSource {
       ownerMembershipId: sql`null::bigint`,
       title: sql`'Rebook ' || ${contacts.first_name}`,
       why: sql`'Missed the visit on ' || to_char(${appointments.appointment_date}, 'DD Mon')`,
-      anchorAt: sql`${appointments.updated_at}`,
+      anchorAt: sql`${appointments.slot_set_at}`,
     },
   };
 }
@@ -457,12 +470,59 @@ function aftercareRule(scope: TaskRuleScope): TaskRuleSource {
       ownerMembershipId: sql`coalesce(${taskMember(patient_treatments.therapist_membership_id)}, ${taskMember(patient_treatments.doctor_membership_id)})`,
       title: sql`'Aftercare call: ' || ${contacts.first_name}`,
       why: sql`${patient_treatments.name} || ' on ' || to_char(${localDate(scope, patient_treatments.performed_at)}, 'DD Mon')`,
-      anchorAt: sql`${patient_treatments.updated_at}`,
+      anchorAt: null,
     },
   };
 }
 
-/** `call_back` (8 TR4, 10.10): opened at write time; closes when a feedback action is logged. */
+/**
+ * Whether a `call_back` task is still needed, over the outer `app.tasks` row (8 TR4, 10.10): its
+ * check-in or review is live, of a live patient, and needs action — not deleted, corrected or acted
+ * on. The call-back of an `unhappy` visit has neither record: a person closes it.
+ */
+export const CALL_BACK_NEEDED = sql`case
+  when ${tasks.patient_check_in_id} is not null then exists (select 1 from ${patient_check_ins}
+    join ${patients} on ${patients.id} = ${patient_check_ins.patient_id}
+    where ${patient_check_ins.id} = ${tasks.patient_check_in_id}
+      and ${patient_check_ins.deleted_at} is null and ${patients.deleted_at} is null
+      and ${PATIENT_CHECK_IN_NEEDS_ACTION})
+  when ${tasks.patient_review_id} is not null then exists (select 1 from ${patient_reviews}
+    join ${patients} on ${patients.id} = ${patient_reviews.patient_id}
+    where ${patient_reviews.id} = ${tasks.patient_review_id}
+      and ${patient_reviews.deleted_at} is null and ${patients.deleted_at} is null
+      and ${PATIENT_REVIEW_NEEDS_ACTION})
+  else true end`;
+
+/** Another task of the same rule and record, newer than the outer `app.tasks` row. */
+const later = alias(tasks, 'later');
+
+/**
+ * A `call_back` the rules closed whose record needs it again (TR4) — the delete was undone — with no
+ * later one there: the undo opens the same task ({@link CALL_BACK_REOPENED}), and so does the next
+ * rules run, for an undo that landed while a run was closing it.
+ */
+export const CALL_BACK_NEEDED_AGAIN = sql`(${tasks.rule_key} = ${TASK_RULE.CALL_BACK}
+  and ${tasks.status} = ${TASK_STATUS.DONE}
+  and ${tasks.is_resolved_automatically}
+  and ${tasks.deleted_at} is null
+  and ${CALL_BACK_NEEDED}
+  and not exists (select 1 from ${tasks} as later
+    where ${later.organization_id} = ${tasks.organization_id}
+      and ${later.rule_key} = ${tasks.rule_key}
+      and ${later.source_key} = ${tasks.source_key}
+      and ${later.deleted_at} is null
+      and ${later.id} > ${tasks.id}))`;
+
+/** What opening a closed `call_back` again writes. */
+export const CALL_BACK_REOPENED = {
+  status: TASK_STATUS.OPEN,
+  outcome: null,
+  result_text: null,
+  resolved_at: null,
+  is_resolved_automatically: false,
+} as const;
+
+/** `call_back` (8 TR4, 10.10): opened at write time; closes when its record no longer needs it. */
 function callBackRule(): TaskRuleSource {
   return {
     rule: TASK_RULE.CALL_BACK,
@@ -473,9 +533,7 @@ function callBackRule(): TaskRuleSource {
     from: sql`(select 1) as call_back`,
     organizationColumn: tasks.organization_id,
     recordId: sql`${tasks.contact_id}`,
-    qualifies: sql`not exists (select 1 from ${patient_feedback_actions}
-      where ${patient_feedback_actions.patient_check_in_id} = ${tasks.patient_check_in_id}
-         or ${patient_feedback_actions.patient_review_id} = ${tasks.patient_review_id})`,
+    qualifies: CALL_BACK_NEEDED,
     opens: sql`false`,
     due: () => sql`now()`,
     tracksDue: false,
@@ -634,7 +692,7 @@ function medicalRepVisitRule(scope: TaskRuleScope): TaskRuleSource {
       ownerMembershipId: sql`null::bigint`,
       title: sql`'Meet ' || ${medical_reps.name}`,
       why: sql`'Their visit is due — log it once they have been'`,
-      anchorAt: sql`${medical_reps.updated_at}`,
+      anchorAt: null,
     },
   };
 }
@@ -673,6 +731,11 @@ export function ruleStillHolds(source: TaskRuleSource): SQL {
   if (!source.canOpen) return source.qualifies;
   const createdAt = sql`${tasks.created_at}`;
   const dueMatch = source.tracksDue ? sql` and ${tasks.due_at} = ${source.due(createdAt)}` : sql``;
+  const { anchorAt, why } = source.columns;
+  const anchorMatch =
+    source.tracksAnchor && anchorAt !== null
+      ? sql` and (${createdAt} >= ${anchorAt} or ${tasks.why} = ${why})`
+      : sql``;
   return sql`exists (select 1 from ${source.from}
-    where ${source.recordId} = ${taskLinkColumn(source)} and ${source.qualifies}${dueMatch})`;
+    where ${source.recordId} = ${taskLinkColumn(source)} and ${source.qualifies}${dueMatch}${anchorMatch})`;
 }
