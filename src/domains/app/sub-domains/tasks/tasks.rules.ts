@@ -578,7 +578,7 @@ export function createTasksRules(repository: TasksRepository): BaseRecordRules {
       if (!(TASK_OPEN_STATUS_VALUES as readonly unknown[]).includes(row.status)) return;
       const placed = await repository.placeAtAppointment({
         id: row.id,
-        organizationId: row.organization_id as number,
+        organizationId: row.organization_id,
         appointmentId: row.appointment_id,
         branchId: row.branch_id as number | null,
         ownerMembershipId: row.owner_membership_id as number | null,
