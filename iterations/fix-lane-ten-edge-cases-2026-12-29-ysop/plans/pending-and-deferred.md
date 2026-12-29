@@ -6,6 +6,7 @@ Every bug of the brief is built. Left for later, found on the way and named by n
 | --- | --- | --- |
 | Permission cache: a waiting request does not notice that the one it waits for is done | one person sends two requests at the same moment and the first deletes a role: the second can take about 14 seconds | not one of the bugs, and in the cache every request uses; `permission-cache.service.ts`, `waiter_fell_through_to_recompute` |
 | Most notification types have no sender yet (billing, security, system, webhook) | their switches say whether such a notice would go out | the notices themselves are features |
+| The route success gate can lose a recording | `route-status-observer.ts` names its file by process number and counter; numbers repeat in a long run, and one file then replaces another. Seen once: two passkey routes read as uncovered, and covered when their test ran again | a weakness of the test harness that was there before; a random name in the file cures it |
 | Push messages when Clinozy is closed | Desktop works while Clinozy is open in a tab | out of scope in the brief |
 
 ## Old records a person has to look at
