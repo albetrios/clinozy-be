@@ -381,9 +381,11 @@ src/
     │   │   │   ├── __tests__/
     │   │   │   │   └── integration/
     │   │   │   │   │   ├── medical-batches.integration.test.ts
+    │   │   │   │   │   ├── medical-edge-cases.integration.test.ts
     │   │   │   │   │   ├── medical-purchase-gst.integration.test.ts
     │   │   │   │   │   ├── medical-record-fields.integration.test.ts
     │   │   │   │   │   ├── medical-short-delivery.integration.test.ts
+    │   │   │   │   │   ├── medical-stock-repair.integration.test.ts
     │   │   │   │   │   ├── medical-stock-returns.integration.test.ts
     │   │   │   │   │   └── medical.integration.test.ts
     │   │   │   ├── manufacturers/
@@ -3797,6 +3799,7 @@ src/
     │   │   │   ├── record-fields.money.unit.test.ts
     │   │   │   ├── record-fields.query-instant-range.unit.test.ts
     │   │   │   ├── record-fields.rupees.unit.test.ts
+    │   │   │   ├── record-fields.take-as-listed.unit.test.ts
     │   │   │   ├── record-fields.time-zone.unit.test.ts
     │   │   │   ├── record-fields.to-text.unit.test.ts
     │   │   │   ├── validation.util.unit.test.ts

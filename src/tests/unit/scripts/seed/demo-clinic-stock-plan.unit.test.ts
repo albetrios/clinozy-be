@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { Faker, base, en, en_IN } from '@faker-js/faker';
 import { buildDemoClinicPlan, type DemoClinicPlan } from '@/scripts/seed/demo-clinic.plan.js';
-import { demoMedicine, momentKey, monthStartOf } from '@/scripts/seed/demo-clinic.stock.plan.js';
+import {
+  demoMedicine,
+  isNearExpiry,
+  momentKey,
+  monthStartOf,
+} from '@/scripts/seed/demo-clinic.stock.plan.js';
 import { DEMO_MEDICINES, DEMO_STOCK_ITEMS } from '@/scripts/seed/demo-clinic.catalog.js';
 import { addDaysToCalendarDate } from '@/shared/utils/validation/record-fields.util.js';
 import {
@@ -79,7 +84,9 @@ describe('buildDemoClinicPlan — the medical store', () => {
           expect(batch.expiryMonth >= monthStartOf(sale.at.date)).toBe(true);
           expect(momentKey(batch.createdAt) <= momentKey(sale.at)).toBe(true);
           expect(line.discountPercent).toBe(
-            demoMedicine(line.medicine).nearExpiryDiscountPercent ?? 0,
+            isNearExpiry({ expiryMonth: batch.expiryMonth, on: sale.at.date })
+              ? (demoMedicine(line.medicine).nearExpiryDiscountPercent ?? 0)
+              : 0,
           );
         }
       }
