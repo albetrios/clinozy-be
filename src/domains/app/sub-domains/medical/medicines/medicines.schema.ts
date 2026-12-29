@@ -33,6 +33,7 @@ import {
   MEDICINE_DEFAULT_MIN_STOCK,
   MEDICINE_GST_PERCENT_VALUES,
   MEDICINE_NEAR_EXPIRY_DISCOUNT_MAX,
+  MEDICINE_BATCH_UNITS_MAX,
   MEDICINE_QUANTITY_MAX,
   MEDICINE_UNITS_PER_PACK_MAX,
 } from './medicines.constants.js';
@@ -257,7 +258,7 @@ export const medicine_batches = appSchema
       check('chk_medicine_batches_expiry_month', sql`extract(day from ${table.expiry_month}) = 1`),
       check(
         'chk_medicine_batches_quantity',
-        sql`${table.quantity} >= 0 AND ${table.quantity} <= ${sqlLiteral(MEDICINE_QUANTITY_MAX)}`,
+        sql`${table.quantity} >= 0 AND ${table.quantity} <= ${sqlLiteral(MEDICINE_BATCH_UNITS_MAX)}`,
       ),
       check('chk_medicine_batches_purchase_rate', sql`${table.purchase_rate} >= 0`),
       check('chk_medicine_batches_mrp', sql`${table.mrp} > 0`),

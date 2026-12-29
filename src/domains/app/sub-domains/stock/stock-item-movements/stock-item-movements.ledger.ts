@@ -4,46 +4,58 @@ import {
   findMembershipIdOfUser,
 } from '@/domains/app/base-record.repository.js';
 import type { BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
-import { StockItemsRepository } from '@/domains/app/sub-domains/stock/stock-items/stock-items.repository.js';
+import {
+  type StockMove,
+  type StockMoveResult,
+  StockItemsRepository,
+} from '@/domains/app/sub-domains/stock/stock-items/stock-items.repository.js';
 import { ConflictError } from '@/shared/errors/index.js';
 import { StockItemMovementsRepository } from './stock-item-movements.repository.js';
 
 const itemsRepository = new StockItemsRepository();
 const movementsRepository = new StockItemMovementsRepository();
 
-/** A stock quantity in thousandths — exact sums of `numeric(12,3)` values (S4). */
+/** A stock quantity in thousandths, as people type and count it (S4). */
 export function quantityMilli(value: unknown): number {
   return Math.round(Number(value ?? 0) * 1000);
 }
 
-/** Thousandths back to a quantity, as the `numeric(12,3)` text a write sends. */
+/** Thousandths back to a quantity, as the decimal text a write sends. */
 export function quantityText(milli: number): string {
   return (milli / 1000).toFixed(3);
 }
 
+/** The same change the other way round — what a revert moves. */
+export function oppositeChange(change: unknown): string {
+  const text = toText(change);
+  return text.startsWith('-') ? text.slice(1) : `-${text}`;
+}
+
 /**
- * S5: moves a live item's balance by `changeMilli` in one guarded statement and answers the
- * balance it left — below zero is a 409 `not_enough_stock` naming what is left.
+ * S5: moves a live item's balance ({@link StockMove}) on its locked row and answers the change and
+ * the balance it left — below zero is a 409 `not_enough_stock` naming what is left, in the measure
+ * when the amount was.
  *
  * @remarks
- * - **Algorithm:** `UPDATE … SET quantity = quantity + change WHERE … AND quantity + change >= 0
- *   RETURNING quantity` — the guard and the write are one statement, so concurrent movements can
- *   never take it below zero.
+ * - **Algorithm:** the row is locked, then moved only while it stays at or above zero, so
+ *   concurrent movements can never take it below.
  * - **Failure modes:** `ConflictError` `not_enough_stock`.
  */
 export async function moveStock(options: {
   stockItemId: number;
-  changeMilli: number;
-}): Promise<number> {
-  const after = await itemsRepository.moveQuantity({
+  move: StockMove;
+}): Promise<StockMoveResult> {
+  const moved = await itemsRepository.moveQuantity({
     id: options.stockItemId,
-    change: quantityText(options.changeMilli),
+    move: options.move,
   });
-  if (after !== null) return quantityMilli(after);
+  if (moved !== null) return moved;
   const item = await itemsRepository.findById(options.stockItemId);
+  const inMeasure = options.move.kind === 'measure';
+  const left = Number(item?.quantity ?? 0) * (inMeasure ? Number(item?.size_per_unit) : 1);
   throw new ConflictError('errors:stockNotEnough', {
-    quantity: Number(item?.quantity ?? 0),
-    unit: toText(item?.unit),
+    quantity: quantityMilli(left) / 1000,
+    unit: toText(inMeasure ? item?.measure_unit : item?.unit),
   }).withReason('not_enough_stock');
 }
 
@@ -59,7 +71,7 @@ export interface StockMovementLinks {
 }
 
 /**
- * S5: writes one movement — the item's balance moved by `changeMilli` and the row that records it,
+ * S5: writes one movement — the item's balance moved and the row that records the change it made,
  * with the balance it left and the caller as its author (K2) — inside the caller's transaction.
  *
  * @remarks
@@ -70,21 +82,21 @@ export async function writeStockMovement(options: {
   context: BaseRecordWriteContext;
   stockItemId: number;
   type: string;
-  changeMilli: number;
+  move: StockMove;
   links?: StockMovementLinks;
 }): Promise<BaseRecordRow> {
   const { context } = options;
-  const afterMilli = await moveStock({
+  const { change, after } = await moveStock({
     stockItemId: options.stockItemId,
-    changeMilli: options.changeMilli,
+    move: options.move,
   });
   return movementsRepository.insert({
     ...options.links,
     organization_id: context.organizationId,
     stock_item_id: options.stockItemId,
     type: options.type,
-    quantity_change: quantityText(options.changeMilli),
-    quantity_after: quantityText(afterMilli),
+    quantity_change: change,
+    quantity_after: after,
     author_membership_id: await findMembershipIdOfUser({
       organizationId: context.organizationId,
       userId: context.userId,

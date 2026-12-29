@@ -6,7 +6,7 @@ import {
   recordDeleteQuerySchemaOf,
   recordIdSchema,
 } from '@/shared/utils/validation/record-fields.util.js';
-import { MEDICINE_QUANTITY_MAX } from '@/domains/app/sub-domains/medical/medicines/medicines.constants.js';
+import { MEDICINE_BATCH_UNITS_MAX } from '@/domains/app/sub-domains/medical/medicines/medicines.constants.js';
 import {
   SUPPLIER_CREDIT_STATUS_VALUES,
   SUPPLIER_CREDIT_VOID_REASON_VALUES,
@@ -36,7 +36,7 @@ export const supplierCreditsIdParamsDto = z
 export const CreateSupplierCreditDto = z
   .object({
     medicine_batch_id: recordIdSchema,
-    quantity: z.number().int().min(1).max(MEDICINE_QUANTITY_MAX),
+    quantity: z.number().int().min(1).max(MEDICINE_BATCH_UNITS_MAX),
     pack_rate: moneySchema
       .refine((rate) => rate > 0, { message: 'errors:validation.moreThanZero' })
       .optional(),
