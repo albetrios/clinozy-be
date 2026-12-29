@@ -9,7 +9,7 @@ Intake hash `d961f60ec272` · 2026-12-29.
 
 | # | Table | Column | Before | After | Why |
 | --- | --- | --- | --- | --- | --- |
-| DB-1 | `app.patient_offerings` | `sessions_per_unit` | — | the sessions one unit of its bill line was sold with | [BF8](decisions.md) |
+| DB-1 | `app.patient_offerings` | `sessions_per_unit` | — | the sessions one unit of its bill line was sold with; null = not known, for an old row its records do not prove | [BF8](decisions.md) |
 | DB-2 | `app.contacts` | `preference_tags` | each starts with a letter | each starts with a letter or a number | [BF4](decisions.md) |
 
 Both tables keep their organization rules. No table is new.

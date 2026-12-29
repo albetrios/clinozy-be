@@ -28,7 +28,7 @@ None.
 
 ### 1.3 Tables and relations
 
-`app.patient_offerings.sessions_per_unit` — `smallint`, 1–999, not null; a trigger writes it when a row is inserted or takes another offering (its sessions over its line's quantity), so the previous release keeps it right too.
+`app.patient_offerings.sessions_per_unit` — `smallint`, 1–999, null when not known (an old row its records do not prove, BF19); a trigger writes it when a row is inserted or takes another offering (its sessions over its line's quantity), so the previous release keeps it right too.
 
 ### 1.4 Permissions
 
@@ -63,7 +63,8 @@ No new error.
 ### 1.10 Rules worth knowing
 
 - A kept line's sessions never depend on its offering's category.
-- `is_package` = `sessions_per_unit × quantity > 1` or `sessions_total > 1`, in one place the list filter, the serializer and the renewal idea share.
+- `is_package` = `sessions_per_unit × quantity > 1` or `sessions_total > 1`, in one place the list filter, the serializer and the renewal idea share. Not known counts as one per unit.
+- A changed quantity moves the sessions one unit was sold with (BF17) — not known: what the row has over its quantity.
 
 ### 1.11 Code changes
 

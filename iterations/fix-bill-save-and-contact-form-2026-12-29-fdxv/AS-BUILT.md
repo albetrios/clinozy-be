@@ -16,6 +16,7 @@ Baseline: none · KICKOFF.md approved 2026-12-29
 - Row 5 also proves A-14 and A-15, two points the user added on 2026-12-29 after rows 1–4:
   - a changed quantity moves the sessions one unit was sold with ([BF17](plans/decisions.md), `7998cfc`);
   - a bill is not deleted while a session of its package is spent ([BF18](plans/decisions.md), `f6a22de`).
+- After the second review and the merge of `main` (`c272496`): an old unit whose sold sessions are not proven is null, not a cautious number ([BF19](plans/decisions.md), `1f77f49`); the restore lists what may have been replaced and names what it restored ([BF20](plans/decisions.md), `5fb66c3`).
 
 ## Summary
 
