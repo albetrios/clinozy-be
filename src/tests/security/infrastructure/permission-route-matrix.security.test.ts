@@ -150,6 +150,8 @@ function payloadForPermissionRoute(
     return { name: 'Matrix role' };
   }
   if (route.path.includes('/roles/:role_id/permissions')) {
+    if (route.method === 'PATCH')
+      return { add_permission_codes: [TENANCY_PERMISSIONS.ROLE_UPDATE] };
     return { permission_codes: [] };
   }
   if (route.path.includes('/roles/:role_id')) {

@@ -209,6 +209,37 @@ export class MemberRoleRepository {
   }
 
   /**
+   * Like {@link findByPublicId} but takes the role's row `FOR UPDATE`, so saves of one role's
+   * permissions run one after the other.
+   *
+   * @remarks
+   * - **Algorithm:** must run inside the organization transaction opened by
+   *   `withAppDatabaseContext`; the lock is held until that transaction ends. A save that waited
+   *   re-checks the row, so a role deleted meanwhile is `null`, and its next read sees the codes
+   *   the save before it wrote.
+   * - **Failure modes:** none beyond Postgres errors; returns `null` when absent.
+   * - **Side effects:** a row lock — a rename, a delete or a new membership on the role waits for it.
+   */
+  async findByPublicIdForUpdate(
+    public_id: string,
+    organization_id: number,
+  ): Promise<MemberRoleRow | null> {
+    const rows = await getRequestDatabase()
+      .select()
+      .from(roles)
+      .where(
+        and(
+          eq(roles.public_id, public_id),
+          eq(roles.organization_id, organization_id),
+          isNull(roles.deleted_at),
+        ),
+      )
+      .limit(1)
+      .for('update');
+    return (rows[0] ?? null) as MemberRoleRow | null;
+  }
+
+  /**
    * The organization's live system role with this name (`Owner`, `Admin`, the clinic roles), or
    * null — system role names are fixed, so the name identifies the role.
    */

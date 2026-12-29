@@ -85,11 +85,12 @@ Every protected by-id route (plus the two owner-tier routes) and the authorizati
 | POST | `/api/v1/tenancy/organization/leave` | — |
 | POST | `/api/v1/tenancy/organization/transfer-ownership` | yes |
 
-## `grant` — Grant-grantability (1) → expect 403
+## `grant` — Grant-grantability (2) → expect 403
 
 | Method | Path | verifyNoMutation |
 | --- | --- | --- |
 | PUT | `/api/v1/tenancy/organization/roles/:role_id/permissions` | yes |
+| PATCH | `/api/v1/tenancy/organization/roles/:role_id/permissions` | yes |
 
 ## `global-role` — Global-role (admin-only) (5) → expect 401 / 403
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { NotFoundError } from '@/shared/errors/index.js';
+import { ForbiddenError, NotFoundError } from '@/shared/errors/index.js';
 
 vi.mock('@/domains/tenancy/sub-domains/permission/permission-cache.service.js', () => ({
   invalidateOrganizationPermissions: vi.fn().mockResolvedValue(undefined),
@@ -53,10 +53,13 @@ describe('MemberRolePermissionService', () => {
 
   const memberRoleRepository = {
     findByPublicId: vi.fn(),
+    findByPublicIdForUpdate: vi.fn(),
   } as unknown as MemberRoleRepository;
 
   const memberRolePermissionRepository = {
     replace: vi.fn(),
+    add: vi.fn(),
+    remove: vi.fn(),
     findByRoleId: vi.fn(),
   } as unknown as MemberRolePermissionRepository;
 
@@ -95,6 +98,10 @@ describe('MemberRolePermissionService', () => {
       owner_user_id: 11,
     } as never);
     vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValue({
+      id: 2,
+      public_id: 'role_public',
+    } as never);
+    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue({
       id: 2,
       public_id: 'role_public',
     } as never);
@@ -175,7 +182,7 @@ describe('MemberRolePermissionService', () => {
     });
 
     it('throws NotFoundError when the role does not exist in the organization', async () => {
-      vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValueOnce(null as never);
+      vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValueOnce(null as never);
 
       await expect(
         service.put({
@@ -325,6 +332,105 @@ describe('MemberRolePermissionService', () => {
           requestedPermissionCodes: [],
         }),
       );
+    });
+  });
+
+  describe('the role lock', () => {
+    it.each(['put', 'patch'] as const)(
+      '%s locks the role before it reads the current codes',
+      async (method) => {
+        await service[method]({
+          scope: asScope('org_public_abc'),
+          role_public_id: 'role_public',
+          body: method === 'put' ? PUT_BODY : { add_permission_codes: ['audit:read'] },
+          created_by_user_public_id: 'admin_public',
+        });
+
+        expect(memberRoleRepository.findByPublicIdForUpdate).toHaveBeenCalledWith('role_public', 1);
+        expect(
+          vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mock.invocationCallOrder[0],
+        ).toBeLessThan(
+          vi.mocked(memberRolePermissionRepository.findByRoleId).mock.invocationCallOrder[0]!,
+        );
+      },
+    );
+  });
+
+  describe('patch', () => {
+    const patch = (body: unknown) =>
+      service.patch({
+        scope: asScope('org_public_abc'),
+        role_public_id: 'role_public',
+        body,
+        created_by_user_public_id: 'admin_public',
+      });
+
+    it('writes only the codes that change and answers the whole list with what changed', async () => {
+      const result = await patch({
+        add_permission_codes: ['tenancy:read', 'audit:read'],
+        remove_permission_codes: ['tenancy:write', 'billing:read'],
+      });
+
+      expect(memberRolePermissionRepository.add).toHaveBeenCalledWith(2, ['audit:read'], 7);
+      expect(memberRolePermissionRepository.remove).toHaveBeenCalledWith(2, ['tenancy:write']);
+      expect(memberRolePermissionRepository.replace).not.toHaveBeenCalled();
+      expect(memberRolePermissionRepository.findByRoleId).toHaveBeenCalledTimes(2);
+      expect(result).toEqual({
+        rows: [{ permission_code: 'tenancy:read' }, { permission_code: 'tenancy:write' }],
+        added: ['audit:read'],
+        removed: ['tenancy:write'],
+      });
+      expect(invalidateOrganizationPermissions).toHaveBeenCalledWith('org_public_abc');
+    });
+
+    it('checks the caller against the current, the added and the removed codes', async () => {
+      await patch({
+        add_permission_codes: ['audit:read'],
+        remove_permission_codes: ['billing:read'],
+      });
+
+      const { requestedPermissionCodes } = vi
+        .mocked(assertCallerCanGrantPermissionCodes)
+        .mock.calls.at(-1)![0];
+      expect([...requestedPermissionCodes].sort()).toEqual([
+        'audit:read',
+        'billing:read',
+        'tenancy:read',
+        'tenancy:write',
+      ]);
+    });
+
+    it('writes nothing when the caller lacks a code', async () => {
+      vi.mocked(assertCallerCanGrantPermissionCodes).mockRejectedValueOnce(new ForbiddenError());
+
+      await expect(patch({ add_permission_codes: ['audit:read'] })).rejects.toBeInstanceOf(
+        ForbiddenError,
+      );
+      expect(memberRolePermissionRepository.add).not.toHaveBeenCalled();
+      expect(memberRolePermissionRepository.remove).not.toHaveBeenCalled();
+      expect(invalidateOrganizationPermissions).not.toHaveBeenCalled();
+    });
+
+    it('refuses a locked role with role_locked', async () => {
+      vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValueOnce({
+        id: 2,
+        public_id: 'role_public',
+        is_locked: true,
+      } as never);
+
+      await expect(patch({ add_permission_codes: ['audit:read'] })).rejects.toMatchObject({
+        reason: 'role_locked',
+      });
+      expect(memberRolePermissionRepository.add).not.toHaveBeenCalled();
+    });
+
+    it('answers NotFoundError for a role that is gone', async () => {
+      vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValueOnce(null);
+
+      await expect(patch({ add_permission_codes: ['audit:read'] })).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
+      expect(memberRolePermissionRepository.add).not.toHaveBeenCalled();
     });
   });
 });

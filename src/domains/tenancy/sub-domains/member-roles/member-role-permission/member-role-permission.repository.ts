@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { role_permissions } from '@/domains/tenancy/sub-domains/member-roles/member-role-permission/member-role-permission.schema.js';
 
@@ -18,7 +18,10 @@ const MEMBER_ROLE_PERMISSION_MAX_ROWS_PER_ROLE = 256;
  * Drizzle data access for `tenancy.role_permissions`, the join table that
  * couples organization roles to permission codes. {@link replace} implements
  * set semantics: it deletes every existing row for the role before inserting
- * the new set, so callers should pass the full desired permission list.
+ * the new set, so callers should pass the full desired permission list. {@link add} and
+ * {@link remove} touch only the codes they are given. A caller changing an existing role holds the
+ * role's row lock first (`MemberRoleRepository.findByPublicIdForUpdate`), so two saves of one
+ * role never interleave.
  *
  * @remarks
  * **Tenant-isolation precondition (audit L4):** `role_permissions` has no
@@ -58,5 +61,32 @@ export class MemberRolePermissionRepository {
       )
       .returning();
     return rows;
+  }
+
+  /** Gives the role codes it does not hold yet; its other rows keep who added them and when. */
+  async add(role_id: number, permission_codes: string[], created_by_user_id: number | null) {
+    if (permission_codes.length === 0) return;
+    await getRequestDatabase()
+      .insert(role_permissions)
+      .values(
+        permission_codes.map((permission_code) => ({
+          role_id,
+          permission_code,
+          created_by_user_id: created_by_user_id ?? undefined,
+        })),
+      );
+  }
+
+  /** Takes the given codes from the role and leaves its other rows as they are. */
+  async remove(role_id: number, permission_codes: string[]) {
+    if (permission_codes.length === 0) return;
+    await getRequestDatabase()
+      .delete(role_permissions)
+      .where(
+        and(
+          eq(role_permissions.role_id, role_id),
+          inArray(role_permissions.permission_code, permission_codes),
+        ),
+      );
   }
 }

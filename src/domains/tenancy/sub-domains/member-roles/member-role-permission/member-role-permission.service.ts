@@ -8,10 +8,21 @@ import type { MemberRoleRepository } from '@/domains/tenancy/sub-domains/member-
 import type { MembershipRepository } from '@/domains/tenancy/sub-domains/membership/membership.repository.js';
 import type { MemberRolePermissionRepository } from './member-role-permission.repository.js';
 import { invalidateOrganizationPermissions } from '@/domains/tenancy/sub-domains/permission/permission-cache.service.js';
-import { validatePutMemberRolePermissions } from './member-role-permission.validator.js';
+import {
+  validatePatchMemberRolePermissions,
+  validatePutMemberRolePermissions,
+} from './member-role-permission.validator.js';
 import type { AuthorizationService } from '@/domains/tenancy/sub-domains/permission/authorization.service.js';
 import type { PermissionRepository } from '@/domains/tenancy/sub-domains/permission/permission.repository.js';
 import { assertCallerCanGrantPermissionCodes } from '@/domains/tenancy/sub-domains/permission/assert-grantable-permissions.util.js';
+
+/** One save of a role's permission codes: who, on which role, with the unvalidated body. */
+interface MemberRolePermissionsSave {
+  scope: OrganizationPrincipalDatabaseScope;
+  role_public_id: string;
+  body: unknown;
+  created_by_user_public_id: string | undefined;
+}
 
 /**
  * Manages the set of permission codes assigned to a member role within an
@@ -23,11 +34,13 @@ import { assertCallerCanGrantPermissionCodes } from '@/domains/tenancy/sub-domai
  *   resolved by public id, then the repository is invoked.
  * - **Failure modes:** `NotFoundError` when the organization or role does not
  *   exist (or has been soft-deleted); Zod `ValidationError` from
- *   {@link validatePutMemberRolePermissions} for malformed input; `ForbiddenError` on a locked
+ *   {@link validatePutMemberRolePermissions} / {@link validatePatchMemberRolePermissions} for
+ *   malformed input; `ForbiddenError` on a locked
  *   role (`role_locked` — Owner, Admin) and on the role the owner holds as their main one
  *   (`owner_role_fixed`).
  * - **Side effects:** {@link put} replaces the role's entire permission set
- *   (DELETE then INSERT) in a single repository call, then calls
+ *   (DELETE then INSERT); {@link patch} writes only the codes that change. Both hold the role's
+ *   row lock, so saves of one role run one after the other, then call
  *   {@link invalidateOrganizationPermissions} so every member holding the role
  *   re-resolves their permissions on the next request (a role's permission set
  *   change can affect many users, so the whole organization namespace is bumped).
@@ -75,26 +88,83 @@ export class MemberRolePermissionService {
     });
   }
 
-  async put({
+  async put({ scope, role_public_id, body, created_by_user_public_id }: MemberRolePermissionsSave) {
+    const { permission_codes } = validatePutMemberRolePermissions(body);
+    return this.saveUnderRoleLock({
+      scope,
+      role_public_id,
+      created_by_user_public_id,
+      requestedCodes: permission_codes,
+      write: ({ roleId, userId }) =>
+        this.memberRolePermissionRepository.replace(roleId, permission_codes, userId),
+    });
+  }
+
+  /**
+   * Gives a role some codes and takes others away, leaving the rest of its list alone.
+   *
+   * @remarks
+   * - **Algorithm:** under the role's row lock, inserts only the codes the role lacks and deletes
+   *   only those it holds; a code already there, or already gone, changes nothing. Returns the
+   *   role's whole list and the codes that really changed.
+   * - **Failure modes:** the same as {@link put}.
+   * - **Side effects:** as {@link put}; untouched rows keep their `created_by_user_id` and
+   *   `created_at`.
+   */
+  async patch({
     scope,
     role_public_id,
     body,
     created_by_user_public_id,
-  }: {
-    scope: OrganizationPrincipalDatabaseScope;
-    role_public_id: string;
-    body: unknown;
-    created_by_user_public_id: string | undefined;
-  }) {
+  }: MemberRolePermissionsSave) {
+    const { add_permission_codes = [], remove_permission_codes = [] } =
+      validatePatchMemberRolePermissions(body);
+    return this.saveUnderRoleLock({
+      scope,
+      role_public_id,
+      created_by_user_public_id,
+      requestedCodes: [...add_permission_codes, ...remove_permission_codes],
+      write: async ({ roleId, userId, currentCodes }) => {
+        const held = new Set(currentCodes);
+        const added = add_permission_codes.filter((code) => !held.has(code));
+        const removed = remove_permission_codes.filter((code) => held.has(code));
+        await this.memberRolePermissionRepository.remove(roleId, removed);
+        await this.memberRolePermissionRepository.add(roleId, added, userId);
+        const rows = await this.memberRolePermissionRepository.findByRoleId(roleId);
+        return { rows, added, removed };
+      },
+    });
+  }
+
+  /**
+   * The one path every change to an existing role's codes takes: lock the role, refuse what may
+   * not change, check the caller against every code before and after, write, then drop the
+   * organization's cached permissions.
+   */
+  private async saveUnderRoleLock<T>({
+    scope,
+    role_public_id,
+    created_by_user_public_id,
+    requestedCodes,
+    write,
+  }: Omit<MemberRolePermissionsSave, 'body'> & {
+    requestedCodes: string[];
+    write: (locked: {
+      roleId: number;
+      userId: number | null;
+      currentCodes: string[];
+    }) => Promise<T>;
+  }): Promise<T> {
     const organization_public_id = scope.organizationPublicId;
-    const parsed = validatePutMemberRolePermissions(body);
     const result = await withAppDatabaseContext({
       scope,
       callback: async () => {
         const organization =
           await this.organizationRepository.findByPublicId(organization_public_id);
         if (!organization) throw new NotFoundError('Organization');
-        const role = await this.memberRoleRepository.findByPublicId(
+        // The lock comes before the current codes are read, so a save that waited sees what the save
+        // before it wrote; a role deleted meanwhile is no longer found.
+        const role = await this.memberRoleRepository.findByPublicIdForUpdate(
           role_public_id,
           organization.id,
         );
@@ -109,7 +179,7 @@ export class MemberRolePermissionService {
          * would strip every permission for everyone holding the role (including the owner)
          * and lock them out of every PERM-gated route until `/transfer-ownership` is invoked.
          * Owner-role permission changes belong to a separate elevated path (admin tooling /
-         * future "owner survival" guarantee), not the generic PUT.
+         * future "owner survival" guarantee), not the generic PUT or PATCH.
          */
         const ownerMembership = await this.membershipRepository.findByUserAndOrganization(
           organization.owner_user_id,
@@ -132,34 +202,21 @@ export class MemberRolePermissionService {
          * **removed**, not just the new set. Without this, a delegated `ROLE_UPDATE` holder
          * who does not themselves possess `subscription:manage` could still PUT a smaller
          * set that strips `subscription:manage` from a finance role — a downgrade attack
-         * the guard would have refused for the equivalent grant. The previous behavior
-         * passed only `parsed.permission_codes` and let an empty-array PUT wipe a non-owner
-         * role's permissions entirely.
+         * the guard would have refused for the equivalent grant. A PATCH is held to the same
+         * rule: every code of the role before and after (RP6).
          */
-        const currentRolePermissionRows = await this.memberRolePermissionRepository.findByRoleId(
-          role.id,
-        );
-        const affectedCodes = Array.from(
-          new Set([
-            ...parsed.permission_codes,
-            ...currentRolePermissionRows.map((row) => row.permission_code),
-          ]),
-        );
+        const currentCodes = await this.listPermissionCodesForRole(role.id);
         await assertCallerCanGrantPermissionCodes({
           authorizationService: this.authorizationService,
           permissionRepository: this.permissionRepository,
           callerUserPublicId: created_by_user_public_id,
           organizationPublicId: organization_public_id,
-          requestedPermissionCodes: affectedCodes,
+          requestedPermissionCodes: [...new Set([...requestedCodes, ...currentCodes])],
         });
         const userId = created_by_user_public_id
           ? await this.organizationRepository.resolveUserIdByPublicId(created_by_user_public_id)
           : null;
-        return this.memberRolePermissionRepository.replace(
-          role.id,
-          parsed.permission_codes,
-          userId ?? null,
-        );
+        return write({ roleId: role.id, userId: userId ?? null, currentCodes });
       },
     });
     // sec-R11: invalidate AFTER the write transaction commits. Doing it inside the transaction

@@ -241,6 +241,8 @@
     "eachSpecialtyOnce": "Each specialty once",
     "eachDayOnce": "Each day once",
     "sendAtLeastOneField": "Send at least one field",
+    "sendAtLeastOneCode": "Send at least one code",
+    "addOrRemoveCodeNotBoth": "Add a code or remove it, not both",
     "moreThanZero": "More than 0",
     "splitsAddUpToAmount": "The splits add up to the amount",
     "offeringIdOrMedicineId": "Send an offering_id or a medicine_id",
@@ -402,6 +404,8 @@
   "paymentProviderResourceMissing": "The payment provider no longer has this billing record. Refresh and try again.",
   "defaultCardInUse": "The plan is charged to this card. Add another card or make another one the default, then remove this one.",
   "subscriptionNotPastDue": "Only a past-due or unpaid subscription can retry its payment.",
+  "subscriptionPaymentReceived": "The payment for this plan was just received, so nothing was changed. The plan turns active in a moment.",
+  "billingCycleFixed": "The billing cycle can only be changed before the plan is paid.",
   "noOpenInvoice": "This subscription has no unpaid invoice to pay.",
   "paymentRetryFailed": {
     "declined": "Your card was declined. Try another card or contact your bank.",

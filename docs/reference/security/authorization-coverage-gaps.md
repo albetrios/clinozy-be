@@ -160,6 +160,7 @@ Answers "is every route — organization-level included — covered, and what is
 | DELETE | `/api/v1/tenancy/organization/roles/:role_id` | PERM: role:manage | `org-by-id` | ✅ BFLA + cross-organization |
 | GET | `/api/v1/tenancy/organization/roles/:role_id/permissions` | PERM: role:read | `org-by-id` | ✅ BFLA + cross-organization |
 | PUT | `/api/v1/tenancy/organization/roles/:role_id/permissions` | PERM: role:manage | `org-by-id` | ✅ BFLA + cross-organization |
+| PATCH | `/api/v1/tenancy/organization/roles/:role_id/permissions` | PERM: role:update | `org-by-id` | ✅ BFLA + cross-organization |
 | GET | `/api/v1/tenancy/organization/settings` | PERM: organization:read | `org-collection` | ✅ BFLA (matrix) |
 | PATCH | `/api/v1/tenancy/organization/settings` | PERM: organization:update | `org-collection` | ✅ BFLA (matrix) |
 | POST | `/api/v1/tenancy/organization/transfer-ownership` | AUTH | `auth-self-mutation` | ⚠ self; not asserted |

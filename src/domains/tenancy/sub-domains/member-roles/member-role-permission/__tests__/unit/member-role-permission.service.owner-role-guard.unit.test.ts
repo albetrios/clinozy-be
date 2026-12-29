@@ -53,7 +53,7 @@ const asScope = (organizationPublicId: string) =>
     organizationPublicId,
   }) as OrganizationPrincipalDatabaseScope;
 
-describe('MemberRolePermissionService.put — owner-role protection (sec-T2)', () => {
+describe('MemberRolePermissionService — owner-role protection (sec-T2)', () => {
   const ownerRole = { id: 7, public_id: 'role_owner', name: 'Admin' };
   const nonOwnerRole = { id: 8, public_id: 'role_member', name: 'Member' };
 
@@ -69,7 +69,7 @@ describe('MemberRolePermissionService.put — owner-role protection (sec-T2)', (
   } as unknown as OrganizationRepository;
 
   const memberRoleRepository = {
-    findByPublicId: vi.fn(),
+    findByPublicIdForUpdate: vi.fn(),
   } as unknown as MemberRoleRepository;
 
   const memberRolePermissionRepository = {
@@ -105,7 +105,7 @@ describe('MemberRolePermissionService.put — owner-role protection (sec-T2)', (
   });
 
   it('refuses to PUT permissions on the role currently assigned to the organization owner', async () => {
-    vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValue(ownerRole as never);
+    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue(ownerRole as never);
     vi.mocked(membershipRepository.findByUserAndOrganization).mockResolvedValue({
       id: 42,
       public_id: 'mem_owner',
@@ -129,7 +129,7 @@ describe('MemberRolePermissionService.put — owner-role protection (sec-T2)', (
   });
 
   it('refuses ANY PUT against the owner role, not only empty arrays (defense in depth)', async () => {
-    vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValue(ownerRole as never);
+    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue(ownerRole as never);
     vi.mocked(membershipRepository.findByUserAndOrganization).mockResolvedValue({
       id: 42,
       public_id: 'mem_owner',
@@ -151,8 +151,28 @@ describe('MemberRolePermissionService.put — owner-role protection (sec-T2)', (
     expect(memberRolePermissionRepository.replace).not.toHaveBeenCalled();
   });
 
+  it('refuses to PATCH the role currently assigned to the organization owner', async () => {
+    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue(ownerRole as never);
+    vi.mocked(membershipRepository.findByUserAndOrganization).mockResolvedValue({
+      role_id: ownerRole.id,
+    } as never);
+
+    await expect(
+      service.patch({
+        scope: asScope('org_public'),
+        role_public_id: ownerRole.public_id,
+        body: { remove_permission_codes: ['tenancy:read'] },
+        created_by_user_public_id: 'requester_public',
+      }),
+    ).rejects.toMatchObject({ reason: 'owner_role_fixed' });
+
+    expect(invalidateOrganizationPermissions).not.toHaveBeenCalled();
+  });
+
   it('allows PUT against a non-owner role (control case — normal flow still works)', async () => {
-    vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValue(nonOwnerRole as never);
+    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue(
+      nonOwnerRole as never,
+    );
     vi.mocked(membershipRepository.findByUserAndOrganization).mockResolvedValue({
       id: 42,
       public_id: 'mem_owner',
@@ -179,7 +199,7 @@ describe('MemberRolePermissionService.put — owner-role protection (sec-T2)', (
   });
 
   it('throws NotFoundError when the owner has no active membership (data-integrity guard)', async () => {
-    vi.mocked(memberRoleRepository.findByPublicId).mockResolvedValue(ownerRole as never);
+    vi.mocked(memberRoleRepository.findByPublicIdForUpdate).mockResolvedValue(ownerRole as never);
     vi.mocked(membershipRepository.findByUserAndOrganization).mockResolvedValue(null);
 
     await expect(
