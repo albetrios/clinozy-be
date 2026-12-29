@@ -464,7 +464,7 @@ export class MemberRoleService {
    *   2. **Member guard** — refuses to delete a role any live member holds (main or extra, any
    *      status), because the permission-resolution join filters `isNull(roles.deleted_at)` and
    *      would silently strip every member's permission set. Surfaces as
-   *      `ConflictError('errors:roleHasActiveMembers')` — clients must reassign members first.
+   *      `ConflictError('errors:roleHasActiveMembers')` (`role_has_members`) — clients must reassign members first.
    *
    * Both checks fire BEFORE the write so a refused attempt leaves no partial state. The deleted
    * role is purged after the role tombstone window — the restore window.
@@ -489,7 +489,9 @@ export class MemberRoleService {
           await this.organizationService.requireOrganizationRecordByPublicId(
             organization_public_id,
           );
-        const role = await this.memberRoleRepository.findByPublicId(
+        // Locked first, so a delete that waited for a save of the role's permissions looks for members
+        // after it, not as they were before the wait.
+        const role = await this.memberRoleRepository.findByPublicIdForUpdate(
           role_public_id,
           organization.id,
         );
@@ -515,7 +517,7 @@ export class MemberRoleService {
           },
         );
         if (!deleted) {
-          throw new ConflictError('errors:roleHasActiveMembers');
+          throw new ConflictError('errors:roleHasActiveMembers').withReason('role_has_members');
         }
       },
     });

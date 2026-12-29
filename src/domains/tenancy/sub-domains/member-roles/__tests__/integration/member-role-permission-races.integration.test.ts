@@ -357,6 +357,27 @@ describe('Role permission changes — Integration', () => {
     });
   });
 
+  it('a delete that waited for a save sees the member the role got meanwhile, and is refused', async () => {
+    const { role, first } = await createClinic({ codes: [ORGANIZATION_READ] });
+
+    const sent: Array<Promise<HttpResponse>> = [];
+    await withOperatorTransaction(async (transaction) => {
+      await transaction`SELECT id FROM tenancy.roles WHERE id = ${role.id} FOR UPDATE`;
+      sent.push(
+        injectAuthenticated(app, {
+          method: 'DELETE',
+          url: testApiPath(`/tenancy/organization/roles/${role.public_id}?reason=mistake`),
+          token: first.token,
+        }),
+      );
+      await waitForWaiting(1);
+      await transaction`UPDATE tenancy.memberships SET role_id = ${role.id} WHERE user_id = ${first.user.id}`;
+    });
+    const [deleted] = await Promise.all(sent);
+    expect(deleted?.statusCode, deleted?.body).toBe(409);
+    expect(deleted?.json()).toMatchObject({ error: { reason: 'role_has_members' } });
+  });
+
   describe('one change', () => {
     it('leaves the other rows as they were, and answers the same list as the GET', async () => {
       const { owner, role, first } = await createClinic({

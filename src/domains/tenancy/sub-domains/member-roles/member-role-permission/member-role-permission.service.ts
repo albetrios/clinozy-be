@@ -133,6 +133,7 @@ export class MemberRolePermissionService {
         const rows = await this.memberRolePermissionRepository.findByRoleId(roleId);
         return { rows, added, removed };
       },
+      isUnchanged: ({ added, removed }) => added.length + removed.length === 0,
     });
   }
 
@@ -147,6 +148,7 @@ export class MemberRolePermissionService {
     created_by_user_public_id,
     requestedCodes,
     write,
+    isUnchanged,
   }: Omit<MemberRolePermissionsSave, 'body'> & {
     requestedCodes: string[];
     write: (locked: {
@@ -154,6 +156,8 @@ export class MemberRolePermissionService {
       userId: number | null;
       currentCodes: string[];
     }) => Promise<T>;
+    /** Whether the save changed nothing, so the cached permissions still hold. */
+    isUnchanged?: (result: T) => boolean;
   }): Promise<T> {
     const organization_public_id = scope.organizationPublicId;
     const result = await withAppDatabaseContext({
@@ -219,6 +223,7 @@ export class MemberRolePermissionService {
         return write({ roleId: role.id, userId: userId ?? null, currentCodes });
       },
     });
+    if (isUnchanged?.(result)) return result;
     // sec-R11: invalidate AFTER the write transaction commits. Doing it inside the transaction
     // (pre-commit) left a race where a concurrent permission recompute read the old committed set
     // and re-cached it, so a downgraded/removed member kept access until the cache TTL.

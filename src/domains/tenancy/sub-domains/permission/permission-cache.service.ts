@@ -345,7 +345,7 @@ async function commitCachedPermissionsIfLockHeld(
   }
 }
 
-/** Claims the recompute lock when it is free; `false` while another caller holds it, or Redis fails. */
+/** Claims the recompute lock when it is free; `false` while another caller holds it. Throws when Redis fails. */
 async function tryAcquireRecomputeLock({
   lockKey,
   lockNonce,
@@ -353,19 +353,14 @@ async function tryAcquireRecomputeLock({
   lockKey: string;
   lockNonce: string;
 }): Promise<boolean> {
-  try {
-    const result = await redisConnection.set(
-      lockKey,
-      lockNonce,
-      'EX',
-      PERMISSION_CACHE_RECOMPUTE_LOCK_TTL_SECONDS,
-      'NX',
-    );
-    return result === 'OK';
-  } catch (error) {
-    logger.warn({ error }, 'permission-cache.lock.acquire.failed');
-    return false;
-  }
+  const result = await redisConnection.set(
+    lockKey,
+    lockNonce,
+    'EX',
+    PERMISSION_CACHE_RECOMPUTE_LOCK_TTL_SECONDS,
+    'NX',
+  );
+  return result === 'OK';
 }
 
 /**
@@ -382,7 +377,7 @@ async function tryAcquireRecomputeLock({
  *   from before an invalidation, or the holder died) claims it and recomputes as the holder. If the
  *   budget runs out they recompute as a safety net (without caching, since they do not own the lock).
  * - **Failure modes:** Redis `SET` failure is logged
- *   (`permission-cache.lock.acquire.failed`) and the caller falls back to a
+ *   (`permission-cache.lock.acquire.failed`) and the caller — a waiter too — falls back to a
  *   direct `recompute()` without locking — the database carries the load.
  *   `recompute()` errors propagate to the caller.
  * - **Side effects:** Redis SET/DEL on `perm:lock:<user>:<organization>`; one
@@ -409,20 +404,12 @@ export async function withPermissionCacheRecomputeLock({
   const lockNonce = randomUUID();
   let acquiredLock = false;
   try {
-    let lockResult: string | null;
     try {
-      lockResult = await redisConnection.set(
-        lockKey,
-        lockNonce,
-        'EX',
-        PERMISSION_CACHE_RECOMPUTE_LOCK_TTL_SECONDS,
-        'NX',
-      );
+      acquiredLock = await tryAcquireRecomputeLock({ lockKey, lockNonce });
     } catch (error) {
       logger.warn({ error }, 'permission-cache.lock.acquire.failed');
       return await recompute();
     }
-    acquiredLock = lockResult === 'OK';
 
     if (!acquiredLock) {
       for (let attempt = 0; attempt < STAMPEDE_POLL_ATTEMPTS; attempt++) {
@@ -435,7 +422,13 @@ export async function withPermissionCacheRecomputeLock({
         }
         // The holder is done and nothing is cached: its result went under the version from before
         // an invalidation. Waiting on would find nothing, so this caller becomes the holder.
-        acquiredLock = await tryAcquireRecomputeLock({ lockKey, lockNonce });
+        try {
+          acquiredLock = await tryAcquireRecomputeLock({ lockKey, lockNonce });
+        } catch (error) {
+          // Redis went away while waiting: nothing will be cached, so read it from Postgres now.
+          logger.warn({ error }, 'permission-cache.lock.acquire.failed');
+          return await recompute();
+        }
         if (acquiredLock) break;
       }
     }

@@ -98,6 +98,8 @@ export function createMemberRolePermissionController(service: MemberRolePermissi
         created_by_user_public_id: getActingUserPublicId(auth),
       });
       const data = rows.map((row) => serializeMemberRolePermission(row));
+      // A tick that was already there changes nothing, so there is nothing to audit.
+      if (added.length + removed.length === 0) return rolePermissionsResponse({ request, data });
       await recordScopedAuditEvent({
         request,
         input: {
