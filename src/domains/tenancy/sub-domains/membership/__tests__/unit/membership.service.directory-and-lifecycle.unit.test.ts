@@ -564,7 +564,12 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
         organization.id,
       );
       expect(reserveSeatCeilingForMemberAdd).toHaveBeenCalledWith(organization.id);
-      expect(membershipRepository.restore).toHaveBeenCalledWith('mem_public', organization.id, 10);
+      expect(membershipRepository.restore).toHaveBeenCalledWith(
+        'mem_public',
+        organization.id,
+        10,
+        endedRow.deleted_at,
+      );
       expect(result).toMatchObject({ id: 'mem_public', status: 'active', ended_at: null });
       expect(invalidatePermissions).toHaveBeenCalledWith({
         userId: 'user_public',
@@ -610,6 +615,7 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
         'mem_public',
         organization.id,
         null,
+        endedRow.deleted_at,
       );
     });
 

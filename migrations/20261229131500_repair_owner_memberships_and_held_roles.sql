@@ -8,7 +8,7 @@
 -- 1. Bug 13 — an owner whose membership was suspended or ended while the organization was handed to them:
 --    the owner is always an active member, so the membership is active again — with the Owner role, also
 --    when a colleague has invited the owner back with another one. An organization whose
---    owner's account was deleted, or who has no membership left, is reported with a NOTICE — a person
+--    owner's account is deleted (or going), or who has no membership left, is reported with a NOTICE — a person
 --    has to choose its owner.
 -- 2. Bug 15 — a role deleted while a live member was given it: a role somebody holds cannot be deleted, so
 --    it comes back. When a live role has its name it stays deleted and is reported with a NOTICE — a
@@ -17,6 +17,8 @@
 -- A re-run changes nothing. The tables are FORCE RLS and the migrator is RLS-subject: the statements run
 -- between NO FORCE and FORCE, one transaction, ACCESS EXCLUSIVE on them until commit — deploy off-peak.
 
+ALTER TABLE auth.users NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
 ALTER TABLE tenancy.organizations NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE tenancy.memberships NO FORCE ROW LEVEL SECURITY;
@@ -97,7 +99,13 @@ BEGIN
      AND owner_member.user_id = organization.owner_user_id
      AND owner_member.deleted_at IS NULL
      AND owner_member.status = 'active'
-    WHERE organization.deleted_at IS NULL AND owner_member.id IS NULL
+    LEFT JOIN auth.users AS owner
+      ON owner.id = organization.owner_user_id
+     AND owner.deleted_at IS NULL
+     AND owner.deletion_started_at IS NULL
+    WHERE organization.deleted_at IS NULL
+      AND organization.type = 'TEAM'
+      AND (owner_member.id IS NULL OR owner.id IS NULL)
     ORDER BY organization.public_id
   LOOP
     RAISE NOTICE 'left for a person: % has no owner who can open it', finding.public_id;
@@ -115,6 +123,8 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
+ALTER TABLE auth.users FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
 ALTER TABLE tenancy.organizations FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE tenancy.memberships FORCE ROW LEVEL SECURITY;

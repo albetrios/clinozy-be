@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { getOperatorDatabase, withOperatorTransaction } from '@/tests/helpers/operator-database.js';
+import { getOperatorDatabase, getOperatorPool } from '@/tests/helpers/operator-database.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import {
@@ -17,6 +17,7 @@ import { membership_additional_roles } from '@/domains/tenancy/sub-domains/membe
 import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { TENANCY_PERMISSIONS } from '@/domains/tenancy/tenancy.permissions.js';
+import { users } from '@/domains/user/user.schema.js';
 
 const REPAIR = '20261229131500_repair_owner_memberships_and_held_roles.sql';
 
@@ -31,17 +32,34 @@ describe('Repair of locked-out owners and held roles (fix-lane-ten-edge-cases)',
     await seedAllPermissions();
   });
 
-  /** Runs the repair in one transaction, as the runner does — under a role RLS applies to. */
-  async function repair(): Promise<void> {
+  /**
+   * Runs the repair in one transaction, as the runner does — under a role RLS applies to — and
+   * answers what it leaves for a person.
+   */
+  async function repair(): Promise<string[]> {
     const contents = await readFile(resolve(process.cwd(), 'migrations', REPAIR), 'utf8');
     const statements = contents
       .split(/\n--> statement-breakpoint\s*\n?/g)
       .map((statement) => statement.trim())
       .filter((statement) => statement.length > 0);
-    await withOperatorTransaction(async (transaction) => {
-      await transaction.unsafe('SET LOCAL ROLE clinozy_be_owner');
-      for (const statement of statements) await transaction.unsafe(statement);
-    });
+    const client = await getOperatorPool().connect();
+    const notices: string[] = [];
+    const collect = (notice: { message?: string | undefined }) =>
+      notices.push(notice.message ?? '');
+    client.on('notice', collect);
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL ROLE clinozy_be_owner');
+      for (const statement of statements) await client.query(statement);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.off('notice', collect);
+      client.release();
+    }
+    return notices.filter((notice) => notice.startsWith('left for a person'));
   }
 
   const role = (organizationId: number, name?: string) =>
@@ -162,6 +180,36 @@ describe('Repair of locked-out owners and held roles (fix-lane-ten-edge-cases)',
     expect(row!.joined_at).not.toBeNull();
   });
 
+  it('names every clinic a person has to find an owner for, and no other', async () => {
+    const membershipEnded = await clinicWithOwner({
+      deleted_at: new Date(),
+      delete_reason: 'account_deleted',
+    });
+    // As the old account deletion left it: the owner guard skipped the membership, the account went.
+    const accountGone = await clinicWithOwner();
+    const accountGoing = await clinicWithOwner();
+    await clinicWithOwner({ status: MEMBERSHIP_STATUS.SUSPENDED });
+    await getOperatorDatabase()
+      .update(users)
+      .set({ deletion_started_at: new Date(), deleted_at: new Date() })
+      .where(eq(users.id, accountGone.owner.id));
+    await getOperatorDatabase()
+      .update(users)
+      .set({ deletion_started_at: new Date() })
+      .where(eq(users.id, accountGoing.owner.id));
+
+    const left = await repair();
+
+    expect(left.sort()).toEqual(
+      [membershipEnded, accountGone, accountGoing]
+        .map(
+          ({ organization }) =>
+            `left for a person: ${organization.public_id} has no owner who can open it`,
+        )
+        .sort(),
+    );
+  });
+
   it('keeps an owner’s live membership and leaves their older ended one ended', async () => {
     const { owner, organization, ownerRole, membership } = await clinicWithOwner(ended);
     const again = await createMembership({
@@ -197,8 +245,10 @@ describe('Repair of locked-out owners and held roles (fix-lane-ten-edge-cases)',
     }
     await role(organization.id, 'Front');
 
-    await repair();
+    const left = await repair();
 
+    expect(left).toHaveLength(1);
+    expect(left[0]).toContain('holds a deleted role whose name another role has');
     expect(await isRoleLive(heldAsMain.id)).toBe(true);
     expect(await isRoleLive(heldAsExtra.id)).toBe(true);
     expect(await isRoleLive(heldByAnEndedMember.id)).toBe(false);

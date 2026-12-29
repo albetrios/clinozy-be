@@ -1657,6 +1657,7 @@ export class MembershipService {
             membership_public_id,
             organization.id,
             userId ?? null,
+            deleted.deleted_at!,
           );
         } catch (error) {
           if (isPostgresUniqueViolation(error)) {
@@ -1667,8 +1668,8 @@ export class MembershipService {
           throw error;
         }
         if (!restored) throw new NotFoundError('Membership');
-        // Nobody comes back holding a role deleted since the removal. Asked of the row as it came
-        // back, now held, not of the one read above: an invite may have changed its roles meanwhile.
+        // Nobody comes back holding a role deleted since the removal. Asked after the write, which
+        // holds the row: nothing can change its roles between this check and the commit.
         await this.memberRoleService.assertRolesLiveForRestore({
           organization_id: organization.id,
           role_ids: [
