@@ -1,4 +1,8 @@
-import { type BaseRecordRow, resolveRecordIds } from '@/domains/app/base-record.repository.js';
+import {
+  type BaseRecordRow,
+  resolveRecordIds,
+  resolveRecordPublicIds,
+} from '@/domains/app/base-record.repository.js';
 import type {
   BaseRecordActionInput,
   BaseRecordRules,
@@ -23,6 +27,7 @@ import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.uti
 import {
   assertRecordNotChangedSince,
   paiseOf,
+  takeAsListed,
   toAmount,
 } from '@/shared/utils/validation/record-fields.util.js';
 import {
@@ -185,13 +190,16 @@ function orderGst(lines: readonly MedicalPurchaseOrderItemRow[]): OrderGst {
 }
 
 /**
- * MD15, PG3–PG5: a save's lines — each medicine live here (or added as typed), its GST rate the
- * one sent or else the medicine's, inclusive unless sent otherwise, its amounts the invoice
+ * MD15, PG3–PG5: a save's lines — each medicine live here (or added as typed; one the saved order
+ * already names stays, deleted since or not — receiving it brings it back), its GST rate the one
+ * sent or else the medicine's, inclusive unless sent otherwise, its amounts the invoice
  * calculation's. A line not ordered takes both from its order first (MS10).
  */
 async function resolveLines(options: {
   items: readonly MedicalPurchaseOrderItemInput[];
   supplierId: number;
+  /** The medicines of the saved order's lines, on a change. */
+  keptMedicineIds?: readonly number[];
   /** The GST of a line that sends none (MS10) — a line not ordered takes its order's. */
   gst?: OrderGst;
   context: BaseRecordWriteContext;
@@ -209,6 +217,15 @@ async function resolveLines(options: {
     organizationId: context.organizationId,
     publicIds: items.flatMap((item) => (item.medicine_id === undefined ? [] : [item.medicine_id])),
   });
+  const { keptMedicineIds = [] } = options;
+  const kept = await resolveRecordPublicIds({ table: medicines, ids: keptMedicineIds });
+  const keptIds = new Map([...kept].map(([id, publicId]) => [publicId, id]));
+  const isKept = takeAsListed(keptMedicineIds.map((id) => kept.get(id)));
+  const listedId = (publicId: string): number | undefined => {
+    const live = ids.get(publicId);
+    if (live !== undefined) return live;
+    return isKept(publicId) ? keptIds.get(publicId) : undefined;
+  };
   const medicineIds: number[] = [];
   for (const [index, item] of items.entries()) {
     const medicineId =
@@ -223,7 +240,7 @@ async function resolveLines(options: {
             }).toFixed(2),
             context,
           })
-        : ids.get(item.medicine_id);
+        : listedId(item.medicine_id);
     if (medicineId === undefined) {
       throw fieldValidationError({
         field: 'items',
@@ -233,13 +250,13 @@ async function resolveLines(options: {
     }
     medicineIds.push(medicineId);
   }
-  const live = await medicinesRepository.findLive(medicineIds);
+  const named = await medicinesRepository.findAny(medicineIds);
   return items.map((item, index) => {
     const medicineId = medicineIds[index] as number;
     const gstPercent =
       item.gst_percent ??
       options.gst?.byMedicine.get(medicineId)?.percent ??
-      Number(live.get(medicineId)?.gst_percent ?? MEDICINE_DEFAULT_GST_PERCENT);
+      Number(named.get(medicineId)?.gst_percent ?? MEDICINE_DEFAULT_GST_PERCENT);
     const isGstInclusive = isInclusive({ item, medicineId });
     return {
       line_number: index + 1,
@@ -309,14 +326,21 @@ function assertPacksFitBatches(lines: readonly MedicalPurchaseOrderItemValues[])
 async function holdLines(options: {
   values: Record<string, unknown>;
   supplierId: number;
+  /** The saved order's lines, on a change. */
+  keptLines?: readonly MedicalPurchaseOrderItemRow[];
   context: BaseRecordWriteContext;
 }): Promise<void> {
-  const { values, context } = options;
+  const { values, keptLines = [], context } = options;
   const items = values.items as MedicalPurchaseOrderItemInput[] | undefined;
   delete values.items;
   if (items === undefined) return;
   await medicinesRepository.markCostsWithGst();
-  const lines = await resolveLines({ items, supplierId: options.supplierId, context });
+  const lines = await resolveLines({
+    items,
+    supplierId: options.supplierId,
+    keptMedicineIds: keptLines.map((line) => line.medicine_id),
+    context,
+  });
   assertPacksFitBatches(lines);
   Object.assign(values, totalsValues(totalsOf(lines)));
   pendingLines.set(context, lines);
@@ -383,7 +407,8 @@ async function receiveLine(options: {
   if (!added) {
     await medicinesRepository.updateBatch({ id: batchId, values: details, userId: context.userId });
   }
-  const medicine = await medicinesRepository.findById(line.medicine_id);
+  // Deleted since the order too: the packs that came bring it back, counted in its units.
+  const medicine = await medicinesRepository.findById(line.medicine_id, { includeDeleted: true });
   const unitsPerPack = Number(medicine?.units_per_pack ?? 1);
   await moveMedicineBatch({
     context,
@@ -685,6 +710,7 @@ export function createMedicalPurchaseOrdersRules(
       await holdLines({
         values,
         supplierId: (values.supplier_id ?? existing.supplier_id) as number,
+        keptLines: values.items === undefined ? [] : await repository.lockItems(existing.id),
         context,
       });
     },

@@ -42,7 +42,7 @@ export const medicalSalesIdParamsDto = z
 /**
  * Body of `POST /app/medical-sales` (11.H.8 #46, MD19): `branch_id*` (one of yours), `contact_id*`
  * (the buyer), `items*` (1–50: `medicine_id*` — each once — `quantity*`, `discount_percent`, the
- * medicine's near-expiry discount unless sent, `description` — printed under the line); optional `overall_discount`, `member_ids`
+ * medicine's near-expiry discount on near-expiry packs unless sent, `description` — printed under the line); optional `overall_discount`, `member_ids`
  * ("Prescribed by", up to 10), `patient_prescription_id`, `remark`, `payment` ("Paid now" —
  * needs payment:create).
  */

@@ -40,7 +40,15 @@ ROUTE #153 — routes-final 11.D, MD12–MD14). Tables `app.medicines`, `app.med
   by the difference, new ones arrive, left-out ones go to zero and stay.
 - **Expiry (MD5):** `expiry_month` is the month's first day; a batch of an earlier month is expired
   and never sold.
-- **Delete only at zero stock** (`409 medicine_has_stock`).
+- **Stock levels count what sells (MD5, MD12):** `stock_level` and its filter read the unexpired
+  batches; `quantity` counts the expired ones too, until they are written off or returned.
+- **The near-expiry discount follows the pack (MD14):** a sale gives it to batches whose month ends
+  within 90 days (`MEDICINE_NEAR_EXPIRY_DAYS`), never to fresher ones; a discount left on a medicine
+  without such a pack has no effect until one is near expiry again, and goes with the next bulk remove.
+- **Delete only at zero stock** (`409 medicine_has_stock`) — and packs that come back or arrive later
+  bring the medicine back (`moveMedicineBatch`; `409 record_restore_conflict` when its name was taken).
+- **A deleted manufacturer is none:** the medicine answers `manufacturer: null`.
+- **A batch's supplier is checked when it changes:** a kept batch keeps one deleted since.
 - **Units (change-pharmacy-record-fields D5):** `units_per_pack` (1–1000, default 1) is how many
   loose units a pack holds; `quantity`, `min_stock`, `max_stock` and every batch's `quantity` count
   units — packs while it is 1. It changes only while the medicine holds no stock
