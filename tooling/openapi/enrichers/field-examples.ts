@@ -166,6 +166,7 @@ export function generateFieldExample(fieldName: string, schema: Record<string, u
   // ── Pagination fields ──
   if (lowerField === 'limit') return 20;
   if (lowerField === 'after') {
+    // pragma: allowlist nextline secret — documentation example
     return 'eyJjcmVhdGVkX2F0IjoiMjAyNi0wNS0xOVQxMjowMDowMC4wMDBaIiwicHVibGljX2lkIjoiYWJjMTIzNDU2Nzg5MDEyMzQ1Njc4IiwiaWQiOjQyfQ';
   }
 

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const deployTool = readFileSync('tooling/setup/railway/deploy-image.ts', 'utf8');
@@ -186,6 +186,41 @@ describe('Railway deploy tooling (policy)', () => {
       },
     });
     expect(status === 0).toBe(accepted);
+  });
+
+  it('refuses a commit that is not on main, before the job that holds the secrets', () => {
+    // A fork's commit can be fetched from this repository by its SHA, and the deploy job runs the
+    // commit's own code with the environment's secrets.
+    const step = deployWorkflow.indexOf('- name: Refuse a commit that is not on main');
+    expect(step).toBeGreaterThan(-1);
+    expect(step).toBeLessThan(deployWorkflow.indexOf('\n  deploy:'));
+    const script = /- name: Refuse a commit that is not on main[\s\S]*?run: \|\n((?: {10}.*\n|\n)+)/
+      .exec(deployWorkflow)?.[1]
+      ?.replace(/^ {10}/gm, '');
+    expect(script).toBeTruthy();
+    const accepts = (commit: string, position: string) =>
+      // A stand-in for `gh`, answering the position GitHub gives for the commit.
+      spawnSync('bash', ['-c', `gh() { echo ${position}; }\n${script}`], {
+        env: { ...process.env, COMMIT_SHA: commit, GITHUB_REPOSITORY: 'owner/repository' },
+      }).status === 0;
+    const commit = 'a'.repeat(40);
+    expect(accepts(commit, 'identical')).toBe(true);
+    expect(accepts(commit, 'behind')).toBe(true);
+    expect(accepts(commit, 'ahead')).toBe(false);
+    expect(accepts(commit, 'diverged')).toBe(false);
+    expect(accepts('main', 'identical')).toBe(false);
+    expect(accepts(`${commit}/../x`, 'identical')).toBe(false);
+  });
+
+  it('no other workflow takes a typed commit on a manual run', () => {
+    // An image built from a typed commit would carry the signature every deploy trusts.
+    const directory = '.github/workflows';
+    const takesCommit = readdirSync(directory).filter((file) => {
+      const workflow = readFileSync(`${directory}/${file}`, 'utf8');
+      const manualRun = /^ {2}workflow_dispatch:\n((?: {4}.*\n|\n)*)/m.exec(workflow)?.[1] ?? '';
+      return /^ {6}\w*(?:_sha|commit):/m.test(manualRun);
+    });
+    expect(takesCommit).toEqual(['reusable-railway-deploy.yml']);
   });
 
   it('declares no dead target_branch input (single-trunk keeps one branch control)', () => {

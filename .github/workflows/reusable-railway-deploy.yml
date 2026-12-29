@@ -96,6 +96,7 @@ on:
         value: ${{ jobs.deploy.outputs.deployment_environment }}
   workflow_dispatch:
     inputs:
+      # checkov:skip=CKV_GHA_7: an operator picks what to deploy, each value checked below; nothing is built
       target:
         description: GitHub Environment to deploy
         required: true
@@ -104,7 +105,7 @@ on:
           - production
           - development
       merge_commit_sha:
-        description: Commit SHA to deploy (defaults to branch tip)
+        description: Full SHA of a commit on main to deploy (defaults to branch tip)
         required: false
         type: string
         default: ''
@@ -174,6 +175,26 @@ jobs:
           case "$environment" in
             development|production) echo "environment=$environment" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::Invalid environment: $environment (expected development|production)" && exit 1 ;;
+          esac
+
+      # The deploy job checks this commit out and runs its code with the environment's secrets, so it
+      # must be on main: a fork's commit can also be fetched from this repository by its SHA. It runs
+      # here, in the job that holds no secret and checks nothing out.
+      - name: Refuse a commit that is not on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ inputs.merge_commit_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=Commit refused::merge_commit_sha must be a full 40-character commit SHA"
+            exit 1
+          fi
+          # Compared with main, a commit in its history is `behind` it, or `identical` to its tip.
+          position="$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${COMMIT_SHA}" --jq '.status')"
+          case "$position" in
+            behind|identical) echo "Commit ${COMMIT_SHA} is on main." ;;
+            *) echo "::error title=Commit refused::${COMMIT_SHA} is not on main" && exit 1 ;;
           esac
 
   deploy:

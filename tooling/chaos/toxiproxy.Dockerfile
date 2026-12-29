@@ -10,6 +10,7 @@
 # The version is pinned to match the ghcr tag used by the CI chaos workflow, and each architecture's
 # binary by the SHA-256 in that release's checksums.txt: a replaced download fails the build. A new
 # version changes both checksums with it.
+# checkov:skip=CKV_DOCKER_4: COPY cannot download a file, or check its SHA-256
 FROM scratch AS binaries
 ARG TOXIPROXY_VERSION=2.12.0
 ADD --chmod=755 --checksum=sha256:556d891134a3c582dc1e1a3f7335fd55142e5965769855a00b944e13e48302fc \

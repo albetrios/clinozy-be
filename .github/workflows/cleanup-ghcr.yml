@@ -10,6 +10,7 @@ on:
     - cron: '30 5 * * 0'
   workflow_dispatch:
     inputs:
+      # checkov:skip=CKV_GHA_7: how many images to keep, checked below; nothing is built
       retain_sha_count:
         description: Number of SHA-tagged images to retain per repository
         required: false

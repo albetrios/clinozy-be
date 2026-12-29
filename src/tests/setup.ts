@@ -42,6 +42,7 @@ process.env.AUTH_EMAIL_CODE_RESEND_COOLDOWN_ENABLED = 'true';
 // The invitation accept-token echo (launch ROUTE #164) ships ON in `.env.example` for local QA, so
 // pin it OFF with a plain assignment: the suite tests the production-safe answer (no token), and the
 // suites that cover the echo switch it on per test.
+// pragma: allowlist nextline secret — an on/off flag
 process.env.MEMBERSHIP_INVITATION_TOKEN_ECHO_ENABLED = 'false';
 // Dropping reserved-domain recipients before Resend ships ON in `.env.example` for local work, so
 // pin it OFF with a plain assignment: the suite tests the production answer (every recipient goes
@@ -171,6 +172,7 @@ process.env.ENABLE_QUEUE_DASHBOARD_MUTATIONS = 'true';
  * disabled path set `METRICS_ENABLED=false` themselves inside `beforeEach`/`beforeAll` and restore it.
  */
 process.env.METRICS_ENABLED = 'true';
+// pragma: allowlist nextline secret — test-only value
 process.env.METRICS_SCRAPE_TOKEN = 'test-metrics-token-min-32-characters';
 // Global-admin allowlist for ROLE-guarded route tests (auth middleware re-derives
 // SUPER_ADMIN from this email list per request). CI sets the same value via the
@@ -215,7 +217,7 @@ process.env.CAPTCHA_PROVIDER = 'disabled';
 /**
  * Placeholder smell — `.env.example` (and the seeded `.env.development`) use `host` as a
  * literal hostname placeholder for connection URLs (e.g. `redis://host:6379`,
- * `postgresql://user:pass@host:5432/clinozy`). When a contributor copies the template but hasn't
+ * `postgresql://…@host:5432/clinozy`). When a contributor copies the template but hasn't
  * filled in real values, `host` is not resolvable and tests hang on ENOTFOUND. Drop these so
  * the `??=` fallbacks below point at the Docker Compose defaults.
  */
