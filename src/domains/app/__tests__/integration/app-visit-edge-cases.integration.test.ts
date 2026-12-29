@@ -1,8 +1,10 @@
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { operatorQuery, withOperatorTransaction } from '@/tests/helpers/operator-database.js';
 import { runOrganizationScopedWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { runTaskRulesJob } from '@/domains/app/sub-domains/tasks/workers/task-rules.processor.js';
 import {
@@ -11,6 +13,7 @@ import {
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
+const REPAIR = '20261229095404_repair_moved_walk_ins.sql';
 const TREATMENT = 'Chemical peel for acne scars';
 const STATUS = '.data.status';
 const COUNT = '.data | length';
@@ -170,6 +173,17 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
         `/tenancy/organization/memberships/${fixture.members[role].membershipPublicId}`,
         { status },
       );
+  }
+
+  async function repair(): Promise<void> {
+    const contents = await readFile(resolve(process.cwd(), 'migrations', REPAIR), 'utf8');
+    await withOperatorTransaction(async (transaction) => {
+      // As a deploy runs it: a role row-level security applies to
+      await transaction.unsafe('SET LOCAL ROLE clinozy_be_owner');
+      for (const statement of contents.split(/\n--> statement-breakpoint\s*\n?/g)) {
+        if (statement.trim().length > 0) await transaction.unsafe(statement);
+      }
+    });
   }
 
   beforeAll(async () => {
@@ -452,6 +466,40 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
       start_time: '16:00',
     });
     flow.expectValue('taken', '.error.reason', 'slot_taken');
+  });
+
+  it('A-9 (bug 37): walk-ins moved before the fix hold their time, unless another booking has it', async () => {
+    flow.as('owner');
+    const free = await book(await contact('Freya'), laterDay, '14:00');
+    const clashing = await book(await contact('Clara'), laterDay, '15:00');
+    const untouched = await walkIn(await contact('Uma'));
+    // As the previous release left them
+    await operatorQuery`
+      UPDATE app.appointments SET is_walk_in = true, move_count = 1
+      WHERE public_id IN (${free}, ${clashing})`;
+    await book(await contact('Holder'), laterDay, '15:00');
+
+    const states = async () =>
+      (
+        await operatorQuery<{ state: string }[]>`
+          SELECT is_walk_in || ' ' || updated_at AS state FROM app.appointments
+          WHERE public_id IN (${free}, ${clashing}, ${untouched})
+          ORDER BY array_position(ARRAY[${free}, ${clashing}, ${untouched}]::text[], public_id::text)`
+      ).map((row) => row.state);
+    const before = await states();
+    await repair();
+    const after = await states();
+    expect(after[0]).toMatch(/^false /);
+    expect(after.slice(1), 'the clash and a walk-in never moved stay').toEqual(before.slice(1));
+    await repair();
+    expect(await states(), 'a second run changes nothing').toEqual(after);
+    await flow.expect(
+      409,
+      'its time is held now',
+      'POST',
+      '/app/appointments',
+      booking(await contact('Late'), laterDay, '14:00'),
+    );
   });
 
   it('A-7 (bug 38): a far-away date is a clear 400, never a server error', async () => {
