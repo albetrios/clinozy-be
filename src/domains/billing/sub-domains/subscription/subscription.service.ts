@@ -8,7 +8,6 @@ import { randomUUID } from 'node:crypto';
 
 import { isPostgresUniqueViolation } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { env } from '@/shared/config/env.config.js';
-import { STRIPE_SHORT_CALL_TIMEOUT_MS } from '@/infrastructure/payment/stripe-timeouts.constants.js';
 import {
   RedisLockUnavailableError,
   withRedisLock,
@@ -28,35 +27,18 @@ import {
 } from './subscription-entitlement.util.js';
 
 /**
- * Per-organization lock TTL (seconds) around subscription create (audit-#B4). Covers the
- * usual create, not Stripe at its slowest: a lapse only lets a second create start, which the
- * one-live-subscription index then refuses (its Stripe subscription is cancelled). A crashed holder
- * auto-releases at this TTL.
+ * Per-organization lock TTL (seconds) around subscription create (audit-#B4). Renewed
+ * while the create runs, however slow Stripe is. Should it lapse all the same, a second create is
+ * refused by the one-live-subscription index (its Stripe subscription is cancelled). A crashed
+ * holder auto-releases at this TTL.
  */
 const SUBSCRIPTION_CREATE_LOCK_TTL_SECONDS = 20;
-/** The short Stripe calls of an unpaid plan's replacement: three reads around the void and the cancel, and the read before. */
-const REPLACEMENT_SHORT_CALLS = 6;
-/** Attempts of a short call: one, and one more when Stripe closed the connection. */
-const SHORT_CALL_ATTEMPTS = 2;
 /**
- * Attempts of the full-length calls that can follow, each up to `STRIPE_HTTP_TIMEOUT_MS`: customer and
- * subscription create, three each; or, for a payment retry, two reads of two and a charge of three.
+ * Lock TTL (seconds) of a plan change, of the end of an unpaid plan and of a payment retry. The lock is
+ * renewed while they run, so Stripe at its slowest never lets it lapse; a crashed holder leaves it
+ * for this long.
  */
-const FULL_LENGTH_ATTEMPTS = 7;
-/** Room (seconds) for the database work and the SDK's pauses between attempts. */
-const LOCK_MARGIN_SECONDS = 30;
-
-/**
- * Lock TTL (seconds) of a plan change, of the end of an unpaid plan and of a payment retry: more than
- * all their Stripe calls at their slowest (six minutes by default), so the lock never lapses under a
- * running one. It is released as soon as the work ends; only a crashed holder leaves it until then.
- */
-function subscriptionChangeLockTtlSeconds(): number {
-  const shortSeconds =
-    REPLACEMENT_SHORT_CALLS * SHORT_CALL_ATTEMPTS * (STRIPE_SHORT_CALL_TIMEOUT_MS / 1000);
-  const fullLengthSeconds = FULL_LENGTH_ATTEMPTS * Math.ceil(env.STRIPE_HTTP_TIMEOUT_MS / 1000);
-  return shortSeconds + fullLengthSeconds + LOCK_MARGIN_SECONDS;
-}
+const SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS = 30;
 /**
  * Lock TTL (seconds) of a card change: the ownership read, the checks and the change are up to three
  * Stripe round trips, each bounded by `STRIPE_HTTP_TIMEOUT_MS` (30 s by default).
@@ -965,6 +947,7 @@ export class SubscriptionService {
         options: {
           key: `billing:subscription:create:${options.organizationPublicId}`,
           ttlSeconds: options.ttlSeconds,
+          isRenewed: true,
           waitTimeoutMs: SUBSCRIPTION_CREATE_LOCK_WAIT_MS,
         },
         fn: options.fn,
@@ -1302,7 +1285,8 @@ export class SubscriptionService {
       return await withRedisLock({
         options: {
           key: `billing:subscription:change-plan:${subscription_public_id}`,
-          ttlSeconds: subscriptionChangeLockTtlSeconds(),
+          ttlSeconds: SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS,
+          isRenewed: true,
           waitTimeoutMs: SUBSCRIPTION_CREATE_LOCK_WAIT_MS,
         },
         fn,
@@ -1437,7 +1421,7 @@ export class SubscriptionService {
     }
     return this.withCreateLock({
       organizationPublicId: scope.organizationPublicId,
-      ttlSeconds: subscriptionChangeLockTtlSeconds(),
+      ttlSeconds: SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS,
       fn: async () => {
         await this.endUnpaidSubscription({ scope, organizationId: organization.id, subscription });
         return this.createHoldingLock({
@@ -1939,7 +1923,8 @@ export class SubscriptionService {
       return await withRedisLock({
         options: {
           key: `billing:subscription:retry-payment:${subscription_public_id}`,
-          ttlSeconds: subscriptionChangeLockTtlSeconds(),
+          ttlSeconds: SUBSCRIPTION_CHANGE_LOCK_TTL_SECONDS,
+          isRenewed: true,
           waitTimeoutMs: SUBSCRIPTION_CREATE_LOCK_WAIT_MS,
         },
         fn: charge,

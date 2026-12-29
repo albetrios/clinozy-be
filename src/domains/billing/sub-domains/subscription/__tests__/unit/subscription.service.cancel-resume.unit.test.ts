@@ -37,8 +37,6 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
 
 import { ConflictError, NotFoundError, UnprocessableEntityError } from '@/shared/errors/index.js';
 import { withRedisLock } from '@/infrastructure/cache/redis-lock.util.js';
-import { env } from '@/shared/config/env.config.js';
-import { STRIPE_SHORT_CALL_TIMEOUT_MS } from '@/infrastructure/payment/stripe-timeouts.constants.js';
 import {
   PRINCIPAL_SCOPE,
   type OrganizationPrincipalDatabaseScope,
@@ -272,7 +270,7 @@ describe('SubscriptionService cancel / resume / changePlan guards', () => {
     expect(repository.update).not.toHaveBeenCalled();
   });
 
-  it('the lock of an unpaid plan outlives every Stripe call made under it at its slowest', async () => {
+  it('the lock of an unpaid plan is renewed while it runs, and short for a crashed holder', async () => {
     const { service, repository } = context;
     vi.mocked(withRedisLock).mockClear();
     vi.mocked(repository.findByPublicId).mockResolvedValue({
@@ -282,14 +280,9 @@ describe('SubscriptionService cancel / resume / changePlan guards', () => {
 
     await service.cancel({ scope, subscription_public_id: 'sub_public' });
 
-    const seconds = (milliseconds: number, attempts: number) => (milliseconds / 1000) * attempts;
-    // Six short calls, tried again once when Stripe closes the connection; then the customer and the
-    // subscription, three attempts each — or the retry's two reads (two each) and its charge (three).
-    const replacement =
-      seconds(STRIPE_SHORT_CALL_TIMEOUT_MS, 6 * 2) + seconds(env.STRIPE_HTTP_TIMEOUT_MS, 2 * 3);
-    const retry = seconds(env.STRIPE_HTTP_TIMEOUT_MS, 2 * 2 + 3);
-    const { ttlSeconds } = vi.mocked(withRedisLock).mock.calls[0]![0].options;
-    expect(ttlSeconds).toBeGreaterThan(Math.max(replacement, retry));
+    const { ttlSeconds, isRenewed } = vi.mocked(withRedisLock).mock.calls[0]![0].options;
+    expect(isRenewed).toBe(true);
+    expect(ttlSeconds).toBeLessThanOrEqual(30);
   });
 
   it('cancel throws NotFoundError when subscription is missing (no Stripe call)', async () => {

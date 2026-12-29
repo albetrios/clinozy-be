@@ -15,7 +15,7 @@ import type { PlanRepository } from '@/domains/billing/sub-domains/plan/plan.rep
 const orderingMocks = vi.hoisted(() => ({
   findOrdering: vi.fn().mockResolvedValue(null),
   retrieveSnapshot: vi.fn(),
-  retrieveFirstPayment: vi.fn(async () => ({ invoice: { id: 'in_first', status: 'paid' } })),
+  retrieveFirstPayment: vi.fn(async () => ({ isFirstBillVoid: false })),
 }));
 vi.mock(
   '@/domains/billing/sub-domains/subscription/subscription.repository.js',
@@ -190,7 +190,7 @@ describe('StripeWebhookService', () => {
       });
       orderingMocks.retrieveSnapshot.mockResolvedValue(buildSubscription({ status: 'active' }));
       orderingMocks.retrieveFirstPayment.mockResolvedValueOnce({
-        invoice: { id: 'in_first', status: 'void' },
+        isFirstBillVoid: true,
       });
 
       await service.handleEvent({ event: activeEvent() });

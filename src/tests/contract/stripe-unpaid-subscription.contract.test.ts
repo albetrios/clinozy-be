@@ -53,6 +53,7 @@ describe('Stripe unpaid subscription contract (`stripe.client`)', () => {
         latest_invoice: {
           ...subscriptionConfirmationSecretFixture.latest_invoice,
           status: invoiceStatus,
+          billing_reason: 'subscription_create',
         },
       });
 
@@ -62,6 +63,27 @@ describe('Stripe unpaid subscription contract (`stripe.client`)', () => {
     expect(payment.invoice).toEqual({ id: invoiceId, status: invoiceStatus });
     // A secret is handed out only for a bill that can still be paid.
     expect(payment.clientSecret === null).toBe(state !== 'unpaid' || invoiceStatus === 'void');
+  });
+
+  test('a later bill voided by hand does not make a paid subscription unpaid', async () => {
+    nock(stripeOutboundApiHostname)
+      .get(`/v1/subscriptions/${subscriptionId}`)
+      .query(() => true)
+      .reply(200, {
+        ...subscriptionConfirmationSecretFixture,
+        status: 'active',
+        latest_invoice: {
+          ...subscriptionConfirmationSecretFixture.latest_invoice,
+          status: 'void',
+          billing_reason: 'manual',
+        },
+      });
+
+    expect(await retrieveStripeSubscriptionFirstPayment({ subscriptionId })).toMatchObject({
+      state: 'payment_received',
+      isFirstBillVoid: false,
+      clientSecret: null,
+    });
   });
 
   test('voidStripeInvoice POSTs /v1/invoices/{id}/void', async () => {

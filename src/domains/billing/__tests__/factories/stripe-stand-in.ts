@@ -21,7 +21,7 @@ type StandInSubscription = {
   quantity: number;
   cancelAtPeriodEnd: boolean;
   organizationId: string | undefined;
-  invoice: { id: string; status: string };
+  invoice: { id: string; status: string; reason?: string };
 };
 
 type StripeAnswer = [number, unknown, Record<string, string>?];
@@ -69,6 +69,16 @@ export class StripeStandIn {
   private readonly afterHooks = new Map<StripeOperation, () => void | Promise<void>>();
   private readonly failures = new Map<StripeOperation, 'before' | 'after'>();
   private readonly answersByKey = new Map<string, StripeAnswer>();
+
+  /** A later bill, made and voided by hand in the Stripe Dashboard: the plan stays paid. */
+  voidLaterBill(id: string): void {
+    const subscription = this.subscriptions.get(id)!;
+    subscription.invoice = {
+      id: `${subscription.invoice.id}_later`,
+      status: 'void',
+      reason: 'manual',
+    };
+  }
 
   /** Runs `hook` once, when the next `operation` reaches Stripe and before it is handled. */
   before(operation: StripeOperation, hook: () => void | Promise<void>): void {
@@ -211,6 +221,7 @@ export class StripeStandIn {
         id: subscription.invoice.id,
         object: 'invoice',
         status: subscription.invoice.status,
+        billing_reason: subscription.invoice.reason ?? 'subscription_create',
         hosted_invoice_url: 'https://invoice.stripe.com/i/acct_standIn/bill',
         confirmation_secret: {
           type: 'payment_intent',

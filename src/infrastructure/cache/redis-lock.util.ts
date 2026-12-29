@@ -7,6 +7,13 @@ import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 const REDIS_LOCK_RELEASE_IF_HELD_LUA =
   "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end; return 0";
 
+/** Extends the lock only while its value still matches our nonce, so a holder never prolongs somebody else's lock. */
+const REDIS_LOCK_RENEW_IF_HELD_LUA =
+  "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('EXPIRE', KEYS[1], ARGV[2]) end; return 0";
+
+/** How many times within its TTL a renewed lock is extended, so one failed renewal does not lose it. */
+const REDIS_LOCK_RENEWALS_PER_TTL = 3;
+
 /**
  * Thrown by {@link withRedisLock} when the lock could not be acquired within `waitTimeoutMs`.
  *
@@ -26,8 +33,14 @@ export class RedisLockUnavailableError extends Error {
 export interface RedisLockOptions {
   /** Fully-qualified Redis key for the lock (caller owns the namespace). */
   key: string;
-  /** Lock TTL in seconds — MUST exceed the maximum runtime of `fn` (incl. any external call it makes) so the lock never lapses mid-critical-section. Auto-expires if the holder crashes. */
+  /**
+   * Lock TTL in seconds. Without `isRenewed` it MUST exceed the maximum runtime of `fn` (incl. any
+   * external call it makes), so the lock never lapses mid-critical-section. A crashed holder leaves
+   * the lock for this long.
+   */
   ttlSeconds: number;
+  /** Extends the lock while `fn` runs, however long that takes: the TTL can then be short. */
+  isRenewed?: boolean;
   /** Max time to wait (ms) for a contended lock before throwing {@link RedisLockUnavailableError}. `0` (default) fails fast. */
   waitTimeoutMs?: number;
   /** Poll interval (ms) while waiting for a contended lock. */
@@ -41,7 +54,8 @@ export interface RedisLockOptions {
  *
  * @remarks
  * - **Algorithm:** `SET key <nonce> EX <ttl> NX` to claim the lock; on contention it polls every
- *   `pollIntervalMs` until acquired or `waitTimeoutMs` elapses. Runs `fn`, then releases the lock in
+ *   `pollIntervalMs` until acquired or `waitTimeoutMs` elapses. Runs `fn` — extending the lock three
+ *   times within each TTL when `isRenewed` — then releases the lock in
  *   a `finally` via a nonce-guarded compare-and-del Lua so a lock re-acquired after a TTL lapse is
  *   never deleted by the wrong holder.
  * - **Failure modes:** throws {@link RedisLockUnavailableError} when the lock stays contended past
@@ -65,6 +79,7 @@ export async function withRedisLock<T>({
     ttlSeconds,
     waitTimeoutMs = 0,
     pollIntervalMs = 50,
+    isRenewed = false,
     client = redisConnection,
   } = options;
   const nonce = randomUUID();
@@ -87,9 +102,20 @@ export async function withRedisLock<T>({
     throw new RedisLockUnavailableError(key);
   }
 
+  const renewal = isRenewed
+    ? setInterval(
+        () => {
+          client
+            .eval(REDIS_LOCK_RENEW_IF_HELD_LUA, 1, key, nonce, String(ttlSeconds))
+            .catch((error: unknown) => logger.warn({ error, key }, 'redis-lock.renew.failed'));
+        },
+        (ttlSeconds * 1000) / REDIS_LOCK_RENEWALS_PER_TTL,
+      )
+    : undefined;
   try {
     return await fn();
   } finally {
+    clearInterval(renewal);
     try {
       await client.eval(REDIS_LOCK_RELEASE_IF_HELD_LUA, 1, key, nonce);
     } catch (error) {

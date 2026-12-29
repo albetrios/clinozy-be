@@ -645,6 +645,32 @@ describe('Billing — an unpaid plan is changed or dropped', () => {
       expect(stripe.charges).toEqual([]);
     });
 
+    it('a paid plan whose later bill was voided by hand is kept, and its event turns it on', async () => {
+      const clinic = await createClinic();
+      stripe.payOnForm(clinic.atStripe.id);
+      stripe.voidLaterBill(clinic.atStripe.id);
+
+      const change = await changePlan({
+        ...clinic,
+        planId: clinic.otherPlan.public_id,
+        onlyIfUnpaid: true,
+      });
+      const cancel = await post({
+        token: clinic.token,
+        path: `/${clinic.subscriptionId}/cancel`,
+        body: { only_if_unpaid: true },
+      });
+
+      expect([reasonOf(change), reasonOf(cancel)]).toEqual([
+        'subscription_payment_received',
+        'subscription_payment_received',
+      ]);
+      expect(stripe.calls).not.toContain('cancel');
+      await receive(activeEvent(clinic));
+      expect(await rowsOf(clinic.organization.id)).toMatchObject([{ status: 'ACTIVE' }]);
+      expect(stripe.live()).toHaveLength(1);
+    });
+
     it('resume of an unpaid plan is refused, so the event of its payment still turns it on', async () => {
       const clinic = await createClinic();
       // The row is a while old and the payment newer than it, but older than the resume.

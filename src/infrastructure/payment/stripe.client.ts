@@ -893,6 +893,8 @@ export type StripeFirstPayment = {
   state: StripeFirstPaymentState;
   /** The latest invoice, `null` when Stripe has none. */
   invoice: { id: string; status: Stripe.Invoice.Status | null } | null;
+  /** The first bill was voided: nobody paid, whatever status the subscription shows. */
+  isFirstBillVoid: boolean;
   /** The secret Stripe.js confirms the payment with; `null` unless the bill can still be paid. */
   clientSecret: string | null;
 };
@@ -939,6 +941,7 @@ export async function retrieveStripeSubscriptionFirstPayment({
         return {
           state,
           invoice: invoice && { id: invoice.id, status: invoice.status },
+          isFirstBillVoid: isFirstBillVoid(invoice),
           // Stripe API 2026-05-27.dahlia removed `Invoice.payment_intent`; the
           // `default_incomplete` PaymentIntent's client_secret is now exposed via
           // the expandable `confirmation_secret` field.
@@ -952,6 +955,14 @@ export async function retrieveStripeSubscriptionFirstPayment({
   );
 }
 
+/**
+ * Whether the bill is a subscription's first one and was voided: nobody paid, whatever status the
+ * subscription shows. A later bill voided by hand says nothing about the first, which was paid.
+ */
+function isFirstBillVoid(invoice: Stripe.Invoice | null): boolean {
+  return invoice?.status === 'void' && invoice.billing_reason === 'subscription_create';
+}
+
 function firstPaymentStateOf({
   subscription,
   invoice,
@@ -960,7 +971,7 @@ function firstPaymentStateOf({
   invoice: Stripe.Invoice | null;
 }): StripeFirstPaymentState {
   if (ENDED_STRIPE_SUBSCRIPTION_STATUSES.has(subscription.status)) return 'ended';
-  if (invoice?.status === 'void') return 'unpaid';
+  if (isFirstBillVoid(invoice)) return 'unpaid';
   return invoice?.status === 'paid' || subscription.status !== 'incomplete'
     ? 'payment_received'
     : 'unpaid';

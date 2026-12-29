@@ -311,7 +311,7 @@ export class StripeWebhookService {
     if (
       ordering.status === 'INCOMPLETE' &&
       prepared.event.data.object.status === 'active' &&
-      (await this.isLatestBillVoid(event.data.object.id))
+      (await this.isFirstBillVoid(event.data.object.id))
     ) {
       logger.warn(
         { eventId: event.id, providerSubscriptionId: event.data.object.id },
@@ -338,14 +338,14 @@ export class StripeWebhookService {
   }
 
   /**
-   * Whether the latest bill of a subscription was voided — we close the bill of an unpaid plan before
-   * we end it. A free or fully discounted bill is `paid` and passes. Stripe down: the event retries.
+   * Whether the first bill of a subscription was voided — we close the bill of an unpaid plan before
+   * we end it. A later bill voided by hand does not count: the first was paid. A free or fully discounted bill is `paid` and passes. Stripe down: the event retries.
    */
-  private async isLatestBillVoid(providerSubscriptionId: string): Promise<boolean> {
-    const { invoice } = await retrieveStripeSubscriptionFirstPayment({
+  private async isFirstBillVoid(providerSubscriptionId: string): Promise<boolean> {
+    const { isFirstBillVoid } = await retrieveStripeSubscriptionFirstPayment({
       subscriptionId: providerSubscriptionId,
     });
-    return invoice?.status === 'void';
+    return isFirstBillVoid;
   }
 
   /**
