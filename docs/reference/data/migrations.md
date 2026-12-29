@@ -158,10 +158,15 @@ on every write that carries keys and repeat what the new release's own bind does
 | `trg_medical_purchase_orders_split_for_previous_release` | `taxable_total` / `gst_total` when only `total` was written, or a receive kept the total and the split | `chk_medical_purchase_orders_totals` |
 | `trg_contacts_date_of_birth_for_previous_release` | `date_of_birth_is_approximate = false` when the date is cleared | `chk_contacts_date_of_birth_approximate` |
 
+[`20261229055051_medicine_costs_with_gst.sql`](../../../migrations/20261229055051_medicine_costs_with_gst.sql)
+adds one more, for the release after v9.7.2: `trg_medicine_costs_with_gst_for_previous_release` on
+`medical_purchase_order_items` puts the GST on the bare batch rate and supplier price the release before it
+writes for a "GST on top" line (test: `medical-stock-returns.integration.test.ts`). It goes with the others.
+
 Tests: `src/domains/app/__tests__/integration/app-previous-release-writes.integration.test.ts` (each
 v9.4.1 write, replayed) and `app-upload-binding.integration.test.ts` (binding on the old write, and the
 backfill). **Contract (follow-up):** once the new release is live and a rollback to v9.4.1 is ruled out,
-one migration drops the nine triggers and the five `app.fn_*_for_previous_release()` functions, and the
+one migration drops the ten triggers and the six `app.fn_*_for_previous_release()` functions, and the
 previous-release suite goes with it.
 
 ### Long-held locks in the release after v9.4.1

@@ -45,6 +45,25 @@ export function unitPurchaseRate({
   return roundToPaise(packRate / unitsPerPack);
 }
 
+/**
+ * MS7 (fix-medicine-stock-returns): what one pack costs, GST included — the rate as typed when it
+ * includes GST, else the rate with its GST on top, to the paisa. A batch's purchase rate and a
+ * supplier's price hold this cost; the order's line alone keeps the rate as typed.
+ */
+export function packCost({
+  rate,
+  gstPercent,
+  isGstInclusive,
+}: {
+  rate: number;
+  gstPercent: number;
+  isGstInclusive: boolean;
+}): number {
+  if (isGstInclusive) return rate;
+  // In whole numbers: paise × (100 + percent) is exact, so half a paisa always rounds up
+  return Math.round((Math.round(rate * 100) * (100 + gstPercent)) / 100) / 100;
+}
+
 /** `2026-10-01` — the first day of the organization's month; a batch before it is expired (MD5). */
 export async function organizationMonthStart(context: BaseRecordWriteContext): Promise<string> {
   return `${(await organizationToday(context)).slice(0, 7)}-01`;

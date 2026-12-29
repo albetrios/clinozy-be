@@ -8,7 +8,10 @@ import { computeInvoiceAmounts } from '@/domains/app/sub-domains/billing/invoice
 import { MEDICINE_DEFAULT_GST_PERCENT } from '@/domains/app/sub-domains/medical/medicines/medicines.constants.js';
 import { MedicinesRepository } from '@/domains/app/sub-domains/medical/medicines/medicines.repository.js';
 import { medicines } from '@/domains/app/sub-domains/medical/medicines/medicines.schema.js';
-import { moveMedicineBatch } from '@/domains/app/sub-domains/medical/medicines/medicines.stock.js';
+import {
+  moveMedicineBatch,
+  packCost,
+} from '@/domains/app/sub-domains/medical/medicines/medicines.stock.js';
 import { applySupplierCredits } from '@/domains/app/sub-domains/medical/suppliers/supplier-credits/supplier-credits.ledger.js';
 import { SuppliersRepository } from '@/domains/app/sub-domains/medical/suppliers/suppliers.repository.js';
 import { organizationToday } from '@/domains/app/sub-domains/patients/patients.rules.js';
@@ -76,7 +79,7 @@ async function assertOrderDate({
 
 /**
  * MD15: "add as typed" — the live medicine of that name, else a quick one at MRP 0 with the
- * supplier's first manufacturer, the line's rate its supplier price.
+ * supplier's first manufacturer, the line's cost of a pack (GST included, MS7) its supplier price.
  */
 async function quickMedicineId(options: {
   name: string;
@@ -192,7 +195,11 @@ async function resolveLines(options: {
         ? await quickMedicineId({
             name: item.new_medicine_name!,
             supplierId: options.supplierId,
-            rate: item.rate.toFixed(2),
+            rate: packCost({
+              rate: item.rate,
+              gstPercent: item.gst_percent ?? MEDICINE_DEFAULT_GST_PERCENT,
+              isGstInclusive: isInclusive(item),
+            }).toFixed(2),
             context,
           })
         : ids.get(item.medicine_id);
@@ -292,8 +299,8 @@ function defaultExpiryMonth(orderDate: string): string {
 
 /**
  * MD16: one received line goes into its batch — a new one, or the medicine's batch of that number
- * (another expiry is a 409 `record_already_exists`), its rate now this line's and its MRP the
- * line's when the line has one (D8) — and adds the packs that came (free ones included,
+ * (another expiry is a 409 `record_already_exists`), its rate now what a pack of this line cost,
+ * GST included (MS7), and its MRP the line's when the line has one (D8) — and adds the packs that came (free ones included,
  * feat-short-delivery), as units (× the medicine's units per pack, D5); the supplier's price
  * follows. Returns the batch id.
  */
@@ -309,8 +316,13 @@ async function receiveLine(options: {
 }): Promise<number> {
   const { order, line, context } = options;
   const supplierId = order.supplier_id as number;
+  const cost = packCost({
+    rate: Number(line.rate),
+    gstPercent: line.gst_percent,
+    isGstInclusive: line.is_gst_inclusive,
+  }).toFixed(2);
   const details = {
-    purchase_rate: line.rate,
+    purchase_rate: cost,
     supplier_id: supplierId,
     medical_purchase_order_id: order.id,
     ...(options.mrp === null ? {} : { mrp: options.mrp }),
@@ -350,7 +362,7 @@ async function receiveLine(options: {
     medicineId: line.medicine_id,
     supplierId,
     organizationId: context.organizationId,
-    rate: line.rate,
+    rate: cost,
   });
   return batchId;
 }

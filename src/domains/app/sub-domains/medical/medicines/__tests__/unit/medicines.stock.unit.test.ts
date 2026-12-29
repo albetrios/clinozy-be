@@ -20,6 +20,7 @@ vi.mock('@/domains/app/sub-domains/patients/patients.rules.js', () => ({
 import {
   drawMedicineFromBatches,
   moveMedicineBatch,
+  packCost,
   unitPurchaseRate,
   unitSellingRate,
 } from '@/domains/app/sub-domains/medical/medicines/medicines.stock.js';
@@ -167,5 +168,20 @@ describe('unitPurchaseRate', () => {
   it('divides the pack rate by the units, to the paisa', () => {
     expect(unitPurchaseRate({ packRate: 80, unitsPerPack: 10 })).toBe(8);
     expect(unitPurchaseRate({ packRate: 100, unitsPerPack: 3 })).toBe(33.33);
+  });
+});
+
+/** MS7 (fix-medicine-stock-returns): what a pack costs, its GST included. */
+describe('packCost', () => {
+  it('answers the rate itself when GST is inside it, or there is none', () => {
+    expect(packCost({ rate: 118, gstPercent: 18, isGstInclusive: true })).toBe(118);
+    expect(packCost({ rate: 90.55, gstPercent: 0, isGstInclusive: false })).toBe(90.55);
+  });
+
+  it('adds the GST that comes on top, to the paisa, half a paisa up', () => {
+    expect(packCost({ rate: 100, gstPercent: 18, isGstInclusive: false })).toBe(118);
+    expect(packCost({ rate: 33.33, gstPercent: 5, isGstInclusive: false })).toBe(35);
+    expect(packCost({ rate: 0.1, gstPercent: 5, isGstInclusive: false })).toBe(0.11);
+    expect(packCost({ rate: 1.15, gstPercent: 28, isGstInclusive: false })).toBe(1.47);
   });
 });
