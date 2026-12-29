@@ -21,6 +21,8 @@ interface PendingCountLine {
   stockItemId: number;
   systemMilli: number;
   countedMilli: number;
+  /** The count changes the balance — a trace too small to show counted as 0 included. */
+  differs: boolean;
 }
 
 /** The lines in flight, by their write context — set by `prepareCreate`, read by `afterWrite`. */
@@ -63,13 +65,17 @@ async function prepareLines({
   const balances = await itemsRepository.findQuantities([...ids.values()]);
   const pending = lines.map((line) => {
     const stockItemId = ids.get(line.stock_item_id)!;
+    const balance = balances.get(stockItemId);
+    const systemMilli = quantityMilli(balance?.shown);
+    const countedMilli = quantityMilli(line.counted_quantity);
     return {
       stockItemId,
-      systemMilli: quantityMilli(balances.get(stockItemId)),
-      countedMilli: quantityMilli(line.counted_quantity),
+      systemMilli,
+      countedMilli,
+      differs: countedMilli === 0 ? balance?.hasStock === true : countedMilli !== systemMilli,
     };
   });
-  if (pending.every((line) => line.systemMilli === line.countedMilli)) {
+  if (!pending.some((line) => line.differs)) {
     throw linesError({ messageKey: 'errors:validation.stockCountNothingDiffers' });
   }
   return pending;
@@ -112,12 +118,12 @@ export function createStockCountsRules(repository: StockCountsRepository): BaseR
         })),
       );
       for (const line of lines) {
-        if (line.countedMilli === line.systemMilli) continue;
+        if (!line.differs) continue;
         await writeStockMovement({
           context,
           stockItemId: line.stockItemId,
           type: STOCK_ITEM_MOVEMENT_TYPE.ADJUST,
-          changeMilli: line.countedMilli - line.systemMilli,
+          move: { kind: 'count_units', counted: quantityText(line.countedMilli) },
           links: { stock_count_id: row.id, note: STOCK_COUNT_MOVEMENT_NOTE },
         });
       }

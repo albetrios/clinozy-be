@@ -43,6 +43,8 @@ src/
     │   │   │   ├── app-record-lifecycle.integration.test.ts
     │   │   │   ├── app-record-purge.integration.test.ts
     │   │   │   ├── app-route-smoke.integration.test.ts
+    │   │   │   ├── app-stock-edge-cases.integration.test.ts
+    │   │   │   ├── app-stock-repair.integration.test.ts
     │   │   │   ├── app-team-access.integration.test.ts
     │   │   │   ├── app-upload-binding.integration.test.ts
     │   │   │   └── clinozy-messages.integration.test.ts
