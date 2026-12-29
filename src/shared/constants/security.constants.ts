@@ -118,14 +118,13 @@ export const IP_FAILED_LOGIN_WINDOW_SECONDS = 15 * 60;
 export const RATE_LIMIT_IPV6_SUBNET_PREFIX_LENGTH = 64;
 
 /**
- * Grace window (ms) during which the refresh compare-and-swap also accepts the immediately-previous
- * refresh hash (audit-#2).
+ * How long (ms) after a session accepted a refresh secret the same secret is accepted again.
  *
  * @remarks
- * Two concurrent legitimate refreshes presenting the same cookie can race: one rotates the stored
- * hash and the loser would otherwise observe a different hash and be misclassified as stolen-token
- * reuse — revoking the user's whole session family. Accepting the just-rotated previous hash for a
- * few seconds lets the concurrent duplicate succeed; a replay AFTER this window still falls through
- * to reuse detection / family revocation. Kept short to bound the relaxation of reuse detection.
+ * A page reloaded on a slow connection presents a secret whose answer never arrived. Within this
+ * window that is one browser and gets another answer; after it, the secret is a replay of a retired,
+ * possibly stolen one, and reuse detection revokes the user's session family. The website gives up on
+ * an unanswered refresh after about 11 s (5 s, a pause, 5 s more), and only then does a person
+ * reload, so a few seconds are too short. The window ends early once an answer is presented.
  */
-export const REFRESH_TOKEN_REUSE_GRACE_MS = 10_000;
+export const REFRESH_TOKEN_REUSE_GRACE_MS = 60_000;

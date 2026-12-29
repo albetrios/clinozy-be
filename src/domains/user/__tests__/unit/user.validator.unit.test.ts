@@ -21,6 +21,18 @@ describe('user.validator', () => {
     });
   });
 
+  // Bug 45: four spaces were trimmed to an empty name and saved.
+  it.each(['', '    ', '\t'])(
+    'refuses a blank first_name (%j), and still clears it with null',
+    (blank) => {
+      expect(() => validateUpdateMe({ first_name: blank })).toThrow(ValidationError);
+      expect(() => validateAdminUpdateUser({ first_name: blank })).toThrow(ValidationError);
+      expect(validateUpdateMe({ first_name: null })).toEqual({ first_name: null });
+      // A person with one name has no last name.
+      expect(validateUpdateMe({ last_name: '' })).toEqual({ last_name: '' });
+    },
+  );
+
   it('validateUpdateMe rejects job_title longer than 150 characters', () => {
     expect(() => validateUpdateMe({ job_title: 'a'.repeat(151) })).toThrow(ValidationError);
   });

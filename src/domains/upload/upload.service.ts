@@ -106,6 +106,12 @@ interface ReservePendingUploadSlotParams {
   bucket: string;
 }
 
+/** Whether a key, pending or final, is an `organization-file` — a clinic record's file, never the logo. */
+function isOrganizationFileKey(key: string): boolean {
+  const { keyPrefix } = UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.ORGANIZATION_FILE];
+  return stripPendingObjectKeyPrefix(key).startsWith(`${keyPrefix}/`);
+}
+
 /** Whether a key is a thumbnail {@link UploadService.createThumbnail} writes. */
 function isThumbnailObjectKey(key: string): boolean {
   return key.endsWith(UPLOAD_THUMBNAIL_KEY_SUFFIX);
@@ -417,7 +423,10 @@ export class UploadService {
         { field: 'organization_id', messageKey: 'errors:uploadOrganizationIdRequired' },
       ]);
     }
-    await principal.authorizeOrganization(organizationPublicId);
+    await principal.authorizeOrganization({
+      organizationPublicId,
+      isOwnRecordFile: input.purpose === UPLOAD_PURPOSES.ORGANIZATION_FILE,
+    });
     /**
      * `requireOrganizationByPublicId` reads `tenancy.organizations` which is FORCE RLS. The
      * caller was just authorized in this organization (its active one), so its own context reads it.
@@ -736,9 +745,11 @@ export class UploadService {
   private async assertUserCanAccessOrgScopedUpload({
     row,
     principal,
+    isOwnRecordFile,
   }: {
     row: UploadRow;
     principal: UploadPrincipal;
+    isOwnRecordFile: boolean;
   }): Promise<void> {
     if (row.organization_id === null) {
       return;
@@ -754,7 +765,10 @@ export class UploadService {
       throw new NotFoundError('Upload');
     }
 
-    await principal.authorizeOrganization(organization.public_id);
+    await principal.authorizeOrganization({
+      organizationPublicId: organization.public_id,
+      isOwnRecordFile,
+    });
   }
 
   /**
@@ -780,8 +794,10 @@ export class UploadService {
     public_id: string;
     userInternalId: number;
     principal: UploadPrincipal;
+    /** The caller confirms: their own file for a record needs only the right to add one. */
+    isConfirm?: boolean;
   }): Promise<LoadedUpload> {
-    const { public_id, userInternalId, principal } = input;
+    const { public_id, userInternalId, principal, isConfirm = false } = input;
     const { userPublicId, organizationPublicId } = principal;
     const userScope = PRINCIPAL_SCOPE.VERIFIED({ userPublicId: userPublicId });
     const ownRow = await withAppDatabaseContext({
@@ -824,7 +840,12 @@ export class UploadService {
       return { row, scope };
     }
 
-    await this.assertUserCanAccessOrgScopedUpload({ row, principal });
+    await this.assertUserCanAccessOrgScopedUpload({
+      row,
+      principal,
+      isOwnRecordFile:
+        isConfirm && row.user_id === userInternalId && isOrganizationFileKey(row.file_key),
+    });
     return { row, scope };
   }
 
@@ -932,6 +953,7 @@ export class UploadService {
       public_id: validatedPublicId,
       userInternalId: user.id,
       principal,
+      isConfirm: true,
     });
 
     if (row.status === UPLOAD_STATUS.UPLOADED) {

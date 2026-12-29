@@ -104,7 +104,8 @@ const nextTaskDto = z
 
 /**
  * Body of `POST …/resolve` (10.A.8 #7): `outcome*`; optional `result_text` (the outcome's label),
- * `note`, `next` (`title*`, `due_at*`, an owner or a role queue, `note`).
+ * `note`, `next` (`title*`, `due_at*`, an owner or a role queue, `note`), `record_saved` (the
+ * answer's own record was saved just before).
  */
 export const ResolveTaskDto = z
   .object({
@@ -112,6 +113,7 @@ export const ResolveTaskDto = z
     result_text: trimmedStringMinMax({ min: 1, max: 200 }).optional(),
     note: trimmedStringMinMax({ min: 1, max: 280 }).optional(),
     next: nextTaskDto.optional(),
+    record_saved: z.boolean().optional(),
   })
   .strict();
 

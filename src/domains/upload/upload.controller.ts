@@ -3,8 +3,11 @@ import { getRequestIdentifier, requireAuth } from '@/shared/utils/http/request.u
 import { successResponse } from '@/shared/utils/http/response.util.js';
 import { ForbiddenError } from '@/shared/errors/index.js';
 import { validatePublicIdParam } from '@/shared/utils/identity/public-id-param.util.js';
-import { assertOrganizationPermission } from '@/shared/utils/auth/authorization.util.js';
-import { UPLOAD_PERMISSIONS } from './upload.permissions.js';
+import {
+  assertOrganizationPermission,
+  hasOrganizationPermission,
+} from '@/shared/utils/auth/authorization.util.js';
+import { RECORD_FILE_WRITER_CODES, UPLOAD_PERMISSIONS } from './upload.permissions.js';
 import type { UploadService } from './upload.service.js';
 import type { UploadPrincipal } from './upload.types.js';
 import { validateCreateUpload } from './upload.validator.js';
@@ -24,9 +27,32 @@ function activeOrganizationPublicId(request: FastifyRequest): string | null {
 }
 
 /**
+ * The codes that admit the caller to an organization upload: the first record's codes they all hold
+ * when the upload is their own file for a record ({@link RECORD_FILE_WRITER_CODES}), else
+ * `upload:manage` — which a caller who holds neither is then refused for.
+ */
+async function admittingCodes(options: {
+  request: FastifyRequest;
+  isOwnRecordFile: boolean;
+}): Promise<readonly string[]> {
+  const manage = [UPLOAD_PERMISSIONS.UPLOAD_MANAGE];
+  if (!options.isOwnRecordFile) return manage;
+  for (const codes of [manage, ...RECORD_FILE_WRITER_CODES]) {
+    const held = await Promise.all(
+      codes.map((permissionCode) =>
+        hasOrganizationPermission({ request: options.request, permissionCode }),
+      ),
+    );
+    if (held.every(Boolean)) return codes;
+  }
+  return manage;
+}
+
+/**
  * The request's {@link UploadPrincipal}: an organization upload belongs to the active organization
- * (the signed claim), and `upload:manage` is checked there the way every organization route checks a
- * permission — API-key scopes, the organization's MFA requirement, a deny audit row.
+ * (the signed claim), and the codes that admit the caller ({@link admittingCodes}) are checked there
+ * the way every organization route checks a permission — API-key scopes, the organization's MFA
+ * requirement, a deny audit row.
  */
 function uploadPrincipal(request: FastifyRequest): UploadPrincipal {
   const auth = requireAuth(request);
@@ -34,14 +60,13 @@ function uploadPrincipal(request: FastifyRequest): UploadPrincipal {
   return {
     userPublicId: auth.userId,
     organizationPublicId,
-    authorizeOrganization: async (targetOrganizationPublicId) => {
-      if (targetOrganizationPublicId !== organizationPublicId) {
+    authorizeOrganization: async ({ organizationPublicId: target, isOwnRecordFile }) => {
+      if (target !== organizationPublicId) {
         throw new ForbiddenError('errors:uploadOrganizationNotActive');
       }
-      await assertOrganizationPermission({
-        request,
-        permissionCode: UPLOAD_PERMISSIONS.UPLOAD_MANAGE,
-      });
+      for (const permissionCode of await admittingCodes({ request, isOwnRecordFile })) {
+        await assertOrganizationPermission({ request, permissionCode });
+      }
     },
   };
 }

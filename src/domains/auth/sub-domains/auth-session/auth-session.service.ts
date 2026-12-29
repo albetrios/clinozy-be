@@ -1,8 +1,9 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { NotFoundError, UnauthorizedError } from '@/shared/errors/index.js';
 import { MAX_ACTIVE_SESSIONS_PER_USER } from '@/shared/constants/security.constants.js';
 import { captureMessage } from '@/infrastructure/observability/sentry/sentry.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { serverNow } from '@/shared/utils/infrastructure/server-clock.util.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import { generateRefreshSecret, isIssuedRefreshSecret } from '@/domains/auth/auth.http.util.js';
 import {
@@ -13,6 +14,7 @@ import {
 import type { AuthSessionRepository } from './auth-session.repository.js';
 import type { AuthSessionCreateData } from './auth-session.types.js';
 import { sessionLiveThresholds } from './session-lifetime.js';
+import { hashRefreshSecret, refreshHashesEqual, resolveSessionRenewal } from './session-renewal.js';
 import {
   getCachedSessionTokenValid,
   invalidateCachedSessionToken,
@@ -22,17 +24,6 @@ import { runReadWithTransientRetry } from '@/shared/utils/infrastructure/postgre
 
 function hashAccessToken(rawToken: string): string {
   return createHash('sha256').update(rawToken).digest('hex');
-}
-
-function hashRefreshSecret(refreshSecret: string): string {
-  return createHash('sha256').update(refreshSecret).digest('hex');
-}
-
-/** Constant-time equality of two hex digests (equal length when both are SHA-256 hex). */
-function refreshHashesEqual({ left, right }: { left: string; right: string }): boolean {
-  const leftBuffer = Buffer.from(left);
-  const rightBuffer = Buffer.from(right);
-  return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
 }
 
 /**
@@ -428,6 +419,18 @@ export class AuthSessionService {
     });
   }
 
+  /**
+   * Renews the session for the refresh secret its cookie carries, making `nextAccessToken` its live
+   * access token.
+   *
+   * @remarks
+   * - **Algorithm:** locks the live row, lets {@link resolveSessionRenewal} decide — move the session
+   *   on, or answer a repeat once more — and writes that. Refused, it looks at the row once more to
+   *   tell a replay from an invented secret.
+   * - **Failure modes:** `UnauthorizedError('errors:invalidOrExpiredSession')` for any refused secret.
+   * - **Side effects:** one UPDATE on `auth.sessions` and the previous access token's cache entry
+   *   dropped; for a proven replay, every session of the user revoked and a Sentry warning.
+   */
   async refreshSessionCredentials({
     sessionPublicId,
     userPublicId,
@@ -440,47 +443,56 @@ export class AuthSessionService {
     refreshSecret: string;
     nextAccessToken: string;
   }): Promise<{ refresh_secret: string; organization_id: number | null }> {
-    const currentRefreshHash = hashRefreshSecret(refreshSecret);
     const nextTokenHash = hashAccessToken(nextAccessToken);
 
-    const nextRefreshSecret = await withAppDatabaseContext({
+    const renewed = await withAppDatabaseContext({
       scope: SESSION_SCOPE.ARTIFACT({ sessionPublicId: sessionPublicId }),
       callback: async (_databaseHandle) => {
-        const existing = await this.sessionRepository.findByPublicId(sessionPublicId);
-        if (!existing?.refresh_token_hash) {
-          return null;
+        const existing = await this.sessionRepository.findLiveByPublicIdForUpdate(sessionPublicId);
+        if (!existing) return null;
+        const renewal = resolveSessionRenewal({
+          state: existing,
+          userPublicId,
+          refreshSecret,
+          now: serverNow(),
+        });
+        if (renewal.kind === 'refused') return null;
+        const nextRefreshHash = hashRefreshSecret(renewal.refreshSecret);
+        if (renewal.kind === 'rotate') {
+          await this.sessionRepository.rotateSessionCredentials(
+            sessionPublicId,
+            nextTokenHash,
+            hashRefreshSecret(refreshSecret),
+            nextRefreshHash,
+          );
+        } else {
+          await this.sessionRepository.replaceSessionCredentials(
+            sessionPublicId,
+            nextTokenHash,
+            nextRefreshHash,
+          );
         }
-        const minted = generateRefreshSecret({ userPublicId });
-        const rotated = await this.sessionRepository.rotateSessionCredentials(
-          sessionPublicId,
-          currentRefreshHash,
-          nextTokenHash,
-          hashRefreshSecret(minted),
-        );
-        if (!rotated) {
-          return null;
-        }
-        // Only a successful rotation retires the previous access token, so only then is its
-        // cache entry dropped — a rejected secret must leave the session and its cache alone.
-        if (existing.token_hash) {
-          await invalidateCachedSessionToken(existing.token_hash);
-        }
-        // The organization the rotated row names — a switch that committed after the caller read
-        // the session has moved it (see `AuthService.refreshToken`).
-        return { minted, organizationId: rotated.organization_id };
+        return {
+          refreshSecret: renewal.refreshSecret,
+          replacedTokenHash: existing.token_hash,
+          // The organization the locked row names — a switch that committed after the caller read
+          // the session has moved it (see `AuthService.refreshToken`).
+          organizationId: existing.organization_id,
+        };
       },
     });
-    if (nextRefreshSecret !== null) {
-      return {
-        refresh_secret: nextRefreshSecret.minted,
-        organization_id: nextRefreshSecret.organizationId,
-      };
+    if (renewed !== null) {
+      // Only an accepted renewal retires the previous access token, so only then is its cache entry
+      // dropped — a rejected secret must leave the session and its cache alone. After the commit: a
+      // slow Redis must not hold the row lock the next repeat waits for.
+      await invalidateCachedSessionToken(renewed.replacedTokenHash);
+      return { refresh_secret: renewed.refreshSecret, organization_id: renewed.organizationId };
     }
 
     // Reuse detection (OAuth refresh-token rotation reuse-detection per RFC 9700): a secret this
-    // server ISSUED for the session's user, presented after it stopped rotating, is a replay of a
-    // retired (possibly stolen) secret — revoke the user's entire session family so it cannot keep
-    // or regain access on any device. Proof of issuance is required: the secret's MAC verifies
+    // server ISSUED for the session's user that is neither an answer of the session's last step nor
+    // a repeat of it moments later is a replay of a retired (possibly stolen) secret — revoke the
+    // user's entire session family so it cannot keep or regain access on any device. Proof of issuance is required: the secret's MAC verifies
     // (isIssuedRefreshSecret), or it is the session's stored previous secret. A secret that
     // merely differs from the current one proves nothing — anyone who learns a session id could
     // invent one — so it only gets the 401 below, with no revocation and no cache change.
@@ -488,20 +500,28 @@ export class AuthSessionService {
     // sec-A finding #9: include ALREADY-REVOKED rows in the lookup. A user who clicks "Log out
     // everywhere" revokes the row but an attacker may still hold the stale refresh secret; the
     // replay is still reported (Sentry), separate from whether we re-revoke.
+    const presentedHash = hashRefreshSecret(refreshSecret);
     const reuseDetection = await withAppDatabaseContext({
       scope: SESSION_SCOPE.ARTIFACT({ sessionPublicId: sessionPublicId }),
       callback: async (_databaseHandle) => {
         const existing =
           await this.sessionRepository.findByPublicIdIncludingRevoked(sessionPublicId);
         if (!existing?.refresh_token_hash) return null;
-        if (refreshHashesEqual({ left: existing.refresh_token_hash, right: currentRefreshHash }))
-          return null;
+        // A secret a live session would renew: this one just ended (signed out, expired). The 401
+        // is right, but nothing was stolen.
+        const renewal = resolveSessionRenewal({
+          state: existing,
+          userPublicId,
+          refreshSecret,
+          now: serverNow(),
+        });
+        if (renewal.kind !== 'refused') return null;
         const provenIssued =
           isIssuedRefreshSecret({ userPublicId, refreshSecret }) ||
           (existing.previous_refresh_token_hash !== null &&
             refreshHashesEqual({
               left: existing.previous_refresh_token_hash,
-              right: currentRefreshHash,
+              right: presentedHash,
             }));
         return {
           userId: existing.user_id,
