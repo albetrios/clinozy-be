@@ -9,7 +9,7 @@
 | Opened | 2026-12-29 |
 | Branch | fix/lane-nine-edge-cases |
 | Baseline | none |
-| Status | implementing |
+| Status | frozen |
 | Summary | Ten sign-in and account bugs (39, 40, 43–49, 99): quick reloads, two-step codes, recovery codes, a blocked safety check, blank and long names, no internet, two tabs, the chosen language |
 | Drop placed | 2026-12-29 |
 | Drop source | /home/user/lane-nine-work/drop |
@@ -26,3 +26,5 @@
 - 2026-12-29 · planning → ready-for-approval · — · Claude
 - 2026-12-29 · ready-for-approval → approved · — · Claude
 - 2026-12-29 · approved → implementing · — · Claude
+- 2026-12-29 · implementing → done · — · Claude
+- 2026-12-29 · done → frozen · — · Claude

@@ -18,7 +18,8 @@ Baseline: none · KICKOFF.md approved 2026-12-29, again after LN16
 ## Review
 
 Two adversarial reviews. The first: no critical or major finding, six minors and two nits, all fixed. The second, of the
-rework: one major — two holders of one cookie could stay side by side — fixed by [LN22](plans/decisions.md), with tests. Clean: the key derivation, theft detection, deadlocks, row-level security, both
+rework: one major — two holders of one cookie could stay side by side — fixed by [LN22](plans/decisions.md), with tests. Its two nits (parallel renewals during a deploy, a browser without
+Web Locks) are accepted: both need two renewals of one browser at once, which the website prevents. Clean: the key derivation, theft detection, deadlocks, row-level security, both
 directions of a rolling deploy.
 
 ## Summary
