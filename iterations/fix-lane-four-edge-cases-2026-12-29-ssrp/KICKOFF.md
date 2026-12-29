@@ -36,14 +36,14 @@ of scope; A-9, A-11 and the offer in A-14 are the website's.
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bug 18: the words of a note (BC1, BC2) | feature | — | `/be-build-requirement` | A-1, A-2 | Claude | open |
-| 2 | Bug 22: ideas that fit (BC1) | feature | 1 | `/be-build-requirement` | A-3 – A-5 | Claude | open |
-| 3 | Bug 23: lists of live patients (BC5) | feature | — | `/be-build-requirement` | A-6 | Claude | open |
-| 4 | Bug 24: a free session number (BC4) | feature | — | `/be-build-requirement` | A-7, A-8 | Claude | open |
-| 5 | Bug 25: one line per service (BC2, BC3) | feature | 1 | `/be-build-requirement` | A-10 | Claude | open |
-| 6 | Bug 20: what was bought follows the person; the contact (BC6, BC7) | feature | — | `/be-build-requirement`, `be-i18n-message-guard` | A-12 – A-15 | Claude | open |
-| 7 | Repair of the records the bugs left wrong (LF18) | feature | 4 – 6 | `be-db-migration-maintainer` | A-16 | Claude | open |
-| 8 | Every card's steps on the running app; reviews and gates | flow | 1 – 7 | `be-kickoff-iteration` › Close | A-1 – A-16 | Claude | open |
+| 1 | Bug 18: the words of a note (BC1, BC2) | feature | — | `/be-build-requirement` | A-1, A-2 | Claude | done |
+| 2 | Bug 22: ideas that fit (BC1) | feature | 1 | `/be-build-requirement` | A-3 – A-5 | Claude | done |
+| 3 | Bug 23: lists of live patients (BC5) | feature | — | `/be-build-requirement` | A-6 | Claude | done |
+| 4 | Bug 24: a free session number (BC4) | feature | — | `/be-build-requirement` | A-7, A-8 | Claude | done |
+| 5 | Bug 25: one line per service (BC2, BC3) | feature | 1 | `/be-build-requirement` | A-10 | Claude | done |
+| 6 | Bug 20: what was bought follows the person; the contact (BC6, BC7) | feature | — | `/be-build-requirement`, `be-i18n-message-guard` | A-12 – A-15 | Claude | done |
+| 7 | Repair of the records the bugs left wrong (LF18) | feature | 4 – 6 | `be-db-migration-maintainer` | A-16 | Claude | done |
+| 8 | Every card's steps on the running app; reviews and gates | flow | 1 – 7 | `be-kickoff-iteration` › Close | A-1 – A-16 | Claude | done |
 
 ## 6. Requirements index
 

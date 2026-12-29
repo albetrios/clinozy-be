@@ -12,18 +12,18 @@ Intake hash `b16ce30f0aab` · 2026-12-29.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — the words of a note only for who may read notes | GET | `/api/v1/app/patients/{patient_id}/offering-ideas` | patients · view | ideas from history | `BRIEF.md:9`, `:11` | — |
-| RC-2 | CHANGED — `reason` hidden likewise; one line per service | GET, POST, PATCH, restore | `/api/v1/app/patients/{patient_id}/offering-suggestions…` | as today | the plan | `BRIEF.md:9`, `:14` | — |
-| RC-3 | CHANGED — holds what the person bought before | POST | `/api/v1/app/patients` | patients · create | add a patient | `BRIEF.md:10` | — |
-| RC-4 | CHANGED — as RC-3 | POST | `/api/v1/app/patients/{patient_id}/restore` | patients · delete | bring a file back | `BRIEF.md:10` | — |
-| RC-5 | CHANGED — the file it opens, as RC-3 | POST | `/api/v1/app/appointments/{appointment_id}/check-in` | appointments · update | check in | `BRIEF.md:10` | — |
-| RC-6 | CHANGED — names the person's deleted file | GET | `/api/v1/app/contacts, /api/v1/app/contacts/{contact_id}` | contacts · view (the file: patients · view) | find a person | `BRIEF.md:10` | — |
-| RC-7 | CHANGED — refused while a deleted file holds unused sessions | DELETE | `/api/v1/app/contacts/{contact_id}` | contacts · delete | remove a person | `BRIEF.md:10` | — |
-| RC-8 | CHANGED — no deleted patient's rows | GET | `/api/v1/app/patient-prescriptions` | prescriptions · view | prescriptions to fill | `BRIEF.md:12` | — |
-| RC-9 | CHANGED — as RC-8 | GET | `/api/v1/app/patient-treatments` | treatments · view | every session | `BRIEF.md:12` | — |
-| RC-10 | CHANGED — a free session number | POST | `/api/v1/app/patients/{patient_id}/treatments` | treatments · create | record a session | `BRIEF.md:13` | — |
-| RC-11 | CHANGED — as RC-10, for sessions a bill links | POST, PATCH | `/api/v1/app/invoices…` | payments · create, update | bill a session | `BRIEF.md:13` | — |
-| RC-12 | CHANGED — a service already in the plan is skipped, also at the same moment | POST | `/api/v1/app/patients/{patient_id}/check-ins` | patients · update | log a check-in | `BRIEF.md:14` | — |
+| RC-1 | CHANGED — the words of a note only for who may read notes | GET | `/api/v1/app/patients/{patient_id}/offering-ideas` | patients · view | ideas from history | `BRIEF.md:9`, `:11` | as proposed — `da72408`, `9c933ad` |
+| RC-2 | CHANGED — `reason` hidden likewise; one line per service | GET, POST, PATCH, restore | `/api/v1/app/patients/{patient_id}/offering-suggestions…` | as today | the plan | `BRIEF.md:9`, `:14` | as proposed, plus a 403 on a blind change of `reason` — `da72408`, `9c933ad` |
+| RC-3 | CHANGED — holds what the person bought before | POST | `/api/v1/app/patients` | patients · create | add a patient | `BRIEF.md:10` | as proposed — `da72408` |
+| RC-4 | CHANGED — as RC-3 | POST | `/api/v1/app/patients/{patient_id}/restore` | patients · delete | bring a file back | `BRIEF.md:10` | as proposed — `da72408` |
+| RC-5 | CHANGED — the file it opens, as RC-3 | POST | `/api/v1/app/appointments/{appointment_id}/check-in` | appointments · update | check in | `BRIEF.md:10` | as proposed — `da72408` |
+| RC-6 | CHANGED — names the person's deleted file | GET | `/api/v1/app/contacts, /api/v1/app/contacts/{contact_id}` | contacts · view (the file: patients · view) | find a person | `BRIEF.md:10` | as proposed — `da72408` |
+| RC-7 | CHANGED — refused while a deleted file holds unused sessions | DELETE | `/api/v1/app/contacts/{contact_id}` | contacts · delete | remove a person | `BRIEF.md:10` | as proposed — `da72408` |
+| RC-8 | CHANGED — no deleted patient's rows | GET | `/api/v1/app/patient-prescriptions` | prescriptions · view | prescriptions to fill | `BRIEF.md:12` | as proposed — `da72408` |
+| RC-9 | CHANGED — as RC-8 | GET | `/api/v1/app/patient-treatments` | treatments · view | every session | `BRIEF.md:12` | as proposed — `da72408` |
+| RC-10 | CHANGED — a free session number | POST | `/api/v1/app/patients/{patient_id}/treatments` | treatments · create | record a session | `BRIEF.md:13` | as proposed — `da72408` |
+| RC-11 | CHANGED — as RC-10, for sessions a bill links | POST, PATCH | `/api/v1/app/invoices…` | payments · create, update | bill a session | `BRIEF.md:13` | as proposed — `da72408` |
+| RC-12 | CHANGED — a service already in the plan is skipped, also at the same moment | POST | `/api/v1/app/patients/{patient_id}/check-ins` | patients · update | log a check-in | `BRIEF.md:14` | as proposed — `da72408` |
 
 ## Before → after
 

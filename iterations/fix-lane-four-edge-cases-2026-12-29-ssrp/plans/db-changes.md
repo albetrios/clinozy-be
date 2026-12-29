@@ -11,13 +11,13 @@ No table or field changes.
 
 ## Data repair
 
-One migration ([LF18](decisions.md)), one transaction, tenant rules back in force at its end:
+One migration, `20261229044800_repair_deleted_patients_sessions_and_plan_lines.sql` ([LF18](decisions.md)), one transaction, tenant rules back in force at its end:
 
 | Repairs | From what the records prove |
 | --- | --- |
-| bug 20: what a person bought, left on a deleted file | the person has a live file; the bill names the same person |
+| bug 20: what a person bought, left on a deleted file | the person has a live file |
 | bug 24: two live sessions of one package with one number | the earlier session keeps it, the later takes the lowest free one |
-| bug 25: a plan line doubled by adds at the same moment | same patient and service, seconds apart, both still planned, nothing billed on the later one |
+| bug 25: a plan line doubled by adds at the same moment | same patient and service, within ten seconds, the later one untouched, not billed and saying nothing the first does not ([LF26](decisions.md)) |
 
 ## Overview
 

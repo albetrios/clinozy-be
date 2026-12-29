@@ -1,7 +1,9 @@
 import {
   PATIENT_IDEA_SOURCE,
   PATIENT_IDEAS_CONCERN_LABELS,
-  PATIENT_IDEAS_DENIAL,
+  PATIENT_IDEAS_DENIAL_FILLERS,
+  PATIENT_IDEAS_DENIALS,
+  PATIENT_IDEAS_DENIED_LIST_WORDS,
   PATIENT_IDEAS_MAX,
   PATIENT_IDEAS_NOTE_REASON,
   PATIENT_IDEAS_PACKAGE_VISITS,
@@ -9,15 +11,35 @@ import {
 } from './patient-ideas.constants.js';
 import type { IdeaOffering, PatientIdea, PatientIdeasHistory } from './patient-ideas.types.js';
 
-/** Whether a text says one of `words` — in a place where it is not denied ("no acne"). */
-function says({ text, words }: { text: string; words: RegExp }): boolean {
-  return [...text.matchAll(new RegExp(words, 'gi'))].some(
-    (match) => !PATIENT_IDEAS_DENIAL.test(text.slice(0, match.index)),
+/**
+ * Whether what comes right after `before` is denied — "no acne", "denies any hair loss", the second
+ * of "no acne or pimples" — read back word by word to the start of its clause.
+ */
+function isDenied(before: string): boolean {
+  const clause = before.split(/[.,;:!?\n]/).at(-1)!;
+  let listWords = 0;
+  for (const word of clause.toLowerCase().trim().split(/\s+/).reverse()) {
+    if (PATIENT_IDEAS_DENIALS.has(word)) return true;
+    if (word === 'or' || word === 'nor') listWords = PATIENT_IDEAS_DENIED_LIST_WORDS;
+    else if (!PATIENT_IDEAS_DENIAL_FILLERS.has(word)) {
+      if (listWords === 0) return false;
+      listWords -= 1;
+    }
+  }
+  return false;
+}
+
+/** Whether a text says one of `words` — in a place where it is not denied. */
+function says({ text, words }: { text: string; words: readonly RegExp[] }): boolean {
+  return words.some((word) =>
+    [...text.matchAll(new RegExp(word, 'gi'))].some(
+      (match) => !isDenied(text.slice(0, match.index)),
+    ),
   );
 }
 
 /** The words that name a concern of {@link PATIENT_IDEAS_CONCERN_LABELS}. */
-function wordsOf(concern: string): RegExp {
+function wordsOf(concern: string): readonly RegExp[] {
   return PATIENT_IDEAS_CONCERN_LABELS.find((entry) => entry.label === concern)!.words;
 }
 
@@ -48,7 +70,8 @@ const TAKES_HAIR_AWAY = new RegExp(
 const HAIR_GROWTH: ServiceKind = {
   names: [
     /\bprp\b.*\b(?:hair|scalp)\b|\b(?:hair|scalp)\b.*\bprp\b/i,
-    /^(?!.*\blaser\b).*\b(?:hair|scalp)\b|\bhair[\s-]?(?:growth|regrowth|fall|loss)\b/i,
+    /\bhair[\s-]?(?:growth|regrowth|fall|loss)\b/i,
+    /^(?!.*\blaser\b).*\b(?:hair|scalp)\b/i,
     /^prp(?:\s+(?:therapy|treatment|session|injection)s?)?[^a-z]*$/i,
   ],
   never: TAKES_HAIR_AWAY,
@@ -147,7 +170,7 @@ export function ruleIdeas(options: {
   };
 
   for (const note of history.treatmentSuggestions) {
-    const keyword = SUGGESTION_KEYWORDS.find((entry) => says({ text: note, words: entry.note }));
+    const keyword = SUGGESTION_KEYWORDS.find((entry) => says({ text: note, words: [entry.note] }));
     if (keyword)
       push({
         offering: find({ service: keyword.service, text: note }),

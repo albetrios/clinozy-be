@@ -65,7 +65,8 @@ Unchanged.
 
 | Route | Status | When |
 | --- | --- | --- |
-| 2 | 409 `suggestion_exists` | the service is in the plan — now also when added at the same moment |
+| 2 | 409 `suggestion_exists` | the service is in the plan — now also when added at the same moment, or when more of a fully billed line is asked for |
+| 2 | 403 `field_permission_required` | a stored `reason` changed without `patient:clinical_record:read` |
 
 ### 1.10 Rules worth knowing
 
