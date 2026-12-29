@@ -10,7 +10,7 @@
 | Branch | fix/uploads-search-and-task-answers |
 | Baseline | none |
 | Status | frozen |
-| Summary | Fix five bugs (16 to 20): uploads for every role, Enter in a person search, tasks that close with their form, page order |
+| Summary | The server half of bugs 16, 18 and 19: uploads for every role, tasks closed with no visit brought back, a saved answer kept (17 and 20 are the website's) |
 | Drop placed | 2026-12-29 |
 | Drop source | /home/user/tracker-it4/drop |
 | Intake mode | brief |

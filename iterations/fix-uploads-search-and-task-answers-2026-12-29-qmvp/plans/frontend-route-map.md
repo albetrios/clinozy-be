@@ -8,16 +8,16 @@ OpenAPI document and `plans/routes-final.md`. Write sections 1, 2 and 4 by hand.
 
 ## 1. What changes on every call
 
-- `POST /uploads` and its confirm take an `organization-file` from whoever may add a file to a record (a photo, a report, a review, a payment, a message); the confirm only from its uploader. `403 missing_permission` for anyone else, as before.
-- `POST /app/tasks/{task_id}/resolve` takes an optional `record_saved`: send `true` when the answer's own record was just saved, and the answer completes a close the rules made because of it.
+- `POST /uploads` and its confirm take an `organization-file` from whoever may add a file to a record (a photo, a report, a review, a payment, a message); the confirm from its uploader, or from a holder of `upload:manage`. `403 missing_permission` for anyone else, as before.
+- `POST /app/tasks/{task_id}/resolve` takes an optional `record_saved`: send `true` when the answer's own record was just saved, and `done`, `happy` or `log_check_in` completes a close the rules made in the last 15 minutes (not of a claim task, nor one somebody answered).
 
 ## 2. Each design operation → its route
 
 | Design operation | Route(s) today | Notes |
 | --- | --- | --- |
 | Add a photo, a report file, a review file, a bill photo | `POST /uploads` → storage → `POST /uploads/{upload_id}/confirm` → the record's own route | the record's right is enough |
-| Close a task once its form is saved | `GET` then `POST /app/tasks/{task_id}/resolve` | `record_saved: true`; a `409 transition_not_allowed` means somebody closed it |
-| "Booked a visit", "Rebooked": is the visit booked? | `GET /app/appointments?contact_id=` | a scheduled or confirmed one from today on |
+| Close a task once its form is saved | `GET` then `POST /app/tasks/{task_id}/resolve` | `record_saved: true`; a `409 transition_not_allowed` means somebody closed it, or the rules did earlier or for another answer |
+| "Booked a visit", "Rebooked": is the visit booked? | `GET /app/appointments?contact_id=` | a scheduled, confirmed or checked-in one from today on |
 
 ## 3. Every available route
 
