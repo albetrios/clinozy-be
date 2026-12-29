@@ -1,4 +1,4 @@
-import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { APP_PERMISSIONS, canAny } from '@/domains/app/app.permissions.js';
 import {
   type BaseRecordRow,
   findMembershipIdOfUser,
@@ -28,6 +28,7 @@ import {
 } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import {
+  TASK_CLINICAL_REASON_READERS,
   TASK_OPEN_STATUS_VALUES,
   TASK_HAND_KIND_VALUES,
   TASK_HAND_OUTCOME_VALUES,
@@ -39,6 +40,7 @@ import {
   TASK_RULE,
   TASK_RULE_OUTCOMES,
   TASK_STATUS,
+  type TaskClinicalLink,
   type TaskOutcome,
   type TaskRule,
 } from './tasks.constants.js';
@@ -481,7 +483,39 @@ async function reassignTask(input: BaseRecordActionInput): Promise<BaseRecordRow
   return updated;
 }
 
-/** Every read: the person's summary, the latest owner changes, the follow-up a resolve set. */
+/**
+ * The clinical links whose reasons the caller may not read in a task ({@link
+ * TASK_CLINICAL_REASON_READERS}); an internal call (no `can`) reads them all.
+ */
+export async function hiddenReasonLinks(
+  can: ((code: string) => Promise<boolean>) | undefined,
+): Promise<TaskClinicalLink[]> {
+  if (!can) return [];
+  const hidden: TaskClinicalLink[] = [];
+  for (const [link, codes] of Object.entries(TASK_CLINICAL_REASON_READERS)) {
+    if (!(await canAny({ can, codes }))) hidden.push(link as TaskClinicalLink);
+  }
+  return hidden;
+}
+
+/** Takes a rule's clinical reason out of a task the caller may read but its record's words not. */
+function hideClinicalReason({
+  output,
+  hiddenLinks,
+}: {
+  output: Record<string, unknown>;
+  hiddenLinks: readonly TaskClinicalLink[];
+}): void {
+  if (output.kind !== TASK_KIND.RULE || output.why === null) return;
+  if (hiddenLinks.every((link) => output[link] === null)) return;
+  output.why = null;
+  output.is_why_hidden = true;
+}
+
+/**
+ * Every read: the person's summary, the latest owner changes, the follow-up a resolve set — and a
+ * clinical reason hidden from a caller who may not read it.
+ */
 async function decorateTasks(options: {
   outputs: Record<string, unknown>[];
   repository: TasksRepository;
@@ -505,7 +539,9 @@ async function decorateTasks(options: {
   });
   const changes = await repository.findOwnerChanges([...idsByPublicId.values()]);
   const next = nextTasks.get(context) ?? null;
+  const hiddenLinks = await hiddenReasonLinks(context.can);
   for (const output of outputs) {
+    hideClinicalReason({ output, hiddenLinks });
     const contact = summaries.get(contactIdOf(output) ?? '');
     output.contact = contact
       ? {

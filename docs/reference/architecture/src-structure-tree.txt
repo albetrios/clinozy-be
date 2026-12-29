@@ -49,6 +49,7 @@ src/
     │   │   │   ├── app-stock-repair.integration.test.ts
     │   │   │   ├── app-team-access.integration.test.ts
     │   │   │   ├── app-upload-binding.integration.test.ts
+    │   │   │   ├── app-visit-edge-cases.integration.test.ts
     │   │   │   └── clinozy-messages.integration.test.ts
     │   │   └── unit/
     │   │   │   ├── app-access-sections.policy.unit.test.ts

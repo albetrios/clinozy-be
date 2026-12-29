@@ -9,8 +9,8 @@ import {
   writePatientFileActivity,
 } from '@/domains/app/sub-domains/patients/patients.rules.js';
 import {
-  createCallBackTask,
   doctorOfVisitOrPatient,
+  followCallBackTask,
 } from '@/domains/app/sub-domains/patients/patient-check-ins/patient-check-ins.rules.js';
 import {
   attachFeedbackActions,
@@ -58,7 +58,7 @@ async function assertReviewValues({
  * - **Algorithm:** `review_date` defaults to the organization's today and is never in the future;
  *   the visit is the patient's contact's; each `file_keys` entry a confirmed upload of the
  *   organization (TR11). After a create a `system` entry joins the contact's activity (7.10) and — a
- *   rating ≤ 3 — a doctor call-back task (TR4); an edit that turns that on adds one too. `decorate`
+ *   rating ≤ 3 — a doctor call-back task (TR4), which follows the review from then on. `decorate`
  *   adds `actions` and `needs_action` (TR12) — one read per page. The `actions` record action logs a
  *   feedback action.
  * - **Failure modes:** `ValidationError` on `review_date`, `appointment_id`, `file_keys`.
@@ -81,18 +81,15 @@ export const patientReviewsRules: BaseRecordRules = {
         link: { patient_review_id: row.id },
       });
     }
-    const turnedOn =
-      isReviewFlagged(row) &&
-      (change.kind === 'create' ||
-        (change.kind === 'update' && !isReviewFlagged(change.before ?? {})));
-    if (!turnedOn) return;
-    await createCallBackTask({
+    await followCallBackTask({
       context,
       row,
+      change,
       link: 'patient_review_id',
+      isFlagged: isReviewFlagged,
       title: 'Call back — the patient left a low rating',
       why: `${patientFileValueLabel(String(row.source))} review, ${String(row.rating)}/5`,
-      doctorMembershipId: await doctorOfVisitOrPatient(row),
+      doctorOf: doctorOfVisitOrPatient,
     });
   },
   decorate: async (outputs, context) => {
