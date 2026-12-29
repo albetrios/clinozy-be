@@ -2069,7 +2069,13 @@ export const patientCheckInsRecordSchema = {
     patient_id: { type: 'string' },
     appointment_id: { type: 'string', nullable: true },
     patient_treatment_id: { type: 'string', nullable: true },
-    context: { type: 'string', maxLength: 80, description: 'Server-filled when not sent (TR9)' },
+    context: {
+      type: 'string',
+      maxLength: 80,
+      nullable: true,
+      description:
+        "Server-filled when not sent (TR9); null, like the note and the plan, to a role that may not see a patient's medical details",
+    },
     feel: { type: 'string', enum: ['much_better', 'better', 'same', 'worse'] },
     score: { type: 'integer', minimum: 1, maximum: 10 },
     score_change: {
