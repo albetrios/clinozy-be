@@ -26,6 +26,7 @@ export function serializeSupplierCredit({
     medicine_batch_id: references.publicIdOf({ field: 'medicine_batch_id', row }) ?? '',
     batch_number: '',
     quantity: row.quantity as number,
+    units_per_pack: (row.units_per_pack as number | null) ?? 1,
     rate: toAmount(row.rate) ?? 0,
     amount,
     applied_amount: applied,

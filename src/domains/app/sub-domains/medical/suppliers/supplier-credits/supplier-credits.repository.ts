@@ -24,12 +24,13 @@ export interface OpenSupplierCreditRow {
   applied_amount: string;
 }
 
-/** What a page shows beside a credit — the names it points at (11.C.6). */
+/** What a page shows beside a credit — the names it points at (11.C.6), and its units per pack. */
 export interface SupplierCreditNamesRow {
   id: number;
   supplier_name: string;
   medicine_name: string;
   batch_number: string;
+  units_per_pack: number;
 }
 
 /**
@@ -116,7 +117,7 @@ export class SupplierCreditsRepository extends BaseRecordRepository {
     return rows.length > 0;
   }
 
-  /** The supplier, medicine and batch names of a page's credits (11.C.6). */
+  /** The supplier, medicine and batch names of a page's credits (11.C.6), and their units per pack. */
   async findNames(creditIds: readonly number[]): Promise<Map<number, SupplierCreditNamesRow>> {
     if (creditIds.length === 0) return new Map();
     const rows = await getRequestDatabase()
@@ -125,6 +126,7 @@ export class SupplierCreditsRepository extends BaseRecordRepository {
         supplier_name: suppliers.name,
         medicine_name: medicines.name,
         batch_number: medicine_batches.batch_number,
+        units_per_pack: sql<number>`coalesce(${supplier_credits.units_per_pack}, ${medicines.units_per_pack})`,
       })
       .from(supplier_credits)
       .innerJoin(suppliers, eq(suppliers.id, supplier_credits.supplier_id))
