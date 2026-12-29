@@ -556,12 +556,13 @@ async function receiveOrder(input: BaseRecordActionInput): Promise<BaseRecordRow
     context,
   });
   let totals: OrderTotalsPaise = { taxable: 0, gst: 0, amount: 0 };
-  // By medicine (each one's lines in their order), so two receipts of the same medicines at once take
-  // their batches in the same order and wait for each other instead of locking each other out
   const arriving = [
     ...lines.map((line) => ({ line, choice: sent.get(line.public_id) })),
     ...added.map((line, index) => ({ line, choice: { ...unordered[index], is_received: true } })),
-  ].sort((first, second) => first.line.medicine_id - second.line.medicine_id);
+  ];
+  await medicinesRepository.lockForReceipt([
+    ...new Set(arriving.map(({ line }) => line.medicine_id)),
+  ]);
   for (const { line, choice } of arriving) {
     totals = addLine({
       totals,

@@ -190,6 +190,27 @@ export class MedicinesRepository extends BaseRecordRepository {
       .for('update');
   }
 
+  /**
+   * MS23 (fix-medicine-stock-returns): makes a receipt of goods wait for another of the same
+   * medicines — every batch, then every medicine, in one order (a sale too takes a batch first).
+   */
+  async lockForReceipt(medicineIds: number[]): Promise<void> {
+    if (medicineIds.length === 0) return;
+    const database = getRequestDatabase();
+    await database
+      .select({ id: medicine_batches.id })
+      .from(medicine_batches)
+      .where(inArray(medicine_batches.medicine_id, medicineIds))
+      .orderBy(asc(medicine_batches.medicine_id), asc(medicine_batches.id))
+      .for('update');
+    await database
+      .select({ id: medicines.id })
+      .from(medicines)
+      .where(inArray(medicines.id, medicineIds))
+      .orderBy(asc(medicines.id))
+      .for('update');
+  }
+
   /** One batch (any medicine of the organization), or null. */
   async findBatch(batchId: number): Promise<MedicineBatchRow | null> {
     const rows = await getRequestDatabase()

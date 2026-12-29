@@ -400,6 +400,50 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       }
     });
 
+    it('one medicine into the same batches from two orders at once: both go in (MS23)', async () => {
+      const om = await supplier();
+      const cream = await medicine();
+      const twoLines = [onTop(cream), onTop(cream, 200)];
+      // The second round finds the batches there; the last pair shares one old and one new batch
+      const rounds = [
+        [
+          ['P', 'Q'],
+          ['Q', 'P'],
+        ],
+        [
+          ['P', 'Q'],
+          ['Q', 'P'],
+        ],
+        [
+          ['P', 'NEW'],
+          ['NEW', 'P'],
+        ],
+        [
+          ['Q', 'LAST'],
+          ['LAST', 'LAST'],
+        ],
+      ];
+      for (const [round, pair] of rounds.entries()) {
+        const orders = [await order(om, twoLines), await order(om, twoLines)];
+        expect(
+          await atOnce(
+            orders.map(({ id, lines }, index) => ({
+              as: index === 0 ? ('owner' as const) : ('pharmacist' as const),
+              path: `${ORDERS}/${id}/receive`,
+              body: {
+                items: lines.map((line, place) => ({
+                  id: line,
+                  batch_number: pair[index]?.[place],
+                  expiry_month: soon,
+                })),
+              },
+            })),
+          ),
+        ).toEqual(['200', '200']);
+        expect(await stock(cream)).toBe(String((round + 1) * 40));
+      }
+    });
+
     it('two orders of one medicine received at once: each batch has its own full cost', async () => {
       const om = await supplier();
       const cream = await medicine();
@@ -614,7 +658,7 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       };
       await intoOneBatch(onTop(later));
       await intoOneBatch({ medicine_id: later, quantity: 1, rate: 100 });
-      await order(om, [
+      const typedOrder = await order(om, [
         {
           new_medicine_name: `Waiting ${T}`,
           quantity: 1,
@@ -625,6 +669,11 @@ describe('Medical store — receiving and returning stock (fix-medicine-stock-re
       ]);
       await flow.expect(200, 'the typed one', 'GET', `/app/medicines?q=Waiting%20${T}`);
       const waiting = flow.last('.data[0].id');
+      // Its order saved again after another at a different rate: its line is the newer row now
+      await order(om, [onTop(waiting, 70)]);
+      await flow.expect(200, 'saved again', 'PATCH', `${ORDERS}/${typedOrder.id}`, {
+        items: [onTop(waiting, 50)],
+      });
       // Typed on an order that came without it
       const without = await order(om, [
         onTop(byHand),

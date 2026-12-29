@@ -130,6 +130,12 @@ WITH typed AS (
   JOIN app.medical_purchase_orders AS purchase_order
     ON purchase_order.id = item.medical_purchase_order_id
     AND purchase_order.organization_id = item.organization_id
+  -- The line the price came from: an edited order's lines are new rows, so the first is not proof
+  JOIN app.medicine_supplier_prices AS price
+    ON price.supplier_id = purchase_order.supplier_id
+    AND price.medicine_id = item.medicine_id
+    AND price.organization_id = item.organization_id
+    AND price.rate = item.rate
   WHERE item.is_received IS NOT TRUE
     AND NOT item.is_gst_inclusive
   ORDER BY purchase_order.supplier_id, item.medicine_id, item.id
