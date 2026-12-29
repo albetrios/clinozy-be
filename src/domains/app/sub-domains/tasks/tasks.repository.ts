@@ -471,15 +471,40 @@ export class TasksRepository extends BaseRecordRepository {
       .for('share');
   }
 
-  /** A restored task goes where its visit is now: it was not there to be moved along (LS18). */
-  async placeAtAppointment(task: { id: number; appointmentId: number }): Promise<number | null> {
+  /**
+   * A restored open task goes where its visit is now — it was not there to be moved along (LS18) —
+   * and leaves an owner who does not read that branch, as a move does. Answers what changed on it.
+   */
+  async placeAtAppointment(task: {
+    id: number;
+    organizationId: number;
+    appointmentId: number;
+    branchId: number | null;
+    ownerMembershipId: number | null;
+  }): Promise<Partial<typeof tasks.$inferSelect>> {
+    const { organizationId, ownerMembershipId: membershipId } = task;
     const visit = await this.findRecordContext({ link: 'appointment_id', id: task.appointmentId });
-    if (visit?.branchId == null) return null;
+    const branchId = visit?.branchId ?? null;
+    if (branchId === null || branchId === task.branchId) return {};
     await getRequestDatabase()
       .update(tasks)
-      .set({ branch_id: visit.branchId } as never)
+      .set({ branch_id: branchId } as never)
       .where(eq(tasks.id, task.id));
-    return visit.branchId;
+    if (
+      membershipId === null ||
+      (await this.membershipReadsBranch({ organizationId, membershipId, branchId }))
+    ) {
+      return { branch_id: branchId };
+    }
+    const [released] = await this.releaseForMembership({
+      organizationId,
+      membershipId,
+      taskId: task.id,
+    });
+    return {
+      branch_id: branchId,
+      ...(released ? { owner_membership_id: null, owner_role: released.owner_role } : {}),
+    };
   }
 
   /** Whether a member reads a branch's records: they work there, or a role of theirs reads every branch. */
@@ -506,13 +531,14 @@ export class TasksRepository extends BaseRecordRepository {
   /**
    * K4: a member who leaves — their open tasks go back to their role queue (the task's, else the
    * member's main role's, else Admin's), each with an owner-change row by the server. With
-   * `appointmentId`, that visit's tasks alone.
+   * `appointmentId`, that visit's tasks alone; with `taskId`, that one. Answers the released ones.
    */
   async releaseForMembership(options: {
     organizationId: number;
     membershipId: number;
     appointmentId?: number;
-  }): Promise<void> {
+    taskId?: number;
+  }): Promise<Pick<typeof tasks.$inferSelect, 'id' | 'owner_role'>[]> {
     const fallbackRole = (await this.findRoleKeyOfMembership(options.membershipId)) ?? 'admin';
     const released = await getRequestDatabase()
       .update(tasks)
@@ -528,6 +554,7 @@ export class TasksRepository extends BaseRecordRepository {
           options.appointmentId === undefined
             ? undefined
             : eq(tasks.appointment_id, options.appointmentId),
+          options.taskId === undefined ? undefined : eq(tasks.id, options.taskId),
           inArray(tasks.status, [...TASK_OPEN_STATUS_VALUES]),
           isNull(tasks.deleted_at),
         ),
@@ -543,5 +570,6 @@ export class TasksRepository extends BaseRecordRepository {
         userId: null,
       });
     }
+    return released;
   }
 }

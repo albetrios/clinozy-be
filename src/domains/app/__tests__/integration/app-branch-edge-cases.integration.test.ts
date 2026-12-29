@@ -643,21 +643,26 @@ describe('App — branch edge cases (fix-lane-seven-edge-cases)', () => {
       });
       return owner.last('.data.id');
     };
-    const [desk, kept, removed] = [
+    const [desk, kept, removed, removedDesk] = [
       await task('The desk’s', frontDesk),
       await task('The doctor’s', doctor),
       await task('Taken back', doctor),
+      await task('The desk’s, taken back', frontDesk),
     ];
     await owner.expect(204, 'remove one', 'DELETE', `/app/tasks/${removed}?reason=mistake`);
+    await owner.expect(204, 'and one', 'DELETE', `/app/tasks/${removedDesk}?reason=mistake`);
     await owner.expect(200, 'the move', 'PATCH', `/app/appointments/${visit}`, { branch_id: to });
-    await owner.expect(200, 'put it back', 'POST', `/app/tasks/${removed}/restore`);
-
     const OWNER =
       '[.data.branch_id, .data.owner_membership_id, .data.owner_role] | map(tostring) | join(",")';
+    await owner.expect(200, 'put it back', 'POST', `/app/tasks/${removed}/restore`);
+    await owner.expect(200, 'and the other', 'POST', `/app/tasks/${removedDesk}/restore`);
+    owner.expectValue('its answer says so', OWNER, `${to},null,front_desk`);
+
     for (const [id, holder] of [
       [desk, 'null,front_desk'],
       [kept, `${doctor},null`],
       [removed, `${doctor},null`],
+      [removedDesk, 'null,front_desk'],
     ] as const) {
       await owner.expect(200, 'the task', 'GET', `/app/tasks/${id}`);
       owner.expectValue('where, and whose', OWNER, `${to},${holder}`);
