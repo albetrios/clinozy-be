@@ -42,6 +42,12 @@ export const MEDICINE_STOCK_LEVEL_VALUES = [
 /** The "Nearest expiry" filter's windows, in days (MD12, MD14). */
 export const MEDICINE_EXPIRY_WINDOW_DAYS_VALUES = [30, 60, 90] as const;
 
+/**
+ * How soon a pack expires to be near expiry, in days: the widest window the near-expiry discount is
+ * set for, so a pack it was set on always takes it (MD14).
+ */
+export const MEDICINE_NEAR_EXPIRY_DAYS = 90;
+
 /** Most batches a medicine carries in one save (MD13). */
 export const MEDICINE_BATCHES_MAX = 50;
 

@@ -2,14 +2,15 @@ import type { BaseRecordRow } from '@/domains/app/base-record.repository.js';
 import type { BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
 import { organizationToday } from '@/domains/app/sub-domains/patients/patients.rules.js';
 import { ConflictError } from '@/shared/errors/index.js';
+import { isPostgresUniqueViolation } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { MEDICINE_QUANTITY_MAX } from './medicines.constants.js';
-import { type MedicineBatchRow, MedicinesRepository } from './medicines.repository.js';
+import { MedicinesRepository, type MedicineSellableBatchRow } from './medicines.repository.js';
 
 const medicinesRepository = new MedicinesRepository();
 
 /** One batch a sale line draws from, and how much (MD5). */
 export interface MedicineBatchDraw {
-  batch: MedicineBatchRow;
+  batch: MedicineSellableBatchRow;
   quantity: number;
 }
 
@@ -97,11 +98,36 @@ export function notEnoughMedicineStock(options: {
 }
 
 /**
+ * Stock needs a medicine it is counted in: one deleted at 0 comes back with the packs that came back
+ * or arrived — else they show in no list and are never sold.
+ */
+async function bringBackStockedMedicine({
+  context,
+  medicineId,
+}: {
+  context: BaseRecordWriteContext;
+  medicineId: number;
+}): Promise<void> {
+  let medicine: BaseRecordRow | null;
+  try {
+    medicine = await medicinesRepository.restore(medicineId, context.userId);
+  } catch (error) {
+    if (!isPostgresUniqueViolation(error)) throw error;
+    throw new ConflictError('errors:stockedMedicineNameTaken').withReason(
+      'record_restore_conflict',
+    );
+  }
+  if (medicine) context.onBroughtBack({ resource: 'medicine', publicId: medicine.public_id });
+}
+
+/**
  * MD4: moves one batch by `change` and its medicine with it, in the write's transaction — below 0
- * is a 409 `not_enough_stock` (above 9999 packs, as units, a 409 `batch_full`).
+ * is a 409 `not_enough_stock` (above 9999 packs, as units, a 409 `batch_full`); packs added to a
+ * deleted medicine bring it back.
  *
  * @remarks
- * - **Failure modes:** `ConflictError` `not_enough_stock`, `batch_full`.
+ * - **Failure modes:** `ConflictError` `not_enough_stock`, `batch_full`, `record_restore_conflict`
+ *   when another live medicine took the deleted one's name.
  */
 export async function moveMedicineBatch(options: {
   context: BaseRecordWriteContext;
@@ -116,7 +142,12 @@ export async function moveMedicineBatch(options: {
     change: options.change,
     userId: options.context.userId,
   });
-  if (moved !== null) return;
+  if (moved !== null) {
+    if (moved.isDeleted && options.change > 0) {
+      await bringBackStockedMedicine({ context: options.context, medicineId: moved.medicineId });
+    }
+    return;
+  }
   const batch = await medicinesRepository.findBatch(options.batchId);
   if (options.change > 0) {
     throw new ConflictError('errors:medicineBatchFull', {
@@ -148,6 +179,7 @@ export async function drawMedicineFromBatches(options: {
   const name = String(medicine.name);
   const batches = await medicinesRepository.lockSellableBatches({
     medicineId: medicine.id,
+    organizationId: context.organizationId,
     monthStart: await organizationMonthStart(context),
   });
   const available = batches.reduce((total, batch) => total + batch.quantity, 0);

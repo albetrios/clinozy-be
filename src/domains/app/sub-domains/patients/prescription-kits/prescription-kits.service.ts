@@ -40,8 +40,8 @@ export class PrescriptionKitsService extends BaseRecordService<PrescriptionKitOu
         idx_prescription_kits_owner_name_unique: 'errors:recordAlreadyExists',
       },
       prepareCreate: (values, context) => assertLineMedicinesLive({ items: values.items, context }),
-      prepareUpdate: (values, _existing, context) =>
-        assertLineMedicinesLive({ items: values.items, context }),
+      prepareUpdate: (values, existing, context) =>
+        assertLineMedicinesLive({ items: values.items, kept: existing.items, context }),
     });
   }
 }
