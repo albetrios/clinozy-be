@@ -5,6 +5,7 @@ import { CONTACT_ACTIVITY_TYPE } from '@/domains/app/sub-domains/contacts/contac
 import { ContactActivitiesRepository } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.repository.js';
 import { ContactMembersRepository } from '@/domains/app/sub-domains/contacts/contact-members/contact-members.repository.js';
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
+import { TasksRepository } from '@/domains/app/sub-domains/tasks/tasks.repository.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import { calendarDateInTimeZone } from '@/shared/utils/validation/record-fields.util.js';
 import { PatientOfferingsRepository } from './patient-offerings/patient-offerings.repository.js';
@@ -19,6 +20,7 @@ const offeringsRepository = new OfferingsRepository();
 const patientOfferingsRepository = new PatientOfferingsRepository();
 const patientsRepository = new PatientsRepository();
 const patientTreatmentsRepository = new PatientTreatmentsRepository();
+const tasksRepository = new TasksRepository();
 
 /** The appointment statuses of a visit — a photo of the visit needs one (P25). */
 const VISIT_STATUS_VALUES: readonly unknown[] = ['checked_in', 'completed'];
@@ -174,7 +176,7 @@ async function assertNoPatientFile(contactId: number): Promise<void> {
  * - **Algorithm:** a create and a restore check the contact has no live patient file (P1 — the
  *   partial unique index backs it up), naming the one it has; a restore also needs the contact
  *   live. A file opened or brought back takes what the person bought on their deleted files, so
- *   paid sessions are never lost. After a create, update or restore the usual doctor handles the contact (7.10, CT11).
+ *   paid sessions are never lost; one brought back opens the call-backs its delete closed. After a create, update or restore the usual doctor handles the contact (7.10, CT11).
  *   Nothing is decorated: the file carries `contact_id` only (P3) and the visit dates are the
  *   contact's (PC7).
  * - **Failure modes:** `ConflictError` `contact_is_patient`, `record_restore_conflict` (the contact
@@ -200,6 +202,7 @@ export const patientsRules: BaseRecordRules = {
         userId: context.userId,
       });
     }
+    if (change.kind === 'restore') await tasksRepository.reopenCallBacks({ patientId: row.id });
     if (change.kind === 'delete' || typeof row.doctor_membership_id !== 'number') return;
     await contactMembersRepository.addForContact({
       organizationId: context.organizationId,

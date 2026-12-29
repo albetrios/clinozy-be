@@ -1,0 +1,534 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { createTestApp } from '@/tests/helpers/test-app.js';
+import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { runOrganizationScopedWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import { runTaskRulesJob } from '@/domains/app/sub-domains/tasks/workers/task-rules.processor.js';
+import {
+  type AppFixture,
+  createAppFixture,
+} from '@/domains/app/__tests__/factories/app-fixture.factory.js';
+import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+
+const TREATMENT = 'Chemical peel for acne scars';
+const STATUS = '.data.status';
+const COUNT = '.data | length';
+
+/**
+ * Seven edge cases of the appointments and tasks (iteration fix-lane-six-edge-cases): what a task
+ * says to whom, when the app closes and opens one, and the booking rules — each through the routes
+ * and the task rules' own run, as the roles that meet it.
+ */
+describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
+  const S = String(Date.now());
+  const digits = `7${S.slice(-7)}`;
+
+  let app: FastifyInstance;
+  let fixture: AppFixture;
+  let flow: AppFlow;
+  let branch = '';
+  let doctor = '';
+  let people = 0;
+  let day = '';
+  let laterDay = '';
+
+  /** The next `count` Monday-to-Saturday dates from `from` days ahead — the branch is open. */
+  function workingDays(from: number, count: number): string[] {
+    const found: string[] = [];
+    for (let offset = from; found.length < count; offset += 1) {
+      const date = calendarDay(fixture, offset);
+      if (new Date(`${date}T00:00:00Z`).getUTCDay() !== 0) found.push(date);
+    }
+    return found;
+  }
+
+  async function contact(firstName: string): Promise<string> {
+    people += 1;
+    await flow.expect(200, `contact ${firstName}`, 'POST', '/app/contacts', {
+      first_name: firstName,
+      phones: [{ phone: `+91${digits}${String(people).padStart(2, '0')}`, is_primary: true }],
+    });
+    return flow.last('.data.id');
+  }
+
+  async function patient(firstName: string): Promise<{ contact: string; file: string }> {
+    const id = await contact(firstName);
+    await flow.expect(200, `file ${firstName}`, 'POST', '/app/patients', {
+      contact_id: id,
+      home_branch_id: branch,
+    });
+    return { contact: id, file: flow.last('.data.id') };
+  }
+
+  const booking = (contactId: string, date: string, start: string, extra = {}) => ({
+    contact_id: contactId,
+    branch_id: branch,
+    doctor_membership_id: doctor,
+    appointment_date: date,
+    start_time: start,
+    service_label: 'Consultation',
+    ...extra,
+  });
+
+  async function book(contactId: string, date: string, start: string, extra = {}): Promise<string> {
+    await flow.expect(
+      200,
+      'a booking',
+      'POST',
+      '/app/appointments',
+      booking(contactId, date, start, extra),
+    );
+    return flow.last('.data.id');
+  }
+
+  async function walkIn(contactId: string): Promise<string> {
+    await flow.expect(200, 'a walk-in', 'POST', '/app/appointments', {
+      contact_id: contactId,
+      branch_id: branch,
+      doctor_membership_id: doctor,
+      service_label: 'Consultation',
+      is_walk_in: true,
+    });
+    return flow.last('.data.id');
+  }
+
+  /** Puts a booking early today (`start`), or 26 hours from now — states a test cannot wait for. */
+  async function place(
+    appointment: string,
+    when: 'today' | 'soon',
+    start = '00:00',
+  ): Promise<void> {
+    if (when === 'today') {
+      await operatorQuery`
+        UPDATE app.appointments SET appointment_date = ${calendarDay(fixture, 0)}, start_time = ${start}
+        WHERE public_id = ${appointment}`;
+      return;
+    }
+    await operatorQuery`
+      UPDATE app.appointments SET
+        appointment_date = (now() at time zone ${fixture.organization.timezone} + interval '26 hours')::date,
+        start_time = date_trunc('hour', now() at time zone ${fixture.organization.timezone} + interval '26 hours')::time
+      WHERE public_id = ${appointment}`;
+  }
+
+  async function move(appointment: string, action: string, body: unknown = {}): Promise<void> {
+    await flow.expect(200, action, 'POST', `/app/appointments/${appointment}/${action}`, body);
+  }
+
+  async function runTaskRules(): Promise<void> {
+    const organizationPublicId = fixture.organization.publicId;
+    await runOrganizationScopedWorkerJob({
+      job: { organizationPublicId },
+      processor: (databaseHandle) => runTaskRulesJob({ databaseHandle, organizationPublicId }),
+    });
+  }
+
+  /** The rule's open tasks of a person or a booking, everyone's. */
+  async function openTasks(rule: string, filter: string): Promise<void> {
+    await flow.expect(
+      200,
+      `the open ${rule} tasks`,
+      'GET',
+      `/app/tasks?scope=everyone&tab=open&rule_key=${rule}&${filter}`,
+    );
+  }
+
+  async function finishTask(rule: string, filter: string, outcome = 'done'): Promise<string> {
+    await openTasks(rule, filter);
+    flow.expectValue(`one open ${rule} task`, COUNT, 1);
+    const task = flow.last('.data[0].id');
+    await flow.expect(200, `finish the ${rule} task`, 'POST', `/app/tasks/${task}/resolve`, {
+      outcome,
+      result_text: 'Coming, spoke on phone',
+    });
+    return task;
+  }
+
+  const reviews = (file: string) => `/app/patients/${file}/reviews`;
+
+  async function checkIn(file: string, body: Record<string, unknown>): Promise<string> {
+    await flow.expect(200, 'a check-in', 'POST', `/app/patients/${file}/check-ins`, body);
+    return flow.last('.data.id');
+  }
+
+  async function review(file: string, rating: number): Promise<string> {
+    await flow.expect(200, 'a review', 'POST', `/app/patients/${file}/reviews`, {
+      source: 'google',
+      rating,
+    });
+    return flow.last('.data.id');
+  }
+
+  async function setMemberStatus(role: 'doctor' | 'therapist', status: string): Promise<void> {
+    await flow
+      .as('owner')
+      .expect(
+        200,
+        `${role} ${status}`,
+        'PATCH',
+        `/tenancy/organization/memberships/${fixture.members[role].membershipPublicId}`,
+        { status },
+      );
+  }
+
+  beforeAll(async () => {
+    ({ app } = await createTestApp());
+    await cleanupDatabase();
+    fixture = await createAppFixture(app);
+    flow = new AppFlow(app, fixture).as('owner');
+    branch = fixture.branches.vesu;
+    doctor = fixture.members.doctor.membershipPublicId;
+    [day = '', laterDay = ''] = workingDays(3, 2);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('A-1 (bug 12): a task keeps the treatment name from the roles the check-in hides it from', async () => {
+    flow.as('owner');
+    const riya = await patient('Riya');
+    await flow.expect(200, 'a session', 'POST', `/app/patients/${riya.file}/treatments`, {
+      name: TREATMENT,
+      aftercare_call: 'next_day',
+    });
+    const session = flow.last('.data.id');
+    await runTaskRules();
+    await openTasks('aftercare', `contact_id=${riya.contact}`);
+    flow.expectValue('one aftercare call', COUNT, 1);
+    const aftercare = flow.last('.data[0].id');
+    await checkIn(riya.file, { feel: 'worse', score: 2, patient_treatment_id: session });
+
+    for (const role of ['owner', 'doctor', 'therapist', 'front_desk'] as const) {
+      flow.as(role);
+      await openTasks('call_back', `contact_id=${riya.contact}`);
+      flow.expectValue(`${role} reads why`, '.data[0].why', `After ${TREATMENT}`);
+    }
+    await openTasks('call_back', `contact_id=${riya.contact}`);
+    const callBack = flow.last('.data[0].id');
+    for (const role of ['marketing'] as const) {
+      flow.as(role);
+      for (const [rule, task] of [
+        ['call_back', callBack],
+        ['aftercare', aftercare],
+      ]) {
+        await openTasks(rule!, `contact_id=${riya.contact}`);
+        flow.expectValue(`${role} still sees the ${rule} task`, COUNT, 1);
+        flow.expectValue(`${role}: no reason`, '.data[0].why', 'null');
+        await flow.expect(200, `${role} opens it`, 'GET', `/app/tasks/${task}`);
+        flow.expectValue(`${role}: hidden, and said so`, '.data.is_why_hidden', true);
+        expect.soft(JSON.stringify(flow.lastBody())).not.toContain('peel');
+      }
+      await flow.expect(
+        200,
+        `${role} searches the treatment`,
+        'GET',
+        '/app/tasks?scope=everyone&q=Chemical',
+      );
+      flow.expectValue(`${role}: the search does not tell either`, COUNT, 0);
+    }
+    flow.as('owner');
+    await flow.expect(200, 'the owner searches it', 'GET', '/app/tasks?scope=everyone&q=Chemical');
+    flow.expectValue('the owner finds both', COUNT, 2);
+    // What a person wrote for the team is not the check-in's text
+    await flow.expect(200, 'a task by hand', 'POST', '/app/tasks', {
+      title: 'Send the leaflet',
+      why: 'She asked for it',
+      owner_membership_id: fixture.members.marketing.membershipPublicId,
+      due_at: `${day}T05:00:00Z`,
+      patient_treatment_id: session,
+    });
+    const byHand = flow.last('.data.id');
+    flow.as('marketing');
+    await flow.expect(200, 'marketing reads its own task', 'GET', `/app/tasks/${byHand}`);
+    flow.expectValue('by hand: shown', '.data.why', 'She asked for it');
+  });
+
+  it('A-2 (bug 28): a call-back closes with the review or check-in it is about', async () => {
+    flow.as('owner');
+    const kavya = await patient('Kavya');
+    const rohan = await patient('Rohan');
+    const isha = await patient('Isha');
+    const deleted = await review(kavya.file, 1);
+    const corrected = await review(rohan.file, 1);
+    const better = await checkIn(isha.file, { feel: 'worse', score: 2 });
+    await runTaskRules();
+    for (const person of [kavya, rohan, isha]) {
+      await openTasks('call_back', `contact_id=${person.contact}`);
+      flow.expectValue('a call-back while it is low', COUNT, 1);
+    }
+
+    await flow.expect(200, 'still low', 'PATCH', `${reviews(rohan.file)}/${corrected}`, {
+      rating: 2,
+    });
+    await openTasks('call_back', `contact_id=${rohan.contact}`);
+    flow.expectValue('says the rating it has now', '.data[0].why', 'Google review, 2/5');
+
+    await flow.expect(204, 'delete', 'DELETE', `${reviews(kavya.file)}/${deleted}?reason=mistake`);
+    await flow.expect(200, '5 stars', 'PATCH', `${reviews(rohan.file)}/${corrected}`, {
+      rating: 5,
+    });
+    await flow.expect(200, 'better', 'PATCH', `/app/patients/${isha.file}/check-ins/${better}`, {
+      feel: 'better',
+      score: 9,
+    });
+    await runTaskRules();
+    for (const person of [kavya, rohan, isha]) {
+      await openTasks('call_back', `contact_id=${person.contact}`);
+      flow.expectValue('no call-back left', COUNT, 0);
+    }
+
+    await flow.expect(200, 'undo it', 'POST', `${reviews(kavya.file)}/${deleted}/restore`);
+    await openTasks('call_back', `contact_id=${kavya.contact}`);
+    flow.expectValue('the undo brings the call-back back', COUNT, 1);
+    await runTaskRules();
+    await openTasks('call_back', `contact_id=${kavya.contact}`);
+    flow.expectValue('and it stays', COUNT, 1);
+
+    await flow.expect(
+      204,
+      'delete the file',
+      'DELETE',
+      `/app/patients/${kavya.file}?reason=mistake`,
+    );
+    await runTaskRules();
+    await openTasks('call_back', `contact_id=${kavya.contact}`);
+    flow.expectValue('a deleted patient is not called back', COUNT, 0);
+    await flow.expect(200, 'undo that', 'POST', `/app/patients/${kavya.file}/restore`);
+    await openTasks('call_back', `contact_id=${kavya.contact}`);
+    flow.expectValue('the file back, its call-back back', COUNT, 1);
+
+    await finishTask('call_back', `contact_id=${kavya.contact}`);
+    await flow.expect(
+      204,
+      'delete again',
+      'DELETE',
+      `${reviews(kavya.file)}/${deleted}?reason=mistake`,
+    );
+    await flow.expect(200, 'undo again', 'POST', `${reviews(kavya.file)}/${deleted}/restore`);
+    await openTasks('call_back', `contact_id=${kavya.contact}`);
+    flow.expectValue('a call that was made is not asked for again', COUNT, 0);
+  });
+
+  it('A-3 (bug 50): a finished visit task stays finished until the visit gets a new time', async () => {
+    flow.as('owner');
+    const kavya = await contact('Kavya');
+    const visit = await book(kavya, day, '11:00');
+    const filter = `appointment_id=${visit}`;
+    await place(visit, 'soon');
+    await runTaskRules();
+    await finishTask('confirm', filter);
+    await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${visit}`, {
+      notes: 'Bring old reports',
+    });
+    await runTaskRules();
+    await openTasks('confirm', filter);
+    flow.expectValue('a note does not ask again', COUNT, 0);
+
+    await flow.expect(200, 'moved', 'PATCH', `/app/appointments/${visit}`, {
+      appointment_date: laterDay,
+      start_time: '12:00',
+    });
+    await place(visit, 'soon');
+    await runTaskRules();
+    await finishTask('confirm', filter);
+
+    await move(visit, 'cancel', { cancel_reason: 'patient_asked' });
+    await operatorQuery`UPDATE app.appointments SET appointment_date = ${day}, start_time = '12:30' WHERE public_id = ${visit}`;
+    await move(visit, 'reinstate');
+    await place(visit, 'soon');
+    await runTaskRules();
+    await openTasks('confirm', filter);
+    flow.expectValue('booked again, asked again', COUNT, 1);
+
+    // The other two tasks of a visit
+    const late = await book(await contact('Late'), day, '12:00');
+    await place(late, 'today');
+    await runTaskRules();
+    await finishTask('arrive', `appointment_id=${late}`);
+    await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${late}`, { notes: 'In traffic' });
+    await runTaskRules();
+    await openTasks('arrive', `appointment_id=${late}`);
+    flow.expectValue('arrive stays finished', COUNT, 0);
+    await move(late, 'no-show');
+    await runTaskRules();
+    await finishTask('rebook', `appointment_id=${late}`);
+    await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${late}`, { notes: 'Will call' });
+    await runTaskRules();
+    await openTasks('rebook', `appointment_id=${late}`);
+    flow.expectValue('rebook stays finished', COUNT, 0);
+  });
+
+  it('A-3 (bug 50): an aftercare call made is not asked for again by an edit of the session', async () => {
+    flow.as('owner');
+    const om = await patient('Om');
+    await flow.expect(200, 'a session', 'POST', `/app/patients/${om.file}/treatments`, {
+      name: 'Laser',
+      aftercare_call: 'next_day',
+    });
+    const session = flow.last('.data.id');
+    await runTaskRules();
+    await finishTask('aftercare', `contact_id=${om.contact}`, 'log_check_in');
+    await flow.expect(200, 'a remark', 'PATCH', `/app/patients/${om.file}/treatments/${session}`, {
+      remark: 'Slight redness',
+    });
+    await runTaskRules();
+    await openTasks('aftercare', `contact_id=${om.contact}`);
+    flow.expectValue('stays finished', COUNT, 0);
+    await flow.expect(
+      200,
+      'a later call',
+      'PATCH',
+      `/app/patients/${om.file}/treatments/${session}`,
+      {
+        aftercare_call: 'in_two_days',
+      },
+    );
+    await runTaskRules();
+    await openTasks('aftercare', `contact_id=${om.contact}`);
+    flow.expectValue('another day is another call', COUNT, 1);
+  });
+
+  it('A-5 (bug 34): the undo of a check-in puts the status back', async () => {
+    flow.as('front_desk');
+    const unconfirmed = await book(await contact('Una'), day, '13:00');
+    const confirmed = await book(await contact('Connie'), day, '13:30');
+    await move(confirmed, 'confirm');
+    await place(unconfirmed, 'today', '00:30');
+    await place(confirmed, 'today', '01:00');
+    for (const [visit, status] of [
+      [unconfirmed, 'scheduled'],
+      [confirmed, 'confirmed'],
+      [unconfirmed, 'scheduled'],
+    ]) {
+      await move(visit!, 'check-in');
+      await move(visit!, 'undo-check-in');
+      flow.expectValue(`back to ${status}`, STATUS, status!);
+    }
+    const inClinic = await walkIn(await contact('Wendy'));
+    await move(inClinic, 'undo-check-in');
+    flow.expectValue('a walk-in came in person', STATUS, 'confirmed');
+    // Checked in by the release before this one: nothing says it was confirmed
+    await move(unconfirmed, 'check-in');
+    await operatorQuery`UPDATE app.appointments SET status_before_check_in = NULL WHERE public_id = ${unconfirmed}`;
+    await move(unconfirmed, 'undo-check-in');
+    flow.expectValue('unknown is not confirmed', STATUS, 'scheduled');
+  });
+
+  it('A-6 (bug 37): a walk-in moved to another day holds its time', async () => {
+    flow.as('owner');
+    const rohan = await walkIn(await contact('Rohan'));
+    await move(rohan, 'undo-check-in');
+    await flow.expect(200, 'moved', 'PATCH', `/app/appointments/${rohan}`, {
+      appointment_date: day,
+      start_time: '16:00',
+    });
+    flow.expectValue('a planned booking now', '.data.is_walk_in', false);
+    await flow.expect(
+      200,
+      'the free times',
+      'GET',
+      `/app/appointments/slots?branch_id=${branch}&doctor_membership_id=${doctor}&appointment_date=${day}&duration_minutes=30`,
+    );
+    flow.expectValue(
+      '16:00 is not free',
+      '[.data.slots[].start_time] | index("16:00") == null',
+      true,
+    );
+    await flow.expect(
+      409,
+      'the same time for Riya',
+      'POST',
+      '/app/appointments',
+      booking(await contact('Riya'), day, '16:00'),
+    );
+    flow.expectValue('taken', '.error.reason', 'slot_taken');
+
+    const second = await walkIn(await contact('Sana'));
+    await move(second, 'undo-check-in');
+    await flow.expect(409, 'nor onto a taken time', 'PATCH', `/app/appointments/${second}`, {
+      appointment_date: day,
+      start_time: '16:00',
+    });
+    flow.expectValue('taken', '.error.reason', 'slot_taken');
+  });
+
+  it('A-7 (bug 38): a far-away date is a clear 400, never a server error', async () => {
+    flow.as('owner');
+    for (const path of [
+      '/app/appointments?appointment_date_from=9999-12-31&appointment_date_to=9999-12-31',
+      '/app/appointments/daily-counts?date_from=9999-12-31&date_to=9999-12-31',
+      `/app/appointments/slots?branch_id=${branch}&doctor_membership_id=${doctor}&appointment_date=9999-12-31&duration_minutes=30`,
+    ]) {
+      await flow.expect(400, 'year 9999', 'GET', path);
+    }
+    for (const path of [
+      '/app/appointments?appointment_date_from=2199-12-31&appointment_date_to=2199-12-31',
+      '/app/appointments/daily-counts?date_from=2199-12-31&date_to=2199-12-31',
+    ]) {
+      await flow.expect(200, 'the last day there is', 'GET', path);
+    }
+  });
+
+  it('A-4 (bug 33): nobody is booked with a doctor who is not active', async () => {
+    flow.as('owner');
+    const rohan = await contact('Rohan');
+    const visit = await book(rohan, day, '10:30');
+    const cancelled = await book(await contact('Cara'), day, '17:00');
+    await move(cancelled, 'cancel', { cancel_reason: 'patient_asked' });
+    const slots = `/app/appointments/slots?branch_id=${branch}&doctor_membership_id=${doctor}&appointment_date=${laterDay}&duration_minutes=30`;
+    await setMemberStatus('doctor', 'suspended');
+
+    const refused = async (label: string, method: 'POST' | 'PATCH', path: string, body = {}) => {
+      await flow.expect(400, label, method, path, body);
+      flow.expectValue(
+        `${label}: the doctor is named`,
+        '.error.errors[0].field',
+        'doctor_membership_id',
+      );
+    };
+    await refused(
+      'a new booking',
+      'POST',
+      '/app/appointments',
+      booking(await contact('New'), laterDay, '11:30'),
+    );
+    await refused('a move', 'PATCH', `/app/appointments/${visit}`, {
+      appointment_date: laterDay,
+      start_time: '11:30',
+    });
+    await refused('a copy', 'POST', `/app/appointments/${visit}/copy`, {
+      appointment_date: laterDay,
+      start_time: '11:30',
+    });
+    await refused('bringing back a cancel', 'POST', `/app/appointments/${cancelled}/reinstate`);
+    await flow.expect(200, 'the free times', 'GET', slots);
+    flow.expectValue(
+      'none, and why',
+      '[.data.is_open, .data.closed_reason, (.data.slots | length)] | map(tostring) | join(",")',
+      'false,doctor_inactive,0',
+    );
+    await flow.expect(200, 'a note still saves', 'PATCH', `/app/appointments/${visit}`, {
+      notes: 'Doctor away',
+    });
+    await flow.expect(200, 'with another doctor', 'PATCH', `/app/appointments/${visit}`, {
+      appointment_date: laterDay,
+      start_time: '11:30',
+      doctor_membership_id: fixture.members.admin.membershipPublicId,
+    });
+
+    await setMemberStatus('doctor', 'active');
+    await flow.expect(200, 'back at work', 'GET', slots);
+    flow.expectValue('free times again', '.data.is_open', true);
+    await move(cancelled, 'reinstate');
+
+    await setMemberStatus('therapist', 'suspended');
+    const therapist = fixture.members.therapist.membershipPublicId;
+    await flow.expect(400, 'nor a therapist', 'PATCH', `/app/appointments/${cancelled}`, {
+      therapist_membership_id: therapist,
+    });
+    flow.expectValue('named', '.error.errors[0].field', 'therapist_membership_id');
+    await setMemberStatus('therapist', 'active');
+  });
+});

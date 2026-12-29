@@ -145,7 +145,9 @@ Table app.appointments {
   organization_id bigint [not null]
   public_id varchar(28) [not null]
   service_label varchar(120) [not null]
+  slot_set_at timestamptz [not null]
   start_time time [not null]
+  status_before_check_in varchar(10)
   therapist_membership_id bigint
   time_range tsrange
   type varchar(15) [not null]

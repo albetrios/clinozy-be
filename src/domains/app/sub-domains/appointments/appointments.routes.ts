@@ -68,7 +68,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Free slots for a day',
           description:
-            "Returns a day's free slots for a booking of `duration_minutes` at `branch_id`, every `step_minutes` (default 15): the branch's hours, working days and holidays, the doctor's working days and hours (A4), and the named doctor's, room's and machine's bookings. `exclude_appointment_id` names the booking being moved (Edit, Reschedule): its own span does not block it, every other booking still does; an id that is no live booking of this organization is a 400 on the field, and a booking in a branch you cannot see is a 404. A closed day answers `is_open: false` with `closed_reason` (`past`, `branch_inactive`, `closed_day`, `holiday`, `doctor_off`) and the holiday's `closed_label`. A branch you cannot see is a 404. Requires appointment:read.",
+            "Returns a day's free slots for a booking of `duration_minutes` at `branch_id`, every `step_minutes` (default 15): the branch's hours, working days and holidays, the doctor's working days and hours (A4), and the named doctor's, room's and machine's bookings. `exclude_appointment_id` names the booking being moved (Edit, Reschedule): its own span does not block it, every other booking still does; an id that is no live booking of this organization is a 400 on the field, and a booking in a branch you cannot see is a 404. A closed day answers `is_open: false` with `closed_reason` (`past`, `branch_inactive`, `closed_day`, `holiday`, `doctor_off`, or `doctor_inactive` — the doctor is suspended, has not joined yet or has left) and the holiday's `closed_label`. A branch you cannot see is a 404. Requires appointment:read.",
           tags: ['Appointment'],
           querystring: slotsAppointmentsQueryDto,
         },
@@ -100,7 +100,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Book an appointment',
           description:
-            "Books a contact with a doctor at a branch: `contact_id`, `branch_id` (one of yours unless you hold branch:read), `doctor_membership_id`, `appointment_date`, `start_time`; optional `type`, `offering_id`, `service_label` (defaults to the offering's name — a 400 without either), `therapist_membership_id`, `branch_room_id` / `branch_machine_id` (of the same branch — a 400 otherwise, A2), `duration_minutes` (5–240, a multiple of 5), `reason`, `notes`, `follow_up_at`. A walk-in sends `is_walk_in: true` and no date or start: it is placed at now and checked in at once, exempt from clashes (A6). Refused with a 409: `slot_in_past`; `slot_closed` (the branch inactive, a closed day, a holiday, the doctor off or outside their hours — A4); `slot_outside_hours`; `slot_taken` when the doctor, room or machine is booked then (A3). The doctor and therapist handle the contact (CT11); the contact's open lead moves to `appointment_scheduled` (with a line in its activity, L11); a walk-in's check-in converts as route 11 does. Requires appointment:create.",
+            "Books a contact with a doctor at a branch: `contact_id`, `branch_id` (one of yours unless you hold branch:read), `doctor_membership_id`, `appointment_date`, `start_time`; optional `type`, `offering_id`, `service_label` (defaults to the offering's name — a 400 without either), `therapist_membership_id`, `branch_room_id` / `branch_machine_id` (of the same branch — a 400 otherwise, A2), `duration_minutes` (5–240, a multiple of 5), `reason`, `notes`, `follow_up_at`. A walk-in sends `is_walk_in: true` and no date or start: it is placed at now and checked in at once, exempt from clashes (A6). A doctor or therapist who is not an active member is a 400 on the field. Refused with a 409: `slot_in_past`; `slot_closed` (the branch inactive, a closed day, a holiday, the doctor off or outside their hours — A4); `slot_outside_hours`; `slot_taken` when the doctor, room or machine is booked then (A3). The doctor and therapist handle the contact (CT11); the contact's open lead moves to `appointment_scheduled` (with a line in its activity, L11); a walk-in's check-in converts as route 11 does. Requires appointment:create.",
           tags: ['Appointment'],
           body: CreateAppointmentDto,
         },
@@ -132,7 +132,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Change or move appointment',
           description:
-            "Changes any field of the booking but `contact_id` and `is_walk_in` (at least one; null clears an optional one). Changing the branch, date, start, length, doctor, room or machine moves it: only a scheduled or confirmed booking moves (a 409 `appointment_not_movable`), the slot rules apply again (the create's 409s), a new date or start stamps `rescheduled_from`, adds one to `move_count` and returns a confirmed booking to `scheduled` (A5) — a reschedule, so the contact's lead stays `appointment_scheduled` (L11). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires appointment:update.",
+            "Changes any field of the booking but `contact_id` and `is_walk_in` (at least one; null clears an optional one). Changing the branch, date, start, length, doctor, room or machine moves it: only a scheduled or confirmed booking moves (a 409 `appointment_not_movable`), its doctor must be active (a 400 on `doctor_membership_id` — send another one), the slot rules apply again (the create's 409s), a new date or start makes a walk-in a planned booking that holds its time, stamps `rescheduled_from`, adds one to `move_count` and returns a confirmed booking to `scheduled` (A5) — a reschedule, so the contact's lead stays `appointment_scheduled` (L11). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires appointment:update.",
           tags: ['Appointment'],
           params: appointmentsIdParamsDto,
           body: UpdateAppointmentDto,
@@ -263,7 +263,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Reinstate appointment',
           description:
-            "Undoes a cancel: the booking is `scheduled` again if its slot is still bookable — the create's 409s (`slot_in_past`, `slot_closed`, `slot_outside_hours`, `slot_taken`); the contact's open lead moves to `appointment_scheduled` again (L11). Requires appointment:update.",
+            "Undoes a cancel: the booking is `scheduled` again if its slot is still bookable — the create's 409s (`slot_in_past`, `slot_closed`, `slot_outside_hours`, `slot_taken`, and a 400 on `doctor_membership_id` when the doctor is not active); the contact's open lead moves to `appointment_scheduled` again (L11). Requires appointment:update.",
           tags: ['Appointment'],
           params: appointmentsIdParamsDto,
         },
@@ -279,7 +279,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Undo check-in',
           description:
-            'Undoes a mistaken check-in while the visit is still `waiting` (a 409 `visit_started` after): the booking is `confirmed` again; the lead stays `clinic_visited` and the patient file stays. Requires appointment:update.',
+            'Undoes a mistaken check-in while the visit is still `waiting` (a 409 `visit_started` after): the booking has the status it had before — `scheduled` or `confirmed`; a walk-in, who came in person, is `confirmed`; the lead stays `clinic_visited` and the patient file stays. Requires appointment:update.',
           tags: ['Appointment'],
           params: appointmentsIdParamsDto,
         },
@@ -295,7 +295,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Copy appointment',
           description:
-            "Books again on another day (`appointment_date`, `start_time`): the booking's contact, branch, people, places, service and length, through the create path — every slot rule and 409 — with `copied_from_appointment_id` (A7). Works on any live booking; answers the new one. Requires appointment:create.",
+            "Books again on another day (`appointment_date`, `start_time`): the booking's contact, branch, people, places, service and length, through the create path — every slot rule and refusal — with `copied_from_appointment_id` (A7). Works on any live booking; answers the new one. Requires appointment:create.",
           tags: ['Appointment'],
           params: appointmentsIdParamsDto,
           body: copyAppointmentDto,

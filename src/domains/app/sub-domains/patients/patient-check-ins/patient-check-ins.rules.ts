@@ -1,9 +1,18 @@
 import { RECORD_LABEL_MAX } from '@/shared/constants/record-fields.constants.js';
 import { shortCalendarDate } from '@/shared/utils/validation/record-fields.util.js';
 import { resolveRecordIds, type BaseRecordRow } from '@/domains/app/base-record.repository.js';
-import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
+import type {
+  BaseRecordChange,
+  BaseRecordRules,
+  BaseRecordWriteContext,
+} from '@/domains/app/base-record.types.js';
 import { AppointmentsRepository } from '@/domains/app/sub-domains/appointments/appointments.repository.js';
-import { TasksRepository } from '@/domains/app/sub-domains/tasks/tasks.repository.js';
+import {
+  type TaskCallBackLink,
+  TasksRepository,
+} from '@/domains/app/sub-domains/tasks/tasks.repository.js';
+import { requestTaskRulesRun } from '@/domains/app/sub-domains/tasks/queues/task-rules.queue.js';
+import { runEnqueueAfterCommit } from '@/core/events/event-bus.js';
 import { openCallBackTask } from '@/domains/app/sub-domains/tasks/tasks.rule-tasks.js';
 import { patientFileValueLabel } from '@/domains/app/sub-domains/patients/patients.constants.js';
 import {
@@ -75,17 +84,17 @@ export async function doctorOfVisitOrPatient(row: BaseRecordRow): Promise<number
  * TR4 through the task rules (launch #138, TK4): a doctor call-back for a check-in or review that
  * needs action — the patient's contact and the visit's branch, one open per record.
  */
-export async function createCallBackTask(options: {
+async function createCallBackTask(options: {
   context: BaseRecordWriteContext;
   row: BaseRecordRow;
-  link: 'patient_check_in_id' | 'patient_review_id';
+  link: TaskCallBackLink;
   title: string;
   why: string;
   doctorMembershipId: number | null;
-}): Promise<void> {
+}): Promise<boolean> {
   const { context, row } = options;
   const record = await tasksRepository.findRecordContext({ link: options.link, id: row.id });
-  await openCallBackTask({
+  return openCallBackTask({
     organizationId: context.organizationId,
     contactId: record?.contactId ?? null,
     link:
@@ -98,6 +107,40 @@ export async function createCallBackTask(options: {
     why: options.why,
     userId: context.userId,
   });
+}
+
+/**
+ * TR4: the doctor call-back follows its check-in or review — opened by the write that turns the need
+ * on, saying what the record says now, closed by the rules run asked for when an edit or a delete
+ * ends the need, and open again when a delete is undone.
+ */
+export async function followCallBackTask(options: {
+  context: BaseRecordWriteContext;
+  row: BaseRecordRow;
+  change: BaseRecordChange;
+  link: TaskCallBackLink;
+  isFlagged: (row: Readonly<Record<string, unknown>>) => boolean;
+  title: string;
+  why: string;
+  doctorOf: (row: BaseRecordRow) => Promise<number | null>;
+}): Promise<void> {
+  const { context, row, change, link, isFlagged, title, why } = options;
+  if (change.kind === 'restore') {
+    await tasksRepository.reopenCallBacks({ link, recordId: row.id });
+    return;
+  }
+  const wasNeeded = change.before !== undefined && isFlagged(change.before);
+  if (change.kind !== 'delete' && isFlagged(row)) {
+    if (!wasNeeded) {
+      const doctorMembershipId = await options.doctorOf(row);
+      if (await createCallBackTask({ context, row, link, title, why, doctorMembershipId })) return;
+    }
+    await tasksRepository.rewordOpenCallBack({ link, recordId: row.id, why });
+    return;
+  }
+  if (!wasNeeded) return;
+  const { organizationPublicId } = context.scope;
+  await runEnqueueAfterCommit(() => requestTaskRulesRun(organizationPublicId));
 }
 
 /** The links a check-in's write checks: the visit and the session are the patient's (TR3). */
@@ -125,7 +168,8 @@ async function assertLinks({
  * - **Algorithm:** `check_in_date` defaults to the organization's today and is never in the future;
  *   the visit and the session are the patient's (TR3); `context` is filled when not sent (TR9).
  *   After a create a `system` entry joins the contact's activity (TR5) and — feel `worse` or a score
- *   ≤ 4 — a doctor call-back task (TR4); an edit that turns that on adds one too. `decorate` adds
+ *   ≤ 4 — a doctor call-back task (TR4), which follows the check-in from then on
+ *   ({@link followCallBackTask}). `decorate` adds
  *   `score_change` (the previous check-in), `next_offering_ids` (its plan rows, TR10), `actions` and
  *   `needs_action` (TR12) — one read each per page. The `actions` record action logs a feedback
  *   action.
@@ -155,10 +199,6 @@ export function createPatientCheckInsRules(repository: PatientCheckInsRepository
       await assertLinks({ values, patientId: existing.patient_id as number });
     },
     afterWrite: async (row, change, context) => {
-      const turnedOn =
-        isCheckInFlagged(row) &&
-        (change.kind === 'create' ||
-          (change.kind === 'update' && !isCheckInFlagged(change.before ?? {})));
       if (change.kind === 'create') {
         await writePatientFileActivity({
           context,
@@ -167,14 +207,15 @@ export function createPatientCheckInsRules(repository: PatientCheckInsRepository
           link: { patient_check_in_id: row.id },
         });
       }
-      if (!turnedOn) return;
-      await createCallBackTask({
+      await followCallBackTask({
         context,
         row,
+        change,
         link: 'patient_check_in_id',
+        isFlagged: isCheckInFlagged,
         title: 'Call back — the patient needs it after a check-in',
         why: String(row.context),
-        doctorMembershipId: await doctorOfCheckIn(row),
+        doctorOf: doctorOfCheckIn,
       });
     },
     decorate: async (outputs, context) => {

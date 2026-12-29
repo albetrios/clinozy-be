@@ -20,7 +20,8 @@ import { patients } from '@/domains/app/sub-domains/patients/patients.schema.js'
 import { patient_treatments } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.schema.js';
 import { patient_check_ins } from '@/domains/app/sub-domains/patients/patient-check-ins/patient-check-ins.schema.js';
 import { patient_reviews } from '@/domains/app/sub-domains/patients/patient-reviews/patient-reviews.schema.js';
-import { patient_feedback_actions } from '@/domains/app/sub-domains/patients/patient-feedback-actions/patient-feedback-actions.schema.js';
+import { PATIENT_CHECK_IN_NEEDS_ACTION } from '@/domains/app/sub-domains/patients/patient-check-ins/patient-check-ins.repository.js';
+import { PATIENT_REVIEW_NEEDS_ACTION } from '@/domains/app/sub-domains/patients/patient-reviews/patient-reviews.repository.js';
 import { patient_offerings } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.schema.js';
 import {
   invoice_members,
@@ -46,8 +47,12 @@ export interface TaskRuleColumns {
   ownerMembershipId: SQL;
   title: SQL;
   why: SQL;
-  /** When the condition last began — a task a person resolved after it keeps the rule quiet. */
-  anchorAt: SQL;
+  /**
+   * When what the task is about last began — a task a person resolved after it keeps the rule quiet.
+   * Never the record's `updated_at` where a note there is no new reason to ask; null — the due moment
+   * itself names the occasion: a task resolved for the same one keeps the rule quiet.
+   */
+  anchorAt: SQL | null;
 }
 
 /**
@@ -328,7 +333,7 @@ function confirmRule(scope: TaskRuleScope): TaskRuleSource {
       ownerMembershipId: taskMember(branches.default_front_desk_membership_id),
       title: sql`'Confirm ' || ${contacts.first_name} || '''s visit'`,
       why: sql`'Visit on ' || to_char(${appointments.appointment_date}, 'DD Mon') || ' at ' || to_char(${appointments.start_time}, 'HH24:MI')`,
-      anchorAt: sql`${appointments.updated_at}`,
+      anchorAt: sql`${appointments.slot_set_at}`,
     },
   };
 }
@@ -355,7 +360,7 @@ function arriveRule(scope: TaskRuleScope): TaskRuleSource {
       ownerMembershipId: sql`null::bigint`,
       title: sql`'Has ' || ${contacts.first_name} || ' arrived?'`,
       why: sql`'Booked for ' || to_char(${appointments.start_time}, 'HH24:MI')`,
-      anchorAt: sql`${appointments.updated_at}`,
+      anchorAt: sql`${appointments.slot_set_at}`,
     },
   };
 }
@@ -391,7 +396,7 @@ function rebookRule(scope: TaskRuleScope): TaskRuleSource {
       ownerMembershipId: sql`null::bigint`,
       title: sql`'Rebook ' || ${contacts.first_name}`,
       why: sql`'Missed the visit on ' || to_char(${appointments.appointment_date}, 'DD Mon')`,
-      anchorAt: sql`${appointments.updated_at}`,
+      anchorAt: sql`${appointments.slot_set_at}`,
     },
   };
 }
@@ -457,12 +462,30 @@ function aftercareRule(scope: TaskRuleScope): TaskRuleSource {
       ownerMembershipId: sql`coalesce(${taskMember(patient_treatments.therapist_membership_id)}, ${taskMember(patient_treatments.doctor_membership_id)})`,
       title: sql`'Aftercare call: ' || ${contacts.first_name}`,
       why: sql`${patient_treatments.name} || ' on ' || to_char(${localDate(scope, patient_treatments.performed_at)}, 'DD Mon')`,
-      anchorAt: sql`${patient_treatments.updated_at}`,
+      anchorAt: null,
     },
   };
 }
 
-/** `call_back` (8 TR4, 10.10): opened at write time; closes when a feedback action is logged. */
+/**
+ * Whether a `call_back` task is still needed, over the outer `app.tasks` row (8 TR4, 10.10): its
+ * check-in or review is live, of a live patient, and needs action — not deleted, corrected or acted
+ * on. The call-back of an `unhappy` visit has neither record: a person closes it.
+ */
+export const CALL_BACK_NEEDED = sql`case
+  when ${tasks.patient_check_in_id} is not null then exists (select 1 from ${patient_check_ins}
+    join ${patients} on ${patients.id} = ${patient_check_ins.patient_id}
+    where ${patient_check_ins.id} = ${tasks.patient_check_in_id}
+      and ${patient_check_ins.deleted_at} is null and ${patients.deleted_at} is null
+      and ${PATIENT_CHECK_IN_NEEDS_ACTION})
+  when ${tasks.patient_review_id} is not null then exists (select 1 from ${patient_reviews}
+    join ${patients} on ${patients.id} = ${patient_reviews.patient_id}
+    where ${patient_reviews.id} = ${tasks.patient_review_id}
+      and ${patient_reviews.deleted_at} is null and ${patients.deleted_at} is null
+      and ${PATIENT_REVIEW_NEEDS_ACTION})
+  else true end`;
+
+/** `call_back` (8 TR4, 10.10): opened at write time; closes when its record no longer needs it. */
 function callBackRule(): TaskRuleSource {
   return {
     rule: TASK_RULE.CALL_BACK,
@@ -473,9 +496,7 @@ function callBackRule(): TaskRuleSource {
     from: sql`(select 1) as call_back`,
     organizationColumn: tasks.organization_id,
     recordId: sql`${tasks.contact_id}`,
-    qualifies: sql`not exists (select 1 from ${patient_feedback_actions}
-      where ${patient_feedback_actions.patient_check_in_id} = ${tasks.patient_check_in_id}
-         or ${patient_feedback_actions.patient_review_id} = ${tasks.patient_review_id})`,
+    qualifies: CALL_BACK_NEEDED,
     opens: sql`false`,
     due: () => sql`now()`,
     tracksDue: false,
@@ -634,7 +655,7 @@ function medicalRepVisitRule(scope: TaskRuleScope): TaskRuleSource {
       ownerMembershipId: sql`null::bigint`,
       title: sql`'Meet ' || ${medical_reps.name}`,
       why: sql`'Their visit is due — log it once they have been'`,
-      anchorAt: sql`${medical_reps.updated_at}`,
+      anchorAt: null,
     },
   };
 }

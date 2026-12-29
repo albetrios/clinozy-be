@@ -507,12 +507,16 @@ function closedByClinozy(options: { isHandled: boolean }): never {
 /**
  * A rule's candidates (TK4): its records that qualify and open now, without an open task of the
  * rule — nor one a person resolved, or whose step the app took (TK10), since the condition began
- * (`anchor_at`) — earliest due first. A task the app closed because its record changed keeps
+ * (`anchor_at`; without one, for the same due moment) — earliest due first. A task the app closed because its record changed keeps
  * nothing quiet: when the record qualifies again, a fresh task opens.
  */
 function candidatesQuery(scope: TaskRuleScope, source: TaskRuleSource): SQL {
   const { columns } = source;
   const prefix = TASK_SOURCE_KEY_PREFIX[source.link ?? 'contact_id'];
+  const sameOccasion =
+    columns.anchorAt === null
+      ? sql`${tasks.due_at} = candidate.due_at`
+      : sql`${tasks.created_at} >= candidate.anchor_at`;
   return sql`select * from (
     select ${source.recordId} as record_id,
       ${columns.contactId} as contact_id,
@@ -521,7 +525,7 @@ function candidatesQuery(scope: TaskRuleScope, source: TaskRuleSource): SQL {
       ${source.due(sql`now()`)} as due_at,
       ${columns.title} as title,
       ${columns.why} as why,
-      ${columns.anchorAt} as anchor_at
+      ${columns.anchorAt ?? sql`null::timestamptz`} as anchor_at
     from ${source.from}
     where ${source.organizationColumn} = ${scope.organizationId}
       and ${source.qualifies} and ${source.opens}
@@ -533,7 +537,7 @@ function candidatesQuery(scope: TaskRuleScope, source: TaskRuleSource): SQL {
         and ${tasks.deleted_at} is null
         and (${tasks.status} <> ${TASK_STATUS.DONE}
           or ((not ${tasks.is_resolved_automatically} or ${tasks.is_handled_by_clinozy})
-            and ${tasks.created_at} >= candidate.anchor_at)))
+            and ${sameOccasion})))
   order by candidate.due_at, candidate.record_id
   limit ${TASK_RULES_TASKS_PER_RULE}`;
 }

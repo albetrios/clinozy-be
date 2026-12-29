@@ -123,10 +123,12 @@ export class AppointmentsService extends BaseRecordService<AppointmentOutput> {
             cancel_note: null,
             ...APPOINTMENT_BOOKING_MESSAGES_RESET,
           },
+          stamp: ['slot_set_at'],
         },
+        // The status it goes back to is the one the check-in kept (the rules' `prepareTransition`)
         'undo-check-in': {
           from: [APPOINTMENT_STATUS.CHECKED_IN],
-          set: { status: APPOINTMENT_STATUS.CONFIRMED, checked_in_at: null, ...OFF_THE_FLOOR },
+          set: { checked_in_at: null, status_before_check_in: null, ...OFF_THE_FLOOR },
         },
         stage: {
           from: [APPOINTMENT_STATUS.CHECKED_IN],

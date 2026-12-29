@@ -24,6 +24,9 @@ const isFlagged = sql`(${patient_check_ins.feel} = ${PATIENT_CHECK_IN_FEEL.WORSE
 /** A check-in has a feedback action (TR12). */
 const hasAction = sql`exists (select 1 from ${patient_feedback_actions} where ${patient_feedback_actions.patient_check_in_id} = ${patient_check_ins.id})`;
 
+/** A check-in that needs action: feel `worse` or a low score with no feedback action (TR9, TR12) — while so, its call-back stays open. */
+export const PATIENT_CHECK_IN_NEEDS_ACTION = sql`(${isFlagged} and not ${hasAction})`;
+
 /** A check-in's summary, as a session's latest one (7.H.6). */
 export interface PatientCheckInSummaryRow {
   id: string;
@@ -51,8 +54,8 @@ export class PatientCheckInsRepository extends BaseRecordRepository {
       derivedFilters: {
         needs_action: (value) =>
           value === true
-            ? sql`(${isFlagged} and not ${hasAction})`
-            : sql`not (${isFlagged} and not ${hasAction})`,
+            ? PATIENT_CHECK_IN_NEEDS_ACTION
+            : sql`not ${PATIENT_CHECK_IN_NEEDS_ACTION}`,
       },
       defaultSort: 'check_in_date',
       defaultOrder: 'desc',

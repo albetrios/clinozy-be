@@ -15,7 +15,7 @@ import {
   recordScopedAuditEvent,
 } from '@/shared/utils/infrastructure/audit-request-context.util.js';
 import { requireStrongRecentStepUpPreHandler } from '@/shared/middlewares/core/recent-step-up.middleware.js';
-import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { APP_PERMISSIONS, canAny } from '@/domains/app/app.permissions.js';
 import { withOrganizationExportSlot } from '@/domains/app/app-export-gate.js';
 import type { BaseRecordService } from './base-record.service.js';
 import type {
@@ -29,20 +29,6 @@ import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 /** The request's path params (every route of a table declares its own param schema). */
 function pathParams(request: FastifyRequest): Record<string, string | undefined> {
   return request.params as Record<string, string | undefined>;
-}
-
-/** Whether the caller holds at least one of `codes` (each read from the request's memoized set). */
-async function holdsAnyPermission({
-  request,
-  codes,
-}: {
-  request: FastifyRequest;
-  codes: readonly string[];
-}): Promise<boolean> {
-  for (const code of codes) {
-    if (await hasOrganizationPermission({ request, permissionCode: code })) return true;
-  }
-  return false;
 }
 
 /** The longest filter value an audit row keeps (a list's or an export's query, B1-3). */
@@ -262,11 +248,8 @@ export class BaseRecordController<Output extends { id: string }> {
   private async hiddenFieldsOf(request: FastifyRequest): Promise<string[]> {
     const hidden: string[] = [];
     for (const [field, codes] of Object.entries(this.options.hiddenFields ?? {})) {
-      if (
-        !(await holdsAnyPermission({ request, codes: typeof codes === 'string' ? [codes] : codes }))
-      ) {
-        hidden.push(field);
-      }
+      const can = (code: string) => hasOrganizationPermission({ request, permissionCode: code });
+      if (!(await canAny({ can, codes }))) hidden.push(field);
     }
     return hidden;
   }

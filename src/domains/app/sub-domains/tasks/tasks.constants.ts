@@ -1,3 +1,5 @@
+import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { PATIENT_MEDICAL_DETAIL_READERS } from '@/domains/app/sub-domains/patients/patients.constants.js';
 import { PROJECT_BRAND_NAME } from '@/shared/constants/project-identity.constants.js';
 
 /** A task's kind (TK6): a rule's, a follow-up set on resolve, or one added by hand. */
@@ -160,6 +162,19 @@ export const TASK_HAND_OUTCOME_VALUES: readonly TaskOutcome[] = [
   TASK_OUTCOME.DONE,
   TASK_OUTCOME.NO_ANSWER,
 ];
+
+/**
+ * The clinical records whose own words a rule copies into its task's `why` — a check-in's context
+ * (`call_back`), a session's treatment (`aftercare`) — and who may read them there: whoever reads
+ * them on the record (B1-1). A reason a person typed is not theirs to hide.
+ */
+export const TASK_CLINICAL_REASON_READERS = {
+  patient_check_in_id: PATIENT_MEDICAL_DETAIL_READERS,
+  patient_treatment_id: [...PATIENT_MEDICAL_DETAIL_READERS, APP_PERMISSIONS.PATIENT_TREATMENT_READ],
+} as const satisfies Readonly<Record<string, readonly string[]>>;
+
+/** A record link of {@link TASK_CLINICAL_REASON_READERS}. */
+export type TaskClinicalLink = keyof typeof TASK_CLINICAL_REASON_READERS;
 
 /** The outcomes that need the task's person to have a patient file (TK7). */
 export const TASK_PATIENT_OUTCOME_VALUES = [

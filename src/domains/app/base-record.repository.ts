@@ -16,6 +16,7 @@ import {
 } from 'drizzle-orm';
 import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
@@ -692,6 +693,26 @@ export async function findMembershipWorkingHours(options: {
     )
     .limit(1);
   return rows[0] ?? null;
+}
+
+/** The members among `membershipIds` who are active in the organization — who a booking may name. */
+export async function findActiveMembershipIds(options: {
+  organizationId: number;
+  membershipIds: readonly number[];
+}): Promise<Set<number>> {
+  if (options.membershipIds.length === 0) return new Set();
+  const rows = await getRequestDatabase()
+    .select({ id: memberships.id })
+    .from(memberships)
+    .where(
+      and(
+        inArray(memberships.id, [...options.membershipIds]),
+        eq(memberships.organization_id, options.organizationId),
+        eq(memberships.status, MEMBERSHIP_STATUS.ACTIVE),
+        isNull(memberships.deleted_at),
+      ),
+    );
+  return new Set(rows.map((row) => row.id));
 }
 
 /**

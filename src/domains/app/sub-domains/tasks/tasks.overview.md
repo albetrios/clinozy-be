@@ -52,7 +52,7 @@ advisory lock in the `TASK_RULES_RUN` space, main's `acquireResourceQuotaLock` o
 one waits its turn and then finds the steps taken and the notices queued. Then it:
 wakes the snoozed tasks whose time came; per rule closes the open tasks whose record no longer
 qualifies ("Done by Clinozy"), then — when the rule is on — opens one task for each record that
-qualifies and has no open one (nor one a person resolved since the condition began); then takes
+qualifies and has no open one (nor one a person resolved for the same occasion — below); then takes
 the step of the due tasks of the rules set to "Let Clinozy handle" (a queued WhatsApp message for
 `confirm`, `payment_due` and `feedback` — none to a person who replied STOP, D32: their task stays
 for a person; a re-target lead for `gone_quiet`) and closes them, marked
@@ -87,7 +87,20 @@ while it runs, so a write committed during a run is picked up by the next.
   `(organization_id, rule_key, source_key)`; every rule task goes through it.
 - **Each step once (TK10, D78):** one run per organization at a time (the run lock); a task whose
   step Clinozy took (`is_handled_by_clinozy`) or a person resolved keeps the rule from opening
-  another for the same condition (`anchor_at`).
+  another for the same occasion.
+- **What an occasion is (fix-lane-six-edge-cases):** a visit's tasks (`confirm`, `arrive`, `rebook`) count
+  from when the booking took its time (`appointments.slot_set_at`); `aftercare` and `medical_rep_visit`
+  from their due moment (`anchorAt` null); a message, a visit or a follow-up date from its own time. Only
+  `claim`, `payment_due` and `settle_by` count from the record's `updated_at`: any change there may
+  change what is owed or who holds it.
+- **A call-back follows its record (TR4):** `call_back` stays open while its check-in or review is live, of
+  a live patient, low and without an action (`CALL_BACK_NEEDED`); an edit rewords it, a delete or a
+  correction asks for the run that closes it, and the undo of a delete opens the same task again
+  (`reopenCallBacks`) unless a person finished one. An `unhappy` visit's call-back has no record and
+  waits for a person.
+- **A clinical reason stays private (B1-1):** a rule's `why` taken from a check-in or a session
+  (`TASK_CLINICAL_REASON_READERS`) is null, with `is_why_hidden`, in every read and the CSV for a caller
+  who may not read it on the record, and `q` does not search it for them.
 - **An owner or a role queue (TK6):** one of the two; an owner is an active member who can see tasks,
   and a queue's role must hold `task:read` here — a queue nobody can see is a 400 `owner_role` (launch
   D83 (5); the rules' own queues are chosen by the rule).

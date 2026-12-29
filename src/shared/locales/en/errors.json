@@ -98,6 +98,8 @@
     "contactActivityReplyOtherContact": "The entry answered belongs to another contact",
     "contactActivityBodyTooLong": "The message is longer than 1000 characters once its placeholders are filled",
     "appointmentPlaceOtherBranch": "Pick a room or machine of the appointment's branch",
+    "appointmentDoctorNotActive": "This doctor is not active. Pick another doctor",
+    "appointmentTherapistNotActive": "This therapist is not active. Pick another therapist",
     "appointmentServiceLabelRequired": "Name the service, or pick an offering",
     "appointmentCountsRange": "Ask for 1 to {{days}} days from date_from",
     "appointmentOtherPatient": "Pick an appointment of this patient",

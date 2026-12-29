@@ -98,6 +98,8 @@
     "contactActivityReplyOtherContact": "La entrada respondida pertenece a otro contacto",
     "contactActivityBodyTooLong": "El mensaje supera los 1000 caracteres al completar sus marcadores",
     "appointmentPlaceOtherBranch": "Elige una sala o máquina de la sucursal de la cita",
+    "appointmentDoctorNotActive": "Este médico no está activo. Elige otro médico",
+    "appointmentTherapistNotActive": "Este terapeuta no está activo. Elige otro terapeuta",
     "appointmentServiceLabelRequired": "Indica el servicio o elige una oferta",
     "appointmentCountsRange": "Pide de 1 a {{days}} días desde date_from",
     "appointmentOtherPatient": "Elige una cita de este paciente",

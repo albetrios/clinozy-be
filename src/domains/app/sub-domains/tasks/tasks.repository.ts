@@ -1,5 +1,5 @@
-import { and, desc, eq, inArray, isNull, or, type SQL, sql } from 'drizzle-orm';
-import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import { and, desc, eq, inArray, isNull, ne, or, type SQL, sql } from 'drizzle-orm';
+import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { buildContainsLikePattern } from '@/shared/utils/http/list-query.util.js';
@@ -27,10 +27,13 @@ import {
   TASK_OPEN_STATUS_VALUES,
   TASK_OWNER_CHANGES_SHOWN,
   TASK_OWNER_ROLE_VALUES,
+  TASK_RULE,
+  TASK_STATUS,
 } from './tasks.constants.js';
 import type { RuleTaskInput, TaskRecordLink } from './tasks.rule-tasks.js';
 import { task_owner_changes, tasks } from './tasks.schema.js';
-import type { TaskTypeFilter } from './tasks.types.js';
+import type { TaskSearch, TaskTypeFilter } from './tasks.types.js';
+import { CALL_BACK_NEEDED } from './task-rule-conditions.repository.js';
 
 /** The person and branch a task's record carries (TK3, TK5). */
 export interface TaskRecordContext {
@@ -55,15 +58,26 @@ export interface TaskOwnerChangeRow {
   created_at: Date;
 }
 
+/** The records a call-back is about. */
+export type TaskCallBackLink = 'patient_check_in_id' | 'patient_review_id';
+
 /** A role's queue key — its name in lower case with `_` for spaces (`Front desk` → `front_desk`). */
 const ROLE_KEY = sql<string>`replace(lower(${roles.name}), ' ', '_')`;
 
-/** `q` over the title, why and the person's name (10.A.8 #1). */
+/**
+ * `q` over the title, the person's name and why (10.A.8 #1) — a rule's reason taken from a clinical
+ * record the caller may not read is not searched: finding the task would tell it.
+ */
 function searchCondition(value: unknown): SQL {
-  const pattern = buildContainsLikePattern(String(value));
+  const { text, hiddenReasonLinks } = value as TaskSearch;
+  const pattern = buildContainsLikePattern(text);
+  const readable = hiddenReasonLinks.map((link) => isNull(tasks[link]));
   return or(
     sql`${tasks.title} ilike ${pattern}`,
-    sql`${tasks.why} ilike ${pattern}`,
+    and(
+      sql`${tasks.why} ilike ${pattern}`,
+      readable.length === 0 ? undefined : or(ne(tasks.kind, TASK_KIND.RULE), and(...readable)),
+    ),
     sql`exists (select 1 from ${contacts} where ${contacts.id} = ${tasks.contact_id} and (${contacts.first_name} || ' ' || coalesce(${contacts.last_name}, '')) ilike ${pattern})`,
   ) as SQL;
 }
@@ -120,7 +134,7 @@ const RULE_IS_ON = sql`(${tasks.kind} <> ${TASK_KIND.RULE} OR NOT EXISTS (
  * the shared reads and writes, plus who works the queues, the owner changes and the leave step.
  *
  * @remarks
- * - **Algorithm:** `q` (title, why, the person's name), `type` (the rules or kinds named, D81 T6),
+ * - **Algorithm:** `q` (title, the person's name, the reasons the caller may read), `type` (the rules or kinds named, D81 T6),
  *   `mine` (TK3) and `rules_on` (10.10) are derived filters; sorts `due_at` (default, soonest first), `resolved_at` (none last) and
  *   `created_at`. A member can work tasks when they are active and one of their roles holds
  *   `task:read` (the role tables are tenancy's — read for this check only).
@@ -209,6 +223,75 @@ export class TasksRepository extends BaseRecordRepository {
       .onConflictDoNothing()
       .returning({ id: tasks.id });
     return rows.length > 0;
+  }
+
+  /** The open call-back of a check-in or review says what the record says now (TR4). */
+  async rewordOpenCallBack(options: {
+    link: TaskCallBackLink;
+    recordId: number;
+    why: string;
+  }): Promise<void> {
+    await getRequestDatabase()
+      .update(tasks)
+      .set({
+        why: options.why,
+        updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
+      } as never)
+      .where(
+        and(
+          eq(tasks.rule_key, TASK_RULE.CALL_BACK),
+          eq(tasks[options.link], options.recordId),
+          inArray(tasks.status, [...TASK_OPEN_STATUS_VALUES]),
+          isNull(tasks.deleted_at),
+          sql`${tasks.why} is distinct from ${options.why}`,
+        ),
+      );
+  }
+
+  /**
+   * The undo of a delete — a check-in's, a review's or their patient's — opens again the call-backs
+   * the rules closed when the record went (TR4): the same task, when its record needs it, unless a
+   * later one is there or a person finished one.
+   */
+  async reopenCallBacks(
+    of: { link: TaskCallBackLink; recordId: number } | { patientId: number },
+  ): Promise<void> {
+    const ofPatient = (table: typeof patient_check_ins | typeof patient_reviews, id: number) =>
+      sql`(select ${table.id} from ${table} where ${table.patient_id} = ${id})`;
+    const about =
+      'link' in of
+        ? eq(tasks[of.link], of.recordId)
+        : or(
+            sql`${tasks.patient_check_in_id} in ${ofPatient(patient_check_ins, of.patientId)}`,
+            sql`${tasks.patient_review_id} in ${ofPatient(patient_reviews, of.patientId)}`,
+          );
+    const other = alias(tasks, 'other');
+    await getRequestDatabase()
+      .update(tasks)
+      .set({
+        status: TASK_STATUS.OPEN,
+        outcome: null,
+        result_text: null,
+        resolved_at: null,
+        is_resolved_automatically: false,
+        updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
+      } as never)
+      .where(
+        and(
+          eq(tasks.rule_key, TASK_RULE.CALL_BACK),
+          about,
+          eq(tasks.status, TASK_STATUS.DONE),
+          eq(tasks.is_resolved_automatically, true),
+          isNull(tasks.deleted_at),
+          CALL_BACK_NEEDED,
+          sql`not exists (select 1 from ${tasks} as other
+            where ${other.organization_id} = ${tasks.organization_id}
+              and ${other.rule_key} = ${tasks.rule_key}
+              and ${other.source_key} = ${tasks.source_key}
+              and ${other.deleted_at} is null
+              and (${other.id} > ${tasks.id} or not ${other.is_resolved_automatically}))`,
+        ),
+      );
   }
 
   /** TK3, TK5: the person and branch of the record a task points at (null when it is not here). */

@@ -1,5 +1,6 @@
 import {
   type BaseRecordRow,
+  findActiveMembershipIds,
   findBranchBookingHours,
   findMembershipIdOfUser,
   findMembershipWorkingHours,
@@ -100,7 +101,7 @@ interface Booking {
 
 /** Why a day (or a time) takes no bookings — the `slot_closed` reason (6.9) — with a holiday's label. */
 interface DayClosure {
-  reason: 'branch_inactive' | 'closed_day' | 'holiday' | 'doctor_off';
+  reason: 'branch_inactive' | 'closed_day' | 'holiday' | 'doctor_off' | 'doctor_inactive';
   label: string | null;
 }
 
@@ -204,6 +205,41 @@ async function bookingWindow(options: {
   };
 }
 
+/** The people a booking names, with the refusal of one who is not active here. */
+const PEOPLE_REFUSALS = {
+  doctor_membership_id: 'errors:validation.appointmentDoctorNotActive',
+  therapist_membership_id: 'errors:validation.appointmentTherapistNotActive',
+} as const;
+
+/** The people a write names. */
+function peopleOf(values: Record<string, unknown>) {
+  const { doctor_membership_id, therapist_membership_id } = values;
+  return { doctor_membership_id, therapist_membership_id };
+}
+
+/**
+ * Nobody is booked with a member who cannot work: a doctor or therapist who is suspended, has not
+ * joined yet or has left is a 400 naming the field, as a task's owner who cannot work is.
+ */
+async function assertPeopleActive({
+  people,
+  organizationId,
+}: {
+  people: Readonly<Partial<Record<keyof typeof PEOPLE_REFUSALS, unknown>>>;
+  organizationId: number;
+}): Promise<void> {
+  const named = Object.entries(people).filter(
+    (entry): entry is [keyof typeof PEOPLE_REFUSALS, number] => typeof entry[1] === 'number',
+  );
+  const active = await findActiveMembershipIds({
+    organizationId,
+    membershipIds: named.map(([, membershipId]) => membershipId),
+  });
+  const inactive = named.find(([, membershipId]) => !active.has(membershipId));
+  if (!inactive) return;
+  throw fieldValidationError({ field: inactive[0], messageKey: PEOPLE_REFUSALS[inactive[0]] });
+}
+
 /**
  * Refuses a booking the slot rules forbid (6.9): a past start, a closed day, a time outside the
  * branch's hours or the doctor's (A4). A clash with another booking is the database's — the
@@ -278,7 +314,10 @@ function notAllowed({ action, status }: { action: string; status: string }): Con
   );
 }
 
-/** A walk-in (A6): today at now (on the 5-minute grid), checked in at once, stage `waiting`. */
+/**
+ * A walk-in (A6): today at now (on the 5-minute grid), checked in at once, stage `waiting`. The
+ * person came, so the undo of its check-in leaves it confirmed.
+ */
 async function placeWalkIn({
   values,
   context,
@@ -293,6 +332,7 @@ async function placeWalkIn({
     now.nowMinutes - (now.nowMinutes % APPOINTMENT_DURATION_STEP),
   );
   values.status = APPOINTMENT_STATUS.CHECKED_IN;
+  values.status_before_check_in = APPOINTMENT_STATUS.CONFIRMED;
   values.checked_in_at = at;
   values.visit_stage = APPOINTMENT_VISIT_STAGE_VALUES[0];
   values.visit_stage_changed_at = at;
@@ -552,11 +592,19 @@ async function slotsOfDay({
     slots: [],
   });
   if (date < now.today) return closed({ reason: 'past' });
+  const doctorId = idOf(references.doctor_membership_id);
+  if (doctorId !== null) {
+    const active = await findActiveMembershipIds({
+      organizationId: context.organizationId,
+      membershipIds: [doctorId],
+    });
+    if (!active.has(doctorId)) return closed({ reason: 'doctor_inactive' });
+  }
   const window = await bookingWindow({
     organizationId: context.organizationId,
     branchId,
     date,
-    doctorMembershipId: idOf(references.doctor_membership_id),
+    doctorMembershipId: doctorId,
   });
   if (window.closure) return closed({ reason: window.closure.reason, label: window.closure.label });
   const busy = (
@@ -564,7 +612,7 @@ async function slotsOfDay({
       organizationId: context.organizationId,
       date,
       resources: {
-        doctor_membership_id: idOf(references.doctor_membership_id),
+        doctor_membership_id: doctorId,
         branch_room_id: idOf(references.branch_room_id),
         branch_machine_id: idOf(references.branch_machine_id),
       },
@@ -627,7 +675,11 @@ async function dailyCounts({
   return [...days].map(([appointmentDate, day]) => ({ appointment_date: appointmentDate, ...day }));
 }
 
-/** Checks a move of a booking (6.9): still movable, bookable, and stamped as rescheduled (A5). */
+/**
+ * Checks a move of a booking (6.9): still movable, its doctor active, bookable, and stamped as
+ * rescheduled (A5). A walk-in moved to another day or start is a planned booking from then on — it
+ * holds its time like any other (A3).
+ */
 async function prepareMove({
   values,
   existing,
@@ -642,6 +694,12 @@ async function prepareMove({
       status: String(existing.status),
     }).withReason('appointment_not_movable');
   }
+  await assertPeopleActive({
+    people: {
+      doctor_membership_id: values.doctor_membership_id ?? existing.doctor_membership_id,
+    },
+    organizationId: context.organizationId,
+  });
   await assertBookable({
     booking: bookingOf({ organizationId: context.organizationId, values, existing }),
     context,
@@ -657,6 +715,8 @@ async function prepareMove({
     timeZone,
   });
   values.move_count = Number(existing.move_count) + 1;
+  values.slot_set_at = serverDate();
+  values.is_walk_in = false;
   // A confirmed booking moved returns to scheduled (A5), and its messages start over (WC-7)
   values.status = APPOINTMENT_STATUS.SCHEDULED;
   Object.assign(values, APPOINTMENT_BOOKING_MESSAGES_RESET);
@@ -758,7 +818,10 @@ async function assertDue({
   }
 }
 
-/** The lifecycle's own checks (6.9): due dates, the floor's forward-only stage, pause and resume (A5, A11). */
+/**
+ * The lifecycle's own checks (6.9): due dates, an active doctor for a booking brought back, the
+ * floor's forward-only stage, pause and resume (A5, A11) — and the status a check-in's undo puts back.
+ */
 async function prepareLifecycle({
   action,
   values,
@@ -772,17 +835,23 @@ async function prepareLifecycle({
 }): Promise<void> {
   const status = String(existing.status);
   if (action === 'reinstate') {
+    await assertPeopleActive({
+      people: { doctor_membership_id: existing.doctor_membership_id },
+      organizationId: context.organizationId,
+    });
     await assertBookable({
       booking: bookingOf({ organizationId: context.organizationId, values: {}, existing }),
       context,
     });
   } else if (action === 'check-in' || action === 'no-show') {
     await assertDue({ action, existing, context });
-  } else if (
-    action === 'undo-check-in' &&
-    existing.visit_stage !== APPOINTMENT_VISIT_STAGE_VALUES[0]
-  ) {
-    throw new ConflictError('errors:visitStarted').withReason('visit_started');
+    if (action === 'check-in') values.status_before_check_in = status;
+  } else if (action === 'undo-check-in') {
+    if (existing.visit_stage !== APPOINTMENT_VISIT_STAGE_VALUES[0]) {
+      throw new ConflictError('errors:visitStarted').withReason('visit_started');
+    }
+    // A visit checked in before the status was kept: nothing says it was confirmed
+    values.status = existing.status_before_check_in ?? APPOINTMENT_STATUS.SCHEDULED;
   } else if (action === 'stage') {
     const order = APPOINTMENT_VISIT_STAGE_VALUES as readonly unknown[];
     if (order.indexOf(values.visit_stage) <= order.indexOf(existing.visit_stage)) {
@@ -805,24 +874,31 @@ async function prepareLifecycle({
  * `slots` and `daily-counts` reads.
  *
  * @remarks
- * - **Algorithm:** a create, a move (`PATCH` of a placing field) and a reinstate pass
+ * - **Algorithm:** a create, a move (`PATCH` of a placing field) and a reinstate need an active
+ *   doctor ({@link assertPeopleActive} — a therapist too when the write names one) and pass
  *   {@link assertBookable} — past, closed day, branch hours, doctor's days and hours; the database's
  *   exclusion constraints refuse a clash (`slot_taken`). A room or machine of another branch is a
  *   400 (A2); a booking without a label takes its offering's name (A13). A walk-in is placed at now
- *   and checked in at once, outside the slot rules. A move stamps `rescheduled_from`, counts
- *   `move_count` and returns a confirmed booking to `scheduled`. Check-in (or a walk-in) converts
+ *   and checked in at once, outside the slot rules. A move stamps `rescheduled_from` and
+ *   `slot_set_at`, counts `move_count`, returns a confirmed booking to `scheduled` and makes a
+ *   walk-in a planned booking. A check-in keeps the status its undo puts back. Check-in (or a walk-in) converts
  *   (A14) — the open lead, else a lead won back (K-WB). After every write the person's open lead follows their bookings (L11):
  *   `appointment_scheduled` while one is still to happen, back to `follow_up` when the last one is
  *   cancelled, missed or removed — a `system` line in their stream when it moves. The stage moves forward only; pause and resume toggle `visit_paused_at`.
  * - **Failure modes:** `ConflictError` `slot_in_past`, `slot_closed`, `slot_outside_hours`,
  *   `appointment_not_movable`, `appointment_not_due`, `visit_started`, `transition_not_allowed`;
- *   `ValidationError` on `branch_room_id`, `branch_machine_id`, `service_label`, `date_to`.
+ *   `ValidationError` on `branch_room_id`, `branch_machine_id`, `service_label`, `date_to`, and on
+ *   `doctor_membership_id` or `therapist_membership_id` of a member who is not active.
  */
 export function createAppointmentsRules(repository: AppointmentsRepository): BaseRecordRules {
   return {
     prepareCreate: async (values, context) => {
       await fillServiceLabel(values);
       await assertPlaceInBranch(values);
+      await assertPeopleActive({
+        people: peopleOf(values),
+        organizationId: context.organizationId,
+      });
       if (values.is_walk_in === true) {
         await placeWalkIn({ values, context });
         return;
@@ -833,6 +909,12 @@ export function createAppointmentsRules(repository: AppointmentsRepository): Bas
       });
     },
     prepareUpdate: async (values, existing, context) => {
+      if (values.therapist_membership_id !== existing.therapist_membership_id) {
+        await assertPeopleActive({
+          people: { therapist_membership_id: values.therapist_membership_id },
+          organizationId: context.organizationId,
+        });
+      }
       const placing = SLOT_FIELDS.some((field) =>
         changed({ field, value: values[field], existing }),
       );

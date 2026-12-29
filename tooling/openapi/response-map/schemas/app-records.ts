@@ -3148,6 +3148,11 @@ export const tasksRecordSchema = {
       description:
         'A rule task\'s is the server\'s English reason, written when the rule opened it ("Their message is waiting for a reply", "Visit on 12 Oct" — dates as `DD Mon`, money unformatted: "₹3540.00 due from Anaya"); a pending credit\'s is the credit\'s reason as typed. A hand-made task\'s is what its author typed',
     },
+    is_why_hidden: {
+      type: 'boolean',
+      description:
+        '`why` is null because it is the words of a check-in or a session that the caller may not read',
+    },
     owner_membership_id: { type: 'string', nullable: true },
     owner_role: {
       type: 'string',
@@ -3234,6 +3239,7 @@ export const tasksRecordExample = {
   rule_key: 'confirm',
   title: "Confirm Asha's visit",
   why: 'Visit on 09 Oct at 11:30',
+  is_why_hidden: false,
   owner_membership_id: null,
   owner_role: 'front_desk',
   contact: {
