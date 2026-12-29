@@ -65,12 +65,13 @@ describe('PatientIdeasService.list', () => {
   it('refuses a missing or oversized patient id (400) before any database work', async () => {
     const ideasRepository = repository();
     await expect(
-      service(ideasRepository).list({ scope: SCOPE, params: {} }),
+      service(ideasRepository).list({ scope: SCOPE, params: {}, canReadNotes: true }),
     ).rejects.toBeInstanceOf(ValidationError);
     await expect(
       service(ideasRepository).list({
         scope: SCOPE,
         params: { patient_id: `pat_${'a'.repeat(40)}` },
+        canReadNotes: true,
       }),
     ).rejects.toBeInstanceOf(ValidationError);
     expect(ideasRepository.findPatient).not.toHaveBeenCalled();
@@ -79,7 +80,11 @@ describe('PatientIdeasService.list', () => {
   it('answers 404 for a patient not in the organization', async () => {
     const ideasRepository = repository({ findPatient: vi.fn().mockResolvedValue(null) });
     await expect(
-      service(ideasRepository).list({ scope: SCOPE, params: { patient_id: PATIENT_PUBLIC_ID } }),
+      service(ideasRepository).list({
+        scope: SCOPE,
+        params: { patient_id: PATIENT_PUBLIC_ID },
+        canReadNotes: true,
+      }),
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 
@@ -89,6 +94,7 @@ describe('PatientIdeasService.list', () => {
     const result = await service(ideasRepository).list({
       scope: SCOPE,
       params: { patient_id: PATIENT_PUBLIC_ID },
+      canReadNotes: true,
     });
 
     expect(result).toEqual({

@@ -25,16 +25,36 @@ export const PATIENT_IDEAS_NOTES_LIMIT = 60;
 /** How many active offerings the rules choose from — the clinic's menu. */
 export const PATIENT_IDEAS_OFFERINGS_LIMIT = 200;
 
-/** The concerns a complaint or a diagnosis note names, by the words that name them (PI1). */
+/** What an idea from a clinical note says to a caller who may not read notes — never their words. */
+export const PATIENT_IDEAS_NOTE_REASON = "From the doctor's notes";
+
+/**
+ * The concerns a complaint or a diagnosis note names, by the words that name them (PI1) — whole
+ * words: "Constant" is no tan, "skin thinning" no hair fall, "hypopigmentation" no pigmentation.
+ */
 export const PATIENT_IDEAS_CONCERN_LABELS: readonly { label: string; words: RegExp }[] = [
-  { label: 'pigmentation', words: /tan|pigment|melasma|pih|uneven|dark spot/i },
-  { label: 'acne scars', words: /scar/i },
-  { label: 'acne', words: /acne|pimple|breakout/i },
-  { label: 'hair fall', words: /hair fall|hair loss|alopecia|thinning/i },
-  { label: 'unwanted hair', words: /unwanted hair|facial hair|hirsut|laser hair|\blhr\b/i },
-  { label: 'ageing', words: /wrinkle|fine line|ageing|aging|sagging/i },
-  { label: 'dark circles', words: /dark circle/i },
-  { label: 'dull skin', words: /dull|glow/i },
-  { label: 'dandruff', words: /dandruff|flak/i },
-  { label: 'dry skin', words: /dry skin|dryness/i },
+  {
+    label: 'pigmentation',
+    words:
+      /\b(?:(?:sun[\s-]?|de-?)?tan(?:s|ned|ning)?|(?:hyper)?pigment\w*|melasma|pih|uneven|dark (?:spot|patch)(?:s|es)?)\b/i,
+  },
+  { label: 'acne scars', words: /\bscar(?:s|red|ring)?\b/i },
+  { label: 'acne', words: /\b(?:acne|pimples?|break-?outs?)\b/i },
+  {
+    label: 'hair fall',
+    words:
+      /\b(?:hair[\s-]?(?:fall(?:ing)?|loss|thinning|shedding)|(?:falling|thinning|shedding) hair|(?:losing|loses|lost|loss of|thinning of)(?: (?:the|my|his|her|their))? hair|thinning (?:at|on|over)(?: the)? (?:crown|scalp|temples?|hairline)|receding hairline|alopecia|bald(?:ing|ness)?)\b/i,
+  },
+  {
+    label: 'unwanted hair',
+    words: /\b(?:unwanted hair|facial hair|hirsut\w*|laser hair|lhr)\b/i,
+  },
+  { label: 'ageing', words: /\b(?:wrinkles?|fine lines?|ageing|aging|sagging)\b/i },
+  { label: 'dark circles', words: /\bdark circles?\b/i },
+  { label: 'dull skin', words: /\b(?:dull(?:ness)?|glow(?:ing)?)\b/i },
+  { label: 'dandruff', words: /\b(?:dandruff|flak(?:es|y|ing))\b/i },
+  { label: 'dry skin', words: /\b(?:dry skin|dryness)\b/i },
 ];
+
+/** A word right before a concern that denies it: "no acne", "denies hair loss". */
+export const PATIENT_IDEAS_DENIAL = /\b(?:no|not|nil|without|denies|denied)\s+$/i;

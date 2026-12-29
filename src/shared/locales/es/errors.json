@@ -446,7 +446,7 @@
   "contactIsPatient": "{{name}} ya tiene una ficha de paciente, PT-{{patient_number}} ({{patient_id}}): abre esa",
   "contactIsPatientGeneric": "Este contacto ya tiene una ficha de paciente: abre esa",
   "patientContactRemoved": "El contacto de esta ficha de paciente se eliminó: restaura primero el contacto",
-  "contactInUse": "Un cliente potencial, una ficha de paciente o una cita aún apunta a este contacto: no se puede eliminar",
+  "contactInUse": "Un cliente potencial, una ficha de paciente, una cita o una sesión sin usar aún apunta a este contacto: no se puede eliminar",
   "slotInPast": "Esta hora ya pasó — elige un horario posterior",
   "slotClosed": "No hay reservas este día ({{reason}})",
   "slotOutsideHours": "Elige una hora entre {{opens_at}} y {{closes_at}}",

@@ -7,6 +7,7 @@ import {
 import { InvoicesRepository } from '@/domains/app/sub-domains/billing/invoices/invoices.repository.js';
 import type { BaseRecordRules } from '@/domains/app/base-record.types.js';
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
+import { PatientsRepository } from '@/domains/app/sub-domains/patients/patients.repository.js';
 import {
   assertAppointmentOfPatient,
   assertOfferingActive,
@@ -24,6 +25,7 @@ import { patient_offering_suggestions } from './patient-offering-suggestions.sch
 
 const invoicesRepository = new InvoicesRepository();
 const offeringsRepository = new OfferingsRepository();
+const patientsRepository = new PatientsRepository();
 
 /** Whether a status holds the offering in the plan (PK9). */
 function isHeld(status: unknown): boolean {
@@ -67,7 +69,7 @@ function sourceLabel({
 export function createPatientOfferingSuggestionsRules(
   repository: PatientOfferingSuggestionsRepository,
 ): BaseRecordRules {
-  /** PK9: no second live row holding the offering in the patient's plan. */
+  /** PK9: no second live row holding the offering in the patient's plan — held while this one is written. */
   async function assertNotInPlan({
     row,
     exceptId,
@@ -75,6 +77,7 @@ export function createPatientOfferingSuggestionsRules(
     row: Readonly<Record<string, unknown>>;
     exceptId?: number | undefined;
   }) {
+    await patientsRepository.holdPlan(row.patient_id as number);
     const held = await repository.hasHeldRow({
       patientId: row.patient_id as number,
       offeringId: row.offering_id as number,
