@@ -280,7 +280,7 @@ export const medicine_batches = appSchema
  * received order line.
  *
  * @remarks
- * - **Notes:** one row per medicine and supplier; the lowest rate is the medicine's `best_rate`.
+ * - **Notes:** one row per medicine and supplier; a rate is a pack's cost, GST included; the lowest rate is the medicine's `best_rate`.
  *   Goes with either side. RLS on the organization GUC.
  */
 export const medicine_supplier_prices = appSchema

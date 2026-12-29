@@ -1,5 +1,5 @@
 -- Migration: stock_exact_amounts_and_big_batches
--- Created: 2026-12-29T05:30:00.000Z
+-- Created: 2026-12-29T08:22:00.000Z
 -- Reference: docs/reference/data/migrations.md
 -- migration-safety: allow alter_column_type reason="numeric(12,3) to numeric(18,9) keeps every value and the whole-number digits; the two tables hold a clinic's consumables (small), and the rewrite is one short lock."
 --

@@ -1,10 +1,10 @@
 # Pending and deferred
 
-Every bug of the brief is built. Left for later, each found by the reviews and named by no card:
+Every bug of the brief is built. Left for later, found by the reviews and named by no card (the supplier credit's rounding of
+[LE25](decisions.md) is fixed by #289, [LE28](decisions.md)):
 
 | Item | What happens | Why not here |
 | --- | --- | --- |
-| A supplier credit's amount ([LE25](decisions.md)) | the unit rate is rounded to the paisa, then multiplied: a ₹100 pack of 3 credits ₹99.99, a ₹5 pack of 1000 credits ₹10 | it changes the rule a stored credit is checked by, and the website shows the same figure |
 | Two check-ins of one new person at the same moment | both look for a patient file before opening one | not reproduced in five tries, and in the appointments lane's code |
 
 ## Old records a person has to look at

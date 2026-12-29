@@ -50,7 +50,7 @@ const discountPercentSchema = z
 /**
  * One batch of a medicine (MD13): a kept one names its `id`; `batch_number` (unique per medicine,
  * any case), `expiry_month`, `quantity` (units left — packs while `units_per_pack` is 1),
- * `purchase_rate` (a pack's), `mrp` (printed on the batch; null = the medicine's), `supplier_id`.
+ * `purchase_rate` (what a pack cost, GST included), `mrp` (printed on the batch; null = the medicine's), `supplier_id`.
  */
 const medicineBatchDto = z
   .object({

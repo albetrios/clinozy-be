@@ -12,7 +12,7 @@ import {
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
-const REPAIR = '20261229053100_repair_stock_rests_and_double_receipts.sql';
+const REPAIR = '20261229082230_repair_stock_rests_and_double_receipts.sql';
 
 /** One movement as the old code wrote it: three decimals, `at` seconds after the first. */
 interface OldMovement {

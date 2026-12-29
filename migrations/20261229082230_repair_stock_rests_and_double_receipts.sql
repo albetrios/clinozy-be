@@ -1,5 +1,5 @@
 -- Migration: repair_stock_rests_and_double_receipts
--- Created: 2026-12-29T05:31:00.000Z
+-- Created: 2026-12-29T08:22:30.000Z
 -- Reference: docs/reference/data/migrations.md
 --
 -- fix-lane-eight-edge-cases (bugs 59, 60): the clinic stock those bugs left wrong. Only what the

@@ -20,8 +20,8 @@ RLS: the four tables are already FORCE RLS with their organization policies; not
 
 | Migration | Does |
 | --- | --- |
-| `20261229053000_stock_exact_amounts_and_big_batches.sql` | DB-1 – DB-4 |
-| `20261229053100_repair_stock_rests_and_double_receipts.sql` | bug 59: reverts a receipt an undo added twice · bug 60: gives rounded amounts since the last count their exact part back ([LE14](decisions.md)) |
+| `20261229082200_stock_exact_amounts_and_big_batches.sql` | DB-1 – DB-4 |
+| `20261229082230_repair_stock_rests_and_double_receipts.sql` | bug 59: reverts a receipt an undo added twice · bug 60: gives rounded amounts since the last count their exact part back ([LE14](decisions.md)) |
 
 ## Overview
 

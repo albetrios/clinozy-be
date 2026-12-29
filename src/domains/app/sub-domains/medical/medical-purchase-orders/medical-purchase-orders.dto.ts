@@ -155,7 +155,9 @@ export const UpdateMedicalPurchaseOrderDto = z
  * Body of `POST …/{medical_purchase_order_id}/receive` (11.E.8 #32, MD16, MD26): optional `items` —
  * an ordered line (`id*`, `is_received` — default yes — `batch_number`, `expiry_month`, `mrp`) or
  * goods not ordered (no `id`: the medicine or `new_medicine_name`, `quantity*`, `free_quantity`,
- * `rate*`, `mrp`, `batch_number`, `expiry_month`) — `supplier_bill_number` and `note`.
+ * `rate*`, `mrp`, `gst_percent`, `is_gst_inclusive` — the order's unless sent — `batch_number`,
+ * `expiry_month`) — `supplier_bill_number` and `note`; `expected_updated_at` refuses an order
+ * changed since it was opened.
  */
 export const ReceiveMedicalPurchaseOrderDto = z
   .object({
@@ -168,6 +170,7 @@ export const ReceiveMedicalPurchaseOrderDto = z
       .optional(),
     supplier_bill_number: supplierBillNumberSchema.optional(),
     note: noteSchema.optional(),
+    expected_updated_at: expectedUpdatedAtSchema,
   })
   .strict();
 
