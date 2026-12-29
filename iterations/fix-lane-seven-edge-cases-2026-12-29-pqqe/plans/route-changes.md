@@ -9,16 +9,16 @@ Intake hash `dddb629ce397` · 2026-12-29.
 | Membership preferences | 0 | 2 | 0 |
 | Branch-scoped reads | 0 | every one | 0 |
 | Appointments (added in the build, [LS17](decisions.md)–[LS20](decisions.md)) | 0 | 3 | 0 |
-| Money at a closed branch (added by the reviews, [LS20](decisions.md)) | 0 | 9 | 0 |
+| Money at a closed branch (added by the reviews, [LS20](decisions.md)) | 0 | 10 | 0 |
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — takes `membership_ids`; refuses a close with coming visits | PATCH | `/api/v1/app/branches/{branch_id}` | branch · update | change a branch | `BRIEF.md:8–9` |
-| RC-2 | CHANGED — answers open branches only | GET, PATCH | `/api/v1/app/memberships/me/preferences` | as today | read and save my preferences | `BRIEF.md:7` |
-| RC-3 | CHANGED — a closed branch's records stay visible to who works there | GET | every branch-scoped record (`appointments`, `tasks`, `leads`, `invoices`, `payments`, `day-closes`, `medical-sales`, a contact's lead and visits, credit notes) | as today | read | `BRIEF.md:8` |
-| RC-4 | CHANGED — another branch is a move | PATCH | `/api/v1/app/appointments/{appointment_id}` | as today | move a visit | [LS17–LS19](decisions.md) |
-| RC-5 | CHANGED — a coming visit does not come back to a closed branch | POST | `/api/v1/app/appointments/{appointment_id}/restore`, `…/undo-check-in` | as today | restore, undo a check-in | [LS20](decisions.md) |
-| RC-6 | CHANGED — a closed branch's money stands without `branch:read` | PATCH, DELETE, POST | `/api/v1/app/invoices/{invoice_id}`, `/api/v1/app/payments/{payment_id}` and their `…/restore`; `/api/v1/app/medical-sales/{medical_sale_id}`, `…/returns`, `…/restore`; `/api/v1/app/day-closes/{day_close_id}/reopen` | as today | correct money | [LS20](decisions.md) |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-1 | CHANGED — takes `membership_ids`; refuses a close with coming visits | PATCH | `/api/v1/app/branches/{branch_id}` | branch · update | change a branch | `BRIEF.md:8–9` | yes |
+| RC-2 | CHANGED — answers open branches only | GET, PATCH | `/api/v1/app/memberships/me/preferences` | as today | read and save my preferences | `BRIEF.md:7` | yes |
+| RC-3 | CHANGED — a closed branch's records stay visible to who works there | GET | every branch-scoped record (`appointments`, `tasks`, `leads`, `invoices`, `payments`, `day-closes`, `medical-sales`, a contact's lead and visits, credit notes) | as today | read | `BRIEF.md:8` | yes |
+| RC-4 | CHANGED — another branch is a move | PATCH | `/api/v1/app/appointments/{appointment_id}` | as today | move a visit | [LS17–LS19](decisions.md) | yes |
+| RC-5 | CHANGED — a coming visit does not come back to a closed branch | POST | `/api/v1/app/appointments/{appointment_id}/restore`, `…/undo-check-in` | as today | restore, undo a check-in | [LS20](decisions.md) | yes |
+| RC-6 | CHANGED — a closed branch's money stands without `branch:read` | PATCH, DELETE, POST | `/api/v1/app/invoices/{invoice_id}`, `/api/v1/app/payments/{payment_id}` and their `…/restore`; `/api/v1/app/medical-sales/{medical_sale_id}`, `…/returns`, `…/restore`; `/api/v1/app/day-closes/{day_close_id}/reopen` | as today | correct money | [LS20](decisions.md) | yes |
 
 ## Before → after
 

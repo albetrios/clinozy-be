@@ -36,11 +36,11 @@ bugs 75, 83, 89, 93 and 97 are the website's.
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bug 35: a branch and its team in one save (BC1) | feature | — | `/be-build-requirement`, `be-api-contract-guard` | A-6 | Claude | pending |
-| 2 | Bug 30: a close with coming visits is refused, races included (BC2) | feature | 1 | `/be-build-requirement`, `be-i18n-message-guard` | A-3, A-4 | Claude | pending |
-| 3 | Bug 30: a closed branch's records stay visible to who works there (BC3) | feature | — | `/be-build-requirement`, `be-rls-tenant-isolation-guard` | A-5 | Claude | pending |
-| 4 | Bug 29: a closed branch leaves every saved choice (BC4) | feature | 1 | `/be-build-requirement` | A-1, A-2 | Claude | pending |
-| 5 | Every card's steps on the running app; reviews and gates | flow | 1–4 | `be-kickoff-iteration` › Close | A-1 – A-6 | Claude | pending |
+| 1 | Bug 35: a branch and its team in one save (BC1) | feature | — | `/be-build-requirement`, `be-api-contract-guard` | A-6 | Claude | done |
+| 2 | Bug 30: a close with coming visits is refused, races included (BC2) | feature | 1 | `/be-build-requirement`, `be-i18n-message-guard` | A-3, A-4 | Claude | done |
+| 3 | Bug 30: a closed branch's records stay visible to who works there (BC3) | feature | — | `/be-build-requirement`, `be-rls-tenant-isolation-guard` | A-5 | Claude | done |
+| 4 | Bug 29: a closed branch leaves every saved choice (BC4) | feature | 1 | `/be-build-requirement` | A-1, A-2 | Claude | done |
+| 5 | Every card's steps on the running app; reviews and gates | flow | 1–4 | `be-kickoff-iteration` › Close | A-1 – A-6 | Claude | done |
 
 ## 6. Requirements index
 
