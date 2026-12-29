@@ -819,6 +819,16 @@ async function assertDue({
 }
 
 /**
+ * The status a visit had when it was checked in. Checked in before that was kept, nothing says it was
+ * confirmed — but a walk-in came in person.
+ */
+function statusBeforeCheckIn(visit: BaseRecordRow): unknown {
+  const unknown =
+    visit.is_walk_in === true ? APPOINTMENT_STATUS.CONFIRMED : APPOINTMENT_STATUS.SCHEDULED;
+  return visit.status_before_check_in ?? unknown;
+}
+
+/**
  * The lifecycle's own checks (6.9): due dates, an active doctor for a booking brought back, the
  * floor's forward-only stage, pause and resume (A5, A11) — and the status a check-in's undo puts back.
  */
@@ -850,10 +860,7 @@ async function prepareLifecycle({
     if (existing.visit_stage !== APPOINTMENT_VISIT_STAGE_VALUES[0]) {
       throw new ConflictError('errors:visitStarted').withReason('visit_started');
     }
-    // Checked in before the status was kept: nothing says it was confirmed — a walk-in came in person
-    const unknown =
-      existing.is_walk_in === true ? APPOINTMENT_STATUS.CONFIRMED : APPOINTMENT_STATUS.SCHEDULED;
-    values.status = existing.status_before_check_in ?? unknown;
+    values.status = statusBeforeCheckIn(existing);
   } else if (action === 'stage') {
     const order = APPOINTMENT_VISIT_STAGE_VALUES as readonly unknown[];
     if (order.indexOf(values.visit_stage) <= order.indexOf(existing.visit_stage)) {
