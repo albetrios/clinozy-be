@@ -1400,7 +1400,10 @@ export const patientOfferingsRecordSchema = {
     sessions_total: { type: 'integer', minimum: 1, maximum: 999 },
     sessions_used: { type: 'integer', minimum: 0 },
     sessions_left: { type: 'integer', minimum: 0 },
-    is_package: { type: 'boolean', description: 'More than one session' },
+    is_package: {
+      type: 'boolean',
+      description: 'Sold with more than one session, or has more than one',
+    },
     valid_until: {
       type: 'string',
       format: 'date',

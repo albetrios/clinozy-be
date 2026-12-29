@@ -138,6 +138,7 @@
     "invoiceOverallDiscountTooHigh": "El descuento general es mayor que el importe de las líneas",
     "invoicePatientFileRequired": "El contacto facturado necesita una ficha de paciente para esta factura",
     "invoiceSuggestionNotThePatients": "{{id}} no es una fila del plan de este paciente para ese servicio",
+    "invoiceSessionsAlreadyTakenOff": "{{name}}: ya se quitaron sesiones de este paquete. Corrige primero sus sesiones en la ficha del paciente y después cambia la cantidad.",
     "invoiceTreatmentNotBillable": "Un tratamiento no es una sesión realizada y sin facturar de este paciente para ese servicio, o hay más que sus sesiones",
     "patientOfferingSuggestionQuantityBelowInvoiced": "Ya hay {{invoiced}} facturados: la cantidad no puede ser menor",
     "paymentAmountFixed": "El importe y la parte de crédito de este pago se mantienen: solo pueden cambiar los modos",

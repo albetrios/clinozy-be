@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import type { PostgresDatabaseHandle } from '@/infrastructure/database/utils/database-handle.types.js';
 import { offerings } from '@/domains/app/sub-domains/offerings/offerings.schema.js';
@@ -10,6 +10,7 @@ import { PATIENT_CLINICAL_NOTE_KIND } from '@/domains/app/sub-domains/patients/p
 import { patient_diagnoses } from '@/domains/app/sub-domains/patients/patient-diagnoses/patient-diagnoses.schema.js';
 import { patient_treatments } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.schema.js';
 import { PATIENT_TREATMENT_STATUS } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.constants.js';
+import { isPackageCondition } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.repository.js';
 import { patient_offerings } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.schema.js';
 import { patient_offering_suggestions } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.schema.js';
 import { PATIENT_OFFERING_SUGGESTION_STATUS } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.constants.js';
@@ -223,7 +224,7 @@ export class PatientIdeasRepository {
         and(
           eq(patient_offerings.patient_id, patientId),
           isNull(patient_offerings.deleted_at),
-          gt(patient_offerings.sessions_total, 1),
+          isPackageCondition(),
           sql`${patient_offerings.sessions_total} - ${patient_offerings.sessions_used} <= ${PATIENT_IDEAS_RENEW_SESSIONS_LEFT}`,
         ),
       )

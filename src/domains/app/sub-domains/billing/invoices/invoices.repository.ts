@@ -78,6 +78,8 @@ export interface InvoiceItemWriteRow {
   patient_offering_id: number | null;
   /** The sessions its patient offering holds — the line's snapshot of what it sold (PK4). */
   sessions_total: number | null;
+  /** The sessions one unit of the line was sold with; null without a patient offering, or not known. */
+  sessions_per_unit: number | null;
   sessions_used: number | null;
 }
 
@@ -177,8 +179,32 @@ export class InvoicesRepository extends BaseRecordRepository {
     return billed;
   }
 
-  /** An invoice's lines for a save — internal ids and each line's patient offering spend (B12). */
-  async findItemsForWrite(invoiceId: number): Promise<InvoiceItemWriteRow[]> {
+  /**
+   * Holds an invoice's patient offerings `FOR UPDATE` until the transaction ends, in id order — before
+   * a change or a delete reads what was spent, so a treatment spending a session at that moment is
+   * read here or waits, and then finds what this write left.
+   */
+  async holdOfferings(invoiceId: number): Promise<void> {
+    await getRequestDatabase()
+      .select({ id: patient_offerings.id })
+      .from(patient_offerings)
+      .where(
+        sql`${patient_offerings.invoice_item_id} in (select ${invoice_items.id} from ${invoice_items} where ${invoice_items.invoice_id} = ${invoiceId})`,
+      )
+      .orderBy(asc(patient_offerings.id))
+      .for('update');
+  }
+
+  /**
+   * An invoice's lines for a save — internal ids and each line's patient offering spend (B12).
+   * `forUpdate` first holds the patient offerings ({@link holdOfferings}): a change plans from their
+   * sessions.
+   */
+  async findItemsForWrite(
+    invoiceId: number,
+    options: { forUpdate: boolean },
+  ): Promise<InvoiceItemWriteRow[]> {
+    if (options.forUpdate) await this.holdOfferings(invoiceId);
     return getRequestDatabase()
       .select({
         id: invoice_items.id,
@@ -199,6 +225,7 @@ export class InvoicesRepository extends BaseRecordRepository {
         batch_number: invoice_items.batch_number,
         patient_offering_id: patient_offerings.id,
         sessions_total: patient_offerings.sessions_total,
+        sessions_per_unit: patient_offerings.sessions_per_unit,
         sessions_used: patient_offerings.sessions_used,
       })
       .from(invoice_items)
