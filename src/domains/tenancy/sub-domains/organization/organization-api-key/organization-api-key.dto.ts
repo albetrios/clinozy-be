@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PERMISSION_CODES_MAX } from '@/domains/tenancy/tenancy.permissions.js';
 import { listSearchSortSchema } from '@/shared/utils/http/list-query.util.js';
 import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 
@@ -11,7 +12,7 @@ export const apiKeyIdParamsDto = z
 
 /**
  * Zod schema for `POST /api/v1/tenancy/organization/api-keys` — requires a
- * human label, 1–50 scope strings, each listed once (compared after trimming),
+ * human label, 1–200 scope strings, each listed once (compared after trimming),
  * and an optional `expires_in_days` (1–365). The raw secret is generated server-side and returned only once.
  */
 export const createOrganizationApiKeyDto = z
@@ -20,7 +21,7 @@ export const createOrganizationApiKeyDto = z
     scopes: z
       .array(trimmedStringMinMax({ min: 1, max: 100 }))
       .min(1)
-      .max(50)
+      .max(PERMISSION_CODES_MAX)
       .refine((scopes) => new Set(scopes).size === scopes.length, {
         message: 'errors:validation.eachCodeOnce',
       }),

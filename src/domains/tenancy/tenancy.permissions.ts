@@ -22,3 +22,10 @@ export const TENANCY_PERMISSIONS = {
   NOTIFICATION_POLICY_READ: 'notification-policy:read',
   NOTIFICATION_POLICY_MANAGE: 'notification-policy:manage',
 } as const;
+
+/**
+ * The most permission codes one request may name — a role's set or an API key's scopes. Above the
+ * whole catalog on purpose, so what a form offers can always be saved (a policy test keeps the
+ * catalog inside it); each code is still checked against what the caller holds.
+ */
+export const PERMISSION_CODES_MAX = 200;

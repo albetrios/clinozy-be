@@ -344,4 +344,32 @@ describe('MembershipRepository (database)', () => {
     const deleted = await repository.softDelete(memberMembership.public_id, organization.id);
     expect(deleted?.public_id).toBe(memberMembership.public_id);
   });
+
+  it('restore brings back only the end it was asked about, not a later one', async () => {
+    const owner = await createTestUser({ email: 'restore-owner@test.com' });
+    const organization = await createTestOrganization({ ownerUserId: owner.id });
+    const role = await createRoleWithPermissions({
+      organizationId: organization.id,
+      permissionCodes: [],
+    });
+    const member = await createTestUser({ email: 'restore-member@test.com' });
+    const { public_id } = await createMembership({
+      userId: member.id,
+      organizationId: organization.id,
+      roleId: role.id,
+    });
+    const first = await repository.softDelete(public_id, organization.id);
+    // Brought back and removed again while the first end was being checked.
+    const back = await repository.restore(public_id, organization.id, null, first!.deleted_at!);
+    expect(back?.deleted_at).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = await repository.softDelete(public_id, organization.id);
+
+    expect(
+      await repository.restore(public_id, organization.id, null, first!.deleted_at!),
+    ).toBeNull();
+    expect(
+      await repository.restore(public_id, organization.id, null, second!.deleted_at!),
+    ).not.toBeNull();
+  });
 });

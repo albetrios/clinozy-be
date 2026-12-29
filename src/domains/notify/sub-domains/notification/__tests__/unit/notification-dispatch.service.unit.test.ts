@@ -56,7 +56,14 @@ function rule(
   channel: string,
   overrides: Partial<Omit<OrganizationNotificationRuleRow, 'channel'>> = {},
 ): OrganizationNotificationRuleRow {
-  return { channel, default_enabled: true, is_mandatory: false, is_muted: false, ...overrides };
+  return {
+    notification_type: 'membership.invite_accepted',
+    channel,
+    default_enabled: true,
+    is_mandatory: false,
+    is_muted: false,
+    ...overrides,
+  };
 }
 
 /** Recipient 1's stored choice for a channel. */

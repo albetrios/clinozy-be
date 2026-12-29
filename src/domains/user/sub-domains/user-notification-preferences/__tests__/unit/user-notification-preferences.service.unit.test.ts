@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { NotFoundError, ValidationError } from '@/shared/errors/index.js';
+import { ConfigurationError, NotFoundError, ValidationError } from '@/shared/errors/index.js';
 import { UserNotificationPreferencesService } from '@/domains/user/sub-domains/user-notification-preferences/user-notification-preferences.service.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import type { UserNotificationPreferencesRepository } from '@/domains/user/sub-domains/user-notification-preferences/user-notification-preferences.repository.js';
@@ -70,6 +70,22 @@ describe('UserNotificationPreferencesService', () => {
   } as unknown as UserNotificationPreferencesRepository;
 
   const service = new UserNotificationPreferencesService(userService, preferencesRepository);
+  // Notify's rule, as the composition root wires it: every saved choice is what happens.
+  const describeSwitches = vi.fn(
+    async ({
+      choices,
+    }: {
+      choices: readonly { notification_type: string; channel: string; is_enabled: boolean }[];
+    }) =>
+      choices.map((choice) => ({
+        notification_type: choice.notification_type,
+        channel: choice.channel,
+        is_enabled: choice.is_enabled,
+        is_saved: true,
+        is_locked: false,
+      })),
+  );
+  service.wireNotificationSwitches({ describeSwitches });
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -82,6 +98,21 @@ describe('UserNotificationPreferencesService', () => {
     const result = await service.get(asUserScope('user_public'));
     expect(result).toHaveLength(1);
     expect(result[0]?.notification_type).toBe('subscription.updated');
+  });
+
+  it('get asks for the switches of the open organization, with the saved choices', async () => {
+    await service.get(asUserScope('user_public'));
+    expect(describeSwitches).toHaveBeenCalledWith({
+      organizationPublicId: 'org_scope_test',
+      choices: [preferenceRow],
+    });
+  });
+
+  it('refuses to answer without notify’s rule rather than show saved choices as the truth', async () => {
+    const unwired = new UserNotificationPreferencesService(userService, preferencesRepository);
+    await expect(unwired.get(asUserScope('user_public'))).rejects.toBeInstanceOf(
+      ConfigurationError,
+    );
   });
 
   it('get throws when user missing', async () => {

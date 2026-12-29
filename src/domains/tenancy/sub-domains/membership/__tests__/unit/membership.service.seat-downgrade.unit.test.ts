@@ -77,6 +77,7 @@ describe('MembershipService.suspendExcessActiveMembersToFitCeiling (F2 downgrade
     });
 
   const organizationService = {
+    lockOrganizationForOwnerChange: vi.fn().mockResolvedValue(undefined),
     requireOrganizationRecordByPublicId,
     resolveUserPublicIdsByInternalIds,
   } as never;
