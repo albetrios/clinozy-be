@@ -1,6 +1,7 @@
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import { withAppDatabaseContext } from '@/infrastructure/database/contexts/database-context.js';
+import { isInactiveMember } from '@/domains/app/base-record.repository.js';
 import { BaseRecordService } from '@/domains/app/base-record.service.js';
 import type { BaseRecordVisibility } from '@/domains/app/base-record.types.js';
 import { memberReference } from '@/domains/app/app-member-reference.js';
@@ -123,10 +124,13 @@ export class AppointmentsService extends BaseRecordService<AppointmentOutput> {
             cancel_note: null,
             ...APPOINTMENT_BOOKING_MESSAGES_RESET,
           },
+          stamp: ['slot_set_at'],
         },
+        // The status it goes back to is the one the check-in kept (the rules' `prepareTransition`)
         'undo-check-in': {
           from: [APPOINTMENT_STATUS.CHECKED_IN],
-          set: { status: APPOINTMENT_STATUS.CONFIRMED, checked_in_at: null, ...OFF_THE_FLOOR },
+          set: { checked_in_at: null, status_before_check_in: null, ...OFF_THE_FLOOR },
+          stamp: ['check_in_undone_at'],
         },
         stage: {
           from: [APPOINTMENT_STATUS.CHECKED_IN],
@@ -143,7 +147,8 @@ export class AppointmentsService extends BaseRecordService<AppointmentOutput> {
   /**
    * Books again on another day (route 17, A7): the booking's contact, branch, people, places,
    * service and length at the new `appointment_date` and `start_time`, through the create path —
-   * the slot rules and the clash 409s — with `copied_from_appointment_id`. Works on any live booking.
+   * the slot rules and the clash 409s — with `copied_from_appointment_id`. Works on any live booking;
+   * a therapist who is no longer active is left out.
    */
   async copy({
     scope,
@@ -166,6 +171,13 @@ export class AppointmentsService extends BaseRecordService<AppointmentOutput> {
       scope,
       callback: async () => {
         const source = await this.get({ scope, publicId, actingUserPublicId, visibility });
+        // Optional, and nobody is asked for one here: one who cannot work is left out
+        const therapist = (await isInactiveMember({
+          organizationId: await this.organizationId(scope),
+          publicId: source.therapist_membership_id,
+        }))
+          ? null
+          : source.therapist_membership_id;
         return this.create({
           scope,
           body: {
@@ -177,7 +189,7 @@ export class AppointmentsService extends BaseRecordService<AppointmentOutput> {
             type: source.type,
             offering_id: source.offering_id,
             service_label: source.service_label,
-            therapist_membership_id: source.therapist_membership_id,
+            therapist_membership_id: therapist,
             branch_room_id: source.branch_room_id,
             branch_machine_id: source.branch_machine_id,
             duration_minutes: source.duration_minutes,
