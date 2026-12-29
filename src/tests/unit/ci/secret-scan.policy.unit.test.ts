@@ -115,6 +115,7 @@ describe('.gitleaks.toml (the allowlist skips whole path segments only)', () => 
       try {
         // A random tail each run, so no fixed fake key sits in the repository.
         const tail = Array.from({ length: 32 }, () =>
+          // pragma: allowlist nextline secret — an alphabet
           'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'.charAt(
             Math.floor(Math.random() * 56),
           ),
