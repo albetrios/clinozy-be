@@ -21,6 +21,7 @@ import {
   PAYMENT_KIND,
 } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
 import {
+  canWriteInBranch,
   recordPayment,
   splitsToColumns,
   writeBillingActivity,
@@ -489,8 +490,7 @@ async function previewInvoice(input: BaseRecordCollectionInput): Promise<Invoice
   const values: Record<string, unknown> = { ...parsed };
   refuseStoreSale(values);
   await input.resolveReferences(values);
-  const visible = await input.branchScope([parsed.branch_id]);
-  if (visible && !visible.ids.includes(values.branch_id as number)) {
+  if (!(await canWriteInBranch({ branchId: values.branch_id as number, context: input.context }))) {
     throw fieldValidationError({
       field: 'branch_id',
       messageKey: 'errors:validation.branchNotYours',

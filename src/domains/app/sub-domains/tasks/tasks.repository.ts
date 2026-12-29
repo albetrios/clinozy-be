@@ -408,6 +408,28 @@ export class TasksRepository extends BaseRecordRepository {
     return byTask;
   }
 
+  /** A visit moved to another branch takes its open tasks along, so the desk there sees them. */
+  async moveOpenTasksOfAppointment(options: {
+    organizationId: number;
+    appointmentId: number;
+    branchId: number;
+  }): Promise<void> {
+    await getRequestDatabase()
+      .update(tasks)
+      .set({
+        branch_id: options.branchId,
+        updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
+      } as never)
+      .where(
+        and(
+          eq(tasks.organization_id, options.organizationId),
+          eq(tasks.appointment_id, options.appointmentId),
+          inArray(tasks.status, [...TASK_OPEN_STATUS_VALUES]),
+          isNull(tasks.deleted_at),
+        ),
+      );
+  }
+
   /**
    * K4: a member who leaves — their open tasks go back to their role queue (the task's, else the
    * member's main role's, else Admin's), each with an owner-change row by the server.

@@ -36,6 +36,9 @@ different folder and schema.
   `contact_id`; a clinic or consultation bill's contact needs a patient file.
 - **Branch (B4):** invoices, payments and day closes are branch-filtered (`branch:read` sees
   every branch); credit notes follow their invoice's branch; pending credits are the organization's.
+  A closed branch's records stay visible to who works there, but without `branch:read` no new money
+  moves there — a payment, refund or reversal is a 400 on `branch_id` (`canWriteInBranch` in
+  `recordPayment`; fix-lane-seven-edge-cases LS8).
 - **A closed day locks its money (B6):** every payment write reads the day close `FOR SHARE`,
   closing takes it `FOR UPDATE`; settled money is undone only by a reversal.
 - **Activity (B7):** billing, receiving, refunding and reversing write a `system` entry in the

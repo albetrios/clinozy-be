@@ -75,7 +75,7 @@ contact (launch ROUTE #131 — routes-final §5). The person lives on the [conta
   booked; staff send the first message.
 - **Tenant isolation:** ENABLE + FORCE RLS on the organization GUC; the retention-cleanup arm
   (USING only) lets the deleted-record purge (D38) erase rows. Branch visibility is the service's
-  (D9 — no branch = every branch).
+  (D9 — no branch = every branch; a closed branch's leads stay visible to who works there).
 - **Soft delete carries its reason:** `delete_reason` set exactly when `deleted_at` is; `other`
   needs a `delete_note`.
 - **Stale saves refused (D43):** a `PATCH` with an older `expected_updated_at` is a 409 naming who

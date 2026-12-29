@@ -21,6 +21,7 @@ import { LEAD_STATUS } from '@/domains/app/sub-domains/leads/leads.constants.js'
 import { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repository.js';
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
 import { PatientsRepository } from '@/domains/app/sub-domains/patients/patients.repository.js';
+import { TasksRepository } from '@/domains/app/sub-domains/tasks/tasks.repository.js';
 import { requestTaskRulesRun } from '@/domains/app/sub-domains/tasks/queues/task-rules.queue.js';
 import { runEnqueueAfterCommit } from '@/core/events/event-bus.js';
 import { ConflictError, fieldValidationError, NotFoundError } from '@/shared/errors/index.js';
@@ -59,6 +60,11 @@ const SLOT_FIELDS = [
   'branch_room_id',
   'branch_machine_id',
 ] as const;
+/**
+ * The placing fields whose change is a move: when and where the person is expected. Their
+ * confirmation and messages name both, so another branch at the same hour is one too (LS17).
+ */
+const MOVE_FIELDS = ['branch_id', 'appointment_date', 'start_time'] as const;
 /** The grid slots start on by default (minutes). */
 const DEFAULT_SLOT_STEP_MINUTES = 15;
 /** The activity line a check-in leaves when it moves the lead (6.10). */
@@ -85,6 +91,7 @@ const contactMembersRepository = new ContactMembersRepository();
 const leadsRepository = new LeadsRepository();
 const offeringsRepository = new OfferingsRepository();
 const patientsRepository = new PatientsRepository();
+const tasksRepository = new TasksRepository();
 
 /** Where and when one booking sits, in internal ids and minutes since midnight. */
 interface Booking {
@@ -161,10 +168,13 @@ async function bookingWindow(options: {
   branchId: number;
   date: string;
   doctorMembershipId: number | null;
+  /** Holds the branch until the booking commits, so a close waits for it (LS9) — a write only. */
+  forShare?: boolean;
 }): Promise<BookingWindow> {
   const hours = await findBranchBookingHours({
     organizationId: options.organizationId,
     branchId: options.branchId,
+    forShare: options.forShare,
   });
   if (!hours) throw new NotFoundError('Branch');
   const window: BookingWindow = {
@@ -219,7 +229,7 @@ async function assertBookable({
     booking.date < now.today ||
     (booking.date === now.today && booking.startMinutes < now.nowMinutes);
   if (startsInPast) throw new ConflictError('errors:slotInPast').withReason('slot_in_past');
-  const window = await bookingWindow(booking);
+  const window = await bookingWindow({ ...booking, forShare: true });
   if (window.closure) throw slotClosedError(window.closure);
   const end = booking.startMinutes + booking.durationMinutes;
   if (booking.startMinutes < window.opensAt || end > window.closesAt) {
@@ -233,6 +243,28 @@ async function assertBookable({
     window.doctorEndsAt !== null &&
     (booking.startMinutes < window.doctorStartsAt || end > window.doctorEndsAt);
   if (outsideDoctorHours) throw slotClosedError({ reason: 'doctor_off', label: null });
+}
+
+/**
+ * LS9: a booking that comes back outside {@link assertBookable} — a restore, an undone check-in — is
+ * refused at a closed branch when it is still to come (`slot_closed`), as a close is refused while
+ * one is. The branch is held as a booking holds it.
+ */
+async function assertComingVisitBranchOpen({
+  row,
+  context,
+}: {
+  row: BaseRecordRow;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const { today } = await organizationNow(context);
+  if (String(row.appointment_date) < today) return;
+  const hours = await findBranchBookingHours({
+    organizationId: context.organizationId,
+    branchId: Number(row.branch_id),
+    forShare: true,
+  });
+  if (!hours?.is_active) throw slotClosedError({ reason: 'branch_inactive', label: null });
 }
 
 /** A2: the room and the machine belong to the appointment's branch — 400 naming the field. */
@@ -637,16 +669,20 @@ async function prepareMove({
     booking: bookingOf({ organizationId: context.organizationId, values, existing }),
     context,
   });
-  const moved =
-    changed({ field: 'appointment_date', value: values.appointment_date, existing }) ||
-    changed({ field: 'start_time', value: values.start_time, existing });
+  const moved = MOVE_FIELDS.some((field) => changed({ field, value: values[field], existing }));
   if (!moved) return;
-  const { timeZone } = await organizationNow(context);
-  values.rescheduled_from = instantInTimeZone({
-    date: String(existing.appointment_date),
-    time: String(existing.start_time),
-    timeZone,
-  });
+  // The slot it left; a branch alone keeps its slot.
+  const slotMoved = (['appointment_date', 'start_time'] as const).some((field) =>
+    changed({ field, value: values[field], existing }),
+  );
+  if (slotMoved) {
+    const { timeZone } = await organizationNow(context);
+    values.rescheduled_from = instantInTimeZone({
+      date: String(existing.appointment_date),
+      time: String(existing.start_time),
+      timeZone,
+    });
+  }
   values.move_count = Number(existing.move_count) + 1;
   // A confirmed booking moved returns to scheduled (A5), and its messages start over (WC-7)
   values.status = APPOINTMENT_STATUS.SCHEDULED;
@@ -674,7 +710,7 @@ async function involveBooker({
   });
 }
 
-/** Whether a write moved the booking to another day or time — {@link prepareMove} counted it. */
+/** Whether a write moved the booking to another day, time or branch — {@link prepareMove} counted it. */
 function wasMoved({ row, change }: { row: BaseRecordRow; change: BaseRecordChange }): boolean {
   return (
     change.kind === 'update' &&
@@ -769,11 +805,11 @@ async function prepareLifecycle({
     });
   } else if (action === 'check-in' || action === 'no-show') {
     await assertDue({ action, existing, context });
-  } else if (
-    action === 'undo-check-in' &&
-    existing.visit_stage !== APPOINTMENT_VISIT_STAGE_VALUES[0]
-  ) {
-    throw new ConflictError('errors:visitStarted').withReason('visit_started');
+  } else if (action === 'undo-check-in') {
+    if (existing.visit_stage !== APPOINTMENT_VISIT_STAGE_VALUES[0]) {
+      throw new ConflictError('errors:visitStarted').withReason('visit_started');
+    }
+    await assertComingVisitBranchOpen({ row: existing, context });
   } else if (action === 'stage') {
     const order = APPOINTMENT_VISIT_STAGE_VALUES as readonly unknown[];
     if (order.indexOf(values.visit_stage) <= order.indexOf(existing.visit_stage)) {
@@ -798,10 +834,13 @@ async function prepareLifecycle({
  * @remarks
  * - **Algorithm:** a create, a move (`PATCH` of a placing field) and a reinstate pass
  *   {@link assertBookable} — past, closed day, branch hours, doctor's days and hours; the database's
- *   exclusion constraints refuse a clash (`slot_taken`). A room or machine of another branch is a
- *   400 (A2); a booking without a label takes its offering's name (A13). A walk-in is placed at now
- *   and checked in at once, outside the slot rules. A move stamps `rescheduled_from`, counts
- *   `move_count` and returns a confirmed booking to `scheduled`. Check-in (or a walk-in) converts
+ *   exclusion constraints refuse a clash (`slot_taken`). A restore or an undone check-in of a visit
+ *   still to come is refused at a closed branch only ({@link assertComingVisitBranchOpen}). A room
+ *   or machine of another branch is a 400 (A2); a booking without a label takes its offering's name
+ *   (A13). A walk-in is placed at now and checked in at once, outside the slot rules. A move —
+ *   another day, start or branch ({@link MOVE_FIELDS}) — counts `move_count`, stamps
+ *   `rescheduled_from` when the slot changed, and returns a confirmed booking to `scheduled`; its
+ *   open tasks go with it to another branch. Check-in (or a walk-in) converts
  *   (A14) — the open lead, else a lead won back (K-WB). After every write the person's open lead follows their bookings (L11):
  *   `appointment_scheduled` while one is still to happen, back to `follow_up` when the last one is
  *   cancelled, missed or removed — a `system` line in their stream when it moves. The stage moves forward only; pause and resume toggle `visit_paused_at`.
@@ -833,6 +872,11 @@ export function createAppointmentsRules(repository: AppointmentsRepository): Bas
     },
     prepareTransition: (action, values, existing, context) =>
       prepareLifecycle({ action, values, existing, context }),
+    prepareRestore: async (deleted, context) => {
+      if (!(APPOINTMENT_MOVABLE_STATUS_VALUES as readonly unknown[]).includes(deleted.status))
+        return;
+      await assertComingVisitBranchOpen({ row: deleted, context });
+    },
     afterWrite: async (row, change, context) => {
       const checkedIn =
         (change.kind === 'create' && row.is_walk_in === true) ||
@@ -842,6 +886,13 @@ export function createAppointmentsRules(repository: AppointmentsRepository): Bas
         await addTeamToContact({ row, context });
       }
       if (change.kind === 'create') await involveBooker({ row, context });
+      if (change.kind === 'update' && change.before?.branch_id !== row.branch_id) {
+        await tasksRepository.moveOpenTasksOfAppointment({
+          organizationId: context.organizationId,
+          appointmentId: Number(row.id),
+          branchId: Number(row.branch_id),
+        });
+      }
       await followLeadBookings({ row, change, context });
       await followBookingMessages({ repository, row, change, context });
     },

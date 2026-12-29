@@ -411,7 +411,7 @@ export class BaseRecordService<Output> {
         await this.assertNotChangedSince({ row: existing, expected: expectedUpdatedAt });
         const values: Record<string, unknown> = { ...parsed };
         await this.resolveReferences({ organizationId, values });
-        await this.assertBranchWritable({ organizationId, userId, visibility, values });
+        await this.assertBranchWritable({ organizationId, userId, visibility, values, existing });
         const lists = await this.takeReferenceLists({ organizationId, values });
         const context = this.writeContext({ scope, organizationId, userId, visibility });
         await this.descriptor.prepareUpdate?.(values, existing, context);
@@ -1122,18 +1122,24 @@ export class BaseRecordService<Output> {
 
   /**
    * The branch ids the caller may see on this table, or `null` for no limit — a table without a
-   * branch column, a caller with every branch, or an internal call (D9).
+   * branch column, a caller with every branch, or an internal call (D9). Their closed branches too,
+   * unless `openOnly` (LS7).
    */
   protected async visibleBranchIds(options: {
     organizationId: number;
     userId: number | null;
     visibility: BaseRecordVisibility | undefined;
+    openOnly?: boolean | undefined;
   }): Promise<readonly number[] | null> {
     if (!(this.descriptor.branchColumn && options.visibility) || options.visibility.allBranches) {
       return null;
     }
     if (options.userId === null) return [];
-    return listVisibleBranchIds({ organizationId: options.organizationId, userId: options.userId });
+    return listVisibleBranchIds({
+      organizationId: options.organizationId,
+      userId: options.userId,
+      openOnly: options.openOnly,
+    });
   }
 
   /** The list's branch condition: the picker's branches within the caller's (D9). */
@@ -1163,16 +1169,21 @@ export class BaseRecordService<Output> {
     return ids === null ? undefined : { column, ids };
   }
 
-  /** A write may name only one of the caller's branches (or none) on a branch-scoped table. */
+  /**
+   * A write may name only one of the caller's open branches (or none) on a branch-scoped table; a
+   * change that keeps the record's own branch is fine at a closed one too (LS8).
+   */
   private async assertBranchWritable(options: {
     organizationId: number;
     userId: number | null;
     visibility: BaseRecordVisibility | undefined;
     values: Record<string, unknown>;
+    existing?: BaseRecordRow | undefined;
   }): Promise<void> {
     const column = this.descriptor.branchColumn;
     if (!(column && column in options.values)) return;
-    const visible = await this.visibleBranchIds(options);
+    if (options.existing && options.values[column] === options.existing[column]) return;
+    const visible = await this.visibleBranchIds({ ...options, openOnly: true });
     if (!branchAllowed({ branchId: options.values[column], visible })) {
       throw new ValidationError('errors:validation.branchNotYours', { field: column }, undefined, [
         { field: column, messageKey: 'errors:validation.branchNotYours' },

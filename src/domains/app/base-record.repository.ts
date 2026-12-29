@@ -568,15 +568,18 @@ export async function replaceLinkedIds(options: {
 }
 
 /**
- * The live, active branches the user is given in the organization, as ids (D9).
+ * The branches the user is given in the organization, as ids (D9) — open and closed: what a member
+ * may read follows where they work (fix-lane-seven-edge-cases LS7). `openOnly` keeps the open ones:
+ * what they may write to, or pick.
  *
  * @remarks
- * - **Algorithm:** `app.branch_members` joined to the user's live membership — the same
- *   rows `GET /app/branches/my` lists.
+ * - **Algorithm:** `app.branch_members` joined to the user's live membership — with `openOnly`, the
+ *   same rows `GET /app/branches/my` lists.
  */
 export async function listVisibleBranchIds(options: {
   organizationId: number;
   userId: number;
+  openOnly?: boolean | undefined;
 }): Promise<number[]> {
   const rows = await getRequestDatabase()
     .select({ id: branches.id })
@@ -586,7 +589,7 @@ export async function listVisibleBranchIds(options: {
     .where(
       and(
         eq(branches.organization_id, options.organizationId),
-        eq(branches.is_active, true),
+        options.openOnly ? eq(branches.is_active, true) : undefined,
         eq(memberships.user_id, options.userId),
         isNull(memberships.deleted_at),
       ),
@@ -636,12 +639,16 @@ export interface BranchBookingHours {
  *
  * @remarks
  * - **Algorithm:** one primary-key read of `app.branches` (the slot rules of appointments).
+ *   `forShare` keeps the row until the unit of work ends, for a write that leaves a visit there: a
+ *   close in flight is waited for and then read, and a later one waits for this write (LS9).
+ * - **Side effects:** none; with `forShare`, the row lock.
  */
 export async function findBranchBookingHours(options: {
   organizationId: number;
   branchId: number;
+  forShare?: boolean | undefined;
 }): Promise<BranchBookingHours | null> {
-  const rows = await getRequestDatabase()
+  const query = getRequestDatabase()
     .select({
       opens_at: branches.opens_at,
       closes_at: branches.closes_at,
@@ -653,6 +660,7 @@ export async function findBranchBookingHours(options: {
       and(eq(branches.id, options.branchId), eq(branches.organization_id, options.organizationId)),
     )
     .limit(1);
+  const rows = await (options.forShare ? query.for('share') : query);
   return rows[0] ?? null;
 }
 

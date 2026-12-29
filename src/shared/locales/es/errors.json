@@ -419,6 +419,8 @@
   "databaseUnstorableCharacter": "La solicitud contiene un carácter que no se puede guardar, como el carácter NUL (U+0000). Quítalo e inténtalo de nuevo.",
   "branchNameExists": "Ya existe una sucursal llamada \"{{name}}\" en esta organización",
   "branchMainExists": "Solo una sucursal puede ser la principal",
+  "branchHasComingVisits": "{{name}} tiene {{count}} citas próximas. Muévelas o cancélalas primero.",
+  "branchHasComingVisits_one": "{{name}} tiene 1 cita próxima. Muévela o cancélala primero.",
   "recordAlreadyExists": "Ya existe un registro con estos datos",
   "recordNotDeleted": "Este registro no está eliminado",
   "recordRestoreConflict": "Este registro no se puede restaurar — ya existe un registro activo con los mismos datos",

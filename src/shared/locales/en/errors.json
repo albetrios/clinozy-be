@@ -419,6 +419,8 @@
   "databaseUnstorableCharacter": "The request holds a character that cannot be saved, such as the NUL character (U+0000). Remove it and try again.",
   "branchNameExists": "A branch named \"{{name}}\" already exists in this organization",
   "branchMainExists": "Only one branch can be the main branch",
+  "branchHasComingVisits": "{{name}} has {{count}} coming visits. Move or cancel them first.",
+  "branchHasComingVisits_one": "{{name}} has 1 coming visit. Move or cancel it first.",
   "recordAlreadyExists": "A record with these details already exists",
   "recordNotDeleted": "This record is not deleted",
   "recordRestoreConflict": "This record cannot be restored — an active record with the same details exists",
