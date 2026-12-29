@@ -2,7 +2,7 @@
  * A bought offering as the API returns it (launch ROUTE #135, routes-final 7.L.6).
  *
  * @remarks
- * - **Notes:** `sessions_left`, `is_package` (more than one session) and `status` (`active` ·
+ * - **Notes:** `sessions_left`, `is_package` (sold with more than one session, or has more than one) and `status` (`active` ·
  *   `used_up` · `expired`, the organization's today) are derived (PK5); `invoice_item_id` is the
  *   invoice line that sold it and `invoice_id` that line's bill (PK4).
  */

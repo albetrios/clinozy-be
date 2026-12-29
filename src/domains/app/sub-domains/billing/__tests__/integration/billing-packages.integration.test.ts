@@ -2,7 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { getOperatorPool, operatorQuery } from '@/tests/helpers/operator-database.js';
+import {
+  getOperatorPool,
+  operatorQuery,
+  waitForLockWait,
+} from '@/tests/helpers/operator-database.js';
 import {
   type AppFixture,
   createAppFixture,
@@ -119,9 +123,16 @@ describe('Bills keep the package they sold — integration (PK4, B12, A-1 – A-
       await holder.query('SELECT 1 FROM app.patient_offerings WHERE public_id = $1 FOR UPDATE', [
         bought,
       ]);
-      for (const write of writes) {
+      for (const [index, write] of writes.entries()) {
         answers.push(atOnce([write]));
-        await new Promise((done) => setTimeout(done, 250));
+        if (index === 0) {
+          await waitForLockWait({
+            tableName: 'patient_offerings',
+            failureMessage: 'the first write never waited for the package',
+          });
+        } else {
+          await new Promise((done) => setTimeout(done, 250));
+        }
       }
       await holder.query('COMMIT');
     } finally {

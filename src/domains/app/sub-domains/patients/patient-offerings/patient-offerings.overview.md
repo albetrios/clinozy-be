@@ -14,10 +14,10 @@ Bought only by invoicing it (sub-domain 8); its sessions are spent only by treat
 
 | File | Role |
 | --- | --- |
-| `patient-offerings.schema.ts` | the table: sessions 1–999 with `0 ≤ used ≤ total`, `valid_until` (none = no expiry), `validity_days` (what it was sold with), the tab and sessions-left indexes, RLS with the purge arm |
+| `patient-offerings.schema.ts` | the table: sessions 1–999 with `0 ≤ used ≤ total`, `valid_until` (none = no expiry), `validity_days` and `sessions_per_unit` (what it was sold with), the tab and sessions-left indexes, RLS with the purge arm |
 | `patient-offerings.constants.ts` | the derived statuses, the sessions limit |
 | `patient-offerings.{dto,validator,serializer,types}.ts` | the change body, the list query (`status`, `offering_id`, `is_package`), `sessions_left`, `is_package`, `status` |
-| `patient-offerings.rules.ts` | the change's checks (what was spent, the bill's date), the offering's name, the expired status |
+| `patient-offerings.rules.ts` | the change's checks (what was spent, the bill's date), the offering's name, whether it is a package, the expired status |
 | `patient-offerings.repository.ts` / `.service.ts` / `.controller.ts` / `.routes.ts` | routes 65–67 — no create, delete or restore of its own (PK4, PK6) |
 
 ## Routes
@@ -32,6 +32,12 @@ Bought only by invoicing it (sub-domain 8); its sessions are spent only by treat
 
 - **Bought only by invoicing (PK4):** the invoice service creates it for a `treatment`, `package`
   or `lhr` line (#136); it comes and goes with its invoice.
+- **A package by its sale (fix-bill-save-and-contact-form BF8):** `is_package` = sold with more than
+  one session (`sessions_per_unit` × its line's quantity) or holding more than one now, so one cut
+  down to 1 stays a package. One condition, `isPackageCondition`, serves the list filter, every
+  answer and the renewal idea. The trigger `trg_patient_offerings_sessions_per_unit` writes
+  `sessions_per_unit` on an insert and when the row takes another offering, so the previous
+  release's writes are right too.
 - **Sessions move only with treatments (PK5, TR7):** one guarded `sessions_used ± 1` per session
   recorded or reversed; `status` is derived — `active`, `used_up`, `expired` (the organization's
   today).

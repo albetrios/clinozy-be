@@ -25,6 +25,7 @@ src/
     │   │   │   ├── app-fixture.factory.ts
     │   │   │   ├── app-flow.factory.ts
     │   │   │   ├── app-records.factory.ts
+    │   │   │   ├── app-repair.factory.ts
     │   │   │   └── app-route-references.factory.ts
     │   │   ├── integration/
     │   │   │   ├── app-automation.integration.test.ts
@@ -34,6 +35,7 @@ src/
     │   │   │   ├── app-member-leaving.integration.test.ts
     │   │   │   ├── app-money-edge-cases.integration.test.ts
     │   │   │   ├── app-money-repair.integration.test.ts
+    │   │   │   ├── app-package-repair.integration.test.ts
     │   │   │   ├── app-previous-release-writes.integration.test.ts
     │   │   │   ├── app-races.integration.test.ts
     │   │   │   ├── app-read-only-mode.integration.test.ts
@@ -652,6 +654,7 @@ src/
     │   │   ├── patients/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── patient-packages.integration.test.ts
     │   │   │   │   │   └── patients.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   └── patients.service.unit.test.ts

@@ -1,16 +1,17 @@
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
-import { operatorQuery, withOperatorTransaction } from '@/tests/helpers/operator-database.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  insertAuditRow,
+  runRepairMigrations,
+} from '@/domains/app/__tests__/factories/app-repair.factory.js';
 
 const REPAIRS = [
   '20261228133200_patient_offerings_validity_days.sql',
@@ -35,29 +36,14 @@ describe('App — repair of records saved before the money fixes (fix-lane-one-e
   let day = '';
   let people = 0;
 
-  /** Runs both repairs, each in its own transaction, as the runner does. */
+  /** Runs both repairs, as a deploy does. */
   async function repair(): Promise<void> {
-    for (const file of REPAIRS) {
-      const contents = await readFile(resolve(process.cwd(), 'migrations', file), 'utf8');
-      const statements = contents
-        .split(/\n--> statement-breakpoint\s*\n?/g)
-        .map((statement) => statement.trim())
-        .filter((statement) => statement.length > 0);
-      await withOperatorTransaction(async (transaction) => {
-        // As a deploy runs them: a role row-level security applies to
-        await transaction.unsafe('SET LOCAL ROLE clinozy_be_owner');
-        for (const statement of statements) await transaction.unsafe(statement);
-      });
-    }
+    await runRepairMigrations({ files: REPAIRS });
   }
 
-  /** An audit row of a change made through the API, as the drain worker files it. */
-  async function audited(action: string, metadata: Record<string, unknown>): Promise<void> {
-    await operatorQuery`
-      INSERT INTO audit.logs (public_id, organization_id, action, resource_type, metadata, created_at)
-      SELECT ${generatePublicId('auditLog')}, id, ${action}, 'test', ${JSON.stringify(metadata)}::text::jsonb, clock_timestamp()
-      FROM tenancy.organizations WHERE public_id = ${fixture.organization.publicId}`;
-  }
+  /** An audit row of a change made through the API. */
+  const audited = (action: string, metadata: Record<string, unknown>): Promise<void> =>
+    insertAuditRow({ organizationPublicId: fixture.organization.publicId, action, metadata });
 
   async function patient(firstName: string): Promise<{ contact: string; file: string }> {
     people += 1;

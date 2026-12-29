@@ -1,0 +1,245 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { createTestApp } from '@/tests/helpers/test-app.js';
+import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import {
+  type AppFixture,
+  createAppFixture,
+} from '@/domains/app/__tests__/factories/app-fixture.factory.js';
+import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+
+/**
+ * A package is what was sold with more than one session (iteration
+ * fix-bill-save-and-contact-form-2026-12-29-fdxv, bug 13): one cut down to 1 session stays a package
+ * in the list, its filter, the read, the change's answer and the renewal idea; a single treatment
+ * never becomes one because its item or its bill changed.
+ */
+describe('A package stays a package — integration (PK4, A-4 – A-6)', () => {
+  const S = String(Date.now());
+  const digits = `8${S.slice(-7)}`;
+  const PACKAGE =
+    '[.data.sessions_total, .data.is_package, .data.status] | map(tostring) | join(",")';
+
+  let app: FastifyInstance;
+  let fixture: AppFixture;
+  let flow: AppFlow;
+  let branch = '';
+  let people = 0;
+
+  async function patient(firstName: string): Promise<{ contact: string; bought: string }> {
+    people += 1;
+    await flow.expect(200, `contact ${firstName}`, 'POST', '/app/contacts', {
+      first_name: firstName,
+      phones: [{ phone: `+91${digits}${String(people).padStart(2, '0')}`, is_primary: true }],
+    });
+    const contact = flow.last('.data.id');
+    await flow.expect(200, `file ${firstName}`, 'POST', '/app/patients', {
+      contact_id: contact,
+      home_branch_id: branch,
+    });
+    return { contact, bought: `/app/patients/${flow.last('.data.id')}/offerings` };
+  }
+
+  async function offering(name: string, sessions: number): Promise<string> {
+    await flow.expect(200, `offering ${name}`, 'POST', '/app/offerings', {
+      name: `${name} ${S}`,
+      category: sessions > 1 ? 'package' : 'treatment',
+      price: 1000 * sessions,
+      sessions,
+      gst_percent: 0,
+    });
+    return flow.last('.data.id');
+  }
+
+  async function bill(
+    contact: string,
+    offeringId: string,
+    quantity = 1,
+  ): Promise<{ id: string; line: string }> {
+    await flow.expect(200, 'a bill', 'POST', '/app/invoices', {
+      branch_id: branch,
+      contact_id: contact,
+      items: [{ offering_id: offeringId, quantity }],
+    });
+    return { id: flow.last('.data.id'), line: flow.last('.data.items[0].id') };
+  }
+
+  /** The one offering a patient bought. */
+  async function boughtId(bought: string): Promise<string> {
+    await flow.expect(200, 'what they bought', 'GET', bought);
+    return flow.last('.data[0].id');
+  }
+
+  /** The list, the read and both filters say the same of a patient's one bought offering. */
+  async function expectPackage(label: string, bought: string, want: string): Promise<void> {
+    const id = await boughtId(bought);
+    const isPackage = want.split(',')[1] === 'true';
+    flow.expectValue(
+      `${label}: the list`,
+      '[.data[0].sessions_total, .data[0].is_package, .data[0].status] | map(tostring) | join(",")',
+      want,
+    );
+    await flow.expect(200, `${label}: read`, 'GET', `${bought}/${id}`);
+    flow.expectValue(`${label}: the read`, PACKAGE, want);
+    await flow.expect(200, `${label}: packages`, 'GET', `${bought}?is_package=true`);
+    flow.expectValue(`${label}: is_package=true`, '.data | length', isPackage ? 1 : 0);
+    await flow.expect(200, `${label}: the others`, 'GET', `${bought}?is_package=false`);
+    flow.expectValue(`${label}: is_package=false`, '.data | length', isPackage ? 0 : 1);
+  }
+
+  async function setSessions(bought: string, sessions: number, want: string): Promise<void> {
+    await flow.expect(200, `${sessions} sessions`, 'PATCH', `${bought}/${await boughtId(bought)}`, {
+      sessions_total: sessions,
+    });
+    flow.expectValue(`the answer to ${sessions} sessions`, PACKAGE, want);
+  }
+
+  /** The offerings the renewal idea names for a patient. */
+  async function expectRenewal(bought: string, want: string): Promise<void> {
+    await flow.expect(200, 'the ideas', 'GET', bought.replace(/offerings$/, 'offering-ideas'));
+    flow.expectValue(
+      'the renewal idea',
+      '[.data[] | select(.source == "renew") | .offering_id] | join(",")',
+      want,
+    );
+  }
+
+  beforeAll(async () => {
+    ({ app } = await createTestApp());
+    await cleanupDatabase();
+    fixture = await createAppFixture(app);
+    flow = new AppFlow(app, fixture).as('owner');
+    branch = fixture.branches.vesu;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('A-4: a package of 4 cut to 1 stays a package, can be used, then reads used up', async () => {
+    const asha = await patient('Asha');
+    const pack = await offering('Peel pack', 4);
+    const { id, line } = await bill(asha.contact, pack);
+    await expectPackage('as sold', asha.bought, '4,true,active');
+    await expectRenewal(asha.bought, '');
+    await setSessions(asha.bought, 1, '1,true,active');
+    await expectPackage('cut to 1', asha.bought, '1,true,active');
+    await expectRenewal(asha.bought, pack);
+    await flow.expect(200, 'a discount', 'PATCH', `/app/invoices/${id}`, { overall_discount: 100 });
+    await expectPackage('after a discount', asha.bought, '1,true,active');
+    await flow.expect(200, 'the price list', 'PATCH', `/app/offerings/${pack}`, {
+      category: 'product',
+      sessions: 1,
+    });
+    await flow.expect(200, 'its line sent as it is', 'PATCH', `/app/invoices/${id}`, {
+      items: [{ id: line, offering_id: pack, quantity: 1 }],
+    });
+    await expectPackage('after its item changed', asha.bought, '1,true,active');
+    await flow.expect(
+      200,
+      'its last session',
+      'POST',
+      asha.bought.replace(/offerings$/, 'treatments'),
+      { name: 'Peel', patient_offering_id: await boughtId(asha.bought) },
+    );
+    await expectPackage('used', asha.bought, '1,true,used_up');
+  });
+
+  it('A-4: two units cut to 1 stay a package, down to one unit too', async () => {
+    const asha = await patient('Asha');
+    const { id, line } = await bill(asha.contact, await offering('Pair pack', 5), 2);
+    await setSessions(asha.bought, 1, '1,true,active');
+    await flow.expect(200, 'one unit', 'PATCH', `/app/invoices/${id}`, {
+      items: [{ id: line, quantity: 1 }],
+    });
+    await expectPackage('one unit', asha.bought, '1,true,active');
+  });
+
+  it('A-5: a single treatment is not a package, whatever its item or its quantity becomes', async () => {
+    const bela = await patient('Bela');
+    const peel = await offering('Peel', 1);
+    const { id, line } = await bill(bela.contact, peel);
+    await expectPackage('as sold', bela.bought, '1,false,active');
+    await expectRenewal(bela.bought, '');
+    await flow.expect(200, 'its item gets 6 sessions', 'PATCH', `/app/offerings/${peel}`, {
+      category: 'package',
+      sessions: 6,
+    });
+    await flow.expect(200, 'a discount', 'PATCH', `/app/invoices/${id}`, { overall_discount: 100 });
+    await expectPackage('still single', bela.bought, '1,false,active');
+    await flow.expect(200, 'two of it', 'PATCH', `/app/invoices/${id}`, {
+      items: [{ id: line, quantity: 2 }],
+    });
+    await expectPackage('two sold at once', bela.bought, '2,true,active');
+    await flow.expect(200, 'one again', 'PATCH', `/app/invoices/${id}`, {
+      items: [{ id: line, quantity: 1 }],
+    });
+    await expectPackage('single again', bela.bought, '1,false,active');
+  });
+
+  it('A-5: a line changed to another item is what that item sells', async () => {
+    const bela = await patient('Bela');
+    const [single, pack] = [await offering('Swap single', 1), await offering('Swap pack', 4)];
+    const { id, line } = await bill(bela.contact, pack);
+    const swap = (offeringId: string) =>
+      flow.expect(200, 'another item', 'PATCH', `/app/invoices/${id}`, {
+        items: [{ id: line, offering_id: offeringId, quantity: 1 }],
+      });
+    await swap(single);
+    await expectPackage('now a single', bela.bought, '1,false,active');
+    await swap(pack);
+    await expectPackage('a package again', bela.bought, '4,true,active');
+  });
+
+  it('A-6: a discount and a cut to 1 at once: the discount and the package both stay', async () => {
+    const pack = await offering('Raced pack', 4);
+    for (let round = 0; round < 4; round += 1) {
+      const asha = await patient('Asha');
+      const { id } = await bill(asha.contact, pack);
+      const bought = await boughtId(asha.bought);
+      const answers = await Promise.all([
+        new AppFlow(app, fixture).call('PATCH', `/app/invoices/${id}`, { overall_discount: 100 }),
+        new AppFlow(app, fixture).call('PATCH', `${asha.bought}/${bought}`, { sessions_total: 1 }),
+      ]);
+      expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      await expectPackage('cut to 1', asha.bought, '1,true,active');
+      await flow.expect(200, 'the bill', 'GET', `/app/invoices/${id}`);
+      flow.expectValue('its discount', '.data.overall_discount', 100);
+    }
+  });
+
+  it('a write of the previous release, which knows no such column, is right too', async () => {
+    const asha = await patient('Asha');
+    const { line } = await bill(asha.contact, await offering('Old release pack', 5), 2);
+    const single = await offering('Old release single', 1);
+    const [sold] = await operatorQuery<{ organization_id: number; patient_id: number }[]>`
+      DELETE FROM app.patient_offerings WHERE invoice_item_id =
+        (SELECT id FROM app.invoice_items WHERE public_id = ${line})
+      RETURNING organization_id::int, patient_id::int`;
+    await operatorQuery`
+      INSERT INTO app.patient_offerings
+        (public_id, organization_id, patient_id, offering_id, invoice_item_id, sessions_total)
+      SELECT ${generatePublicId('patientOffering')}, ${sold!.organization_id}, ${sold!.patient_id},
+        offering_id, id, 10
+      FROM app.invoice_items WHERE public_id = ${line}`;
+    const perUnit = async (): Promise<number | undefined> => {
+      const [row] = await operatorQuery<{ per_unit: number }[]>`
+        SELECT o.sessions_per_unit AS per_unit FROM app.patient_offerings o
+          JOIN app.invoice_items i ON i.id = o.invoice_item_id WHERE i.public_id = ${line}`;
+      return row?.per_unit;
+    };
+    expect(await perUnit(), 'ten sessions over two units').toBe(5);
+    // A discount of the previous release writes the same offering again, after a cut to 1
+    await operatorQuery`
+      UPDATE app.patient_offerings SET sessions_total = 1, offering_id = offering_id
+      WHERE invoice_item_id = (SELECT id FROM app.invoice_items WHERE public_id = ${line})`;
+    expect(await perUnit(), 'the sale is not rewritten').toBe(5);
+    await operatorQuery`
+      UPDATE app.patient_offerings SET sessions_total = 2,
+        offering_id = (SELECT id FROM app.offerings WHERE public_id = ${single})
+      WHERE invoice_item_id = (SELECT id FROM app.invoice_items WHERE public_id = ${line})`;
+    expect(await perUnit(), 'another item: what it sells').toBe(1);
+  });
+});
