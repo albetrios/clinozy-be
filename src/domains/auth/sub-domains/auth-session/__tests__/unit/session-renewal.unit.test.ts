@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { deriveNextRefreshSecret, generateRefreshSecret } from '@/domains/auth/auth.http.util.js';
+import { generateRefreshSecret, isIssuedRefreshSecret } from '@/domains/auth/auth.http.util.js';
 import {
   hashRefreshSecret,
-  isJustRetiredSecret,
   resolveSessionRenewal,
   type SessionRenewalState,
 } from '@/domains/auth/sub-domains/auth-session/session-renewal.js';
@@ -11,127 +10,126 @@ import { REFRESH_TOKEN_REUSE_GRACE_MS } from '@/shared/constants/security.consta
 const userPublicId = 'usr_renewal';
 const start = Date.parse('2026-12-29T10:00:00.000Z');
 const second = 1000;
+const minute = 60 * second;
 
-function freshState(secret: string): SessionRenewalState {
-  return {
-    refresh_token_hash: hashRefreshSecret(secret),
-    previous_refresh_token_hash: null,
-    refresh_token_rotated_at: null,
-  };
+/** A session's row, as the repository leaves it after each renewal. */
+class SessionRow {
+  state: SessionRenewalState;
+
+  constructor(secret: string) {
+    this.state = {
+      refresh_token_hash: hashRefreshSecret(secret),
+      previous_refresh_token_hash: null,
+      refresh_token_rotated_at: null,
+    };
+  }
+
+  renew(refreshSecret: string, now: number) {
+    const renewal = resolveSessionRenewal({ state: this.state, userPublicId, refreshSecret, now });
+    if (renewal.kind === 'refused') return { kind: renewal.kind, answer: '' };
+    this.state = {
+      ...this.state,
+      refresh_token_hash: hashRefreshSecret(renewal.refreshSecret),
+      ...(renewal.kind === 'rotate' && {
+        previous_refresh_token_hash: hashRefreshSecret(refreshSecret),
+        refresh_token_rotated_at: new Date(now),
+      }),
+    };
+    return { kind: renewal.kind, answer: renewal.refreshSecret };
+  }
 }
 
-/** A browser's renewal: the decision for `refreshSecret`, and the row as the repository leaves it. */
-function renew(state: SessionRenewalState, refreshSecret: string, now: number) {
-  const renewal = resolveSessionRenewal({ state, userPublicId, refreshSecret, now });
-  if (renewal.kind === 'refused') return { renewal, next: state, answer: null };
-  const refresh_token_hash = hashRefreshSecret(renewal.refreshSecret);
-  const next: SessionRenewalState =
-    renewal.kind === 'rotate'
-      ? {
-          refresh_token_hash,
-          previous_refresh_token_hash: state.refresh_token_hash,
-          refresh_token_rotated_at: new Date(now),
-        }
-      : { ...state, refresh_token_hash };
-  return { renewal, next, answer: renewal.refreshSecret };
+function newSession() {
+  const first = generateRefreshSecret({ userPublicId });
+  return { first, row: new SessionRow(first) };
 }
 
 describe('resolveSessionRenewal (bug 39)', () => {
-  it('answers every repeat of one secret with the same current secret', () => {
-    const first = generateRefreshSecret({ userPublicId });
-    let state = freshState(first);
-    const answers = [0, 2, 4, 20, 59].map((seconds) => {
-      const step = renew(state, first, start + seconds * second);
-      state = step.next;
-      return step;
-    });
-    expect(answers.map((step) => step.renewal.kind)).toEqual([
-      'rotate',
-      'repeat',
-      'repeat',
-      'repeat',
-      'repeat',
-    ]);
-    expect(new Set(answers.map((step) => step.answer)).size).toBe(1);
-    // Whichever answer the browser kept, its cookie renews long after the window.
-    expect(renew(state, answers[0]!.answer!, start + 15 * 60 * second).renewal.kind).toBe('rotate');
+  it.each([0, 1, 2, 3, 4])(
+    'accepts five renewals with one secret, and answer %i of them renews later',
+    (kept) => {
+      const { first, row } = newSession();
+      const answers = [0, 2, 4, 20, 59].map((seconds) =>
+        row.renew(first, start + seconds * second),
+      );
+      expect(answers.map((step) => step.kind)).toEqual([
+        'rotate',
+        'repeat',
+        'repeat',
+        'repeat',
+        'repeat',
+      ]);
+      expect(new Set(answers.map((step) => step.answer)).size).toBe(5);
+      // Whichever answer the browser kept, long after the window.
+      expect(row.renew(answers[kept]!.answer, start + 15 * minute).kind).toBe('rotate');
+    },
+  );
+
+  it('refuses the same secret once the window is over, and a repeat never extends it', () => {
+    const { first, row } = newSession();
+    row.renew(first, start);
+    expect(row.renew(first, start + REFRESH_TOKEN_REUSE_GRACE_MS - 1).kind).toBe('repeat');
+    expect(row.renew(first, start + REFRESH_TOKEN_REUSE_GRACE_MS).kind).toBe('refused');
   });
 
-  it('stays on the current secret for the whole window, so a late answer is never a retired one', () => {
-    const first = generateRefreshSecret({ userPublicId });
-    const one = renew(freshState(first), first, start);
-    // Another tab already uses the new secret while the first answer is still on its way.
-    const two = renew(one.next, one.answer!, start + 5 * second);
-    expect(two).toMatchObject({ renewal: { kind: 'repeat' }, answer: one.answer });
-    expect(two.next).toEqual(one.next);
-    expect(renew(two.next, first, start + 6 * second).answer).toBe(one.answer);
+  it('refuses the other answers, and the secret before them, once one is used', () => {
+    const { first, row } = newSession();
+    const one = row.renew(first, start).answer;
+    const two = row.renew(first, start + second).answer;
+    expect(row.renew(one, start + 2 * second).kind).toBe('rotate');
+    expect(row.renew(two, start + 3 * second).kind).toBe('refused');
+    expect(row.renew(first, start + 3 * second).kind).toBe('refused');
+    // The one just used may still be repeated: its own answer can be lost too.
+    expect(row.renew(one, start + 3 * second).kind).toBe('repeat');
   });
 
-  it('refuses a retired secret once the window is over, and a repeat never extends it', () => {
-    const first = generateRefreshSecret({ userPublicId });
-    const one = renew(freshState(first), first, start);
-    const late = start + REFRESH_TOKEN_REUSE_GRACE_MS;
-    const repeat = renew(one.next, first, late - 1);
-    expect(repeat.renewal.kind).toBe('repeat');
-    expect(renew(repeat.next, first, late).renewal.kind).toBe('refused');
-    const two = renew(one.next, one.answer!, late);
-    expect(two.renewal.kind).toBe('rotate');
-    expect(renew(two.next, first, late + 1).renewal.kind).toBe('refused');
-    // The one just retired has a window of its own.
-    expect(renew(two.next, one.answer!, late + 1).answer).toBe(two.answer);
-  });
+  // Each holder's renewal ends the other's access token, so an active one renews within seconds.
+  it.each([5, 15, 45])(
+    'never lets two holders of one session renew side by side (%i s apart)',
+    (gap) => {
+      const { first, row } = newSession();
+      const holders = [first, first];
+      const kinds: string[] = [];
+      for (let turn = 0; turn < 4; turn += 1) {
+        const step = row.renew(holders[turn % 2]!, start + turn * gap * second);
+        kinds.push(step.kind);
+        holders[turn % 2] = step.answer;
+      }
+      expect(kinds).toEqual(['rotate', 'repeat', 'rotate', 'refused']);
+    },
+  );
 
   it('refuses a secret the session never held', () => {
-    const state = freshState(generateRefreshSecret({ userPublicId }));
+    const { first, row } = newSession();
     const other = generateRefreshSecret({ userPublicId });
-    expect(renew(state, other, start).renewal.kind).toBe('refused');
-    expect(renew({ ...state, refresh_token_hash: null }, other, start).renewal.kind).toBe(
-      'refused',
-    );
+    expect(row.renew(other, start).kind).toBe('refused');
+    row.renew(first, start);
+    expect(row.renew(other, start + second).kind).toBe('refused');
+    row.state = { ...row.state, refresh_token_hash: null };
+    expect(row.renew(first, start + second).kind).toBe('refused');
   });
 
-  // During a deploy the release before this one may have answered first, with a random successor.
-  it('settles repeats of a renewal another release answered on one secret', () => {
-    const first = generateRefreshSecret({ userPublicId });
-    let state: SessionRenewalState = {
+  it('refuses the answer of another session', () => {
+    const mine = newSession();
+    const other = newSession();
+    mine.row.renew(mine.first, start);
+    const answer = other.row.renew(other.first, start).answer;
+    expect(mine.row.renew(answer, start + second).kind).toBe('refused');
+  });
+
+  // During a deploy the release before this one may have answered first, with a secret that names
+  // no predecessor; and that release must recognize this one's answers as issued.
+  it('works beside the release before it', () => {
+    const { first, row } = newSession();
+    row.state = {
       refresh_token_hash: hashRefreshSecret(generateRefreshSecret({ userPublicId })),
       previous_refresh_token_hash: hashRefreshSecret(first),
       refresh_token_rotated_at: new Date(start),
     };
-    const answers = [1, 2, 3, 4, 5].map((seconds) => {
-      const step = renew(state, first, start + seconds * second);
-      state = step.next;
-      return step;
-    });
-    expect(answers.map((step) => step.renewal.kind)).toEqual([
-      'replace',
-      'repeat',
-      'repeat',
-      'repeat',
-      'repeat',
-    ]);
-    expect(new Set(answers.map((step) => step.answer)).size).toBe(1);
-    expect(renew(state, answers[0]!.answer!, start + 15 * 60 * second).renewal.kind).toBe('rotate');
-  });
-
-  it('tells a secret retired moments ago from an older one', () => {
-    const first = generateRefreshSecret({ userPublicId });
-    const { next: state } = renew(freshState(first), first, start);
-    const at = (now: number) => isJustRetiredSecret({ state, refreshSecret: first, now });
-    expect(at(start + second)).toBe(true);
-    expect(at(start + REFRESH_TOKEN_REUSE_GRACE_MS)).toBe(false);
-    expect(isJustRetiredSecret({ state, refreshSecret: 'another', now: start + second })).toBe(
-      false,
-    );
-  });
-
-  it('derives a successor that depends on the user and on the secret', () => {
-    const secret = generateRefreshSecret({ userPublicId });
-    const next = deriveNextRefreshSecret({ userPublicId, refreshSecret: secret });
-    expect(next).toBe(deriveNextRefreshSecret({ userPublicId, refreshSecret: secret }));
-    expect(next).not.toBe(secret);
-    expect(next).not.toBe(
-      deriveNextRefreshSecret({ userPublicId: 'usr_other', refreshSecret: secret }),
-    );
+    const answers = [1, 2, 3].map((seconds) => row.renew(first, start + seconds * second).answer);
+    expect(row.renew(answers[0]!, start + 15 * minute).kind).toBe('rotate');
+    for (const refreshSecret of answers) {
+      expect(isIssuedRefreshSecret({ userPublicId, refreshSecret })).toBe(true);
+    }
   });
 });

@@ -9,7 +9,7 @@ OpenAPI document and `plans/routes-final.md`. Write sections 1, 2 and 4 by hand.
 ## 1. What changes on every call
 
 - No route or permission changes; every answer keeps its shape.
-- `POST /auth/refresh`: a repeat with a cookie retired within 60 seconds is a `200` with the session's current cookie. The access token of the answer before it stops working, as on any renewal.
+- `POST /auth/refresh`: a repeat with the same cookie within 60 seconds is a `200` with a cookie of its own; the first of those cookies used stays valid. The access token of the answer before it stops working, as on any renewal.
 - `401` on `POST /auth/email/login` for a wrong, used or expired code carries `reason: verification_code_invalid`.
 - `401` for the safety check carries `reason: captcha_required` or `captcha_invalid`, on every route behind it.
 - `first_name` of `PATCH /users/me` and `PATCH /users/{user_id}` refuses blanks with a `400`; `null` still clears it.

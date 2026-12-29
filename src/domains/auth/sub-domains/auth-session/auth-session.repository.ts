@@ -213,18 +213,20 @@ export class AuthSessionRepository {
   }
 
   /**
-   * Move the session on to its next access token and refresh secret; the current one becomes the
-   * previous one, retired now. Call it with the row locked by {@link findLiveByPublicIdForUpdate}.
+   * Move the session on to its next access token and refresh secret; the accepted one, which may be
+   * any answer of the step before, becomes the previous one. Call it with the row locked by
+   * {@link findLiveByPublicIdForUpdate}.
    */
   async rotateSessionCredentials(
     publicId: string,
     nextTokenHash: string,
+    acceptedRefreshTokenHash: string,
     nextRefreshTokenHash: string,
   ) {
     await getRequestDatabase()
       .update(sessions)
       .set({
-        previous_refresh_token_hash: sql`${sessions.refresh_token_hash}`,
+        previous_refresh_token_hash: acceptedRefreshTokenHash,
         refresh_token_rotated_at: databaseNowTimestamp,
         token_hash: nextTokenHash,
         refresh_token_hash: nextRefreshTokenHash,
@@ -234,8 +236,8 @@ export class AuthSessionRepository {
   }
 
   /**
-   * Put another refresh secret in the current one's place, leaving the previous one and the time of
-   * the rotation as they are. Call it with the row locked, like {@link rotateSessionCredentials}.
+   * Answer the previous refresh secret once more: another newest one, the previous one and the time
+   * of the rotation as they are. Call it with the row locked, like {@link rotateSessionCredentials}.
    */
   async replaceSessionCredentials(
     publicId: string,

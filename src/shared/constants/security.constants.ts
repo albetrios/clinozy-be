@@ -118,15 +118,13 @@ export const IP_FAILED_LOGIN_WINDOW_SECONDS = 15 * 60;
 export const RATE_LIMIT_IPV6_SUBNET_PREFIX_LENGTH = 64;
 
 /**
- * How long (ms) after a session moved to a new refresh secret the one before it is still accepted —
- * and how long the session stays on the new one, whatever is presented.
+ * How long (ms) after a session accepted a refresh secret the same secret is accepted again.
  *
  * @remarks
- * A page reloaded on a slow connection and tabs opened together present a secret whose answer never
- * arrived. Within this window that is one browser, and the renewal answers with the session's current
- * secret; after it, the secret is a replay of a retired, possibly stolen one, and reuse detection
- * revokes the user's session family. The website gives up on an unanswered refresh after about 11 s
- * (5 s, a pause, 5 s more), and only then does a person reload, so a few seconds are too short; 60 s
- * is the usual upper bound for this relaxation of reuse detection.
+ * A page reloaded on a slow connection presents a secret whose answer never arrived. Within this
+ * window that is one browser and gets another answer; after it, the secret is a replay of a retired,
+ * possibly stolen one, and reuse detection revokes the user's session family. The website gives up on
+ * an unanswered refresh after about 11 s (5 s, a pause, 5 s more), and only then does a person
+ * reload, so a few seconds are too short. The window ends early once an answer is presented.
  */
 export const REFRESH_TOKEN_REUSE_GRACE_MS = 60_000;

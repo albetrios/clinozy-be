@@ -8,4 +8,4 @@
 
 | Requirement | Before | After | Why |
 | --- | --- | --- | --- |
-| `quality.renewal-window` | 10 seconds; every renewal moves to a new key | 60 seconds; one new key per window | LN18, LN19 |
+| `quality.renewal-window` | 10 seconds; every renewal moves to a new key | 60 seconds, or until an answer is used; a key of its own per repeat | LN19, LN22 |

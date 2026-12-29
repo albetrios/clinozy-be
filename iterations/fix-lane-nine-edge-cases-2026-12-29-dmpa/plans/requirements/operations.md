@@ -10,5 +10,5 @@
 
 | Requirement | Before | After | Why |
 | --- | --- | --- | --- |
-| `operations.renew-repeat` | the third repeat ends every session | the same cookie again | LN7, LN18 |
+| `operations.renew-repeat` | the third repeat ends every session | the same cookie again | LN22 |
 | `operations.sign-in-reasons` | words only | words and a `reason` | LN13 |

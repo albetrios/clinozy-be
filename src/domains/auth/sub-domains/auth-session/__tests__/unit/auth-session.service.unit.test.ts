@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { deriveNextRefreshSecret, generateRefreshSecret } from '@/domains/auth/auth.http.util.js';
+import { generateRefreshSecret } from '@/domains/auth/auth.http.util.js';
 import { NotFoundError, UnauthorizedError } from '@/shared/errors/index.js';
 import { MAX_ACTIVE_SESSIONS_PER_USER } from '@/shared/constants/security.constants.js';
 import { sessionLiveThresholds } from '@/domains/auth/sub-domains/auth-session/session-lifetime.js';
@@ -359,19 +359,16 @@ describe('AuthSessionService', () => {
     expect(sessionRepository.rotateSessionCredentials).toHaveBeenCalledWith(
       'session_public',
       createHash('sha256').update('next-access-token').digest('hex'),
+      lockedSession.refresh_token_hash,
       createHash('sha256').update(result.refresh_secret).digest('hex'),
     );
     expect(sessionRepository.revokeAllByUserId).not.toHaveBeenCalled();
   });
 
-  it('refreshSessionCredentials answers a repeat with the current secret and moves only the access token', async () => {
-    const current = deriveNextRefreshSecret({
-      userPublicId: user.public_id,
-      refreshSecret: presentedSecret,
-    });
+  it('refreshSessionCredentials answers a repeat once more and leaves the accepted secret as it is', async () => {
     vi.mocked(sessionRepository.findLiveByPublicIdForUpdate).mockResolvedValueOnce({
       ...lockedSession,
-      refresh_token_hash: createHash('sha256').update(current).digest('hex'),
+      refresh_token_hash: 'the-answer-that-was-lost',
       previous_refresh_token_hash: lockedSession.refresh_token_hash,
       refresh_token_rotated_at: new Date(),
     } as never);
@@ -383,12 +380,11 @@ describe('AuthSessionService', () => {
       nextAccessToken: 'next-access-token',
     });
 
-    expect(result.refresh_secret).toBe(current);
     expect(sessionRepository.rotateSessionCredentials).not.toHaveBeenCalled();
     expect(sessionRepository.replaceSessionCredentials).toHaveBeenCalledWith(
       'session_public',
       createHash('sha256').update('next-access-token').digest('hex'),
-      createHash('sha256').update(current).digest('hex'),
+      createHash('sha256').update(result.refresh_secret).digest('hex'),
     );
     expect(sessionRepository.revokeAllByUserId).not.toHaveBeenCalled();
   });

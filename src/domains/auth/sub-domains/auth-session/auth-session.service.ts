@@ -14,12 +14,7 @@ import {
 import type { AuthSessionRepository } from './auth-session.repository.js';
 import type { AuthSessionCreateData } from './auth-session.types.js';
 import { sessionLiveThresholds } from './session-lifetime.js';
-import {
-  hashRefreshSecret,
-  isJustRetiredSecret,
-  refreshHashesEqual,
-  resolveSessionRenewal,
-} from './session-renewal.js';
+import { hashRefreshSecret, refreshHashesEqual, resolveSessionRenewal } from './session-renewal.js';
 import {
   getCachedSessionTokenValid,
   invalidateCachedSessionToken,
@@ -429,9 +424,9 @@ export class AuthSessionService {
    * access token.
    *
    * @remarks
-   * - **Algorithm:** locks the live row, lets {@link resolveSessionRenewal} decide — rotate, or
-   *   answer a repeat with the secret the session already moved on to — and writes that. Refused, it
-   *   looks at the row once more to tell a replay from an invented secret.
+   * - **Algorithm:** locks the live row, lets {@link resolveSessionRenewal} decide — move the session
+   *   on, or answer a repeat once more — and writes that. Refused, it looks at the row once more to
+   *   tell a replay from an invented secret.
    * - **Failure modes:** `UnauthorizedError('errors:invalidOrExpiredSession')` for any refused secret.
    * - **Side effects:** one UPDATE on `auth.sessions` and the previous access token's cache entry
    *   dropped; for a proven replay, every session of the user revoked and a Sentry warning.
@@ -467,10 +462,10 @@ export class AuthSessionService {
           await this.sessionRepository.rotateSessionCredentials(
             sessionPublicId,
             nextTokenHash,
+            hashRefreshSecret(refreshSecret),
             nextRefreshHash,
           );
         } else {
-          // A repeat writes the current secret's own hash back.
           await this.sessionRepository.replaceSessionCredentials(
             sessionPublicId,
             nextTokenHash,
@@ -495,9 +490,9 @@ export class AuthSessionService {
     }
 
     // Reuse detection (OAuth refresh-token rotation reuse-detection per RFC 9700): a secret this
-    // server ISSUED for the session's user, presented longer after its retirement than a repeat of
-    // the same browser can be, is a replay of a retired (possibly stolen) secret — revoke the user's entire session family so it cannot keep
-    // or regain access on any device. Proof of issuance is required: the secret's MAC verifies
+    // server ISSUED for the session's user that is neither an answer of the session's last step nor
+    // a repeat of it moments later is a replay of a retired (possibly stolen) secret — revoke the
+    // user's entire session family so it cannot keep or regain access on any device. Proof of issuance is required: the secret's MAC verifies
     // (isIssuedRefreshSecret), or it is the session's stored previous secret. A secret that
     // merely differs from the current one proves nothing — anyone who learns a session id could
     // invent one — so it only gets the 401 below, with no revocation and no cache change.
@@ -512,11 +507,15 @@ export class AuthSessionService {
         const existing =
           await this.sessionRepository.findByPublicIdIncludingRevoked(sessionPublicId);
         if (!existing?.refresh_token_hash) return null;
-        if (refreshHashesEqual({ left: existing.refresh_token_hash, right: presentedHash }))
-          return null;
-        // A repeat of the same browser that found the session just ended (signed out, expired):
-        // the 401 is right, but nothing was stolen.
-        if (isJustRetiredSecret({ state: existing, refreshSecret, now: serverNow() })) return null;
+        // A secret a live session would renew: this one just ended (signed out, expired). The 401
+        // is right, but nothing was stolen.
+        const renewal = resolveSessionRenewal({
+          state: existing,
+          userPublicId,
+          refreshSecret,
+          now: serverNow(),
+        });
+        if (renewal.kind !== 'refused') return null;
         const provenIssued =
           isIssuedRefreshSecret({ userPublicId, refreshSecret }) ||
           (existing.previous_refresh_token_hash !== null &&

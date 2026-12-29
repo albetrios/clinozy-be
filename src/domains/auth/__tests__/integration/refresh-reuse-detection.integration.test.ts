@@ -140,6 +140,22 @@ describe('refresh-token reuse detection only acts on issued secrets', () => {
     },
   );
 
+  // Someone with a copy of the cookie and its owner, both at work: each renewal ends the other's
+  // access token, so the other one renews moments later.
+  it('ends every session as soon as two holders of one cookie renew in turn', async () => {
+    const { user, password } = await createTestUserWithPassword();
+    const owner = await login(user.email, password);
+    const otherDevice = await login(user.email, password);
+
+    const thief = await refresh(owner.cookie);
+    const ownerAgain = await refresh(owner.cookie);
+    expect([thief.statusCode, ownerAgain.statusCode]).toEqual([200, 200]);
+    expect((await refresh(sessionCookiePair(thief.headers))).statusCode).toBe(200);
+
+    expect((await refresh(sessionCookiePair(ownerAgain.headers))).statusCode).toBe(401);
+    expect((await refresh(otherDevice.cookie)).statusCode).toBe(401);
+  });
+
   it('replaying an issued, retired secret still revokes the whole session family', async () => {
     const { user, password } = await createTestUserWithPassword();
     const device = await login(user.email, password);

@@ -7,7 +7,7 @@ Intake hash `d1ccb864b017` · 2026-12-29.
 | --- | --- | --- |
 | 0 | 0 | 0 |
 
-**None** ([LN18](decisions.md)): `auth.sessions` already keeps the previous key's hash and the time of the last rotation.
+**None** ([LN22](decisions.md)): `auth.sessions` already keeps the previous key's hash and the time of the last rotation.
 
 ## Overview
 

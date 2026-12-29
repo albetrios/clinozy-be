@@ -20,6 +20,6 @@ Intake hash `d1ccb864b017` · 2026-12-29.
 
 | # | Route | What changes | Before | After | Why |
 | --- | --- | --- | --- | --- | --- |
-| RC-1 | refresh | behaviour | 200, 200, 401 and every device signed out | 200 each time | LN7, LN18 |
+| RC-1 | refresh | behaviour | 200, 200, 401 and every device signed out | 200 each time | LN22 |
 | RC-2, RC-3 | sign in | error | no `reason` | a `reason` | LN13 |
 | RC-4, RC-5 | profile | behaviour | `"   "` is stored as `""` | 400 on `first_name` | LN11 |

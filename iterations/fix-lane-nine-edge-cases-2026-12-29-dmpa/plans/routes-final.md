@@ -20,7 +20,7 @@ Total: **0 routes added, 0 removed**; no field or permission changes.
 
 ### 1.1 Decisions
 
-LN7, LN13, LN16, LN18–LN20 in [decisions.md](decisions.md).
+LN13, LN16, LN19–LN22 in [decisions.md](decisions.md).
 
 ### 1.2 Open questions
 
@@ -72,9 +72,9 @@ Unchanged.
 | # | Change |
 | --- | --- |
 | BC1 | `auth.http.util.ts`: the next key is derived from the one before it |
-| BC2 | `auth-session`: the renewal decided under a row lock, one new key per window |
+| BC2 | `auth-session`: the renewal decided under a row lock, each repeat with a key of its own |
 | BC3 | `email-login.service.ts`, `captcha.middleware.ts`: the reasons |
-| BC4 | — (no migration, LN18) |
+| BC4 | — (no migration, LN22) |
 
 ### 1.12 Nested sub-domains
 
