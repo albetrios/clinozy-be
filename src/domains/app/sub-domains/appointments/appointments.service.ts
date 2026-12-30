@@ -1,7 +1,7 @@
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import { withAppDatabaseContext } from '@/infrastructure/database/contexts/database-context.js';
-import { isInactiveMember } from '@/domains/app/base-record.repository.js';
+import { coversEveryBranch, isInactiveMember } from '@/domains/app/base-record.repository.js';
 import { BaseRecordService } from '@/domains/app/base-record.service.js';
 import type { BaseRecordVisibility } from '@/domains/app/base-record.types.js';
 import { memberReference } from '@/domains/app/app-member-reference.js';
@@ -62,7 +62,8 @@ const SLOT_TAKEN_CONFLICTS = Object.fromEntries(
  *   transitions, rules and serializer; every call runs in the caller's organization context. The
  *   exclusion constraints map to `409 slot_taken` naming the doctor, room or machine (A3). Copy
  *   reads the booking and books again through the create path — every check and conflict (A7).
- *   Branch-scoped on `branch_id` (D9).
+ *   Branch-scoped on `branch_id` (D9); the list's `meta.covers_every_branch` says whether it is over
+ *   every branch (PF20).
  * - **Failure modes:** `NotFoundError('Appointment')`; `ValidationError` for a bad body or query
  *   or a reference that is no live record here; `ConflictError` for the slot rules, a clash, a
  *   status move not allowed, a stale save or a restore of a live booking.
@@ -88,6 +89,10 @@ export class AppointmentsService extends BaseRecordService<AppointmentOutput> {
         { field: 'copied_from_appointment_id', table: appointments, label: 'appointment' },
       ],
       branchColumn: 'branch_id',
+      listMeta: async ({ organizationId, query }) => ({
+        covers_every_branch: await coversEveryBranch({ organizationId, query }),
+      }),
+      emptyListMeta: { covers_every_branch: false },
       conflicts: SLOT_TAKEN_CONFLICTS,
       transitions: {
         confirm: {

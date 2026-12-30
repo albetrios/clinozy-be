@@ -43,6 +43,7 @@ const patientFields = {
   has_data_consent: z.boolean(),
   has_photo_consent: z.boolean(),
   allergies: clinicalList,
+  has_no_known_allergies: z.boolean(),
   contraindications: clinicalList,
 };
 
@@ -72,6 +73,7 @@ export const CreatePatientDto = z
     has_data_consent: patientFields.has_data_consent.optional(),
     has_photo_consent: patientFields.has_photo_consent.optional(),
     allergies: patientFields.allergies.optional(),
+    has_no_known_allergies: patientFields.has_no_known_allergies.optional(),
     contraindications: patientFields.contraindications.optional(),
   })
   .strict()
@@ -96,6 +98,7 @@ export const UpdatePatientDto = z
     has_data_consent: patientFields.has_data_consent.optional(),
     has_photo_consent: patientFields.has_photo_consent.optional(),
     allergies: patientFields.allergies.optional(),
+    has_no_known_allergies: patientFields.has_no_known_allergies.optional(),
     contraindications: patientFields.contraindications.optional(),
     expected_updated_at: expectedUpdatedAtSchema,
   })

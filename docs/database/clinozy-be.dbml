@@ -1335,6 +1335,7 @@ Table app.patients {
   doctor_membership_id bigint
   follow_up_at timestamptz
   has_data_consent boolean [not null]
+  has_no_known_allergies boolean [not null]
   has_photo_consent boolean [not null]
   home_branch_id bigint [not null]
   id bigint [pk, increment, not null]

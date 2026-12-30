@@ -7,6 +7,12 @@ import {
 } from '@tooling/openapi/response-map/building-blocks.js';
 import * as schemas from '@tooling/openapi/response-map/resource-schemas.js';
 
+/** `meta.covers_every_branch` of a branch-scoped list (PF16, PF20) — `subject` is what it speaks of. */
+const coversEveryBranchMeta = (subject: string) => ({
+  type: 'boolean',
+  description: `Whether ${subject} over every branch of the clinic, closed ones included — false when the caller sees some branches only, or the branch filter leaves one out, or a filter names no record here`,
+});
+
 export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
   'GET /api/v1/app/offering-groups': {
     statusCode: 200,
@@ -263,7 +269,9 @@ export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
   },
   'GET /api/v1/app/appointments': {
     statusCode: 200,
-    schema: wrapPaginated(schemas.appointmentsRecordSchema, [schemas.appointmentsRecordExample]),
+    schema: wrapPaginated(schemas.appointmentsRecordSchema, [schemas.appointmentsRecordExample], {
+      covers_every_branch: coversEveryBranchMeta('the list is'),
+    }),
     example: null,
   },
   'GET /api/v1/app/appointments/exports': {
@@ -619,6 +627,7 @@ export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
         type: 'number',
         description: 'What is paid on every invoice the filters match, every page (D81)',
       },
+      covers_every_branch: coversEveryBranchMeta('the totals are'),
     }),
     example: null,
   },
@@ -733,7 +742,9 @@ export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
     },
   'GET /api/v1/app/payments': {
     statusCode: 200,
-    schema: wrapPaginated(schemas.paymentsRecordSchema, [schemas.paymentsRecordExample]),
+    schema: wrapPaginated(schemas.paymentsRecordSchema, [schemas.paymentsRecordExample], {
+      covers_every_branch: coversEveryBranchMeta('the list is'),
+    }),
     example: null,
   },
   'GET /api/v1/app/payments/exports': {
@@ -922,7 +933,10 @@ export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
   },
   'POST /api/v1/app/patients/{patient_id}/check-ins': {
     statusCode: 200,
-    schema: wrapSuccess(schemas.patientCheckInsRecordSchema, schemas.patientCheckInsRecordExample),
+    schema: wrapSuccess(
+      schemas.patientCheckInsCreatedSchema,
+      schemas.patientCheckInsCreatedExample,
+    ),
     example: null,
   },
   'GET /api/v1/app/patients/{patient_id}/check-ins/{patient_check_in_id}': {
@@ -1299,7 +1313,9 @@ export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
   },
   'GET /api/v1/app/medical-payments': {
     statusCode: 200,
-    schema: wrapPaginated(schemas.paymentsRecordSchema, [schemas.paymentsRecordExample]),
+    schema: wrapPaginated(schemas.paymentsRecordSchema, [schemas.paymentsRecordExample], {
+      covers_every_branch: coversEveryBranchMeta("the store's payments listed are"),
+    }),
     example: null,
   },
   'GET /api/v1/app/medical-payments/exports': {

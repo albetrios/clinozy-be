@@ -5,6 +5,7 @@
  * count-and-resume idempotency), so it is not generated here.
  */
 import type { Faker } from '@faker-js/faker';
+import { getCanonicalExtensionForContentType } from '@/domains/upload/utils/upload-content-type.util.js';
 import {
   UPLOAD_PURPOSE_CONFIG,
   UPLOAD_PURPOSES,
@@ -68,24 +69,8 @@ export function generateBulkUpload({
   const config = UPLOAD_PURPOSE_CONFIG[purpose];
   const mime_type = faker.helpers.arrayElement(config.allowedTypes);
   const file_size = faker.number.int({ min: 1024, max: config.maxSize });
-  const extension = mimeTypeExtension(mime_type);
+  const extension = getCanonicalExtensionForContentType(mime_type);
   const file_name = `${faker.system.commonFileName().replace(/\.[^.]+$/, '')}${extension}`;
 
   return { purpose, isOrganizationScoped, status, file_name, mime_type, file_size };
-}
-
-/** Maps a MIME type to a display extension for the generated file name (best-effort). */
-function mimeTypeExtension(mimeType: string): string {
-  switch (mimeType) {
-    case 'image/png':
-      return '.png';
-    case 'image/jpeg':
-      return '.jpg';
-    case 'image/webp':
-      return '.webp';
-    case 'application/pdf':
-      return '.pdf';
-    default:
-      return '';
-  }
 }

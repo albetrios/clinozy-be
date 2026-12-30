@@ -107,6 +107,8 @@ export const patients = appSchema
       has_data_consent: boolean('has_data_consent').notNull().default(false),
       has_photo_consent: boolean('has_photo_consent').notNull().default(false),
       allergies: text('allergies').array().notNull().default([]),
+      // Somebody asked, and there is none — an empty list alone does not say so (PF11)
+      has_no_known_allergies: boolean('has_no_known_allergies').notNull().default(false),
       contraindications: text('contraindications').array().notNull().default([]),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -184,6 +186,10 @@ export const patients = appSchema
       check(
         'chk_patients_allergies',
         sql`cardinality(${table.allergies}) <= ${sql.raw(String(PATIENT_CLINICAL_LIST_MAX))}`,
+      ),
+      check(
+        'chk_patients_has_no_known_allergies',
+        sql`NOT ${table.has_no_known_allergies} OR cardinality(${table.allergies}) = 0`,
       ),
       check(
         'chk_patients_contraindications',

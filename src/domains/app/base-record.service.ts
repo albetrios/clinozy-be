@@ -146,7 +146,7 @@ export class BaseRecordService<Output> {
             equals,
           }))
         ) {
-          return emptyPage(input.limit);
+          return this.emptyPage(input.limit);
         }
         if (
           !(await this.narrowToOwner({
@@ -155,7 +155,7 @@ export class BaseRecordService<Output> {
             equals,
           }))
         ) {
-          return emptyPage(input.limit);
+          return this.emptyPage(input.limit);
         }
         const { parent } = this.descriptor;
         if (parent && parentPublicId !== undefined) {
@@ -176,9 +176,9 @@ export class BaseRecordService<Output> {
           input: filters,
           equals,
         });
-        if (!linked) return emptyPage(input.limit);
+        if (!linked) return this.emptyPage(input.limit);
         if (!(await this.narrowToReadScope({ visibility: options.visibility, equals }))) {
-          return emptyPage(input.limit);
+          return this.emptyPage(input.limit);
         }
         const branchScope = await this.branchScope({
           organizationId,
@@ -205,6 +205,22 @@ export class BaseRecordService<Output> {
         return { ...page, items, ...(meta ? { meta } : {}) };
       },
     });
+  }
+
+  /**
+   * The page of a list whose filter names no record here, or none the caller may read — with what the
+   * table's `meta` says of it ({@link BaseRecordDescriptor.emptyListMeta}).
+   */
+  private emptyPage(limit: number): BaseRecordListResult<Output> {
+    const meta = this.descriptor.emptyListMeta;
+    return {
+      items: [],
+      total: 0,
+      limit,
+      has_more: false,
+      next_cursor: null,
+      ...(meta ? { meta } : {}),
+    };
   }
 
   /**
@@ -1613,9 +1629,4 @@ function readScopeAllows({
   scope: Readonly<Record<string, readonly unknown[]>> | undefined;
 }): boolean {
   return Object.entries(scope ?? {}).every(([field, allowed]) => allowed.includes(row[field]));
-}
-
-/** An empty page (a filter named a record that is not here). */
-function emptyPage<Output>(limit: number): BaseRecordListResult<Output> {
-  return { items: [], total: 0, limit, has_more: false, next_cursor: null };
 }

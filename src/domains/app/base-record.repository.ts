@@ -10,6 +10,8 @@ import {
   isNotNull,
   isNull,
   lt,
+  ne,
+  notInArray,
   or,
   type SQL,
   sql,
@@ -614,6 +616,40 @@ export async function listVisibleBranchIds(options: {
 }
 
 /**
+ * Whether a list of a branch-scoped table leaves out no branch of the organization, closed ones
+ * included — so its total, or its being empty, is the whole clinic's (bug 72, PF16, PF20).
+ *
+ * @remarks
+ * - **Algorithm:** reads the conditions the list itself filters by — `branchScope` (the caller's
+ *   branches and the picked ones together) and an equality on `branch_id` (the appointments' single
+ *   branch filter). Neither covers every branch; else no branch may lie outside them. It says nothing
+ *   of what another branch holds. A room's or a machine's filter is none of these: it does not count.
+ *   A branch is never deleted (D3, D16), so there is no other.
+ */
+export async function coversEveryBranch(options: {
+  organizationId: number;
+  query: BaseRecordListQuery;
+}): Promise<boolean> {
+  const { branchScope, equals } = options.query;
+  const picked = equals?.branch_id as number | undefined;
+  if (!branchScope && picked === undefined) return true;
+  const outside = await getRequestDatabase()
+    .select({ id: branches.id })
+    .from(branches)
+    .where(
+      and(
+        eq(branches.organization_id, options.organizationId),
+        or(
+          branchScope ? notInArray(branches.id, [...branchScope.ids]) : undefined,
+          picked === undefined ? undefined : ne(branches.id, picked),
+        ),
+      ),
+    )
+    .limit(1);
+  return outside.length === 0;
+}
+
+/**
  * The caller's live membership id in the organization, or null (an API key, or not a member).
  *
  * @remarks
@@ -820,7 +856,7 @@ export class BaseRecordRepository {
     });
     // The number is read in any script and with any dash; the text above matches as typed.
     const typed = (readsTypedNumbers && q && phoneQueryDigits(q)) || foldTypedNumber(q ?? '');
-    const digits = typed.match(/^\s*(?:#|[a-z]{1,4}-)?0*(\d{1,9})\s*$/i)?.[1];
+    const digits = /^\s*(?:#|[a-z]{1,4}-)?0*(\d{1,9})\s*$/i.exec(typed)?.[1];
     if (!this.config.numberColumn || digits === undefined) return text;
     const number = eq(this.column(this.config.numberColumn), Number(digits));
     return text ? (or(text, number) as SQL) : number;

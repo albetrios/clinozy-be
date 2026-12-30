@@ -78,9 +78,9 @@ describe('upload-content-type.util', () => {
       expect(getAllowedExtensionsForContentType('image/png')).toEqual(['.png']);
     });
 
-    // The alias pair is why `photo.jpeg` and `photo.jpg` both validate against image/jpeg.
-    it('returns both .jpg and .jpeg for image/jpeg, canonical first', () => {
-      expect(getAllowedExtensionsForContentType('image/jpeg')).toEqual(['.jpg', '.jpeg']);
+    // The aliases are why `photo.jpeg` and Windows' `photo.jfif` validate against image/jpeg too.
+    it('returns .jpg, .jpeg and .jfif for image/jpeg, canonical first', () => {
+      expect(getAllowedExtensionsForContentType('image/jpeg')).toEqual(['.jpg', '.jpeg', '.jfif']);
     });
 
     // Empty (not undefined) is the contract the validator depends on: an unknown type must

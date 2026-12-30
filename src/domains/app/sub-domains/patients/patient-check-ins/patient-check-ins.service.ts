@@ -11,8 +11,14 @@ import { patients } from '@/domains/app/sub-domains/patients/patients.schema.js'
 import { patient_treatments } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.schema.js';
 import type { PatientCheckInsRepository } from './patient-check-ins.repository.js';
 import { createPatientCheckInsRules } from './patient-check-ins.rules.js';
-import { serializePatientCheckIn } from './patient-check-ins.serializer.js';
-import type { PatientCheckInOutput } from './patient-check-ins.types.js';
+import {
+  serializeCreatedPatientCheckIn,
+  serializePatientCheckIn,
+} from './patient-check-ins.serializer.js';
+import type {
+  PatientCheckInCreateOutput,
+  PatientCheckInOutput,
+} from './patient-check-ins.types.js';
 import {
   validateCreatePatientCheckIn,
   validateListPatientCheckInsQuery,
@@ -32,7 +38,8 @@ const OFFERING_NOT_ACTIVE_KEY = 'errors:validation.offeringNotActive';
  *   removed or unknown patient is a 404); the visit and the session are references. A create with
  *   `next_offering_ids` resolves them as the organization's active offerings first, then plans
  *   them — one `planned` suggestion each, linked by `patient_check_in_id`, skipping what the plan
- *   already holds (TR10) — in the check-in's transaction. Reading needs `patient:read`, writing
+ *   already holds (TR10) and answering those as `held_offering_ids` — in the check-in's
+ *   transaction. Reading needs `patient:read`, writing
  *   `patient:update` (the routes' gates).
  * - **Failure modes:** `NotFoundError('Patient check-in')` / `('Patient')`; `ValidationError` for
  *   a bad body or query, a reference that is no live record here, another patient's visit or
@@ -61,7 +68,7 @@ export class PatientCheckInsService extends BaseRecordService<PatientCheckInOutp
     });
   }
 
-  /** Logs a check-in; its `next_offering_ids` become the patient's planned offerings (TR10). */
+  /** Logs a check-in; its `next_offering_ids` become the patient's planned offerings, but those the plan holds (TR10). */
   override async create({
     scope,
     body,
@@ -76,11 +83,11 @@ export class PatientCheckInsService extends BaseRecordService<PatientCheckInOutp
     parentPublicId?: string | undefined;
     visibility?: BaseRecordVisibility | undefined;
     createName?: string | undefined;
-  }): Promise<PatientCheckInOutput> {
+  }): Promise<PatientCheckInCreateOutput> {
     const { next_offering_ids: nextOfferingIds } = validateCreatePatientCheckIn(body);
     const { next_offering_ids: _planned, ...checkIn } = body as Record<string, unknown>;
     if (nextOfferingIds === undefined || nextOfferingIds.length === 0) {
-      return super.create({
+      const created = await super.create({
         scope,
         body: checkIn,
         actingUserPublicId,
@@ -88,6 +95,7 @@ export class PatientCheckInsService extends BaseRecordService<PatientCheckInOutp
         visibility,
         createName,
       });
+      return serializeCreatedPatientCheckIn({ created, held: [] });
     }
     return withAppDatabaseContext({
       scope,
@@ -121,9 +129,9 @@ export class PatientCheckInsService extends BaseRecordService<PatientCheckInOutp
           createName,
         });
         const row = await this.checkInsRepository.findByPublicId(created.id, organizationId);
-        if (!row) return created;
+        if (!row) return serializeCreatedPatientCheckIn({ created, held: [] });
         const userId = await this.userId(actingUserPublicId);
-        await this.checkInsRepository.planNextOfferings({
+        const held = await this.checkInsRepository.planNextOfferings({
           organizationId,
           patientId: row.patient_id as number,
           checkInId: row.id,
@@ -132,12 +140,15 @@ export class PatientCheckInsService extends BaseRecordService<PatientCheckInOutp
           suggestedByMembershipId: await findMembershipIdOfUser({ organizationId, userId }),
           userId,
         });
-        return this.get({
-          scope,
-          publicId: created.id,
-          actingUserPublicId,
-          visibility,
-          parentPublicId,
+        return serializeCreatedPatientCheckIn({
+          created: await this.get({
+            scope,
+            publicId: created.id,
+            actingUserPublicId,
+            visibility,
+            parentPublicId,
+          }),
+          held: nextOfferingIds.filter((publicId) => held.has(offeringIds.get(publicId)!)),
         });
       },
     });

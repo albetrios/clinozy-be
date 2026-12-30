@@ -25,7 +25,7 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
 | `invoices.lines.ts` | plans a save's lines (offerings or medicines, the billed price, the plan row, the treatments, the lowest price — naming the line, `items/<n>`) and writes them (B10, B13, B28, M26) |
 | `invoices.rules.ts` | the billed contact, settled and paid guards, "Paid now", the activity entry, the two previews, a page's lines, contact and who billed it |
 | `invoices.{dto,validator,serializer,types}.ts` | request shapes, parsing, the response |
-| `invoices.repository.ts` / `.service.ts` / `.controller.ts` / `.routes.ts` | routes 1–7, the previews; `q` by the billed contact (a mobile typed any way); the list's `meta.due_total` / `meta.paid_total` (D81) |
+| `invoices.repository.ts` / `.service.ts` / `.controller.ts` / `.routes.ts` | routes 1–7, the previews; `q` by the billed contact (a mobile typed any way); the list's `meta.due_total` / `meta.paid_total` (D81) and `meta.covers_every_branch` (whether they are over every branch, PF16) |
 
 ## Routes
 
