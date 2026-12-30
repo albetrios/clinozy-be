@@ -666,6 +666,7 @@ src/
     │   │   ├── patients/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── patient-allergies.integration.test.ts
     │   │   │   │   │   ├── patient-packages.integration.test.ts
     │   │   │   │   │   └── patients.integration.test.ts
     │   │   │   │   └── unit/

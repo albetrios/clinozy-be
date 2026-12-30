@@ -427,7 +427,7 @@ export const offersRecordExample = {
 };
 
 /**
- * What a patient's medical details (`allergies`, `contraindications`, `notes`) say about who sees
+ * What a patient's medical details (`allergies`, `has_no_known_allergies`, `contraindications`, `notes`) say about who sees
  * them (launch D83 (3)).
  */
 const PATIENT_MEDICAL_DETAIL_NOTE =
@@ -481,6 +481,11 @@ export const patientsRecordSchema = {
       nullable: true,
       description: PATIENT_MEDICAL_DETAIL_NOTE,
     },
+    has_no_known_allergies: {
+      type: 'boolean',
+      nullable: true,
+      description: `Somebody asked, and the patient has no known allergy — never true beside one; false with an empty list = not asked yet (PF11). ${PATIENT_MEDICAL_DETAIL_NOTE}`,
+    },
     contraindications: {
       type: 'array',
       maxItems: 30,
@@ -509,6 +514,7 @@ export const patientsRecordExample = {
   has_data_consent: true,
   has_photo_consent: true,
   allergies: ['Penicillin'],
+  has_no_known_allergies: false,
   contraindications: [],
   created_at: '2026-10-08T10:30:00.000Z',
   updated_at: '2026-10-08T10:30:00.000Z',

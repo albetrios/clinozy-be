@@ -10,7 +10,7 @@ import type { ContactsService } from '@/domains/app/sub-domains/contacts/contact
 import { leads } from '@/domains/app/sub-domains/leads/leads.schema.js';
 import { memberReference } from '@/domains/app/app-member-reference.js';
 import type { PatientsRepository } from './patients.repository.js';
-import { patientsRules } from './patients.rules.js';
+import { assertPatientAllergies, patientsRules } from './patients.rules.js';
 import { serializePatient } from './patients.serializer.js';
 import type { PatientExportRow, PatientOutput } from './patients.types.js';
 import {
@@ -30,8 +30,8 @@ import {
  *   `contact` writes the contact through the {@link ContactsService} (its rules — numbers,
  *   household) and the file in the same transaction (P1). The export joins each file's contact name
  *   and primary number in (7.A.6). Not branch-scoped (P6).
- * - **Failure modes:** `NotFoundError('Patient')`; `ValidationError` for a bad body or query, or a
- *   reference that is no live record here; `ConflictError` `contact_is_patient` (P1),
+ * - **Failure modes:** `NotFoundError('Patient')`; `ValidationError` for a bad body or query, a
+ *   reference that is no live record here, or none known beside an allergy (PF11); `ConflictError` `contact_is_patient` (P1),
  *   `contact_phone_exists` (an inline contact's number, CT3), a stale save or a restore of a live
  *   file.
  */
@@ -62,6 +62,7 @@ export class PatientsService extends BaseRecordService<PatientOutput> {
           reason: 'contact_is_patient',
         },
       },
+      checkValues: assertPatientAllergies,
       ...patientsRules,
     });
   }

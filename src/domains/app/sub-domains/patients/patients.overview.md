@@ -70,8 +70,11 @@ care, in the nested sub-domains below. **The person lives on the contact** (P1, 
   prescriptions, photos, reports, check-ins and the treatment plan are kept for good once deleted —
   `APP_RECORD_KEPT_TABLES`, out of the purge like the file itself; the clinic's
   `deleted_record_purge_days` does not apply to them.
-- **Medical details unless clinical (launch D83 (3)):** a file's `allergies`, `contraindications`
-  and `notes` are `null` on every answer (the list, the file, the create / change / restore
+- **No known allergies (PF11):** an empty `allergies` says nobody asked; `has_no_known_allergies` says
+  somebody did and there is none. The two never stand together: an allergy written clears it, `true`
+  beside an allergy (sent or stored) is a 400 on it, and `chk_patients_has_no_known_allergies` backs it up.
+- **Medical details unless clinical (launch D83 (3)):** a file's `allergies`, `has_no_known_allergies`,
+  `contraindications` and `notes` are `null` on every answer (the list, the file, the create / change / restore
   answers; the export's cells blank) unless the caller holds `patient:clinical_record:read`,
   `patient:update` or `patient_prescription:read` — the controller's `hiddenFields` (any of the
   codes), the mechanism the offerings' `min_price` uses. The Accountant and Marketing see the name

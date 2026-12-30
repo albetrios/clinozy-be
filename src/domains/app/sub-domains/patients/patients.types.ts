@@ -6,7 +6,7 @@
  * - **Notes:** the person lives on the contact — only `contact_id` here, no embedded contact (P3; a
  *   list reads names with `GET /contacts?ids=…`); `conversion` = took a treatment (P4); `lead_id`
  *   is the lead the check-in that opened the file came from (P10), read-only; the medical details
- *   (`allergies`, `contraindications`, `notes`) are null to a caller without
+ *   (`allergies`, `has_no_known_allergies`, `contraindications`, `notes`) are null to a caller without
  *   `patient:clinical_record:read`, `patient:update` or `patient_prescription:read` (launch D83 (3)).
  */
 export interface PatientOutput {
@@ -28,6 +28,11 @@ export interface PatientOutput {
   has_photo_consent: boolean;
   /** A medical detail — null to a caller who may not see them (launch D83 (3)) */
   allergies: string[] | null;
+  /**
+   * Somebody asked, and the patient has no known allergy (PF11) — never true beside one; `false` with
+   * an empty list = not asked yet. Null where `allergies` is
+   */
+  has_no_known_allergies: boolean | null;
   /** A medical detail — null to a caller who may not see them (launch D83 (3)) */
   contraindications: string[] | null;
   created_at: string;

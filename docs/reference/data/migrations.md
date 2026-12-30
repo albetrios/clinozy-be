@@ -173,13 +173,20 @@ One more protects against the release before fix-bill-save-and-contact-form (tes
 | ---------------- | ----- | --------- |
 | `trg_patient_offerings_keep_sold_for_previous_release` | that release's delete of an unused package whose bill line stays with the same item (its bug 12); a cascade, a removed line and a line changed to another item still delete it | `20261229092220_restore_packages_erased_by_a_category_change` |
 
+One more protects against the release before fix-patient-file-edge-cases (test:
+`patient-allergies.integration.test.ts`):
+
+| Trigger (`app.`) | Clears | Migration |
+| ---------------- | ------ | --------- |
+| `trg_patients_no_known_allergies_for_previous_release` | `has_no_known_allergies` when that release, which writes `allergies` alone, puts an allergy on a file marked "no known allergies" (`chk_patients_has_no_known_allergies`) | `20261230045352_patients_has_no_known_allergies` |
+
 Tests: `src/domains/app/__tests__/integration/app-previous-release-writes.integration.test.ts` (each
 v9.4.1 write, replayed) and `app-upload-binding.integration.test.ts` (binding on the old write, and the
 backfill). **Contract (follow-up):** once the new release is live and a rollback to v9.4.1 is ruled out,
 one migration drops the nine triggers and the five `app.fn_*_for_previous_release()` functions above, and the
 previous-release suite goes with it. The two v9.7.2 triggers go, with
 `MedicinesRepository.markCostsWithGst`, only once a rollback to v9.7.2 is ruled out; the package
-guard goes, with its function, once a rollback to the release before it is.
+guard and the allergy trigger go, each with its function, once a rollback to the release before it is.
 
 ### Long-held locks in the release after v9.4.1
 

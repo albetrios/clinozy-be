@@ -168,6 +168,28 @@ async function assertNoPatientFile(contactId: number): Promise<void> {
   }).withReason('contact_is_patient');
 }
 
+/** Whether the values hold at least one allergy. */
+const holdsAllergy = (values: Record<string, unknown>) =>
+  Array.isArray(values.allergies) && values.allergies.length > 0;
+
+/** PF11: an allergy written without saying "none known" ends an earlier "none known". */
+function clearNoKnownAllergies(values: Record<string, unknown>): void {
+  if (holdsAllergy(values)) values.has_no_known_allergies ??= false;
+}
+
+/**
+ * PF11: "no known allergies" never stands beside an allergy — the two sent together, or it alone
+ * over a file that holds one — else a 400 on `has_no_known_allergies`.
+ */
+export function assertPatientAllergies(values: Record<string, unknown>): void {
+  if (values.has_no_known_allergies === true && holdsAllergy(values)) {
+    throw fieldValidationError({
+      field: 'has_no_known_allergies',
+      messageKey: 'errors:validation.noKnownAllergiesBesideAllergy',
+    });
+  }
+}
+
 /**
  * The patients rules (launch ROUTE #133, routes-final 7.A): one live file per contact and the
  * usual doctor on the contact's team.
@@ -177,6 +199,8 @@ async function assertNoPatientFile(contactId: number): Promise<void> {
  *   partial unique index backs it up), naming the one it has; a restore also needs the contact
  *   live. A file opened or brought back takes what the person bought on their deleted files, so
  *   paid sessions are never lost; one brought back opens the call-backs its delete closed. After a create, update or restore the usual doctor handles the contact (7.10, CT11).
+ *   An allergy written clears `has_no_known_allergies` (PF11); every save locks the file first, so of
+ *   two at once the second sees the first's.
  *   Nothing is decorated: the file carries `contact_id` only (P3) and the visit dates are the
  *   contact's (PC7).
  * - **Failure modes:** `ConflictError` `contact_is_patient`, `record_restore_conflict` (the contact
@@ -185,7 +209,9 @@ async function assertNoPatientFile(contactId: number): Promise<void> {
 export const patientsRules: BaseRecordRules = {
   prepareCreate: async (values) => {
     await assertNoPatientFile(values.contact_id as number);
+    clearNoKnownAllergies(values);
   },
+  prepareUpdate: clearNoKnownAllergies,
   prepareRestore: async (deleted) => {
     const contact = await contactsRepository.findById(deleted.contact_id as number);
     if (!contact) {
