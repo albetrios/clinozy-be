@@ -41,11 +41,11 @@ export function serializePatientCheckIn({
 
 /** Shapes a created check-in: as read, with the asked offerings the plan already held (TR10). */
 export function serializeCreatedPatientCheckIn({
-  checkIn,
-  heldOfferingIds,
+  created,
+  held,
 }: {
-  checkIn: PatientCheckInOutput;
-  heldOfferingIds: string[];
+  created: PatientCheckInOutput;
+  held: string[];
 }): PatientCheckInCreateOutput {
-  return { ...checkIn, held_offering_ids: heldOfferingIds };
+  return { ...created, held_offering_ids: held };
 }

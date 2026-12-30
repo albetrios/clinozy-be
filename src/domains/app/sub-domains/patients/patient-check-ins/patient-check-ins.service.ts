@@ -95,7 +95,7 @@ export class PatientCheckInsService extends BaseRecordService<PatientCheckInOutp
         visibility,
         createName,
       });
-      return serializeCreatedPatientCheckIn({ checkIn: created, heldOfferingIds: [] });
+      return serializeCreatedPatientCheckIn({ created, held: [] });
     }
     return withAppDatabaseContext({
       scope,
@@ -129,7 +129,7 @@ export class PatientCheckInsService extends BaseRecordService<PatientCheckInOutp
           createName,
         });
         const row = await this.checkInsRepository.findByPublicId(created.id, organizationId);
-        if (!row) return serializeCreatedPatientCheckIn({ checkIn: created, heldOfferingIds: [] });
+        if (!row) return serializeCreatedPatientCheckIn({ created, held: [] });
         const userId = await this.userId(actingUserPublicId);
         const held = await this.checkInsRepository.planNextOfferings({
           organizationId,
@@ -141,16 +141,14 @@ export class PatientCheckInsService extends BaseRecordService<PatientCheckInOutp
           userId,
         });
         return serializeCreatedPatientCheckIn({
-          checkIn: await this.get({
+          created: await this.get({
             scope,
             publicId: created.id,
             actingUserPublicId,
             visibility,
             parentPublicId,
           }),
-          heldOfferingIds: nextOfferingIds.filter((publicId) =>
-            held.has(offeringIds.get(publicId)!),
-          ),
+          held: nextOfferingIds.filter((publicId) => held.has(offeringIds.get(publicId)!)),
         });
       },
     });
