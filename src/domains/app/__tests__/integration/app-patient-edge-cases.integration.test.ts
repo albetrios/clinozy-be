@@ -23,6 +23,8 @@ const COMPLAINT = 'HIV positive, dark spots on cheek';
 describe('App — patient edge cases (fix-lane-four-edge-cases)', () => {
   const S = String(Date.now());
   const digits = `8${S.slice(-7)}`;
+  const PLANNED = '.data.next_offering_ids | join("|")';
+  const HELD = '.data.held_offering_ids | join("|")';
   const SESSIONS = '[.data[] | .sessions_left] | sort | map(tostring) | join(",")';
 
   let app: FastifyInstance;
@@ -104,6 +106,22 @@ describe('App — patient edge cases (fix-lane-four-edge-cases)', () => {
     await flow.expect(200, 'the sessions', 'GET', `/app/patients/${file}/treatments?limit=50`);
     return flow.last(
       '[.data[] | select(.status == "done") | .session_number] | sort | map(tostring) | join(",")',
+    );
+  }
+
+  async function checkIn(file: string, nextOfferings?: string[]): Promise<void> {
+    await flow.expect(200, 'a check-in', 'POST', `/app/patients/${file}/check-ins`, {
+      feel: 'better',
+      score: 8,
+      ...(nextOfferings ? { next_offering_ids: nextOfferings } : {}),
+    });
+  }
+
+  /** The statuses of an offering's lines in the plan. */
+  async function linesOf(file: string, service: string): Promise<string> {
+    await flow.expect(200, 'the plan', 'GET', `/app/patients/${file}/offering-suggestions`);
+    return flow.last(
+      `[.data[] | select(.offering_id == "${service}") | .status] | sort | join(",")`,
     );
   }
 
@@ -343,6 +361,143 @@ describe('App — patient edge cases (fix-lane-four-edge-cases)', () => {
     });
     await flow.expect(409, 'more of the billed one', 'PATCH', `${plan}/${line}`, { quantity: 2 });
     flow.expectValue('refused by name', '.error.reason', 'suggestion_exists');
+  });
+
+  it('bug 65: a check-in plans a treatment again once its line is billed in full, and names what the plan held', async () => {
+    flow.as('owner');
+    const { contact, file } = await person('Paid');
+    const peel = await offering('Paid peel');
+    const facial = await offering('Planned facial');
+    const declined = await offering('Declined laser');
+    const plan = `/app/patients/${file}/offering-suggestions`;
+    for (const service of [peel, facial]) {
+      await flow.expect(200, 'a line', 'POST', plan, { offering_id: service });
+    }
+    await flow.expect(200, 'a declined line', 'POST', plan, {
+      offering_id: declined,
+      status: 'declined',
+    });
+    await bill(contact, { offering_id: peel });
+
+    await checkIn(file, [peel, facial, declined]);
+    flow.expectValue('planned: billed in full, declined', PLANNED, `${peel}|${declined}`);
+    flow.expectValue('held: still planned', HELD, facial);
+    const saved = flow.last('.data.id');
+    expect(await linesOf(file, peel)).toBe('accepted,planned');
+    expect(await linesOf(file, facial)).toBe('planned');
+
+    await flow.expect(200, 'read later', 'GET', `/app/patients/${file}/check-ins/${saved}`);
+    flow.expectValue(
+      'only the create says what was held',
+      '.data | has("held_offering_ids")',
+      false,
+    );
+
+    // All of them held: the check-in is saved all the same
+    await checkIn(file, [peel, facial]);
+    flow.expectValue('nothing planned', PLANNED, '');
+    flow.expectValue('both held, as asked', HELD, `${peel}|${facial}`);
+    await checkIn(file);
+    flow.expectValue('none asked, none held', '.data.held_offering_ids | tostring', '[]');
+  });
+
+  it('bug 65: a line billed in part, or whose bill was deleted, holds on the plan page and in a check-in', async () => {
+    flow.as('owner');
+    const { contact, file } = await person('Part');
+    const peel = await offering('Part peel');
+    const plan = `/app/patients/${file}/offering-suggestions`;
+    /** The plan page's own answer, then the check-in's: both must say the same. */
+    const isHeld = async (label: string): Promise<void> => {
+      await flow.expect(409, `${label}: the plan page`, 'POST', plan, { offering_id: peel });
+      await checkIn(file, [peel]);
+      flow.expectValue(`${label}: held`, HELD, peel);
+      flow.expectValue(`${label}: not planned`, PLANNED, '');
+    };
+    await flow.expect(200, 'two of them', 'POST', plan, { offering_id: peel, quantity: 2 });
+    await bill(contact, { offering_id: peel });
+    await isHeld('one of two billed');
+
+    const second = await bill(contact, { offering_id: peel });
+    await flow.expect(
+      204,
+      'the second bill goes',
+      'DELETE',
+      `/app/invoices/${second}?reason=mistake`,
+    );
+    await isHeld('its bill deleted');
+    expect(await linesOf(file, peel)).toBe('accepted');
+
+    await flow.expect(200, 'the bill is back', 'POST', `/app/invoices/${second}/restore`);
+    await checkIn(file, [peel]);
+    flow.expectValue('billed in full: planned again', PLANNED, peel);
+  });
+
+  it('bug 65: two check-ins at the same moment plan a billed treatment once', async () => {
+    flow.as('owner');
+    const { contact, file } = await person('Together');
+    const peel = await offering('Together peel');
+    await flow.expect(200, 'a line', 'POST', `/app/patients/${file}/offering-suggestions`, {
+      offering_id: peel,
+    });
+    await bill(contact, { offering_id: peel });
+    const answers = await Promise.all(
+      [7, 8].map((score) =>
+        flow.call('POST', `/app/patients/${file}/check-ins`, {
+          feel: 'better',
+          score,
+          next_offering_ids: [peel],
+        }),
+      ),
+    );
+    expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+    const said = answers.map((answer) => {
+      const { data } = answer.body as unknown as {
+        data: { next_offering_ids: string[]; held_offering_ids: string[] };
+      };
+      return `${data.next_offering_ids.length} planned, ${data.held_offering_ids.length} held`;
+    });
+    expect(said.sort()).toEqual(['0 planned, 1 held', '1 planned, 0 held']);
+    expect(await linesOf(file, peel)).toBe('accepted,planned');
+  });
+
+  it('bug 65: the same check-in sent again answers the same body and plans nothing more', async () => {
+    flow.as('owner');
+    const { file } = await person('Again');
+    const peel = await offering('Again peel');
+    const facial = await offering('Again facial');
+    await flow.expect(200, 'a line', 'POST', `/app/patients/${file}/offering-suggestions`, {
+      offering_id: facial,
+    });
+    const send = () =>
+      flow.call(
+        'POST',
+        `/app/patients/${file}/check-ins`,
+        { feel: 'better', score: 8, next_offering_ids: [peel, facial] },
+        { idempotencyKey: `again-${S}` },
+      );
+    const first = await send();
+    flow.expectValue('one planned', PLANNED, peel);
+    flow.expectValue('one held', HELD, facial);
+    const second = await send();
+    expect(second.status).toBe(200);
+    expect((second.body as { data: unknown }).data).toEqual((first.body as { data: unknown }).data);
+    expect(await linesOf(file, peel)).toBe('planned');
+    await flow.expect(200, 'the check-ins', 'GET', `/app/patients/${file}/check-ins`);
+    flow.expectValue('one check-in', '.data | length', 1);
+  });
+
+  it('bug 65: a line billed in full comes back from a delete beside a newer one', async () => {
+    flow.as('owner');
+    const { contact, file } = await person('Restore');
+    const peel = await offering('Restore peel');
+    const plan = `/app/patients/${file}/offering-suggestions`;
+    await flow.expect(200, 'a line', 'POST', plan, { offering_id: peel });
+    const line = flow.last('.data.id');
+    await bill(contact, { offering_id: peel });
+    await flow.expect(204, 'deleted', 'DELETE', `${plan}/${line}?reason=mistake`);
+    await flow.expect(200, 'a newer line', 'POST', plan, { offering_id: peel });
+    await flow.expect(200, 'the billed one is back', 'POST', `${plan}/${line}/restore`);
+    expect(await linesOf(file, peel)).toBe('accepted,planned');
   });
 
   it('A-12 – A-15: what a person bought follows them to their next file', async () => {

@@ -3,10 +3,8 @@ import { getRequestDatabase } from '@/infrastructure/database/contexts/database-
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { BaseRecordRepository } from '@/domains/app/base-record.repository.js';
 import { offerings } from '@/domains/app/sub-domains/offerings/offerings.schema.js';
-import {
-  PATIENT_OFFERING_SUGGESTION_HELD_STATUS_VALUES,
-  PATIENT_OFFERING_SUGGESTION_STATUS,
-} from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.constants.js';
+import { PATIENT_OFFERING_SUGGESTION_STATUS } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.constants.js';
+import { PatientOfferingSuggestionsRepository } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.repository.js';
 import { patient_offering_suggestions } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.schema.js';
 import { patient_feedback_actions } from '@/domains/app/sub-domains/patients/patient-feedback-actions/patient-feedback-actions.schema.js';
 import {
@@ -17,6 +15,7 @@ import { PatientsRepository } from '@/domains/app/sub-domains/patients/patients.
 import { patient_check_ins } from './patient-check-ins.schema.js';
 
 const patientsRepository = new PatientsRepository();
+const suggestionsRepository = new PatientOfferingSuggestionsRepository();
 
 /** A check-in needs a call (TR9): feel `worse` or a low score. */
 const isFlagged = sql`(${patient_check_ins.feel} = ${PATIENT_CHECK_IN_FEEL.WORSE} or ${patient_check_ins.score} <= ${PATIENT_CHECK_IN_ACTION_SCORE_MAX})`;
@@ -127,7 +126,8 @@ export class PatientCheckInsRepository extends BaseRecordRepository {
   /**
    * TR10: plans a check-in's next offerings — one `planned` suggestion each, linked by
    * `patient_check_in_id`, without a `reason`, the caller's membership suggesting it; an offering the patient's plan already holds
-   * (planned, next time or accepted) is skipped, not duplicated — also one added at the same moment.
+   * (the plan page's own rule, PK9) is skipped, not duplicated — also one added at the same moment —
+   * and answered.
    */
   async planNextOfferings(options: {
     organizationId: number;
@@ -137,26 +137,12 @@ export class PatientCheckInsRepository extends BaseRecordRepository {
     offeringIds: readonly number[];
     suggestedByMembershipId: number | null;
     userId: number | null;
-  }): Promise<void> {
-    if (options.offeringIds.length === 0) return;
+  }): Promise<Set<number>> {
+    if (options.offeringIds.length === 0) return new Set();
     await patientsRepository.holdPlan(options.patientId);
-    const database = getRequestDatabase();
-    const held = await database
-      .select({ offering_id: patient_offering_suggestions.offering_id })
-      .from(patient_offering_suggestions)
-      .where(
-        and(
-          eq(patient_offering_suggestions.patient_id, options.patientId),
-          inArray(patient_offering_suggestions.offering_id, [...options.offeringIds]),
-          inArray(patient_offering_suggestions.status, [
-            ...PATIENT_OFFERING_SUGGESTION_HELD_STATUS_VALUES,
-          ]),
-          isNull(patient_offering_suggestions.deleted_at),
-        ),
-      );
-    const skip = new Set(held.map((row) => row.offering_id));
+    const held = await suggestionsRepository.findHeldOfferingIds(options);
     const rows = options.offeringIds
-      .filter((offeringId) => !skip.has(offeringId))
+      .filter((offeringId) => !held.has(offeringId))
       .map((offeringId) => ({
         public_id: generatePublicId('patientOfferingSuggestion'),
         organization_id: options.organizationId,
@@ -169,7 +155,10 @@ export class PatientCheckInsRepository extends BaseRecordRepository {
         created_by_user_id: options.userId,
         updated_by_user_id: options.userId,
       }));
-    if (rows.length > 0) await database.insert(patient_offering_suggestions).values(rows);
+    if (rows.length > 0) {
+      await getRequestDatabase().insert(patient_offering_suggestions).values(rows);
+    }
+    return held;
   }
 
   /** Each session's latest live check-in (the treatment tab's Feedback column, 7.H.6). */

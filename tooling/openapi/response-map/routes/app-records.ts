@@ -922,7 +922,10 @@ export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
   },
   'POST /api/v1/app/patients/{patient_id}/check-ins': {
     statusCode: 200,
-    schema: wrapSuccess(schemas.patientCheckInsRecordSchema, schemas.patientCheckInsRecordExample),
+    schema: wrapSuccess(
+      schemas.patientCheckInsCreatedSchema,
+      schemas.patientCheckInsCreatedExample,
+    ),
     example: null,
   },
   'GET /api/v1/app/patients/{patient_id}/check-ins/{patient_check_in_id}': {
