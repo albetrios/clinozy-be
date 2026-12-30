@@ -30,7 +30,7 @@ export interface MedicalRepLastVisitRow {
  * reads and writes, plus the latest visit and the brands a page shows.
  *
  * @remarks
- * - **Algorithm:** `q` on the name and phone; sorts `name` (A–Z, the default), `next_visit_on`
+ * - **Algorithm:** every word of `q` in the name or phone (a number typed any way); sorts `name` (A–Z, the default), `next_visit_on`
  *   (none last) and `created_at`; the derived filter `is_visit_overdue` (the next visit before the
  *   organization's today). A visit sets or clears the next visit in one statement (MD18).
  */
@@ -40,6 +40,8 @@ export class MedicalRepsRepository extends BaseRecordRepository {
       table: medical_reps,
       entity: 'medicalRep',
       searchColumns: ['name', 'phone'],
+      searchEveryWord: true,
+      searchReadsTypedNumbers: true,
       sortColumns: { created_at: 'created_at', name: 'text' },
       sortKeys: {
         next_visit_on: {

@@ -33,3 +33,8 @@ A stock check: what was counted for each item and the `adjust` movements for wha
 - **Never changed or deleted (S9):** it moved stock; a wrong one is followed by another count or a
   revert.
 - **The system quantity is the server's** — each item's balance when the count is saved.
+- **Counted against what was seen:** a line's `expected_quantity_version` is the item's `quantity_version`
+  while counting; stock that moved since — back to the same figure included — is a `409 stock_changed` naming the items, and nothing is saved —
+  nobody can tell whether what moved in between came before or after the counting. The balances are
+  locked in id order, like a purchase's receipts, so writes at the same moment wait for each other. A deleted item is a 400
+  with its name.

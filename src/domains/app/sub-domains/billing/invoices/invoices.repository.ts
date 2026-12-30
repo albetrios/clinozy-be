@@ -90,7 +90,7 @@ export interface InvoiceItemWriteRow {
  *
  * @remarks
  * - **Algorithm:** `q` on the statutory number (`2026-27/0412`), the billed contact (their names
- *   and numbers, D81) or the sequence (`#1042`); sorts
+ *   and numbers, a number typed any way, D81) or the sequence (`#1042`); sorts
  *   `invoice_date` (newest first), `created_at`, `due_amount`; the derived `patient_id` filter (the
  *   patient file's contact, B3). The lines are written by the invoice's save (B12) — kept by id,
  *   renumbered under the deferrable `(invoice_id, line_number)` constraint.
@@ -102,6 +102,7 @@ export class InvoicesRepository extends BaseRecordRepository {
       entity: 'invoice',
       searchColumns: ['invoice_number'],
       searchExpressions: [contactSearchSql(invoices.contact_id)],
+      searchReadsTypedNumbers: true,
       numberColumn: 'invoice_sequence',
       sortColumns: { created_at: 'created_at', invoice_date: 'text' },
       sortKeys: {

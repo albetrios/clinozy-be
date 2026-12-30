@@ -128,7 +128,7 @@ export interface MedicalSaleReturnItemRow {
  * `app.medical_sale_return_items`) — launch ROUTE #153, routes-final 11.H.
  *
  * @remarks
- * - **Algorithm:** `q` on the number (`S-983`), the buyer's names and numbers and the medicines'
+ * - **Algorithm:** `q` on the number (`S-983`), the buyer's names and numbers (typed any way) and the medicines'
  *   names; sorts `sold_at` (newest first, the default), `sale_number`, `total` and `contact_name`
  *   (the buyer's first then last name, MD27); derived filters
  *   `status` (several — voided, returned, paid, unpaid) and `medicine_id`. A page reads each
@@ -145,6 +145,7 @@ export class MedicalSalesRepository extends BaseRecordRepository {
         sql`(select ${contacts.search_text} from ${contacts} where ${contacts.id} = ${medical_sales.contact_id})`,
         sql`(select string_agg(${invoice_items.name}, ' ') from ${invoice_items} where ${invoice_items.invoice_id} = ${medical_sales.invoice_id})`,
       ],
+      searchReadsTypedNumbers: true,
       numberColumn: 'sale_number',
       sortColumns: { created_at: 'created_at' },
       sortKeys: {

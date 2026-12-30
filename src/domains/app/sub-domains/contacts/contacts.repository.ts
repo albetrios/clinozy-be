@@ -11,8 +11,8 @@ import {
   buildContainsLikePattern,
   buildSearchCondition,
   escapeLikeTerm,
-  searchWords,
 } from '@/shared/utils/http/list-query.util.js';
+import { searchWords, typedSearchText } from '@/shared/utils/text/typed-search.util.js';
 import { contacts, contact_phones } from './contacts.schema.js';
 import type { ContactAgeRange, ContactLinkedSearch } from './contacts.validator.js';
 import type { ContactSummaryRow } from './contacts.types.js';
@@ -51,7 +51,7 @@ const lastNameKey = sql`coalesce(${contacts.last_name}, '')`;
  */
 function matchRank(_organizationId: number, query: BaseRecordListQuery): SQL {
   if (!query.q) return sql`0`;
-  const term = query.q.toLowerCase();
+  const term = typedSearchText(query.q).toLowerCase();
   const prefix = `${escapeLikeTerm(term)}%`;
   const firstWordPrefix = `${escapeLikeTerm(searchWords(term)[0] ?? term)}%`;
   const name = sql`lower(${contacts.first_name} || ' ' || ${lastNameKey})`;
@@ -133,7 +133,7 @@ export function contactLinkedAgeCondition(options: {
 /**
  * The condition of a list about a contact for its `q` (leads L7, appointments 6.8 —
  * `readContactLinkedSearch`): the contact's trigram-indexed search text holding every word of it
- * (NS5), or its contact number (an `IN` over the organization's contacts), or the record's own
+ * (NS5; a typed number by its digits, NS6), or its contact number (an `IN` over the organization's contacts), or the record's own
  * number — any of them; `false` when the search reads as none.
  */
 export function contactLinkedSearchCondition(options: {
@@ -150,6 +150,7 @@ export function contactLinkedSearchCondition(options: {
     columns: [contacts.search_text],
     q: search.text,
     everyWord: true,
+    readsTypedNumbers: true,
   });
   if (text !== undefined) {
     conditions.push(
@@ -191,6 +192,7 @@ export class ContactsRepository extends BaseRecordRepository {
       entity: 'contact',
       searchColumns: ['search_text'],
       searchEveryWord: true,
+      searchReadsTypedNumbers: true,
       numberColumn: 'contact_number',
       sortColumns: { created_at: 'created_at' },
       sortKeys: {

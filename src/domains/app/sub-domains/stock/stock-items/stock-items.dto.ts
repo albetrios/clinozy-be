@@ -19,6 +19,9 @@ import {
 /** A stock quantity — 0 or more, up to three decimals (S4). */
 export const stockQuantitySchema = z.number().min(0).max(STOCK_QUANTITY_MAX).multipleOf(0.001);
 
+/** The `quantity_version` a count was typed against. */
+export const quantityVersionSchema = z.number().int().min(0);
+
 /** A stock quantity above 0. */
 export const positiveStockQuantitySchema = stockQuantitySchema.refine((value) => value > 0, {
   message: 'errors:validation.moreThanZero',
@@ -67,8 +70,10 @@ export const CreateStockItemDto = z
 
 /**
  * Body of `PATCH /app/stock-items/{stock_item_id}` (9.A.8 #5) — any field of the create but
- * `opening_quantity` (the quantity moves only with a movement, S5; null clears an optional one);
- * `expected_updated_at` refuses a stale save (D43).
+ * `opening_quantity` (null clears an optional one); `counted_quantity` — what the shelf holds, written
+ * as an `adjust` movement in the same save (the quantity moves only with a movement, S5) — with
+ * `expected_quantity_version`, the item's version while counting — both or neither, for a count sent
+ * again without it could undo what a colleague used since; `expected_updated_at` refuses a stale save (D43).
  */
 export const UpdateStockItemDto = z
   .object({
@@ -81,12 +86,22 @@ export const UpdateStockItemDto = z
     max_quantity: stockItemFields.max_quantity.optional(),
     usage_per_week: stockItemFields.usage_per_week.optional(),
     stock_vendor_id: stockItemFields.stock_vendor_id.optional(),
+    counted_quantity: stockQuantitySchema.optional(),
+    expected_quantity_version: quantityVersionSchema.optional(),
     expected_updated_at: expectedUpdatedAtSchema,
   })
   .strict()
   .refine((value) => Object.keys(value).some((key) => key !== 'expected_updated_at'), {
     message: 'errors:validation.sendAtLeastOneField',
-  });
+  })
+  .refine(
+    (value) =>
+      (value.counted_quantity === undefined) === (value.expected_quantity_version === undefined),
+    {
+      path: ['expected_quantity_version'],
+      message: 'errors:validation.countedQuantityWithVersion',
+    },
+  );
 
 /**
  * Query of the Items tab and its export (9.A.8 #1, #2): `q` (name, `#167`), `category` and

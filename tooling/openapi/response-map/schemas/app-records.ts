@@ -3014,6 +3014,10 @@ export const stockItemsRecordSchema = {
     size_per_unit: { type: 'number', nullable: true, description: '1 tube = 30 g' },
     measure_unit: { type: 'string', enum: ['ml', 'g', 'pcs', 'units'], nullable: true },
     quantity: { type: 'number', description: 'The balance — moved only by movements (S5)' },
+    quantity_version: {
+      type: 'integer',
+      description: 'Goes up with every movement — a count sends back the one it was typed against',
+    },
     min_quantity: { type: 'number' },
     max_quantity: { type: 'number' },
     usage_per_week: { type: 'number' },
@@ -3036,6 +3040,7 @@ export const stockItemsRecordExample = {
   size_per_unit: 30,
   measure_unit: 'ml',
   quantity: 3.5,
+  quantity_version: 12,
   min_quantity: 2,
   max_quantity: 6,
   usage_per_week: 1.5,
@@ -3169,6 +3174,11 @@ export const stockPurchasesRecordSchema = {
     id: { type: 'string', example: 'spur_k7x9m2pqr4w8n1v3a1b2c' },
     stock_purchase_number: { type: 'integer', description: '#16' },
     stock_vendor_id: { type: 'string' },
+    stock_vendor_name: {
+      type: 'string',
+      nullable: true,
+      description: 'As the vendor is called now, a deleted one too',
+    },
     bill_number: { type: 'string', nullable: true },
     purchase_date: { type: 'string', format: 'date' },
     items: {
@@ -3178,6 +3188,10 @@ export const stockPurchasesRecordSchema = {
         properties: {
           line_number: { type: 'integer' },
           stock_item_id: { type: 'string' },
+          stock_item_name: {
+            type: 'string',
+            description: 'As the item is called now, a deleted one too',
+          },
           quantity: { type: 'number' },
           rate: { type: 'number' },
           amount: { type: 'number' },
@@ -3199,12 +3213,14 @@ export const stockPurchasesRecordExample = {
   id: 'spur_k7x9m2pqr4w8n1v3a1b2c',
   stock_purchase_number: 16,
   stock_vendor_id: 'svnd_k7x9m2pqr4w8n1v3a1b2c',
+  stock_vendor_name: 'Shree Surgicals',
   bill_number: 'SS-2041',
   purchase_date: '2026-10-08',
   items: [
     {
       line_number: 1,
       stock_item_id: 'sitm_k7x9m2pqr4w8n1v3a1b2c',
+      stock_item_name: 'Eye pads',
       quantity: 4,
       rate: 450,
       amount: 1800,

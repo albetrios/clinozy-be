@@ -54,3 +54,6 @@ ROUTE #186–#187). The store's Payments tab moved to [`medical-payments/`](../m
   medicine's when the batch has none) over the medicine's `units_per_pack`, rounded down to the
   paisa; the line snapshots the pack label (`pack_size`) and `hsn_code`. The sale's cost is the
   batch's purchase rate per unit.
+- **Search:** `q` on the Sales tab and on the dues is the sale number, or one phrase of the buyer's
+  search text or of the medicines' names; a mobile typed any way matches by its digits, and a
+  handle with or without its `@`.

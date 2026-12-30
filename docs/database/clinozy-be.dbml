@@ -1545,6 +1545,7 @@ Table app.stock_items {
   organization_id bigint [not null]
   public_id varchar(28) [not null]
   quantity numeric(18, 9) [not null]
+  quantity_version int [not null]
   size_per_unit numeric(12, 3)
   stock_item_number int [not null]
   stock_vendor_id bigint

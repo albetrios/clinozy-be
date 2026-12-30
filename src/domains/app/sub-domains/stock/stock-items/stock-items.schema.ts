@@ -34,7 +34,8 @@ import {
  * @remarks
  * - **Notes:** quantities are exact decimals (S4), the balance to nine places so an amount in the
  *   item's measure reads back whole; `quantity` is the balance, moved only with a
- *   movement in the same transaction by one guarded update (S5) — never below 0. The size and its
+ *   movement in the same transaction by one guarded update (S5) — never below 0 — and a
+ *   trigger counts `quantity_version` up with every change of it. The size and its
  *   measure come both or neither, the maximum is never under the minimum, the name is unique among
  *   live items in any case; `last_rate` follows the latest purchase line (S10). "#167" from the
  *   record counter. RLS on the organization GUC with the retention-cleanup arm for the purge; no
@@ -59,6 +60,8 @@ export const stock_items = appSchema
       measure_unit: varchar('measure_unit', { length: 5 }),
       // The balance — moved only with a movement (S5)
       quantity: numeric('quantity', STOCK_BALANCE_COLUMN).notNull().default('0'),
+      // How many times the balance was moved, counted by a trigger — what a count is saved against (bug 51)
+      quantity_version: integer('quantity_version').notNull().default(0),
       min_quantity: numeric('min_quantity', { precision: 12, scale: 3 })
         .notNull()
         .default(String(STOCK_ITEM_DEFAULT_MIN_QUANTITY)),
@@ -146,6 +149,7 @@ export const stock_items = appSchema
       check('chk_stock_items_max_quantity', sql`${table.max_quantity} >= ${table.min_quantity}`),
       check('chk_stock_items_usage_per_week', sql`${table.usage_per_week} >= 0`),
       check('chk_stock_items_last_rate', sql`${table.last_rate} >= 0`),
+      check('chk_stock_items_quantity_version', sql`${table.quantity_version} >= 0`),
       check('chk_stock_items_updated', sql`${table.updated_at} >= ${table.created_at}`),
       check(
         'chk_stock_items_delete_reason',

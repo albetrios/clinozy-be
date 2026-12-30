@@ -30,6 +30,12 @@ import {
   type ParsedListCursor,
   parseListCursor,
 } from './pagination.util.js';
+import {
+  type SearchTerm,
+  searchWords,
+  typedPhraseTerms,
+  typedWordTerms,
+} from '@/shared/utils/text/typed-search.util.js';
 import { trimmedString } from '@/shared/utils/validation/validation.util.js';
 
 /** Max length of a `q` search term (defensive; the `ILIKE` is escaped regardless). */
@@ -71,22 +77,35 @@ export function buildContainsLikePattern(term: string): string {
   return `%${escapeLikeTerm(term)}%`;
 }
 
-/** The words of a search, split on whitespace, empty ones dropped. */
-export function searchWords(q: string): string[] {
-  return q.split(/\s+/).filter((word) => word !== '');
-}
-
-/** `ILIKE '%term%'` across `columns`, OR-combined. */
+/** Any reading of `term` in any of `columns`: `ILIKE '%text%'`, or all the terms of a reading. */
 function containsInAnyColumn({
   columns,
   term,
 }: {
   columns: readonly (AnyColumn | SQL)[];
-  term: string;
+  term: SearchTerm;
 }): SQL {
-  const pattern = buildContainsLikePattern(term);
-  const conditions = columns.map((column) => ilike(column, pattern));
+  const texts = term.filter((reading) => typeof reading === 'string');
+  const conditions = [
+    ...columns.flatMap((column) =>
+      texts.map((text) => ilike(column, buildContainsLikePattern(text))),
+    ),
+    ...term
+      .filter((reading) => typeof reading !== 'string')
+      .map((terms) => and(...terms.map((part) => containsInAnyColumn({ columns, term: part })))),
+  ];
   return (conditions.length === 1 ? conditions[0] : or(...conditions)) as SQL;
+}
+
+/** The terms of `q`, all of which must match — see {@link buildSearchCondition}. */
+function searchTerms(options: {
+  q: string;
+  everyWord: boolean;
+  readsTypedNumbers: boolean;
+}): SearchTerm[] {
+  const { q, everyWord, readsTypedNumbers } = options;
+  if (readsTypedNumbers) return everyWord ? typedWordTerms(q) : typedPhraseTerms(q);
+  return (everyWord ? searchWords(q) : [q]).map((word): SearchTerm => [word]);
 }
 
 /**
@@ -98,23 +117,28 @@ function containsInAnyColumn({
  * With `everyWord`, each whitespace-separated word of `q` must be in some column, in any order
  * (AND of the per-word ORs) — "iyer meera" finds Meera Iyer. A phrase that matches as a whole still
  * matches, so it only widens the result; a one-word `q` is the same condition either way.
+ * With `readsTypedNumbers`, a phone number typed any way (`+91 98765-43210`, Hindi digits) matches
+ * by its digits or as typed, and a handle's `@` is optional (`typed-search.util.ts`).
  */
 export function buildSearchCondition({
   columns,
   q,
   everyWord = false,
+  readsTypedNumbers = false,
 }: {
   columns: readonly (AnyColumn | SQL)[];
   q: string | undefined;
   /** Match every word of `q` anywhere, instead of `q` as one phrase. */
   everyWord?: boolean;
+  /** Read a typed phone number in `q` as its digits too. */
+  readsTypedNumbers?: boolean;
 }): SQL | undefined {
   if (!q || columns.length === 0) {
     return undefined;
   }
-  const words = everyWord ? searchWords(q) : [q];
-  if (words.length === 0) return undefined;
-  const conditions = words.map((term) => containsInAnyColumn({ columns, term }));
+  const terms = searchTerms({ q, everyWord, readsTypedNumbers });
+  if (terms.length === 0) return undefined;
+  const conditions = terms.map((term) => containsInAnyColumn({ columns, term }));
   return conditions.length === 1 ? conditions[0] : and(...conditions);
 }
 

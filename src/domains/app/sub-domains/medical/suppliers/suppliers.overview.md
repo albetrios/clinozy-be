@@ -42,6 +42,8 @@ their routes under `/suppliers/{supplier_id}/credits` (MD34).
   still due, oldest first, the splits taken mode by mode (`409 more_than_due` over the payable).
 - **Delete only with nothing owed**, no open credit and no order waiting (`409 supplier_has_dues`); an order owed again brings its deleted
   supplier back (`bringBackOwedParty`).
+- **Search:** every word of `q` is in the name or the phone, in any order; a mobile typed any way (spaces, `+91`, a
+  leading `0`, Arabic or Hindi digits) matches by its digits, as in the contact search.
 - **Contact (change-pharmacy-record-fields):** `email` (a valid address, ≤ 120) and `address`
   (≤ 240), each optional; a credit is priced per unit — the batch's pack rate over the medicine's
   `units_per_pack`.

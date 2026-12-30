@@ -214,7 +214,8 @@ export interface PendingCreditSettlements {
  * invoice's paid amount, the edits, the reversals.
  *
  * @remarks
- * - **Algorithm:** `q` on the payee, the billed contact (their names and numbers, D81) or the
+ * - **Algorithm:** `q` on the payee, the billed contact (their names and numbers, a number typed
+ *   any way, D81) or the
  *   number (`PAY-12`); sorts `paid_at` (newest first),
  *   `created_at`, `amount`; derived filters `mode` (has that split), the paid days (the
  *   organization's, inclusive), `patient_id` (the patient file's contact, B3) and `is_settled` (its
@@ -228,6 +229,7 @@ export class PaymentsRepository extends BaseRecordRepository {
       entity: 'payment',
       searchColumns: ['payee_name'],
       searchExpressions: [contactSearchSql(payments.contact_id)],
+      searchReadsTypedNumbers: true,
       numberColumn: 'payment_number',
       sortColumns: { created_at: 'created_at', paid_at: 'created_at' },
       sortKeys: {

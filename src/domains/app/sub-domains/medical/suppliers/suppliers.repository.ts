@@ -40,7 +40,7 @@ export interface SupplierAccountRow {
  * reads and writes, plus each supplier's account.
  *
  * @remarks
- * - **Algorithm:** `q` on the name and phone; sorts `name` (A–Z, the default), `payable` (most
+ * - **Algorithm:** every word of `q` in the name or phone (a number typed any way); sorts `name` (A–Z, the default), `payable` (most
  *   owed first) and `created_at`; the derived filter `has_payable`. The payable is the live
  *   received orders' dues less the open credits (MD10), one correlated sum each.
  */
@@ -50,6 +50,8 @@ export class SuppliersRepository extends BaseRecordRepository {
       table: suppliers,
       entity: 'supplier',
       searchColumns: ['name', 'phone'],
+      searchEveryWord: true,
+      searchReadsTypedNumbers: true,
       sortColumns: { created_at: 'created_at', name: 'text' },
       sortKeys: {
         payable: { keys: [{ value: () => PAYABLE, sqlType: 'numeric' }], defaultOrder: 'desc' },
