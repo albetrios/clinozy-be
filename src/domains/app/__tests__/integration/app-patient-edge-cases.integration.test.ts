@@ -432,6 +432,45 @@ describe('App — patient edge cases (fix-lane-four-edge-cases)', () => {
     flow.expectValue('billed in full: planned again', PLANNED, peel);
   });
 
+  it('bug 65: the first bill deleted after the treatment was planned again leaves both lines, never a third (PF23)', async () => {
+    flow.as('owner');
+    const { contact, file } = await person('Both');
+    const peel = await offering('Both peel');
+    const plan = `/app/patients/${file}/offering-suggestions`;
+    /** The peel's lines not billed in full, sorted. */
+    const openLines = async (): Promise<string> => {
+      await flow.expect(200, 'the plan', 'GET', plan);
+      return flow.last(
+        `[.data[] | select(.offering_id == "${peel}" and (.is_fully_invoiced | not)) | .id] | sort | join(",")`,
+      );
+    };
+    await flow.expect(200, 'a line', 'POST', plan, { offering_id: peel });
+    const first = flow.last('.data.id');
+    const invoice = await bill(contact, {
+      offering_id: peel,
+      patient_offering_suggestion_id: first,
+    });
+    expect(await openLines(), 'billed in full').toBe('');
+
+    await checkIn(file, [peel]);
+    flow.expectValue('planned again', PLANNED, peel);
+    const newer = await openLines();
+    expect(newer).not.toBe('');
+
+    await flow.expect(204, 'the bill goes', 'DELETE', `/app/invoices/${invoice}?reason=mistake`);
+    const both = [first, newer].sort().join(',');
+    expect(await openLines(), 'two open lines').toBe(both);
+
+    await checkIn(file, [peel]);
+    flow.expectValue('another check-in: held', HELD, peel);
+    flow.expectValue('and not planned', PLANNED, '');
+    await flow.expect(409, 'the plan page adds none', 'POST', plan, { offering_id: peel });
+    expect(await openLines(), 'no third').toBe(both);
+
+    await bill(contact, { offering_id: peel, patient_offering_suggestion_id: first });
+    expect(await openLines(), 'the first billed again: the newer is open').toBe(newer);
+  });
+
   it('bug 65: two check-ins at the same moment plan a billed treatment once', async () => {
     flow.as('owner');
     const { contact, file } = await person('Together');

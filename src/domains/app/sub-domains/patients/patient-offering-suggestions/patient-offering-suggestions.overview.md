@@ -41,8 +41,10 @@ ROUTE #135 — routes-final 7.M, PK7–PK10). Table `app.patient_offering_sugges
   the patient (`PatientsRepository.holdPlan`), so two adds at the same moment make one line.
 - **`reason` may quote a clinical note** (an idea's): it is `null` without
   `patient:clinical_record:read`, and a change of it is refused (403 `field_permission_required`).
-- **A bill deleted or moved opens its line again,** also beside a newer line for the same service: both
-  were asked for, and a person decides which stays.
+- **A bill deleted or moved opens its line again,** also beside a newer line for the same service, and
+  both stay (PF23): two treatments the clinic planned, and taking one away would lose the second when
+  the bill is made again. A person decides which stays. Nothing is added twice: while either holds, a
+  check-in and the plan page add no third.
 - **Where it came from (PK8):** the visit or the check-in — `source_label` is derived; the caller is
   `suggested_by_membership_id`.
 - **Price (PK9):** none = the offering's billed price × quantity; below its lowest price is flagged,

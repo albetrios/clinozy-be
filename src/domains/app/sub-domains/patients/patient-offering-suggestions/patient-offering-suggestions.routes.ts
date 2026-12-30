@@ -123,7 +123,7 @@ export function patientOfferingSuggestionsRoutes(
         schema: {
           summary: 'Restore a plan row',
           description:
-            "Undoes a plan row's removal. A live row is a 409 `record_not_deleted`; one whose offering another row now holds is a 409 `suggestion_exists` (PK9). Requires patient:update.",
+            "Undoes a plan row's removal. A live row is a 409 `record_not_deleted`; one whose offering another row now holds is a 409 `suggestion_exists` unless it is billed in full (PK9). Requires patient:update.",
           tags: ['Patient file'],
           params: patientOfferingSuggestionsIdParamsDto,
         },
