@@ -91,12 +91,16 @@ overrides:
   # GHSA-g3hv-75wg-m249 (moderate, globparts amplification DoS) — on the same paths.
   '@fastify/static>glob': '^14.0.6'
   '@sentry/bundler-plugins>glob': '^14.0.6'
+  # minimatch >=11.0.0 <11.0.25 — GHSA-p9q2-3w37-w9wr (moderate, CPU use while a pattern compiles).
+  # Production tree, through the glob 14 above; a patch inside the range glob declares.
+  'glob@14>minimatch': '^11.0.25'
   # minimatch >=7.0.0 <11.0.1 — GHSA-g3hv-75wg-m249 (moderate, globparts amplification DoS). Dev
   # tree only: @stryker-mutator/core pins ~10.2.4 and no 10.x fix exists, so the jump is confined to
   # it; it imports only `minimatch` and `Minimatch`, both kept in 11. (@stoplight/spectral-core's
   # minimatch 3 is outside the vulnerable range.) Raised to 11.0.10 for GHSA-cf2h-pxjq-68xw (high),
-  # GHSA-c859-jr93-m5j4 / GHSA-hqmv-qgp3-jx75 (moderate) and GHSA-3924-r96c-gp9w (low) on the 11.0 line.
-  '@stryker-mutator/core>minimatch': '^11.0.10'
+  # GHSA-c859-jr93-m5j4 / GHSA-hqmv-qgp3-jx75 (moderate) and GHSA-3924-r96c-gp9w (low) on the 11.0 line,
+  # and to 11.0.25 for GHSA-p9q2-3w37-w9wr.
+  '@stryker-mutator/core>minimatch': '^11.0.25'
   # tar <8.0.2 — 23 advisories on the 7 line (symlink and PAX-header extraction escapes, DoS;
   # among them GHSA-mhqm-9wj8-w7r4, GHSA-7c32-79xj-j3jp, GHSA-ph3c-p786-j4rp), fixed only in 8.0.2.
   # Dev tree only: @quobix/vacuum (via @scalar/cli) declares ^7.5.22, and uses tar only in its

@@ -17,6 +17,9 @@ vi.mock('@/domains/app/sub-domains/contacts/contacts.repository.js', () => ({
 vi.mock('@/domains/app/sub-domains/contacts/contact-members/contact-members.repository.js', () => ({
   ContactMembersRepository: class {},
 }));
+vi.mock('@/domains/app/sub-domains/tasks/tasks.repository.js', () => ({
+  TasksRepository: class {},
+}));
 
 /** A claim of an open lead that another member owns, with its hold ending at `heldUntil`. */
 function claimOfLeadHeldUntil(heldUntil: Date) {

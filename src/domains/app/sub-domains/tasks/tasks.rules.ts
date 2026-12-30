@@ -10,6 +10,7 @@ import type {
   BaseRecordWriteContext,
 } from '@/domains/app/base-record.types.js';
 import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
+import { followLeadOwner } from '@/domains/app/sub-domains/leads/leads.rules.js';
 import { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repository.js';
 import { AppointmentsRepository } from '@/domains/app/sub-domains/appointments/appointments.repository.js';
 import { PatientCheckInsRepository } from '@/domains/app/sub-domains/patients/patient-check-ins/patient-check-ins.repository.js';
@@ -360,16 +361,22 @@ async function claimLeadOfTask({
   await moveLeadOwner({ leadId: task.lead_id, membershipId, context });
 }
 
-/** TK8: a lead task's lead follows its owner — a member with a fresh hold, or the pool. */
+/**
+ * TK8: a lead task's lead follows its owner — a member with a fresh hold, or the pool — as an
+ * assignment of the lead itself does: the replaced owner stays involved, the new one is told.
+ */
 async function moveLeadOwner(options: {
   leadId: number;
   membershipId: number | null;
   context: BaseRecordWriteContext;
 }): Promise<void> {
+  // Held first, so the owner it replaces is the one there when this write lands.
+  const before = await leadsRepository.findById(options.leadId, { forUpdate: true });
+  if (!before) return;
   const { lead_hold_days: holdDays } = await options.context.ports.organizationSettings(
     options.context.scope,
   );
-  await leadsRepository.update(
+  const row = await leadsRepository.update(
     options.leadId,
     {
       owner_membership_id: options.membershipId,
@@ -380,6 +387,14 @@ async function moveLeadOwner(options: {
     },
     options.context.userId,
   );
+  if (row) {
+    await followLeadOwner({
+      repository: leadsRepository,
+      row,
+      before,
+      context: options.context,
+    });
+  }
 }
 
 /** TK7 "What's next": a follow-up for the same person and record, in the resolve's transaction. */

@@ -38,6 +38,7 @@ stateDiagram-v2
 
 - Consumes: `MEMBERSHIP_INVITATION_EVENT.ACCEPTED` — a `membership.invite_accepted` notification (in-app + email) to each organization `membership:create` holder the tenancy accept path resolved.
 - Consumes: `MEMBERSHIP_INVITATION_EVENT.DECLINED` — a `membership.invite_declined` notification (in-app only) to the inviter, or to the `membership:create` holders when the inviter is gone.
+- Consumes: `LEAD_EVENT.ASSIGNED` — a `lead.assigned` notification (in-app only) to the member someone else gave a lead to; it opens the lead.
 - Both handlers (registered by `registerMembershipInvitationNotificationHandlers`) run inside the tenancy write's database context with one dispatch call for all recipients, keyed by the invitation's public id and linking to the clinic's members list. The dispatch writes each recipient in its own savepoint, so one failure neither drops the rest nor fails the accept or decline; the cached unread count of each recipient that got a row is invalidated after commit. Rows are delivered asynchronously by the `notification` BullMQ worker.
 
 ## Failure modes

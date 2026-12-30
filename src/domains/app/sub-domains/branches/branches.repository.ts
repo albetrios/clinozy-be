@@ -168,6 +168,20 @@ export class BranchesRepository {
     return rows[0] ?? null;
   }
 
+  /** What a printed paper says of one branch, open or closed, or null. */
+  async findContactByPublicId(public_id: string, organization_id: number) {
+    const rows = await getRequestDatabase()
+      .select({
+        public_id: branches.public_id,
+        phone: branches.phone,
+        gst_number: branches.gst_number,
+      })
+      .from(branches)
+      .where(and(inOrganization(organization_id), eq(branches.public_id, public_id)))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
   /**
    * The live branches of the organization among `public_ids`, as `public_id → id`. `forShare` holds
    * them until the transaction ends, so one that is closing is waited for (LS10).

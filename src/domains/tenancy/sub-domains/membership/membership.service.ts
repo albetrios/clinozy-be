@@ -755,6 +755,25 @@ export class MembershipService {
   }
 
   /**
+   * The internal user id of one active member who holds `permissionCode`, or null — whom another
+   * domain may tell about a record they can open.
+   *
+   * @remarks
+   * - **Algorithm:** one lookup of the live, active membership with the permission on its main or an
+   *   extra role.
+   * - **Failure modes:** none raised — a member who left, is suspended or lacks the code is null.
+   * - **Side effects:** none; runs on the ambient `withAppDatabaseContext` handle, so call it only
+   *   from inside the caller's context.
+   */
+  async findUserIdOfMemberWithPermission(options: {
+    organizationId: number;
+    membershipId: number;
+    permissionCode: string;
+  }): Promise<number | null> {
+    return this.membershipRepository.findUserIdOfMemberWithPermission(options);
+  }
+
+  /**
    * Resolves user summaries, the main role's public id, the extra roles, the branches and (for
    * live `invited` rows) the pending invitation for a page of memberships, and serializes them. The
    * internal `user_id`/`role_id` are never emitted; user summaries go through the SECURITY DEFINER

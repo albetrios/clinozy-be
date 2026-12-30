@@ -56,6 +56,49 @@ export async function assertLineMedicinesLive(options: {
   });
 }
 
+/** The day words a website without the `days` field writes after a number, in its languages. */
+const DAY_WORDS: ReadonlySet<string> = new Set(
+  'd day days día días dia dias jour jours tag tage tagen giorno giorni din दिन أيام يوم يومًا 일'.split(
+    ' ',
+  ),
+);
+
+/** Chinese and Japanese write no space after the day: "7日朝". */
+const DAY_SIGNS: ReadonlySet<string> = new Set(['日', '天']);
+
+/**
+ * Whether a note starts with a count of days — "10 days", "10 Tage", "10日" — as a website without
+ * the `days` field writes them. "2 tablets after food" is a note, not a count.
+ */
+function startsWithDays(note: string): boolean {
+  const text = note.trimStart().toLowerCase();
+  // Arabic writes one and two days in words: يوم واحد, يومان, يومين.
+  if (text.startsWith('يوم')) return true;
+  const count = /^\d{1,3}/.exec(text)?.[0];
+  if (!count) return false;
+  const after = text.slice(count.length).trimStart();
+  const word = /^[\p{L}\p{M}]+/u.exec(after)?.[0] ?? '';
+  return DAY_WORDS.has(word) || DAY_SIGNS.has(after.charAt(0));
+}
+
+/**
+ * A changed prescription's lines with the days a website tab from before the field could not see:
+ * such a tab sends every line without `days`, and would erase them. A line that does not name the
+ * key keeps the days of the saved line of the same medicine — unless its note now starts with a
+ * count of days, which is that tab's own way to write them. `days: null` clears them.
+ */
+export function keepUnnamedDays(options: { items: unknown; kept: unknown }): unknown {
+  if (!(Array.isArray(options.items) && Array.isArray(options.kept))) return options.items;
+  const saved = [...(options.kept as PatientPrescriptionLine[])];
+  return (options.items as PatientPrescriptionLine[]).map((line) => {
+    const index = saved.findIndex((candidate) => candidate.medicine_name === line.medicine_name);
+    const [match] = index === -1 ? [] : saved.splice(index, 1);
+    if (line.days !== undefined || !match?.days) return line;
+    if (startsWithDays(line.remarks ?? '')) return line;
+    return { ...line, days: match.days };
+  });
+}
+
 /** MD29: each prescription names its patient — "Prescriptions to fill" in one read. */
 async function attachPatients({
   outputs,
@@ -99,6 +142,9 @@ export const patientPrescriptionsRules: BaseRecordRules = {
   prepareUpdate: async (values, existing, context) => {
     if (existing.status === PATIENT_PRESCRIPTION_STATUS.APPROVED) throw prescriptionApprovedError();
     await assertLineMedicinesLive({ items: values.items, kept: existing.items, context });
+    if ('items' in values) {
+      values.items = keepUnnamedDays({ items: values.items, kept: existing.items });
+    }
     if ('appointment_id' in values) {
       await assertAppointmentOfPatient({
         appointmentId: values.appointment_id,

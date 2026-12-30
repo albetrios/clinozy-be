@@ -19,6 +19,7 @@
   "DELETE /api/v1/users/me/avatar": 204,
   "GET /api/v1/app/branches": 200,
   "GET /api/v1/app/branches/:branch_id": 200,
+  "GET /api/v1/app/branches/:branch_id/contact": 200,
   "GET /api/v1/app/branches/:branch_id/members": 200,
   "GET /api/v1/app/branches/my": 200,
   "GET /api/v1/audit/logs": 200,

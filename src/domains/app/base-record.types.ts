@@ -1,3 +1,4 @@
+import type { SupportedLanguage } from '@/shared/constants/i18n.constants.js';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import type { ZodType } from 'zod';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
@@ -182,6 +183,17 @@ export interface BaseRecordPorts {
     scope: OrganizationPrincipalDatabaseScope,
   ) => Promise<OrganizationOperatingSettings>;
   /**
+   * Whom to tell about a record given to a member: their user, the clinic's slug for the link and
+   * the language to write in — null for a member who left, is suspended or lacks `permissionCode`
+   * (they could not open the record).
+   */
+  memberNotice: (options: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    membershipId: number;
+    permissionCode: string;
+  }) => Promise<BaseRecordMemberNotice | null>;
+  /**
    * `fileKey`'s confirmed upload of the organization (an entry's attachments M6, a photo P25, a
    * report's files P29) — late-wired from the upload domain; null for a key that is missing,
    * pending or another organization's.
@@ -230,6 +242,13 @@ export interface BaseRecordPorts {
     organizationPublicId: string;
     thumbnailKeys: readonly string[];
   }) => Promise<ReadonlyMap<string, string>>;
+}
+
+/** The member a notice goes to, and what writing it needs. */
+export interface BaseRecordMemberNotice {
+  recipientUserId: number;
+  organizationSlug: string | null;
+  locale: SupportedLanguage;
 }
 
 /** A stored file's short-lived view link and the name the person uploaded it under. */
