@@ -6,7 +6,8 @@ Intake hash `e2c55f32c3bb` · 2026-12-30.
 | Area | NEW | CHANGED | REMOVED |
 | --- | --- | --- | --- |
 | Patients | 0 | 4 | 0 |
-| Billing | 0 | 1 | 0 |
+| Billing | 0 | 2 | 0 |
+| Appointments | 0 | 1 | 0 |
 | Upload | 0 | 1 | 0 |
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
@@ -17,6 +18,8 @@ Intake hash `e2c55f32c3bb` · 2026-12-30.
 | RC-4 | CHANGED — takes `has_no_known_allergies`; writing an allergy clears it | PATCH | `/api/v1/app/patients/{patient_id}` | patient · update | bug 69 | `BRIEF.md:14` | — |
 | RC-5 | CHANGED — answers `has_no_known_allergies`, null to who may not see allergies (list and export alike) | GET | `/api/v1/app/patients/{patient_id}` | patient · read | bug 69 | `BRIEF.md:14` | — |
 | RC-6 | CHANGED — `meta` says whether the totals cover every branch | GET | `/api/v1/app/invoices` | payment · read | bug 72 | `BRIEF.md:17` | — |
+| RC-7 | CHANGED — `meta` says whether the list covers every branch | GET | `/api/v1/app/payments` | payment · read | bug 72 | `BRIEF.md:17` | — |
+| RC-8 | CHANGED — `meta` says whether the list covers every branch | GET | `/api/v1/app/appointments` | appointment · read | bug 72 | `BRIEF.md:17` | — |
 
 ## Before → after
 
@@ -26,5 +29,6 @@ Intake hash `e2c55f32c3bb` · 2026-12-30.
 | RC-2 | upload | input | `.jpg`, `.jpeg` | also `.jfif` | bug 67 |
 | RC-3 – RC-5 | patient | input, output | a list of allergies | also whether the patient has no known allergy | PF11 |
 | RC-6 | invoices list | output | the totals | also whether they cover every branch | PF16 |
+| RC-7, RC-8 | payments list, appointments list | output | the rows | also whether they cover every branch | PF20 |
 
 Every change adds; the website of today keeps working.

@@ -59,10 +59,7 @@ export class InvoicesService extends BaseRecordService<InvoiceOutput> {
       listMeta: async ({ organizationId, query }) => ({
         due_total: await repository.sumOver({ organizationId, query, column: 'due_amount' }),
         paid_total: await repository.sumOver({ organizationId, query, column: 'paid_amount' }),
-        covers_every_branch: await coversEveryBranch({
-          organizationId,
-          branchScope: query.branchScope,
-        }),
+        covers_every_branch: await coversEveryBranch({ organizationId, query }),
       }),
       ...createInvoicesRules(repository),
     });

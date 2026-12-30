@@ -4,6 +4,7 @@ import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
+import { coversEveryBranch } from '@/domains/app/base-record.repository.js';
 import { BaseRecordService } from '@/domains/app/base-record.service.js';
 import type {
   BaseRecordListResult,
@@ -39,7 +40,8 @@ import {
  * @remarks
  * - **Algorithm:** the shared {@link BaseRecordService} on `app.payments`, branch-scoped (B4 —
  *   `branch:read` sees every branch); the branch, contact, invoice, credit note, pending credit and
- *   reversed payment are references. The rules hold the kinds, the splits, the day lock and the
+ *   reversed payment are references; the list's `meta.covers_every_branch` says whether it is over
+ *   every branch (PF20). The rules hold the kinds, the splits, the day lock and the
  *   money each write moves (B17–B21). Reading needs `payment:read`, receiving and paying
  *   `payment:create`, changing `payment:update`, deleting, restoring and reversing
  *   `payment:delete`, the export `payment:export` (the routes' gates, B2).
@@ -76,6 +78,9 @@ export class PaymentsService extends BaseRecordService<PaymentOutput> {
         },
       ],
       branchColumn: 'branch_id',
+      listMeta: async ({ organizationId, query }) => ({
+        covers_every_branch: await coversEveryBranch({ organizationId, query }),
+      }),
       ...createPaymentsRules(paymentsRepository),
     });
   }

@@ -10,6 +10,7 @@ import {
   isNotNull,
   isNull,
   lt,
+  ne,
   notInArray,
   or,
   type SQL,
@@ -609,26 +610,32 @@ export async function listVisibleBranchIds(options: {
 }
 
 /**
- * Whether a list's branch condition leaves out no branch of the organization, closed ones included — so
- * what the list adds up is the whole clinic's (bug 72, PF16).
+ * Whether a list of a branch-scoped table leaves out no branch of the organization, closed ones
+ * included — so its total, or its being empty, is the whole clinic's (bug 72, PF16, PF20).
  *
  * @remarks
- * - **Algorithm:** no condition covers every branch; else no branch may lie outside its ids. It reads the
- *   condition the list itself filters by — the caller's branches and the picked ones together — and
- *   says nothing of what another branch holds. A branch is never deleted (D3, D16), so there is no other.
+ * - **Algorithm:** reads the conditions the list itself filters by — `branchScope` (the caller's
+ *   branches and the picked ones together) and an equality on `branch_id` (the appointments' single
+ *   branch filter). Neither covers every branch; else no branch may lie outside them. It says nothing
+ *   of what another branch holds. A branch is never deleted (D3, D16), so there is no other.
  */
 export async function coversEveryBranch(options: {
   organizationId: number;
-  branchScope: BaseRecordListQuery['branchScope'];
+  query: BaseRecordListQuery;
 }): Promise<boolean> {
-  if (!options.branchScope) return true;
+  const { branchScope, equals } = options.query;
+  const picked = equals?.branch_id as number | undefined;
+  if (!branchScope && picked === undefined) return true;
   const outside = await getRequestDatabase()
     .select({ id: branches.id })
     .from(branches)
     .where(
       and(
         eq(branches.organization_id, options.organizationId),
-        notInArray(branches.id, [...options.branchScope.ids]),
+        or(
+          branchScope ? notInArray(branches.id, [...branchScope.ids]) : undefined,
+          picked === undefined ? undefined : ne(branches.id, picked),
+        ),
       ),
     )
     .limit(1);

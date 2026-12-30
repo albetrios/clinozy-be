@@ -21,3 +21,4 @@
 | **PF17** | Route review | — | Every section of routes-final.md is confirmed under the user's go for all plan approvals | 2026-12-30 | Claude (user's go, 2026-12-30) | RED |
 | **PF18** | Approval | — | Approved under the same go | 2026-12-30 | Claude (user's go, 2026-12-30) | RED |
 | **PF19** | Questions for the user | — | None: roles (D83), printing (D31), the short panel (Q-F1) and the branch rule (B4) settle the choices that touch money, privacy or old records; nothing here deletes or rewrites a record | 2026-12-30 | Claude | SCOPE |
+| **PF20** | 72: the same trap on payments and visits | the bills only · every list of the patient file limited by branch | Every such list: `GET /app/payments` and `GET /app/appointments` answer the flag too, from the same helper, so an empty list reads "at your branch" where it may not be the whole; nothing of another branch is told | 2026-12-30 | Claude | SCOPE |
