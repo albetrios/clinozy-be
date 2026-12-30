@@ -91,6 +91,8 @@ describe('Stripe webhook ingestion contract (`constructStripeWebhookEvent` + Str
       createSubscription: async () => ({}),
       cancelSubscriptionAtPeriodEnd: async () => {},
       cancelSubscriptionImmediately: async () => {},
+      endUnpaidSubscription: async () => 'ended',
+      isAwaitingFirstPayment: async () => false,
       resumeSubscription: async () => {},
       updateSubscriptionPrice: async () => {},
       updateSubscriptionQuantity: async () => {},

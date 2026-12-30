@@ -190,6 +190,7 @@ A global test banning the unscoped `findByPublicId` from user-scoped service cod
 | `PATCH /tenancy/organization/memberships/:membership_id` | tier | admin targeting owner | 403 + owner unchanged | `ownerMembershipCannotBeModified` | 🟡→➕ e2e |
 | `DELETE /tenancy/organization/memberships/:membership_id` | tier | admin targeting owner | 403 + owner intact | `ownerCannotBeRemoved` | 🟡→➕ e2e |
 | `PUT /tenancy/organization/roles/:role_id/permissions` | grant | `role:manage` over-grants | 403 + role unchanged | `assertCallerCanGrant…` | 🟡→➕ e2e + verify |
+| `PATCH /tenancy/organization/roles/:role_id/permissions` | grant | `role:update` over-grants | 403 + role unchanged | `assertCallerCanGrant…` | 🟡→➕ e2e + verify |
 | `POST /tenancy/organization/roles` | grant | over-grant on create | 403 | `assertCallerCanGrant…` | 🟡→➕ e2e |
 | `POST /tenancy/organization/memberships` | grant | add member with role > caller holds | 403 | grant-grantability | 🟡→➕ e2e |
 | `POST` / `PATCH /tenancy/organization/api-keys[/:api_key_id]` | grant | key scope > caller holds | 403 | grant-grantability | 🟡→➕ e2e |

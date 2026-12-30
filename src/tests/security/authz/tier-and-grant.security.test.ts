@@ -207,6 +207,24 @@ describe('Security: privilege-boundary matrix (tier:owner + grant)', () => {
       expect(res.statusCode).toBe(403);
     });
 
+    it('member with role:update cannot PATCH in a permission they do not hold → 403 (no escalation)', async () => {
+      const { organization, member, memberToken } = await setupOrgWithMember([
+        ...ROLE_WRITE_PERMISSION_CODES,
+      ]);
+      const targetRole = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: [],
+        createdByUserId: member.id,
+      });
+      const res = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/roles/${targetRole.public_id}/permissions`),
+        token: memberToken,
+        payload: { add_permission_codes: [TENANCY_PERMISSIONS.MEMBERSHIP_UPDATE] },
+      });
+      expect(res.statusCode).toBe(403);
+    });
+
     it('baseline: member with role:update grants a permission they hold → 200', async () => {
       const { organization, member, memberToken } = await setupOrgWithMember([
         ...ROLE_WRITE_PERMISSION_CODES,

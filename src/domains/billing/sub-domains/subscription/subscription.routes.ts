@@ -6,6 +6,7 @@ import { BILLING_PERMISSIONS } from '@/domains/billing/billing.permissions.js';
 import type { SubscriptionService } from './subscription.service.js';
 import { createSubscriptionController } from './subscription.controller.js';
 import {
+  CancelSubscriptionDto,
   ChangePlanDto,
   CreateSubscriptionDto,
   emptyBillingActionBodyDto,
@@ -83,7 +84,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Change subscription plan',
           description:
-            "Upgrades or downgrades the subscription to a different plan. Proration is applied automatically. A plan without a price for the subscription's billing cycle answers 422 `plan_not_available_for_billing_cycle`; a paid plan from a free subscription the payment provider does not know answers 422 `subscription_required` (subscribe to it instead). Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.",
+            "Upgrades or downgrades the subscription to a different plan. Proration is applied automatically. While the subscription is `INCOMPLETE` (not paid yet) it is replaced: its bill is closed, it is ended and a new subscription starts with the picked plan and the optional `billing_cycle` — the answer is the new subscription, with its own id; picking the plan and cycle it already has changes nothing. When its bill got paid meanwhile: 409 `subscription_payment_received`, nothing changed. On any other status a `billing_cycle` other than the subscription's answers 422 `billing_cycle_fixed`. With `only_if_unpaid` `true` a subscription that is paid by now (any status but `INCOMPLETE` or an ended one) answers 409 `subscription_payment_received` and nothing changes. A plan without a price for the subscription's billing cycle answers 422 `plan_not_available_for_billing_cycle`; a paid plan from a free subscription the payment provider does not know answers 422 `subscription_required` (subscribe to it instead). Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.",
           tags: ['Subscription'],
           params: subscriptionIdParamsDto,
           body: ChangePlanDto,
@@ -105,9 +106,10 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Cancel subscription',
           description:
-            'Cancels the subscription. By default, access continues until the end of the current billing period. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.',
+            'Cancels the subscription. By default, access continues until the end of the current billing period. An `INCOMPLETE` (not paid yet) subscription ends at once; when its bill got paid meanwhile the answer is 409 `subscription_payment_received` and nothing is ended. The body is optional: with `only_if_unpaid` `true` a subscription that is paid by now answers the same 409 instead of being set to end. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.',
           tags: ['Subscription'],
           params: subscriptionIdParamsDto,
+          body: CancelSubscriptionDto,
         },
       },
       controller.cancelSubscription,
@@ -124,7 +126,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Resume cancelled subscription',
           description:
-            'Resumes a subscription that was previously cancelled but has not yet expired. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.',
+            'Resumes a subscription that was previously cancelled but has not yet expired. One that is not paid yet (`INCOMPLETE`) answers 422 `subscription_not_paid_yet`. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.',
           tags: ['Subscription'],
           params: subscriptionIdParamsDto,
         },
@@ -143,7 +145,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Retry a failed subscription payment',
           description:
-            "Charges the past-due subscription's latest open (or uncollectible) Stripe invoice again with the default card, and answers how it went: `status` `paid`, `failed` (the card was refused or no card is on file — `failure_message` says why, in the request language) or `requires_action` (the card holder must confirm, 3-D Secure — `next_action_url` is Stripe's hosted invoice page), each a 200 with the invoice's `invoice_id`. An invoice already paid answers `paid` and charges nothing. Allowed while the subscription is `PAST_DUE` or `UNPAID`, else 409 `subscription_not_past_due`; no invoice to pay is 409 `no_open_invoice`. Nothing changes locally: the status moves to `ACTIVE` when Stripe's subscription event lands. No body. Team organizations only. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe, and the same key replays the first answer, so a new try after `failed` needs a new key. See docs/reference/reliability/idempotency.md.",
+            "Charges the past-due subscription's latest open (or uncollectible) Stripe invoice again with the default card, and answers how it went: `status` `paid`, `failed` (the card was refused or no card is on file — `failure_message` says why, in the request language) or `requires_action` (the card holder must confirm, 3-D Secure — `next_action_url` is Stripe's hosted invoice page), each a 200 with the invoice's `invoice_id` and `card` (`brand` and `last4` of the card that was tried, `null` when none was or it is not known). An invoice already paid answers `paid` and charges nothing. Allowed while the subscription is `PAST_DUE` or `UNPAID`, else 409 `subscription_not_past_due`; no invoice to pay is 409 `no_open_invoice`. Nothing changes locally: the status moves to `ACTIVE` when Stripe's subscription event lands. No body. Team organizations only. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe, and the same key replays the first answer, so a new try after `failed` needs a new key. See docs/reference/reliability/idempotency.md.",
           tags: ['Subscription'],
           params: subscriptionIdParamsDto,
           body: emptyBillingActionBodyDto,
@@ -159,7 +161,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Get payment setup for incomplete subscription',
           description:
-            'Returns the Stripe PaymentIntent client_secret for an INCOMPLETE subscription so the frontend can confirm the first payment. Requires SUBSCRIPTION_READ permission.',
+            'Returns the Stripe PaymentIntent client_secret for an INCOMPLETE subscription so the frontend can confirm the first payment. `payment_received` is `true`, with a `null` secret, once the bill of an INCOMPLETE subscription is paid at Stripe: there is nothing left to pay, and the status turns when the Stripe event lands. Requires SUBSCRIPTION_READ permission.',
           tags: ['Subscription'],
           params: subscriptionIdParamsDto,
         },

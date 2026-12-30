@@ -1390,6 +1390,7 @@ src/
     │   │   │   └── subscription-lifecycle.e2e.test.ts
     │   │   ├── factories/
     │   │   │   ├── fake-payment-provider.ts
+    │   │   │   ├── stripe-stand-in.ts
     │   │   │   └── subscription.factory.ts
     │   │   ├── integration/
     │   │   │   ├── billing-account-reads.integration.test.ts
@@ -1499,11 +1500,13 @@ src/
     │   │   │       │   ├── subscription-retry-payment.integration.test.ts
     │   │   │       │   ├── subscription-seat-ceiling.integration.test.ts
     │   │   │       │   ├── subscription-seat-entitlement.integration.test.ts
+    │   │   │       │   ├── subscription-unpaid-plan.integration.test.ts
     │   │   │       │   └── subscription.integration.test.ts
     │   │   │       └── unit/
     │   │   │       │   ├── billing-account.serializer.unit.test.ts
     │   │   │       │   ├── payment-provider.port.unit.test.ts
     │   │   │       │   ├── stripe-payment-provider.email.unit.test.ts
+    │   │   │       │   ├── stripe-payment-provider.end-unpaid.unit.test.ts
     │   │   │       │   ├── stripe-payment-provider.replay.unit.test.ts
     │   │   │       │   ├── stripe-payment-provider.retry-payment.unit.test.ts
     │   │   │       │   ├── subscription-entitlement.util.unit.test.ts
@@ -1783,6 +1786,7 @@ src/
     │   │   ├── member-roles/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── member-role-permission-races.integration.test.ts
     │   │   │   │   │   └── member-roles.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── member-role-tombstone-retention.processor.boundary.unit.test.ts
@@ -2055,6 +2059,7 @@ src/
     │   │   └── permission/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
+    │   │   │       │   ├── permission-cache-takeover.integration.test.ts
     │   │   │       │   └── permissions.integration.test.ts
     │   │   │       └── unit/
     │   │   │       │   ├── assert-grantable-permissions.util.unit.test.ts
@@ -2507,7 +2512,9 @@ src/
     │   └── outbound.overview.md
     ├── payment/
     │   ├── payment.overview.md
+    │   ├── stripe-card.util.ts
     │   ├── stripe-error.util.ts
+    │   ├── stripe-timeouts.constants.ts
     │   └── stripe.client.ts
     ├── queue/
     │   ├── __tests__/
@@ -2969,6 +2976,7 @@ src/
     │   │   │   ├── invoice.pay.card-declined.error.json
     │   │   │   ├── invoice.pay.requires-action.error.json
     │   │   │   ├── invoice.pay.response.json
+    │   │   │   ├── invoice.void.response.json
     │   │   │   ├── invoices.list.response.json
     │   │   │   ├── payment-method.detach.response.json
     │   │   │   ├── payment-method.retrieve.response.json
@@ -3006,6 +3014,7 @@ src/
     │   ├── s3-object-storage-adapter.live.contract.test.ts
     │   ├── stripe-billing-account.contract.test.ts
     │   ├── stripe-invoice-retry.contract.test.ts
+    │   ├── stripe-unpaid-subscription.contract.test.ts
     │   ├── stripe-webhook.contract.test.ts
     │   ├── stripe.contract.test.ts
     │   ├── stripe.live.contract.test.ts

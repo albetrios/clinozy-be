@@ -5,6 +5,10 @@ import {
   ServiceUnavailableError,
   UnprocessableEntityError,
 } from '@/shared/errors/index.js';
+import {
+  readStripeCardDisplay,
+  type StripeCardDisplay,
+} from '@/infrastructure/payment/stripe-card.util.js';
 
 /**
  * Whether a Stripe error counts against the `stripe` circuit.
@@ -135,4 +139,15 @@ export function classifyStripePaymentRefusal(error: unknown): StripePaymentRefus
     };
   }
   return null;
+}
+
+/**
+ * The card a failed Stripe charge was tried with, as Stripe's error names it — its `payment_method`,
+ * else the one of its PaymentIntent's last attempt — or `null` when it names none.
+ */
+export function readStripeErrorCard(error: unknown): StripeCardDisplay | null {
+  if (!(error instanceof Stripe.errors.StripeError)) return null;
+  return readStripeCardDisplay(
+    error.payment_method ?? error.payment_intent?.last_payment_error?.payment_method,
+  );
 }

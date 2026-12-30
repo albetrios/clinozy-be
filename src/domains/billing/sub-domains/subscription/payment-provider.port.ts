@@ -1,4 +1,4 @@
-import type { PaymentRetryOutcome } from './subscription.types.js';
+import type { EndUnpaidSubscriptionOutcome, PaymentRetryOutcome } from './subscription.types.js';
 import type { OrganizationBillingContext } from '@/domains/tenancy/sub-domains/organization/organization.types.js';
 import type { PlanRecord } from '@/domains/billing/sub-domains/plan/plan.service.js';
 
@@ -47,13 +47,26 @@ export interface PaymentProvider {
   }): Promise<void>;
 
   /**
-   * Cancels the subscription immediately (reaudit-#6). Used for never-activated `INCOMPLETE`
-   * subscriptions where `cancel_at_period_end` is a no-op — the organization needs the slot freed now.
+   * Cancels the subscription immediately, whatever its state — the organization is going away. A
+   * subscription that is not paid yet is ended with {@link endUnpaidSubscription} instead.
    */
   cancelSubscriptionImmediately(options: {
     providerSubscriptionId: string;
     idempotencyKey?: string | undefined;
   }): Promise<void>;
+
+  /**
+   * Ends a subscription whose first bill is not paid — unless it got paid. The bill is closed first,
+   * which the provider refuses once it is paid, so a payment landing at the same moment is never
+   * dropped: the answer is then `payment_received` and nothing is ended. `ended` when it is over,
+   * also when it already was. Safe to repeat after a failure at any point; an outage throws.
+   */
+  endUnpaidSubscription(options: {
+    providerSubscriptionId: string;
+  }): Promise<EndUnpaidSubscriptionOutcome>;
+
+  /** Whether a subscription still waits for its first payment, with a bill that can be paid. */
+  isAwaitingFirstPayment(options: { providerSubscriptionId: string }): Promise<boolean>;
 
   resumeSubscription(options: {
     providerSubscriptionId: string;
@@ -102,7 +115,8 @@ export interface PaymentProvider {
    * `paid` with nothing charged; a refused card or no card on file answers `failed` with its reason,
    * and a payment that needs the card holder's confirmation `requires_action` with the provider's hosted
    * invoice page. `null` when there is no invoice to pay (none, a draft or a void one) or the provider
-   * is not configured. A provider outage or a record it no longer has throws.
+   * is not configured. A provider outage or a record it no longer has throws. An invoice someone else
+   * paid meanwhile answers `paid`. `card` names the card that was tried.
    */
   retryLatestInvoicePayment(options: {
     providerSubscriptionId: string;

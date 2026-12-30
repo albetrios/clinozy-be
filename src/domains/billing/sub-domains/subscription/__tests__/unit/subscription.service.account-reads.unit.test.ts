@@ -33,7 +33,7 @@ const stripeMocks = vi.hoisted(() => ({
   listStripeInvoices: vi.fn(),
   listStripePaymentMethods: vi.fn().mockResolvedValue([]),
   retrieveStripeDefaultPaymentMethodId: vi.fn().mockResolvedValue(null),
-  retrieveStripeSubscriptionPaymentClientSecret: vi.fn().mockResolvedValue('pi_secret_456'),
+  retrieveStripeSubscriptionFirstPayment: vi.fn(),
 }));
 vi.mock('@/infrastructure/payment/stripe.client.js', () => stripeMocks);
 
@@ -93,7 +93,11 @@ beforeEach(() => {
   stripeMocks.createStripeSetupIntent.mockResolvedValue('seti_secret_123');
   stripeMocks.listStripePaymentMethods.mockResolvedValue([]);
   stripeMocks.retrieveStripeDefaultPaymentMethodId.mockResolvedValue(null);
-  stripeMocks.retrieveStripeSubscriptionPaymentClientSecret.mockResolvedValue('pi_secret_456');
+  stripeMocks.retrieveStripeSubscriptionFirstPayment.mockResolvedValue({
+    state: 'unpaid',
+    invoice: { id: 'in_first', status: 'open' },
+    clientSecret: 'pi_secret_456',
+  });
 });
 
 const scope = PRINCIPAL_SCOPE.REQUEST({
@@ -278,8 +282,9 @@ describe('SubscriptionService.getPaymentSetup', () => {
       service.getPaymentSetup({ scope, subscription_public_id: 'sub_x' }),
     ).resolves.toEqual({
       client_secret: null,
+      payment_received: false,
     });
-    expect(stripeMocks.retrieveStripeSubscriptionPaymentClientSecret).not.toHaveBeenCalled();
+    expect(stripeMocks.retrieveStripeSubscriptionFirstPayment).not.toHaveBeenCalled();
   });
 
   it('returns a null client_secret for an INCOMPLETE local-only subscription (no provider id)', async () => {
@@ -292,6 +297,7 @@ describe('SubscriptionService.getPaymentSetup', () => {
       service.getPaymentSetup({ scope, subscription_public_id: 'sub_x' }),
     ).resolves.toEqual({
       client_secret: null,
+      payment_received: false,
     });
   });
 
@@ -305,9 +311,28 @@ describe('SubscriptionService.getPaymentSetup', () => {
       service.getPaymentSetup({ scope, subscription_public_id: 'sub_x' }),
     ).resolves.toEqual({
       client_secret: 'pi_secret_456',
+      payment_received: false,
     });
-    expect(stripeMocks.retrieveStripeSubscriptionPaymentClientSecret).toHaveBeenCalledWith({
+    expect(stripeMocks.retrieveStripeSubscriptionFirstPayment).toHaveBeenCalledWith({
       subscriptionId: 'sub_live',
     });
+  });
+  it.each([
+    ['payment_received', true],
+    ['ended', false],
+  ])('a first payment Stripe reports as %s has no secret', async (state, payment_received) => {
+    const { service } = buildService({
+      byPublicId: { status: 'INCOMPLETE', provider_subscription_id: 'sub_live' },
+    });
+    stripeMocks.isStripeConfigured.mockReturnValue(true);
+    stripeMocks.retrieveStripeSubscriptionFirstPayment.mockResolvedValue({
+      state,
+      invoice: null,
+      clientSecret: null,
+    });
+
+    await expect(
+      service.getPaymentSetup({ scope, subscription_public_id: 'sub_x' }),
+    ).resolves.toEqual({ client_secret: null, payment_received });
   });
 });

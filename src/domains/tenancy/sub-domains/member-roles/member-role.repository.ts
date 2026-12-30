@@ -199,8 +199,9 @@ export class MemberRoleRepository {
    * @remarks
    * `lock` holds the role until the transaction ends, so giving a role and deleting it take turns:
    * `share` to give it (two people given one role never wait for each other), `update` to delete it,
-   * taken before the members are looked up. Whichever comes second waits, then reads what the first
-   * left — a role deleted meanwhile is null here.
+   * taken before the members are looked up, and to save its permissions, so saves of one role run one
+   * after the other. Whichever comes second waits, then reads what the first left — a role deleted
+   * meanwhile is null here.
    */
   async findByPublicId(
     public_id: string,

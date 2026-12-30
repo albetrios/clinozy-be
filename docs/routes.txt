@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Clinozy Backend
-  Total routes: 454
+  Total routes: 455
 ================================================================================
 
 Legend:
@@ -432,7 +432,7 @@ Legend:
 
 ================================================================================
   DOMAIN: TENANCY (/api/v1/tenancy)
-  Routes: 43
+  Routes: 44
 ================================================================================
 
   — Sub Domains —
@@ -471,6 +471,7 @@ Legend:
   PATCH  /api/v1/tenancy/organization/roles/:role_id              200  -    both  PERM: role:update
   DELETE /api/v1/tenancy/organization/roles/:role_id              204  -    both  PERM: role:delete
   GET    /api/v1/tenancy/organization/roles/:role_id/permissions  200  -    both  PERM: role:read
+  PATCH  /api/v1/tenancy/organization/roles/:role_id/permissions  200  -    both  PERM: role:update
   PUT    /api/v1/tenancy/organization/roles/:role_id/permissions  200  -    both  PERM: role:update
   POST   /api/v1/tenancy/organization/roles/:role_id/restore      200  req  both  PERM: role:delete
   GET    /api/v1/tenancy/organization/settings                    200  -    both  PERM: organization:read
@@ -545,11 +546,11 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 454
+  Total routes    : 455
   Public          : 16
   Authenticated   : 54
   Role-guarded    : 9
-  Perm-guarded    : 370
+  Perm-guarded    : 371
   Token-guarded   : 5
   Team-only (O)   : 16
 

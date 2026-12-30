@@ -45,6 +45,32 @@ describe('withRedisLock', () => {
     expect(evalArgs[3]).toBe(setArgs[1]); // nonce round-trips
   });
 
+  it('renews a lock while fn runs longer than its TTL, and stops once it is done', async () => {
+    vi.useFakeTimers();
+    try {
+      mockedRedisSet(redisConnection.set).mockResolvedValue('OK');
+      const running = withRedisLock({
+        options: { key: 'lock:long', ttlSeconds: 30, isRenewed: true },
+        fn: () => new Promise<string>((resolve) => setTimeout(() => resolve('done'), 95_000)),
+      });
+
+      await vi.advanceTimersByTimeAsync(95_000);
+      expect(await running).toBe('done');
+
+      const nonce = mockedRedisSet(redisConnection.set).mock.calls[0]![1];
+      const renewals = vi
+        .mocked(redisConnection.eval)
+        .mock.calls.filter(([script]) => String(script).includes('EXPIRE'));
+      // Every ten seconds of the 95, each only for the holder's own nonce.
+      expect(renewals).toHaveLength(9);
+      for (const renewal of renewals) expect(renewal.slice(2)).toEqual(['lock:long', nonce, '30']);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(vi.mocked(redisConnection.eval)).toHaveBeenCalledTimes(10);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('releases the lock even when fn throws', async () => {
     mockedRedisSet(redisConnection.set).mockResolvedValue('OK');
 

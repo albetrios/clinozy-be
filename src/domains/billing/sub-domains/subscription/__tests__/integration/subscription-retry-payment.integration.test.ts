@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { audit_outbox } from '@/domains/audit/audit-outbox.schema.js';
+import { StripeStandIn } from '@/domains/billing/__tests__/factories/stripe-stand-in.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
 import { BILLING_PERMISSIONS } from '@/domains/billing/billing.permissions.js';
 import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
@@ -38,6 +39,7 @@ import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js'
 const STRIPE = 'https://api.stripe.com';
 const CUSTOMER_ID = 'cus_retryPaymentOwn';
 const CARD_ID = 'pm_retryPaymentCard';
+const CARD = { brand: 'visa', last4: '4242' };
 const INVOICE_ID = 'in_retryPaymentOpen';
 const HOSTED_INVOICE_URL = 'https://invoice.stripe.com/i/acct_retry/test_retry_payment';
 
@@ -54,6 +56,7 @@ type RetryBody = {
     status: 'paid' | 'failed' | 'requires_action';
     invoice_id: string;
     next_action_url: string | null;
+    card: { brand: string; last4: string } | null;
     failure_message?: string;
   };
 };
@@ -70,7 +73,7 @@ function dataOf(response: { json: () => unknown }): RetryBody['data'] {
 function stripeSubscription(options: {
   id: string;
   invoiceStatus: InvoiceStatus | null;
-  defaultCard?: string | null;
+  defaultCard?: null;
 }) {
   return {
     id: options.id,
@@ -83,7 +86,11 @@ function stripeSubscription(options: {
       object: 'customer',
       default_source: null,
       invoice_settings: {
-        default_payment_method: options.defaultCard === undefined ? CARD_ID : options.defaultCard,
+        // Expanded, as the retry asks for it: the card that is tried is named in the answer.
+        default_payment_method:
+          options.defaultCard === null
+            ? null
+            : { id: CARD_ID, object: 'payment_method', card: { ...CARD, exp_year: 2030 } },
       },
     },
     latest_invoice:
@@ -262,6 +269,7 @@ describe('Billing — retry payment', () => {
         status: 'paid',
         invoice_id: INVOICE_ID,
         next_action_url: null,
+        card: CARD,
       });
       expect(stripeKeys).toEqual([
         expect.stringMatching(new RegExp(`^invoice-pay:org_[a-z0-9]{21}:${key}$`)),
@@ -308,6 +316,7 @@ describe('Billing — retry payment', () => {
       status: 'failed',
       invoice_id: INVOICE_ID,
       next_action_url: null,
+      card: CARD,
       failure_message: enErrors.paymentRetryFailed.insufficientFunds,
     });
     const [audit] = await auditRows();
@@ -353,6 +362,7 @@ describe('Billing — retry payment', () => {
       status: 'failed',
       invoice_id: INVOICE_ID,
       next_action_url: null,
+      card: null,
       failure_message: enErrors.paymentRetryFailed.noPaymentMethod,
     });
   });
@@ -372,6 +382,7 @@ describe('Billing — retry payment', () => {
       status: 'requires_action',
       invoice_id: INVOICE_ID,
       next_action_url: HOSTED_INVOICE_URL,
+      card: CARD,
     });
     const [audit] = await auditRows();
     expect(audit).toMatchObject({
@@ -390,6 +401,7 @@ describe('Billing — retry payment', () => {
       status: 'paid',
       invoice_id: INVOICE_ID,
       next_action_url: null,
+      card: null,
     });
   });
 
@@ -544,5 +556,73 @@ describe('Billing — retry payment', () => {
 
     expect(response.statusCode).toBe(403);
     expect(errorOf(response).reason).toBe('missing_permission');
+  });
+
+  describe('two people at once, against a Stripe that keeps state', () => {
+    let stripe: StripeStandIn;
+
+    beforeEach(() => {
+      stripe = new StripeStandIn();
+      stripe.install();
+    });
+
+    // The outer hook expects every interceptor used up; these persist.
+    afterEach(() => nock.cleanAll());
+
+    async function overdueClinic() {
+      const context = await createRetryContext();
+      const atStripe = stripe.add({
+        status: 'past_due',
+        invoiceStatus: 'open',
+        priceId: 'price_overdue',
+      });
+      await getOperatorDatabase()
+        .update(subscriptions)
+        .set({ provider_subscription_id: atStripe.id })
+        .where(eq(subscriptions.public_id, context.subscriptionPublicId));
+      return { ...context, atStripe };
+    }
+
+    it('Pay now pressed twice at once charges the bill once, and both read paid', async () => {
+      const clinic = await overdueClinic();
+      // Slow enough that, without the lock, both would read the bill open before either pays it.
+      stripe.latencyMs = 200;
+
+      const responses = await Promise.all([retryPayment(clinic), retryPayment(clinic)]);
+
+      expect(responses.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+      expect(responses.map((response) => dataOf(response).status)).toEqual(['paid', 'paid']);
+      // One answer names the card it charged; the other charged nothing.
+      expect(responses.map((response) => dataOf(response).card)).toEqual(
+        expect.arrayContaining([CARD, null]),
+      );
+      expect(stripe.charges).toEqual([clinic.atStripe.invoice.id]);
+      expect(stripe.calls.filter((call) => call === 'pay')).toHaveLength(1);
+    });
+
+    it('a bill paid elsewhere between the read and the charge answers paid, not an error', async () => {
+      const clinic = await overdueClinic();
+      stripe.before('pay', () => void stripe.payOnForm(clinic.atStripe.id));
+
+      const response = await retryPayment(clinic);
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(dataOf(response)).toMatchObject({ status: 'paid', card: null });
+      expect(stripe.charges).toHaveLength(1);
+    });
+
+    it('a refusal names the card that was tried, and a good card then pays', async () => {
+      const clinic = await overdueClinic();
+      stripe.card = { brand: 'mastercard', last4: '0002', declineCode: 'insufficient_funds' };
+
+      expect(dataOf(await retryPayment(clinic))).toMatchObject({
+        status: 'failed',
+        card: { brand: 'mastercard', last4: '0002' },
+      });
+
+      stripe.card = CARD;
+      expect(dataOf(await retryPayment(clinic))).toMatchObject({ status: 'paid', card: CARD });
+      expect(stripe.charges).toHaveLength(1);
+    });
   });
 });

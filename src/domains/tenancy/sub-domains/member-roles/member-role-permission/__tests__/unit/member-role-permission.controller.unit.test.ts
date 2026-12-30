@@ -4,7 +4,13 @@ import { createMemberRolePermissionController } from '@/domains/tenancy/sub-doma
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { NotFoundError, UnauthorizedError } from '@/shared/errors/index.js';
 import type { MemberRolePermissionService } from '@/domains/tenancy/sub-domains/member-roles/member-role-permission/member-role-permission.service.js';
+import { recordScopedAuditEvent } from '@/shared/utils/infrastructure/audit-request-context.util.js';
 import { attachPrincipalScope } from '@/tests/helpers/principal-scope.helper.js';
+
+vi.mock('@/shared/utils/infrastructure/audit-request-context.util.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  recordScopedAuditEvent: vi.fn(),
+}));
 
 /** The active organization every fake request's token claims (no route carries one). */
 const ACTIVE_ORGANIZATION_PUBLIC_ID = generatePublicId('organization');
@@ -41,6 +47,9 @@ describe('createMemberRolePermissionController', () => {
   const service = {
     list: vi.fn().mockResolvedValue([permissionRow]),
     put: vi.fn().mockResolvedValue([permissionRow]),
+    patch: vi
+      .fn()
+      .mockResolvedValue({ rows: [permissionRow], added: ['tenancy:read'], removed: [] }),
     listPermissionCodesForRole: vi.fn().mockResolvedValue(['tenancy:read']),
   } as unknown as MemberRolePermissionService;
 
@@ -151,5 +160,58 @@ describe('createMemberRolePermissionController', () => {
         mockReply(),
       ),
     ).rejects.toThrow('Cache eviction failed');
+  });
+
+  it('patchRolePermissions delegates to service and answers the whole list like the GET', async () => {
+    const userId = generatePublicId('user');
+    const body = { add_permission_codes: ['tenancy:read'] };
+    vi.mocked(recordScopedAuditEvent).mockClear();
+    const response = await controller.patchRolePermissions(
+      mockRequest({
+        params: { role_id: rolePublicId },
+        body,
+        auth: { kind: 'user', userId, role: 'user', organizationPublicId } as never,
+      }),
+      mockReply(),
+    );
+    expect(service.patch).toHaveBeenCalledWith({
+      scope: expect.objectContaining({ organizationPublicId: organizationPublicId }),
+      role_public_id: rolePublicId,
+      body,
+      created_by_user_public_id: userId,
+    });
+    expect(response).toMatchObject({
+      data: [{ permission_code: 'tenancy:read', created_at: now.toISOString() }],
+      meta: { pagination: { per_page: 1, has_more: false, next: null, estimated_total: 1 } },
+    });
+    expect(recordScopedAuditEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('patchRolePermissions audits nothing when nothing changed', async () => {
+    vi.mocked(service.patch).mockResolvedValueOnce({ rows: [], added: [], removed: [] } as never);
+    vi.mocked(recordScopedAuditEvent).mockClear();
+    await controller.patchRolePermissions(
+      mockRequest({
+        params: { role_id: rolePublicId },
+        body: { add_permission_codes: ['tenancy:read'] },
+        auth: {
+          kind: 'user',
+          userId: generatePublicId('user'),
+          role: 'user',
+          organizationPublicId,
+        } as never,
+      }),
+      mockReply(),
+    );
+    expect(recordScopedAuditEvent).not.toHaveBeenCalled();
+  });
+
+  it('patchRolePermissions throws UnauthorizedError when auth is missing', async () => {
+    await expect(
+      controller.patchRolePermissions(
+        mockRequest({ params: { role_id: rolePublicId }, auth: undefined as never }),
+        mockReply(),
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedError);
   });
 });

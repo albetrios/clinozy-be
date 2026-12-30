@@ -118,6 +118,8 @@ describe('createSubscriptionController', () => {
       scope: expect.objectContaining({ organizationPublicId }),
       subscription_public_id: subscriptionPublicId,
       body: expect.anything(),
+      // Named as the creator when an unpaid plan is replaced by a new subscription.
+      changed_by_user_public_id: expect.any(String),
       idempotencyKey: 'idem-key-123456789012', // gitleaks:allow
     });
   });
@@ -133,6 +135,7 @@ describe('createSubscriptionController', () => {
     expect(service.cancel).toHaveBeenCalledWith({
       scope: expect.objectContaining({ organizationPublicId }),
       subscription_public_id: subscriptionPublicId,
+      body: {},
       idempotencyKey: 'idem-key-123456789012', // gitleaks:allow
     });
   });

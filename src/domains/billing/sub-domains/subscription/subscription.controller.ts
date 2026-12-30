@@ -146,14 +146,16 @@ export function createSubscriptionController(service: SubscriptionService) {
     ) => {
       const auth = requirePrincipal(request);
       const scope = requireOrganizationScope(request);
+      const subscription_public_id = validatePublicIdParam({
+        value: request.params.subscription_id,
+        fieldName: 'subscription_id',
+      });
       const subscription = SubscriptionSerializer.one(
         await service.changePlan({
           scope,
-          subscription_public_id: validatePublicIdParam({
-            value: request.params.subscription_id,
-            fieldName: 'subscription_id',
-          }),
+          subscription_public_id,
           body: request.body,
+          changed_by_user_public_id: getActingUserPublicId(auth),
           idempotencyKey: readIdempotencyKey(request),
         }),
       );
@@ -163,6 +165,10 @@ export function createSubscriptionController(service: SubscriptionService) {
         organizationPublicId: scope.organizationPublicId,
         action: 'billing.subscription.change_plan',
         subscription,
+        // An unpaid plan is replaced: the trail then names the subscription that ended too.
+        ...(subscription.id === subscription_public_id
+          ? {}
+          : { metadata: { replaced_subscription_public_id: subscription_public_id } }),
       });
       return successResponse({ data: subscription, request_id: getRequestIdentifier(request) });
     },
@@ -179,6 +185,7 @@ export function createSubscriptionController(service: SubscriptionService) {
             value: request.params.subscription_id,
             fieldName: 'subscription_id',
           }),
+          body: request.body,
           idempotencyKey: readIdempotencyKey(request),
         }),
       );

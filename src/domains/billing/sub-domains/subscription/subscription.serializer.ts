@@ -114,7 +114,7 @@ export function serializePlanAccess(access: PlanAccess): PlanAccessOutput {
  * Serializes a payment retry's outcome: `status`, the
  * provider's `invoice_id`, `next_action_url` (the hosted invoice page when `requires_action`, else
  * `null`) and, only when `failed`, `failure_message` — the failure reason's translation key rendered
- * by `translate` (the request's language), never the provider's own text.
+ * by `translate` (the request's language), never the provider's own text. `card` is the card tried.
  */
 export function serializePaymentRetry({
   outcome,
@@ -128,6 +128,7 @@ export function serializePaymentRetry({
       status: outcome.status,
       invoice_id: outcome.invoiceId,
       next_action_url: null,
+      card: outcome.card,
       failure_message: translate(PAYMENT_RETRY_FAILURE_MESSAGE_KEY[outcome.failureReason]),
     };
   }
@@ -135,5 +136,6 @@ export function serializePaymentRetry({
     status: outcome.status,
     invoice_id: outcome.invoiceId,
     next_action_url: outcome.status === 'requires_action' ? outcome.nextActionUrl : null,
+    card: outcome.card,
   };
 }

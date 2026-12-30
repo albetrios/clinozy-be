@@ -65,6 +65,7 @@ function buildService() {
     requirePlanRecordByInternalId: vi.fn(),
   } as unknown as PlanService;
   const paymentProvider = {
+    isConfigured: vi.fn(() => true),
     createSubscription: vi.fn(),
     updateSubscriptionPrice: vi.fn(),
     cancelSubscriptionAtPeriodEnd: vi.fn(),

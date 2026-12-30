@@ -1,8 +1,10 @@
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import {
+  CancelSubscriptionDto,
   ChangePlanDto,
   CreateSubscriptionDto,
   listInvoicesQueryDto,
+  type CancelSubscriptionInput,
   type ChangePlanInput,
   type CreateSubscriptionInput,
   type ListInvoicesQueryInput,
@@ -23,6 +25,14 @@ export function validateCreateSubscription(data: unknown): CreateSubscriptionInp
  */
 export function validateChangePlan(data: unknown): ChangePlanInput {
   return parseWithSchema({ schema: ChangePlanDto, data });
+}
+
+/**
+ * Parses the optional cancel body against {@link CancelSubscriptionDto}, throwing
+ * `ValidationError` with field-level details on failure.
+ */
+export function validateCancelSubscription(data: unknown): CancelSubscriptionInput {
+  return parseWithSchema({ schema: CancelSubscriptionDto, data });
 }
 
 /**

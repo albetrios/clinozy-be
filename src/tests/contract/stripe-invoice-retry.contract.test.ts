@@ -66,7 +66,13 @@ describe('Stripe invoice retry contract (`stripe.client`)', () => {
     // Without both expansions Stripe answers ids only: no invoice status, no hosted page, and no
     // way to tell whether a card is on file.
     expect(expandValuesOf(capturedQuery)).toEqual(
-      expect.arrayContaining(['latest_invoice', 'customer']),
+      expect.arrayContaining([
+        'latest_invoice',
+        'latest_invoice.default_payment_method',
+        'default_payment_method',
+        'customer',
+        'customer.invoice_settings.default_payment_method',
+      ]),
     );
     StripeSubscriptionLatestInvoiceContractSchema.parse(subscriptionLatestInvoiceFixture);
     expect(latest.invoice?.id).toBe(invoiceId);
@@ -104,6 +110,35 @@ describe('Stripe invoice retry contract (`stripe.client`)', () => {
     await expect(
       retrieveStripeSubscriptionLatestInvoice({ subscriptionId }),
     ).resolves.toMatchObject({ invoice: null });
+  });
+
+  test('retrieveStripeSubscriptionLatestInvoice names the card Stripe charges: the subscription default before the customer one', async () => {
+    const cardOf = (last4: string) => ({
+      id: `pm_1CONTRACT${last4}`,
+      object: 'payment_method',
+      card: { brand: 'visa', last4 },
+    });
+    const customerCard = {
+      ...subscriptionLatestInvoiceFixture.customer,
+      invoice_settings: { default_payment_method: cardOf('4242') },
+    };
+    nock(stripeOutboundApiHostname)
+      .get(`/v1/subscriptions/${subscriptionId}`)
+      .query(() => true)
+      .reply(200, { ...subscriptionLatestInvoiceFixture, customer: customerCard })
+      .get(`/v1/subscriptions/${subscriptionId}`)
+      .query(() => true)
+      .reply(200, {
+        ...subscriptionLatestInvoiceFixture,
+        customer: customerCard,
+        default_payment_method: cardOf('1881'),
+      });
+
+    const fromCustomer = await retrieveStripeSubscriptionLatestInvoice({ subscriptionId });
+    const fromSubscription = await retrieveStripeSubscriptionLatestInvoice({ subscriptionId });
+
+    expect(fromCustomer.card).toEqual({ brand: 'visa', last4: '4242' });
+    expect(fromSubscription.card).toEqual({ brand: 'visa', last4: '1881' });
   });
 
   test('payStripeInvoice POSTs /v1/invoices/{id}/pay with no payment method and the idempotency key', async () => {

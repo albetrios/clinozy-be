@@ -203,7 +203,7 @@ describe('Billing Subscription Mutations — Integration', () => {
       expect(response.statusCode, response.body).toBe(400);
     });
 
-    it('should return 400 when the body carries a billing_cycle (no cross-cycle change)', async () => {
+    it('should return 422 billing_cycle_fixed when a paid plan is sent another billing_cycle', async () => {
       // ChangePlanDto is strict and accepts only plan_id: a cycle switch is not a plan change.
       const { subscription, token } = await createBillingMutationContext();
       const newPlan = await createTestPlan({ name: 'Cross Cycle Plan' });
@@ -213,6 +213,24 @@ describe('Billing Subscription Mutations — Integration', () => {
         url: testApiPath(`/billing/subscriptions/${subscription.public_id}/change-plan`),
         token,
         payload: { plan_id: newPlan.public_id, billing_cycle: 'yearly' },
+        headers: { 'x-idempotency-key': generatePublicId('subscription') },
+      });
+      expect(response.statusCode, response.body).toBe(422);
+      expect((response.json() as { error: { reason?: string } }).error.reason).toBe(
+        'billing_cycle_fixed',
+      );
+    });
+
+    it('should return 400 for a billing_cycle that does not exist', async () => {
+      // ChangePlanDto is strict and accepts only plan_id: a cycle switch is not a plan change.
+      const { subscription, token } = await createBillingMutationContext();
+      const newPlan = await createTestPlan({ name: 'Cross Cycle Plan' });
+
+      const response = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath(`/billing/subscriptions/${subscription.public_id}/change-plan`),
+        token,
+        payload: { plan_id: newPlan.public_id, billing_cycle: 'weekly' },
         headers: { 'x-idempotency-key': generatePublicId('subscription') },
       });
       expect(response.statusCode, response.body).toBe(400);

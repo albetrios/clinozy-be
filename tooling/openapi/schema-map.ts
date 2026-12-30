@@ -253,10 +253,14 @@ import {
   updateMemberRoleDto,
 } from '@/domains/tenancy/sub-domains/member-roles/member-role.dto.js';
 
-import { putMemberRolePermissionsDto } from '@/domains/tenancy/sub-domains/member-roles/member-role-permission/member-role-permission.dto.js';
+import {
+  patchMemberRolePermissionsDto,
+  putMemberRolePermissionsDto,
+} from '@/domains/tenancy/sub-domains/member-roles/member-role-permission/member-role-permission.dto.js';
 
 // ─── Billing ───────────────────────────────────────────────────────────
 import {
+  CancelSubscriptionDto,
   CreateSubscriptionDto,
   ChangePlanDto,
   emptyBillingActionBodyDto,
@@ -344,10 +348,12 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/tenancy/organization/roles': createMemberRoleDto,
   'PATCH /api/v1/tenancy/organization/roles/{role_id}': updateMemberRoleDto,
   'PUT /api/v1/tenancy/organization/roles/{role_id}/permissions': putMemberRolePermissionsDto,
+  'PATCH /api/v1/tenancy/organization/roles/{role_id}/permissions': patchMemberRolePermissionsDto,
 
   // ── Billing: Subscriptions ──
   'POST /api/v1/billing/subscriptions': CreateSubscriptionDto,
   'POST /api/v1/billing/subscriptions/{subscription_id}/change-plan': ChangePlanDto,
+  'POST /api/v1/billing/subscriptions/{subscription_id}/cancel': CancelSubscriptionDto,
   'POST /api/v1/billing/subscriptions/{subscription_id}/retry-payment': emptyBillingActionBodyDto,
   'POST /api/v1/billing/payment-methods/{payment_method_id}/default': emptyBillingActionBodyDto,
 

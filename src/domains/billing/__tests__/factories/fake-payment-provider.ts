@@ -4,7 +4,10 @@ import type {
   PaymentProviderCreateResult,
 } from '@/domains/billing/sub-domains/subscription/payment-provider.port.js';
 import type { PlanRecord } from '@/domains/billing/sub-domains/plan/plan.service.js';
-import type { PaymentRetryOutcome } from '@/domains/billing/sub-domains/subscription/subscription.types.js';
+import type {
+  EndUnpaidSubscriptionOutcome,
+  PaymentRetryOutcome,
+} from '@/domains/billing/sub-domains/subscription/subscription.types.js';
 
 /** One call the subscription service made to the payment provider, as the test reads it back. */
 export type PaymentProviderCall =
@@ -21,6 +24,7 @@ export type PaymentProviderCall =
       method:
         | 'cancelSubscriptionAtPeriodEnd'
         | 'cancelSubscriptionImmediately'
+        | 'endUnpaidSubscription'
         | 'resumeSubscription'
         | 'compensateFailedCreate';
       providerSubscriptionId: string;
@@ -116,6 +120,20 @@ export class FakePaymentProvider implements PaymentProvider {
     paymentProviderCalls.push({ method: 'cancelSubscriptionImmediately', providerSubscriptionId });
   }
 
+  /** Nothing is ever paid here; `stripe-stand-in.ts` keeps bills and payments. */
+  async endUnpaidSubscription({
+    providerSubscriptionId,
+  }: {
+    providerSubscriptionId: string;
+  }): Promise<EndUnpaidSubscriptionOutcome> {
+    paymentProviderCalls.push({ method: 'endUnpaidSubscription', providerSubscriptionId });
+    return 'ended';
+  }
+
+  async isAwaitingFirstPayment(): Promise<boolean> {
+    return true;
+  }
+
   async resumeSubscription({
     providerSubscriptionId,
   }: {
@@ -183,7 +201,7 @@ export class FakePaymentProvider implements PaymentProvider {
     providerSubscriptionId: string;
   }): Promise<PaymentRetryOutcome> {
     paymentProviderCalls.push({ method: 'retryLatestInvoicePayment', providerSubscriptionId });
-    return { status: 'paid', invoiceId: FAKE_RETRY_INVOICE_ID };
+    return { status: 'paid', invoiceId: FAKE_RETRY_INVOICE_ID, card: null };
   }
 
   async compensateFailedCreate(providerSubscriptionId: string): Promise<void> {
