@@ -24,7 +24,7 @@
 
 ## 3. Locked decisions
 
-- [SN4 – SN7, SN9, SN10](plans/decisions.md) — counts. [SN8](plans/decisions.md) — names.
+- [SN4 – SN7, SN9, SN10, SN13, SN14, SN17](plans/decisions.md) — counts. [SN8](plans/decisions.md) — names.
 - [SN3](plans/decisions.md) push policy; [SN11](plans/decisions.md) route review final; [SN12](plans/decisions.md) approved.
 
 ## 4. Features and order
@@ -35,10 +35,10 @@
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bugs 51 and 60: a count checked against the figure seen; a deleted item named (RC-1 – RC-3) | feature | — | `/be-build-requirement`, `be-idempotency-guard` | A-1, A-2, A-4, A-13 | Claude | todo |
-| 2 | Bug 54: a purchase's names (RC-4) | feature | — | `/be-build-requirement` | A-7 | Claude | todo |
-| 3 | Bugs 56, 58 and 61: searches as typed (RC-5 – RC-7) | feature | — | `/be-build-requirement` | A-9, A-11, A-14 | Claude | todo |
-| 4 | The cards' steps on the running app; reviews and gates | flow | 1, 2, 3 | `be-kickoff-iteration` › Close | all | Claude | todo |
+| 1 | Bugs 51 and 60: a count checked against the figure seen; a deleted item named (RC-1 – RC-3) | feature | — | `/be-build-requirement`, `be-idempotency-guard` | A-1, A-2, A-4, A-13 | Claude | done |
+| 2 | Bug 54: a purchase's names (RC-4) | feature | — | `/be-build-requirement` | A-7 | Claude | done |
+| 3 | Bugs 56, 58 and 61: searches as typed (RC-5 – RC-7) | feature | — | `/be-build-requirement` | A-9, A-11, A-14 | Claude | done |
+| 4 | The cards' steps on the running app; reviews and gates | flow | 1, 2, 3 | `be-kickoff-iteration` › Close | all | Claude | done |
 
 Rows 1, 2 and 3 touch separate files and run at the same time.
 

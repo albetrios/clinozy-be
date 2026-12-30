@@ -7,7 +7,8 @@ Intake hash `4eca1f3fa7fe` · 2026-12-30.
 | --- | --- | --- |
 | 0 | 1 | 0 |
 
-One field, added during the build ([SN13](decisions.md)).
+One field, added during the build ([SN13](decisions.md)), and the trigger `trg_stock_items_quantity_version` (function
+`app.fn_count_stock_item_quantity_version`) that counts it up with every change of the balance ([SN17](decisions.md)).
 
 ## Overview
 

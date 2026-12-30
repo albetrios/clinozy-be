@@ -149,6 +149,7 @@ export const stock_items = appSchema
       check('chk_stock_items_max_quantity', sql`${table.max_quantity} >= ${table.min_quantity}`),
       check('chk_stock_items_usage_per_week', sql`${table.usage_per_week} >= 0`),
       check('chk_stock_items_last_rate', sql`${table.last_rate} >= 0`),
+      check('chk_stock_items_quantity_version', sql`${table.quantity_version} >= 0`),
       check('chk_stock_items_updated', sql`${table.updated_at} >= ${table.created_at}`),
       check(
         'chk_stock_items_delete_reason',

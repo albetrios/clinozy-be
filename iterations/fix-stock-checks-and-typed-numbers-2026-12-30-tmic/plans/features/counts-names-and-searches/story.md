@@ -10,7 +10,7 @@ Depends on: none
 
 ## Rules
 
-- A count is saved only against the figure seen (`operations.count-as-seen`); an old tab works as before (`quality.old-tabs`).
+- A count is saved only when nothing moved since the person saw the stock (`operations.count-as-seen`); an old tab works as before (`quality.old-tabs`).
 - A deleted item is named (`operations.deleted-item-named`).
 - A bill says its names (`operations.bill-names`).
 - Text is searched as typed (`operations.search-as-typed`).

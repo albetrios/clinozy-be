@@ -8,3 +8,10 @@
 -- is only ever compared with itself.
 
 ALTER TABLE app.stock_items ADD COLUMN IF NOT EXISTS quantity_version integer NOT NULL DEFAULT 0;
+--> statement-breakpoint
+ALTER TABLE app.stock_items DROP CONSTRAINT IF EXISTS chk_stock_items_quantity_version;
+--> statement-breakpoint
+ALTER TABLE app.stock_items
+  ADD CONSTRAINT chk_stock_items_quantity_version CHECK (quantity_version >= 0) NOT VALID;
+--> statement-breakpoint
+ALTER TABLE app.stock_items VALIDATE CONSTRAINT chk_stock_items_quantity_version;

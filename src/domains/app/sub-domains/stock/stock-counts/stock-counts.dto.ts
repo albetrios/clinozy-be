@@ -14,7 +14,7 @@ export const stockCountsIdParamsDto = z
   })
   .strict();
 
-/** One counted item: the item, how much is there, and the stock the person saw while counting. */
+/** One counted item: the item, how much is there, and the item's version while counting. */
 const stockCountLineDto = z
   .object({
     stock_item_id: recordIdSchema,

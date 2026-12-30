@@ -17,6 +17,8 @@ BEGIN
 END;
 $$;
 --> statement-breakpoint
+ALTER FUNCTION app.fn_count_stock_item_quantity_version() OWNER TO clinozy_be_owner;
+--> statement-breakpoint
 DROP TRIGGER IF EXISTS trg_stock_items_quantity_version ON app.stock_items;
 --> statement-breakpoint
 CREATE TRIGGER trg_stock_items_quantity_version BEFORE UPDATE OF quantity ON app.stock_items

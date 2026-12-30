@@ -21,6 +21,7 @@ import {
  */
 describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typed-numbers)', () => {
   const S = String(Date.now());
+  const FIELDS = '[.error.errors[].field] | join(",")';
   const REASON = '.error.reason';
   const DETAIL = '.error.detail';
   const COUNTS = '/app/stock-counts';
@@ -241,6 +242,29 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     expect(await ledger(roller.id)).toBe('9: adjust -1, opening 10');
   });
 
+  it('repeats an adjust and an item change safely: replayed, or refused, never counted twice', async () => {
+    const adjust = { type: 'adjust', quantity: 9, expected_quantity_version: 1 };
+    const change = { min_quantity: 2, counted_quantity: 9, expected_quantity_version: 1 };
+    for (const [method, body] of [
+      ['POST', adjust],
+      ['PATCH', change],
+    ] as const) {
+      const roller = await stocked(10);
+      const item = `/app/stock-items/${roller.id}`;
+      const path = method === 'POST' ? movements(roller.id) : item;
+      const idempotencyKey = `repeat-${method}-${S}`;
+      await flow.expect(200, `${method} once`, method, path, body, { idempotencyKey });
+      if (method === 'POST') {
+        await flow.expect(200, 'its answer again', method, path, body, { idempotencyKey });
+      }
+      // A colleague's use, then the same count from a page that never saw the answer
+      await use(roller.id, 3);
+      await flow.expect(409, `${method} as a new request`, method, path, body);
+      flow.expectValue('its reason', REASON, 'stock_changed');
+      expect(await ledger(roller.id)).toBe('6: used -3, adjust -1, opening 10');
+    }
+  });
+
   it('names the deleted items of a check, never an id, and saves the rest next (A-13)', async () => {
     const [lamp, comb, shield] = [await stocked(0), await stocked(0), await stocked(10)];
     for (const { id } of [lamp, comb]) {
@@ -373,7 +397,9 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
       expected_quantity_version: 3,
     });
     expect(await ledger(roller.id)).toBe('11: adjust -1, used -3, opening 15');
-    await flow.expect(400, 'a seen figure without a count', 'PATCH', path, {
+    await flow.expect(400, 'a count without its version', 'PATCH', path, { counted_quantity: 9 });
+    flow.expectValue('named', FIELDS, 'body.expected_quantity_version');
+    await flow.expect(400, 'a version without a count', 'PATCH', path, {
       expected_quantity_version: 3,
     });
     await flow.expect(200, 'counted to none', 'PATCH', path, {
@@ -409,6 +435,13 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
       [vendorName, pad.name, mask.name].join(' / '),
     );
 
+    const renamed = `${vendorName} & Sons`;
+    await flow.expect(200, 'the vendor is renamed', 'PATCH', `/app/stock-vendors/${vendor}`, {
+      name: renamed,
+    });
+    await flow.expect(200, 'the bill', 'GET', `/app/stock-purchases/${bill}`);
+    flow.expectValue('says the new name', '.data.stock_vendor_name', renamed);
+
     await use(pad.id, 4);
     await flow.expect(204, 'the item goes', 'DELETE', `/app/stock-items/${pad.id}?reason=mistake`);
     await flow.expect(
@@ -420,7 +453,7 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     await flow.expect(200, 'the other is renamed', 'PATCH', `/app/stock-items/${mask.id}`, {
       name: `${mask.name} N`,
     });
-    const kept = [vendorName, pad.name, `${mask.name} N`].join(' / ');
+    const kept = [renamed, pad.name, `${mask.name} N`].join(' / ');
     await flow.expect(200, 'the bill', 'GET', `/app/stock-purchases/${bill}`);
     flow.expectValue('its names', `.data | ${NAMES}`, kept);
     await flow.expect(200, 'the list', 'GET', '/app/stock-purchases');
@@ -431,7 +464,7 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     await flow.expect(200, 'by its number', 'GET', found);
     flow.expectValue('found', '[.data[].id] | join(",")', bill);
     await flow.expect(200, 'the file', 'GET', '/app/stock-purchases/exports');
-    expect(flow.last('.data.content')).toContain(vendorName);
+    expect(flow.last('.data.content')).toContain(renamed);
     expect(flow.last('.data.content')).toContain(pad.name);
 
     await flow.expect(400, 'not offered again', 'POST', '/app/stock-purchases', {

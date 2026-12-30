@@ -263,7 +263,7 @@
     "sayWhatWasDone": "Indica qué se hizo",
     "spentSessionTakesOfferingNumber": "Una sesión consumida de un servicio comprado toma su número de él",
     "onlyOnUsed": "Solo cuando está usado",
-    "onlyWithCountedQuantity": "Envíalo con un counted_quantity",
+    "countedQuantityWithVersion": "Envía counted_quantity y expected_quantity_version juntos, o ninguno",
     "onlyOnAdjust": "Solo un ajuste acepta este campo",
     "requiredForOther": "Obligatorio para «otro»",
     "stockItemIdOrNewItem": "Un stock_item_id o un new_item",

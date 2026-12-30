@@ -79,7 +79,7 @@ async function moveOf(values: Record<string, unknown>): Promise<StockMove> {
   };
 }
 
-/** An `adjust` is counted against the stock the person saw — its row locked, so it stays that figure. */
+/** An `adjust` is counted at the version the person saw — its row locked, so nothing moves it after. */
 async function assertCountedAsSeen(values: Record<string, unknown>): Promise<void> {
   const expected = values.expected_quantity_version as number | undefined;
   delete values.expected_quantity_version;

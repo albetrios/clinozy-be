@@ -11,6 +11,7 @@ import {
   STOCK_ITEM_DEFAULT_MAX_QUANTITY,
   STOCK_ITEM_DEFAULT_MIN_QUANTITY,
 } from './stock-items.constants.js';
+import type { StockItemsRepository } from './stock-items.repository.js';
 
 /** The opening quantities in flight, by their write context — set by `prepareCreate`, read by `afterWrite`. */
 const pendingOpenings = new WeakMap<BaseRecordWriteContext, number>();
@@ -52,12 +53,14 @@ export function assertStockItemValues(values: Record<string, unknown>): void {
  * - **Algorithm:** a create takes `opening_quantity` out of the row and, once it is written, moves
  *   it in with an `opening` movement (S5 — the item starts at 0); after that the quantity changes
  *   only through a movement or a count. A change with a `counted_quantity` takes it out of the row
- *   too: compared with the stock the person saw on the locked item, then — when it differs —
+ *   too: compared on the locked item with the version the person counted at, then — when it differs —
  *   written as an `adjust` movement, so the fields and the count are saved together or not at all.
  *   A delete is refused while any is left.
  * - **Failure modes:** `ConflictError` `item_has_stock`, `stock_changed`.
  */
-export function createStockItemsRules(): BaseRecordRules {
+export function createStockItemsRules(
+  repository: Pick<StockItemsRepository, 'findById'>,
+): BaseRecordRules {
   return {
     prepareCreate: (values, context) => {
       const opening = quantityMilli(values.opening_quantity);
@@ -89,6 +92,8 @@ export function createStockItemsRules(): BaseRecordRules {
           type: STOCK_ITEM_MOVEMENT_TYPE.ADJUST,
           move: { kind: 'count_units', counted: quantityText(countedMilli) },
         });
+        // The answer is this row: the item as its count left it, read in the same transaction
+        Object.assign(row, await repository.findById(row.id));
       }
       if (change.kind !== 'create') return;
       const opening = pendingOpenings.get(context);

@@ -6,7 +6,7 @@ Intake hash `4eca1f3fa7fe` · 2026-12-30.
 | Area | NEW | CHANGED | REMOVED |
 | --- | --- | --- | --- |
 | Clinic stock | 0 | 4 | 0 |
-| Searches | 0 | 7 | 0 |
+| Searches | 0 | 11 | 0 |
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -18,6 +18,7 @@ Intake hash `4eca1f3fa7fe` · 2026-12-30.
 | RC-6 | CHANGED — reads a typed mobile | GET | `/api/v1/app/suppliers` | as today | search suppliers | `BRIEF.md:14` | as proposed |
 | RC-7 | CHANGED — reads a typed mobile | GET | `/api/v1/app/medical-reps` | as today | search MRs | `BRIEF.md:14` | as proposed |
 | RC-8 | CHANGED — reads a typed mobile or handle | GET | `/api/v1/app/invoices` | as today | search bills (the same in payments, pending credits, medicine sales) | [SN15](decisions.md) | as proposed |
+| RC-9 | CHANGED — reads a record number in any digits | GET | `/api/v1/app/stock-items` | as today | every list with a running number, and the prescriptions | `BRIEF.md:17` | as proposed |
 
 ## Before → after
 

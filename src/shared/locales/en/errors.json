@@ -263,7 +263,7 @@
     "sayWhatWasDone": "Say what was done",
     "spentSessionTakesOfferingNumber": "A session spent from a bought offering takes its number from it",
     "onlyOnUsed": "Only on used",
-    "onlyWithCountedQuantity": "Send this with a counted_quantity",
+    "countedQuantityWithVersion": "Send counted_quantity and expected_quantity_version together, or neither",
     "onlyOnAdjust": "Only an adjust takes this",
     "requiredForOther": "Required for other",
     "stockItemIdOrNewItem": "A stock_item_id or a new_item",

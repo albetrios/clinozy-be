@@ -72,7 +72,8 @@ export const CreateStockItemDto = z
  * Body of `PATCH /app/stock-items/{stock_item_id}` (9.A.8 #5) — any field of the create but
  * `opening_quantity` (null clears an optional one); `counted_quantity` — what the shelf holds, written
  * as an `adjust` movement in the same save (the quantity moves only with a movement, S5) — with
- * `expected_quantity_version`, the item's version while counting; `expected_updated_at` refuses a stale save (D43).
+ * `expected_quantity_version`, the item's version while counting — both or neither, for a count sent
+ * again without it could undo what a colleague used since; `expected_updated_at` refuses a stale save (D43).
  */
 export const UpdateStockItemDto = z
   .object({
@@ -95,10 +96,10 @@ export const UpdateStockItemDto = z
   })
   .refine(
     (value) =>
-      value.expected_quantity_version === undefined || value.counted_quantity !== undefined,
+      (value.counted_quantity === undefined) === (value.expected_quantity_version === undefined),
     {
       path: ['expected_quantity_version'],
-      message: 'errors:validation.onlyWithCountedQuantity',
+      message: 'errors:validation.countedQuantityWithVersion',
     },
   );
 

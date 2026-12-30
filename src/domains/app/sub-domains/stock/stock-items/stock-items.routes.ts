@@ -98,7 +98,7 @@ export function stockItemsRoutes(service: StockItemsService): FastifyPluginAsync
         schema: {
           summary: 'Change a stock item',
           description:
-            'Changes any field of the create but `opening_quantity`, checked the same way (null clears an optional one) — never `last_rate` (the latest purchase sets it). Its quantity moves only with a movement: `counted_quantity`, what the shelf holds, writes an `adjust` one in the same save (none when it is the stock already), with the `expected_quantity_version` it was counted against (the `quantity_version` of the item, which every movement counts up) — stock that moved since is a 409 `stock_changed` and nothing is saved; the version alone is a 400. Send `expected_updated_at` and a save over a newer change is a 409 `record_changed`. Requires stock_item:update.',
+            'Changes any field of the create but `opening_quantity`, checked the same way (null clears an optional one) — never `last_rate` (the latest purchase sets it). Its quantity moves only with a movement: `counted_quantity`, what the shelf holds, writes an `adjust` one in the same save (none when it is the stock already), with the `expected_quantity_version` it was counted against (the `quantity_version` of the item, which every movement counts up) — stock that moved since is a 409 `stock_changed` and nothing is saved; one of the two without the other is a 400. Send `expected_updated_at` and a save over a newer change is a 409 `record_changed`. Requires stock_item:update.',
           tags: ['Stock'],
           params: stockItemsIdParamsDto,
           body: UpdateStockItemDto,
