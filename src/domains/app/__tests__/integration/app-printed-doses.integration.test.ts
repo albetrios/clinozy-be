@@ -138,7 +138,19 @@ describe('App — printed doses, dates and days', () => {
             gst_number: '24ABCDE1234F1Z5',
           },
         });
-        expect(Object.keys((flow.lastBody() as { data: object }).data)).toHaveLength(3);
+        // Bug 76: the printed header too — name and address — and nothing else of the branch.
+        expect(Object.keys((flow.lastBody() as { data: object }).data).sort()).toEqual([
+          'address_line_one',
+          'address_line_two',
+          'area',
+          'city',
+          'gst_number',
+          'id',
+          'name',
+          'phone',
+          'postal_code',
+          'state',
+        ]);
       }
       await flow
         .as('doctor')

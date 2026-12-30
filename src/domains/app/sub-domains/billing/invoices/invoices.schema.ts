@@ -20,6 +20,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { appSchema, maintenanceBypassArm } from '@/infrastructure/database/pg-schemas.js';
 import { sqlLiteral, sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
+import { GST_NUMBER_PATTERN } from '@/shared/constants/record-fields.constants.js';
 import { users } from '@/domains/user/user.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
@@ -77,6 +78,8 @@ export const invoices = appSchema
       branch_id: bigint('branch_id', { mode: 'number' })
         .notNull()
         .references(() => branches.id, { onDelete: 'restrict' }),
+      // The branch's GSTIN when the bill was made — a reprint shows it whatever the branch says later (bug 76)
+      gst_number: varchar('gst_number', { length: 15 }),
       contact_id: bigint('contact_id', { mode: 'number' }).references(
         (): AnyPgColumn => contacts.id,
         { onDelete: 'restrict' },
@@ -164,6 +167,10 @@ export const invoices = appSchema
       check('chk_invoices_invoice_sequence', sql`${table.invoice_sequence} > 0`),
       check('chk_invoices_financial_year', sql`${table.financial_year} ~ '^\\d{4}-\\d{2}$'`),
       check('chk_invoices_type', sql`${table.type} IN (${sqlLiteralList(INVOICE_TYPE_VALUES)})`),
+      check(
+        'chk_invoices_gst_number',
+        sql`${table.gst_number} ~ ${sqlLiteral(GST_NUMBER_PATTERN)}`,
+      ),
       check(
         'chk_invoices_contact_unless_medical',
         sql`${table.contact_id} IS NOT NULL OR ${table.type} = '${sql.raw(INVOICE_TYPE.MEDICAL)}'`,

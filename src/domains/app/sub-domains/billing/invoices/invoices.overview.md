@@ -18,7 +18,7 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
 
 | File | Role |
 | --- | --- |
-| `invoices.schema.ts` | the three tables: the two numbers from triggers (B11), the stored amounts, generated `due_amount` / `payment_status`, the deferrable line-number key, RLS |
+| `invoices.schema.ts` | the three tables: the two numbers from triggers (B11), the GSTIN kept from the branch (bug 76), the stored amounts, generated `due_amount` / `payment_status`, the deferrable line-number key, RLS |
 | `invoices.constants.ts` | types, payment statuses, GST rates, limits |
 | `invoices.amounts.ts` | the amounts of a bill in paise — line and overall discounts, GST inclusive or not, the rounding (B9) |
 | `invoices.pricing.ts` | the billed price of an offering — the best live offer on its base price, never below the lowest price, and the free sessions of an extra-sessions offer (M26) |
@@ -61,6 +61,10 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
 - **A line's description (feat-bill-line-description BD4):** optional free text (1–280), printed
   under the line's name; on a change a kept line keeps it unless sent, `null` clears it. It never
   moves an amount. Medical sale lines show it too (taken on `POST /app/medical-sales`).
+- **A bill keeps its GSTIN (bug 76):** a new bill — `POST /app/invoices` and a medical sale's —
+  takes its branch's `gst_number` as it is then, once; the branch of a bill never changes, and a branch
+  edited or closed later changes no bill, so a reprint shows what the first print did. Bills made
+  before it were filled once from their branch (`20261230081818_invoices_gst_number`).
 - **Editable until settled (B12):** a payment on a closed day freezes it (`409 invoice_settled`);
   the total never goes under what is paid; the date stays in its financial year.
 - **What moves with a change:** a new date moves the end date of its packages, except one set by

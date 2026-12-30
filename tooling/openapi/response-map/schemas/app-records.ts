@@ -1155,6 +1155,12 @@ export const invoicesRecordSchema = {
     financial_year: { type: 'string', example: '2026-27' },
     type: { type: 'string', enum: ['clinic', 'consultation', 'medical'] },
     branch_id: { type: 'string' },
+    gst_number: {
+      type: 'string',
+      nullable: true,
+      description:
+        "The branch's GSTIN when the bill was made — print this one: a branch edited or closed later changes no bill (bug 76). Null when the branch had none",
+    },
     contact: {
       type: 'object',
       nullable: true,
@@ -1234,6 +1240,7 @@ export const invoicesRecordExample = {
   financial_year: '2026-27',
   type: 'clinic',
   branch_id: 'brn_k7x9m2pqr4w8n1v3a1b2c',
+  gst_number: '24ABCDE1234F1Z5',
   contact: { id: 'con_k7x9m2pqr4w8n1v3a1b2c', name: 'Asha Mehta', primary_phone: '+919876543210' },
   patient_id: 'pat_k7x9m2pqr4w8n1v3a1b2c',
   member_ids: ['mem_k7x9m2pqr4w8n1v3a1b2c'],

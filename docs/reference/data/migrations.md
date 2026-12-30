@@ -186,6 +186,7 @@ One more fills what the release before fix-day-close-and-bill-form leaves out (t
 | Trigger (`app.`) | Fills | Migration |
 | ---------------- | ----- | --------- |
 | `trg_day_close_events_figures_for_previous_release` | a new `closed` / `auto_closed` event's `counted_cash`, `expected_cash` and `difference_reason` from its day, an `opened` / `recounted` one's `opening_cash` — that release writes the text alone (bug 81) | `20261230075717_day_close_event_figures` |
+| `trg_invoices_gst_number_for_previous_release` | a new bill's `gst_number` from its branch — that release writes none (bug 76; `invoice-gst-number.integration.test.ts`) | `20261230081818_invoices_gst_number` |
 
 Tests: `src/domains/app/__tests__/integration/app-previous-release-writes.integration.test.ts` (each
 v9.4.1 write, replayed) and `app-upload-binding.integration.test.ts` (binding on the old write, and the
@@ -193,7 +194,7 @@ backfill). **Contract (follow-up):** once the new release is live and a rollback
 one migration drops the nine triggers and the five `app.fn_*_for_previous_release()` functions above, and the
 previous-release suite goes with it. The two v9.7.2 triggers go, with
 `MedicinesRepository.markCostsWithGst`, only once a rollback to v9.7.2 is ruled out; the package
-guard, the allergy trigger and the day-close event trigger go, each with its function, once a rollback
+guard, the allergy trigger, the day-close event trigger and the invoice GSTIN trigger go, each with its function, once a rollback
 to the release before it is.
 
 ### Long-held locks in the release after v9.4.1
