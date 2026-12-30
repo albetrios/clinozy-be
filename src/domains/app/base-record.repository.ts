@@ -35,7 +35,7 @@ import {
   cursorTimestampSelection,
   parseListCursor,
 } from '@/shared/utils/http/pagination.util.js';
-import { foldTypedNumber, phoneQueryDigits } from '@/shared/utils/text/typed-search.util.js';
+import { foldTypedNumber } from '@/shared/utils/text/typed-search.util.js';
 import { generatePublicId, type PublicIdEntity } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
@@ -840,7 +840,6 @@ export class BaseRecordRepository {
    * and a read of its rows grouped another way (the sales' dues, MD25).
    */
   protected searchCondition(q: string | undefined): SQL | undefined {
-    const readsTypedNumbers = this.config.searchReadsTypedNumbers ?? false;
     const text = buildSearchCondition({
       columns: [
         ...this.config.searchColumns.map((name) => {
@@ -852,11 +851,11 @@ export class BaseRecordRepository {
       ],
       q,
       everyWord: this.config.searchEveryWord ?? false,
-      readsTypedNumbers,
+      readsTypedNumbers: this.config.searchReadsTypedNumbers ?? false,
     });
-    // The number is read in any script and with any dash; the text above matches as typed.
-    const typed = (readsTypedNumbers && q && phoneQueryDigits(q)) || foldTypedNumber(q ?? '');
-    const digits = /^\s*(?:#|[a-z]{1,4}-)?0*(\d{1,9})\s*$/i.exec(typed)?.[1];
+    // The number is read in any script and with any dash; the text above matches as typed. Digits
+    // apart (`24 7`, `98.5`) are no record's number, though they may be part of a phone number.
+    const digits = /^(?:#|[a-z]{1,4}-)?0*(\d{1,9})$/i.exec(foldTypedNumber(q ?? ''))?.[1];
     if (!this.config.numberColumn || digits === undefined) return text;
     const number = eq(this.column(this.config.numberColumn), Number(digits));
     return text ? (or(text, number) as SQL) : number;

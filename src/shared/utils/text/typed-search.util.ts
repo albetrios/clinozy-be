@@ -24,7 +24,7 @@ const LOCAL_NUMBER_LENGTH = 10;
  * (`kavya.12.05`, `meera.12.05@example.com`, `dr_24`) are part of that word, not a number.
  */
 const NUMBER_RUN =
-  /(?<!\S)[+().\u200E\u200F\u202A-\u202E\u2066-\u2069-]*\d[\d\s().\u200E\u200F\u202A-\u202E\u2066-\u2069-]*(?!\S)/g;
+  /(?<!\S)(?:[(+]\s+)*[+().\u200E\u200F\u202A-\u202E\u2066-\u2069-]*\d[\d\s().\u200E\u200F\u202A-\u202E\u2066-\u2069-]*(?!\S)/g;
 
 /** One part of a search: the ways it may be stored, any of which matches — the likeliest first. */
 export type SearchTerm = readonly [string, ...SearchReading[]];
@@ -56,14 +56,14 @@ export function foldTypedNumber(q: string): string {
 
 /**
  * The digits of a typed number (CT9) — `+91 98765-43210` → `9876543210`, in any script and with any
- * dash {@link foldTypedNumber} reads: a typed country code (`+91`, even on part of a number) or a
+ * dash {@link foldTypedNumber} reads: a typed country code (`+91`, `(+91)`, `+ 91`, even on part of a number) or a
  * full number's `91` / `0` dropped; undefined when `q` is not a typed number.
  */
 export function phoneQueryDigits(q: string): string | undefined {
   const folded = foldTypedNumber(q);
   if (!(PHONE_QUERY.test(folded) && /\d/.test(folded))) return undefined;
   const digits = folded.replace(/\D/g, '');
-  if (folded.startsWith('+91')) return digits.slice(2);
+  if (/^[\s(]*\+[\s(]*91/.test(folded)) return digits.slice(2);
   if (digits.length > LOCAL_NUMBER_LENGTH && (digits.startsWith('91') || digits.startsWith('0'))) {
     return digits.slice(digits.length - LOCAL_NUMBER_LENGTH);
   }

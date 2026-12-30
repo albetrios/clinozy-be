@@ -548,6 +548,10 @@ describe('Billing — the desk (D81, ROUTE #159)', () => {
         true,
       );
     }
+    // Digits apart are no record's number: they never add the payment they would make together
+    const apart = `0-0-0-0-${expenseNumber}`;
+    await flow.expect(200, `q ${apart}`, 'GET', `/app/payments?q=${apart}`);
+    flow.expectValue(`payments q=${apart}`, `[.data[].id] | index("${expense}") == null`, true);
     await flow.expect(200, 'a bill', 'GET', `/app/invoices/${invoicePaid}`);
     const billNumber = flow.last('.data.invoice_number');
     const billSequence = flow.last('.data.invoice_sequence');

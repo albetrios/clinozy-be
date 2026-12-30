@@ -32,6 +32,12 @@ describe('typed-search.util', () => {
       expect(phoneQueryDigits(q), q).toBe('9825011241');
     }
     expect(phoneQueryDigits('+91 98250')).toBe('98250');
+    // The start of a number, its country code written any way: also `(+91)`, `( +91 )` and `+ 91`
+    for (const typed of ['(+91) 9825', '( +91 ) 9825', '+ 91 9825', '+(91) 9825', '(+९१) ९८२५']) {
+      expect(phoneQueryDigits(typed), typed).toBe('9825');
+      expect(matches('Meera 9825011241', typedWordTerms(typed)), typed).toBe(true);
+      expect(matches('Meera 9825011241', typedWordTerms(`meera ${typed}`)), typed).toBe(true);
+    }
     for (const q of ['Meera', '@9825011241', '+-', 'a.12']) {
       expect(phoneQueryDigits(q), q).toBeUndefined();
     }
