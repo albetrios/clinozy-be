@@ -75,7 +75,7 @@ export function medicalPaymentsRoutes(services: {
         schema: {
           summary: "List the medical store's customer credits",
           description:
-            "The Credits tab's customer side: one page of the pending credits that are the store's — naming a `medical` invoice (one of a customer's sales), or left by a return kept as store credit — each as the pending-credit list answers it (`contact`, `direction`, `amount`, `settled_amount`, `left_amount`, `status`, `payment_ids`, …), with its filters (`q`, `direction`, `status`, `contact_id`, `invoice_id`, the settle-by and created ranges) and sorts. Adding, giving back, getting back, using one on a bill, changing or deleting it are the pending credits' own routes (`/pending-credits…`) with their codes. Requires medicine:read.",
+            "The Credits tab's customer side: one page of the pending credits that are the store's — naming a `medical` invoice (one of a customer's sales), or left by a return kept as store credit — each as the pending-credit list answers it (`contact`, `direction`, `amount`, `settled_amount`, `left_amount`, `status`, `payment_ids`, `given_back_amount`, …), with its filters (`q`, `direction`, `status`, `contact_id`, `invoice_id`, the settle-by and created ranges) and sorts. Adding, giving back, getting back, using one on a bill, changing or deleting it are the pending credits' own routes (`/pending-credits…`) with their codes. Requires medicine:read.",
           tags: ['Medical store'],
           querystring: listMedicalPendingCreditsQueryDto,
         },

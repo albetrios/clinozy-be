@@ -27,8 +27,10 @@ import { medical_purchase_orders } from '@/domains/app/sub-domains/medical/medic
 import { medical_sale_returns } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
 import { INVOICE_TYPE } from '@/domains/app/sub-domains/billing/invoices/invoices.constants.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import { paiseOf } from '@/shared/utils/validation/record-fields.util.js';
 import {
   PAYMENT_EXPENSE_CATEGORY,
+  PAYMENT_KIND,
   PAYMENT_MODE,
   type SupplierBillPurchaseField,
 } from './payments.constants.js';
@@ -191,6 +193,19 @@ export type PaymentEditPageRow = Omit<PaymentEditRow, 'id'> & {
  */
 function medicalStorePayment(): SQL {
   return sql`(${payments.medical_purchase_order_id} is not null or ${payments.expense_category} = ${PAYMENT_EXPENSE_CATEGORY.MEDICINES} or exists (select 1 from ${invoices} where ${invoices.id} = ${payments.invoice_id} and ${invoices.type} = ${INVOICE_TYPE.MEDICAL}) or exists (select 1 from ${payments} as reversed where reversed.id = ${payments.reverses_payment_id} and reversed.expense_category = ${PAYMENT_EXPENSE_CATEGORY.MEDICINES}) or exists (select 1 from ${medical_sale_returns} where ${medical_sale_returns.pending_credit_id} = ${payments.pending_credit_id}))`;
+}
+
+/**
+ * A pending credit's settlements as its reads show them (B24, bug 79).
+ *
+ * @remarks
+ * - **Notes:** `paymentIds` — every live payment that points at the credit, oldest first;
+ *   `givenBackPaise` — the money given back for it: its live refunds that no live reversal undid,
+ *   in paise. A credit used on a bill, or got back, gives nothing back.
+ */
+export interface PendingCreditSettlements {
+  paymentIds: string[];
+  givenBackPaise: number;
 }
 
 /**
@@ -473,11 +488,22 @@ export class PaymentsRepository extends BaseRecordRepository {
     return rows.length > 0;
   }
 
-  /** The live payments that point at a pending credit (its settlements, B24). */
-  async findSettlements(pendingCreditIds: readonly number[]): Promise<Map<number, string[]>> {
+  /**
+   * The live payments that point at a pending credit (its settlements, B24), oldest first, and
+   * what its standing refunds gave back (bug 79).
+   */
+  async findSettlements(
+    pendingCreditIds: readonly number[],
+  ): Promise<Map<number, PendingCreditSettlements>> {
     if (pendingCreditIds.length === 0) return new Map();
     const rows = await getRequestDatabase()
-      .select({ credit: payments.pending_credit_id, id: payments.public_id })
+      .select({
+        credit: payments.pending_credit_id,
+        id: payments.public_id,
+        internalId: payments.id,
+        kind: payments.kind,
+        amount: payments.amount,
+      })
       .from(payments)
       .where(
         and(
@@ -486,10 +512,18 @@ export class PaymentsRepository extends BaseRecordRepository {
         ),
       )
       .orderBy(payments.id);
-    const settlements = new Map<number, string[]>();
+    const reversed = await this.findReversals(
+      rows.filter((row) => row.kind === PAYMENT_KIND.REFUND).map((row) => row.internalId),
+    );
+    const settlements = new Map<number, PendingCreditSettlements>();
     for (const row of rows) {
       const creditId = row.credit as number;
-      settlements.set(creditId, [...(settlements.get(creditId) ?? []), row.id]);
+      const found = settlements.get(creditId) ?? { paymentIds: [], givenBackPaise: 0 };
+      found.paymentIds.push(row.id);
+      if (row.kind === PAYMENT_KIND.REFUND && !reversed.has(row.internalId)) {
+        found.givenBackPaise += paiseOf(row.amount);
+      }
+      settlements.set(creditId, found);
     }
     return settlements;
   }

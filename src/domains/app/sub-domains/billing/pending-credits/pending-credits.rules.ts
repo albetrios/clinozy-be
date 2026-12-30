@@ -350,7 +350,9 @@ export function createPendingCreditsRules(): BaseRecordRules {
       });
       for (const output of outputs) {
         const id = idsByPublicId.get(String(output.id));
-        output.payment_ids = id === undefined ? [] : (settlements.get(id) ?? []);
+        const settled = id === undefined ? undefined : settlements.get(id);
+        output.payment_ids = settled?.paymentIds ?? [];
+        output.given_back_amount = (settled?.givenBackPaise ?? 0) / 100;
         output.created_by_membership_id = id === undefined ? null : (recordedBy.get(id) ?? null);
       }
       await attachBilledContacts({ outputs, organizationId: context.organizationId });

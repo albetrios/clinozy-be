@@ -12,8 +12,9 @@ Started from `main` at `33ee449` on branch `fix/day-close-and-bill-form`. Shaped
 | 1 | Day closes | `billing/day-closes/` | 0 new, 4 changed (+ the auto-close) | payments | **final (rev 2, confirmed 2026-12-30)** |
 | 2 | Branches | `branches/` | 0 new, 1 changed | — | **final (rev 1, confirmed 2026-12-30)** |
 | 3 | Invoices | `billing/invoices/` (+ `medical/medical-sales/`) | 0 new, 4 changed | branches | **final (rev 1, confirmed 2026-12-30)** |
+| 4 | Pending credits | `billing/pending-credits/` | 0 new, 2 changed | payments | **final (rev 1, confirmed 2026-12-30)** — added at review, [DC18](decisions.md) |
 
-App total: **0 routes added, 0 removed**; three columns on day-close events, one on invoices, one event kind; no permission changes.
+App total: **0 routes added, 0 removed**; three columns on day-close events, one on invoices, one event kind, one field on pending-credit reads; no permission changes.
 
 ## 1. Day closes — final (rev 2, confirmed 2026-12-30)
 
@@ -77,3 +78,18 @@ App total: **0 routes added, 0 removed**; three columns on day-close events, one
 - **Tables:** `app.invoices` gains `gst_number` (text, nullable — the branch's GSTIN when the bill was made). The migration fills every
   existing invoice once with its branch's current GSTIN.
 - **Rules:** the branch of an invoice never changes after it is made, so the GSTIN is written once; a branch edited later changes no bill.
+
+## 4. Pending credits — final (rev 1, confirmed 2026-12-30)
+
+Added at review ([DC18](decisions.md)): the website's "Undo give-back" (bug 79) must know whether a credit gave money back. A
+credit's `status` is set by the payment that settles its last rupee, so a credit given back in part and then used on a bill reads
+`used` — and `settled_amount` mixes a refund with a use on a bill.
+
+| # | Method | Path | Change | Gate | Idem |
+| --- | --- | --- | --- | --- | --- |
+| 1 | GET | `/pending-credits` (+ the medical store's credits list) | each credit also returns `given_back_amount` | `payment:read` | — |
+| 2 | GET | `/pending-credits/{pending_credit_id}` (+ every answer that returns a credit) | as 1 | `payment:read` | — |
+
+- **Field:** `given_back_amount` (money, 0 when none) — the credit's live `refund` payments that no live reversal undid. A use on a
+  bill and money got back count nothing. An undo of the give-back (deleting the refund) and a reversal bring it to 0.
+- **Tables:** none — read from the payments a credit's reads already load (`payment_ids`).

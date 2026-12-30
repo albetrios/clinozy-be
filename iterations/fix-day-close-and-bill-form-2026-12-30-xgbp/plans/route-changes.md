@@ -8,6 +8,7 @@ Intake hash `48b4a270e1bd` · 2026-12-30.
 | Day close | 0 | 4 | 0 |
 | Branches | 0 | 1 | 0 |
 | Invoices | 0 | 4 | 0 |
+| Pending credits | 0 | 2 | 0 |
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -20,6 +21,8 @@ Intake hash `48b4a270e1bd` · 2026-12-30.
 | RC-7 | CHANGED — its invoice keeps the GSTIN | POST | `/api/v1/app/medical-sales` | as today | make a sale | `BRIEF.md` › 76 | — |
 | RC-8 | CHANGED — returns `gst_number` | GET | `/api/v1/app/invoices` | payment · read | list bills | `BRIEF.md` › 76 | — |
 | RC-9 | CHANGED — as RC-8 | GET | `/api/v1/app/invoices/{invoice_id}` | payment · read | read a bill | `BRIEF.md` › 76 | — |
+| RC-10 | CHANGED — returns `given_back_amount` | GET | `/api/v1/app/pending-credits` | payment · read | list credits | DC18 (review of bug 79) | — |
+| RC-11 | CHANGED — as RC-10 | GET | `/api/v1/app/pending-credits/{pending_credit_id}` | payment · read | read a credit | DC18 (review of bug 79) | — |
 
 ## Before → after
 
@@ -30,3 +33,4 @@ Intake hash `48b4a270e1bd` · 2026-12-30.
 | RC-3, RC-4 | read days | output | events: kind, text, who, when | also counted, expected, reason, opening | DC6 |
 | RC-5 | branch contact | output | phone, GSTIN | also name and address | DC9 |
 | RC-6 – RC-9 | bills | output, behaviour | GSTIN read live from the branch | kept on the bill when made | DC10 |
+| RC-10, RC-11 | credit reads | output | settled amount, status, settlements | also the money given back | DC18 |

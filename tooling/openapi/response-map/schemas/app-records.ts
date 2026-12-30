@@ -1796,6 +1796,11 @@ export const pendingCreditsRecordSchema = {
     source_payment_id: { type: 'string', nullable: true },
     settle_by: { type: 'string', format: 'date', nullable: true },
     payment_ids: { type: 'array', items: { type: 'string' }, description: 'Its settlements' },
+    given_back_amount: {
+      type: 'number',
+      description:
+        'The money given back for it — its refunds no reversal undid (bug 79); 0 when none',
+    },
     created_by_membership_id: {
       type: 'string',
       nullable: true,
@@ -1824,6 +1829,7 @@ export const pendingCreditsRecordExample = {
   source_payment_id: null,
   settle_by: '2026-10-15',
   payment_ids: ['pay_k7x9m2pqr4w8n1v3a1b2c'],
+  given_back_amount: 200,
   created_by_membership_id: 'mem_k7x9m2pqr4w8n1v3a1b2c',
   created_at: '2026-10-08T10:30:00.000Z',
   updated_at: '2026-10-08T11:00:00.000Z',
