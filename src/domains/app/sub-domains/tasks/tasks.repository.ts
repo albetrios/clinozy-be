@@ -570,7 +570,7 @@ export class TasksRepository extends BaseRecordRepository {
   }
 
   /** Whether a member reads a branch's records: they work there, or a role of theirs reads every branch. */
-  private async membershipReadsBranch(options: {
+  async membershipReadsBranch(options: {
     organizationId: number;
     membershipId: number;
     branchId: number;

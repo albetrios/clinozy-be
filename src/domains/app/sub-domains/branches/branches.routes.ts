@@ -66,6 +66,23 @@ export function branchesRoutes(service: BranchesService): FastifyPluginAsync {
       },
       controller.getBranch,
     );
+    zodApplication.get<{ Params: { branch_id: string } }>(
+      '/branches/:branch_id/contact',
+      {
+        onRequest: [app.authenticate],
+        // Every role holds organization:read — any member prints a paper with the branch on it.
+        preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.ORGANIZATION_READ)],
+        ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+        schema: {
+          summary: 'Get branch contact',
+          description:
+            'Returns what a printed paper says of a branch — its `phone` and `gst_number` — and nothing else of it. Any member reads it for every branch of the active organization, one they do not work at and a closed one too, so a patient’s prescription carries the same footer whoever prints it.',
+          tags: ['Branch'],
+          params: branchIdParamsDto,
+        },
+      },
+      controller.getBranchContact,
+    );
     zodApplication.post(
       '/branches',
       {

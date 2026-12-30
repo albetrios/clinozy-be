@@ -19,6 +19,7 @@ contact (launch ROUTE #131 — routes-final §5). The person lives on the [conta
 | `leads.constants.ts` | statuses (open and closed — and the closing ones a booked lead may still take), sources, interests and their labels, kinds, the `ownership` filter values, the caps |
 | `leads.{dto,validator,serializer,types}.ts` | request shapes (`contact_id` or an inline `contact`); the `q` rules (the contact's text and numbers, `C-12345`, `#2371`); the response |
 | `leads.rules.ts` | the open-lead check that names the lead, `appointment_scheduled` (the bookings', L11), `clinic_visited` (check-in's, final), the owner's hold, the replaced owner kept involved, the team added to the contact's members, claim and release, the contact summary |
+| `events/leads.events.ts` | `LEAD_EVENT.ASSIGNED` and its payload |
 | `leads.repository.ts` | the shared app record layers on this table: sorts (`created_at`, `name`, `status`, `source`, `follow_up_at`, `last_activity_at` — empty values last), derived filters (`search`, `interests`, `team_membership_id`, `is_awaiting_reply`, `ownership`), the contact and patient reads, the leave part, the moves the activity stream makes, the bookings' move (`followBookings`, L11), the check-in's win-back (`winBack`, D2) |
 | `leads.service.ts` / `.controller.ts` / `.routes.ts` | routes 1–9 below; an inline `contact` is created through the contacts service in the same transaction |
 | `seed/` | `seedLead` and `seedLeadsBulk` (two leads per organization on the contacts seed's people) |
@@ -56,6 +57,11 @@ contact (launch ROUTE #131 — routes-final §5). The person lives on the [conta
   only for `not_interested`, `invalid` or `lost` (the same 409 otherwise — cancel the booking); a
   lead created, reopened or restored for a booked person starts in it. The `follow_up` task rule
   skips it — the booking's own tasks follow the person up.
+- **A new owner is told:** every write that changes the owner — a create, a `PATCH`, a reassign of the
+  lead's task — ends in `followLeadOwner`: the replaced owner stays involved, and a new owner other
+  than the caller gets `LEAD_EVENT.ASSIGNED` once per real change, inside the write, when they are
+  active, hold `lead:read` and read the lead's branch. The notify domain leaves one in-app
+  `lead.assigned` notification. A claim, a restore or assigning oneself tells nobody.
 - **The close date (D10, D11, D13):** `closed_at` is stamped when a lead enters `not_interested`,
   `invalid`, `lost` or `clinic_visited`, kept while it moves between them, emptied on a reopen;
   output only (a body sending it is a 400) and held by `chk_leads_closed_at`. The win-back's 90

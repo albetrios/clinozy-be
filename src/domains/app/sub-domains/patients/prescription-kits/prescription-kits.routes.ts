@@ -44,7 +44,7 @@ export function prescriptionKitsRoutes(service: PrescriptionKitsService): Fastif
         schema: {
           summary: 'Create prescription kit',
           description:
-            "Saves a kit of the caller's own: `name` (1–80) and `items` (up to 30 lines, a prescription's — a line's `medicine_id` must be a live medicine, a 400 on `items`). A name the caller already uses (any case) is a 409. A caller who is not a member is a 403 `not_a_member`. Requires patient_prescription:create.",
+            "Saves a kit of the caller's own: `name` (1–80) and `items` (up to 30 lines, a prescription's, `days` too — a line's `medicine_id` must be a live medicine, a 400 on `items`). A name the caller already uses (any case) is a 409. A caller who is not a member is a 403 `not_a_member`. Requires patient_prescription:create.",
           tags: ['Patient file'],
           body: CreatePrescriptionKitDto,
         },

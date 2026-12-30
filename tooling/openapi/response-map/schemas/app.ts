@@ -67,6 +67,22 @@ export const branchExample = {
   updated_at: '2026-10-07T09:00:00.000Z',
 };
 
+// ── Branch contact (GET /app/branches/{branch_id}/contact) — what a printed paper's footer says ──
+export const branchContactSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    phone: { type: 'string' },
+    gst_number: { type: 'string', nullable: true },
+  },
+};
+
+export const branchContactExample = {
+  id: 'brn_k3v9x2m7q1w8e5r4t6y0u',
+  phone: '+912613523388',
+  gst_number: '24ABCDE1234F1Z5',
+};
+
 // ── Branch summary (GET /app/branches/my) — with the address, phone and GSTIN a bill prints (D81)
 // and the Google review link the payment received view sends (feat-payment-celebration BR1) ──
 export const branchSummarySchema = {

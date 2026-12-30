@@ -61,6 +61,16 @@ export function createBranchesController(service: BranchesService) {
       });
       return successResponse({ data, request_id: getRequestIdentifier(request) });
     },
+    getBranchContact: async (request: FastifyRequest<BranchParams>, _reply: FastifyReply) => {
+      const data = await service.getContact({
+        scope: requireOrganizationScope(request),
+        branchPublicId: validatePublicIdParam({
+          value: request.params.branch_id,
+          fieldName: 'branch_id',
+        }),
+      });
+      return successResponse({ data, request_id: getRequestIdentifier(request) });
+    },
     createBranch: async (request: FastifyRequest, _reply: FastifyReply) => {
       const auth = requirePrincipal(request);
       const scope = requireOrganizationScope(request);

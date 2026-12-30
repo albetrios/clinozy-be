@@ -94,6 +94,25 @@ export function createAppContainer({
         timezone,
       };
     },
+    memberNotice: async ({ scope, organizationId, membershipId, permissionCode }) => {
+      const recipientUserId = await membershipService.findUserIdOfMemberWithPermission({
+        organizationId,
+        membershipId,
+        permissionCode,
+      });
+      if (recipientUserId === null) return null;
+      const { organizationPublicId } = scope;
+      const { slug } =
+        await organizationService.requireOrganizationByPublicId(organizationPublicId);
+      return {
+        recipientUserId,
+        organizationSlug: slug,
+        locale:
+          await organizationSettingsService.resolveDefaultLocaleForOrganization(
+            organizationPublicId,
+          ),
+      };
+    },
     // Late-wired by the composition root (`wireAppUploads`) — the upload domain registers after app.
     findConfirmedUpload: () => {
       throw new Error('App uploads are not wired (domain-containers.plugin.ts → wireAppUploads)');

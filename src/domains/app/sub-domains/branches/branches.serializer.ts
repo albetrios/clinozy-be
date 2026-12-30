@@ -54,6 +54,16 @@ interface BranchSummaryRecord {
   review_link: string | null;
 }
 
+/**
+ * The fields `GET /app/branches/{branch_id}/contact` returns — what a printed paper's footer says of
+ * the branch, and nothing else of it.
+ */
+interface BranchContactRecord {
+  public_id: string;
+  phone: string;
+  gst_number: string | null;
+}
+
 function toIsoString(value: SerializableTimestamp): string {
   return value instanceof Date ? value.toISOString() : value;
 }
@@ -119,6 +129,9 @@ export const BranchesSerializer = {
   },
   many(rows: readonly BranchRecord[]) {
     return rows.map((row) => serializeOne(row));
+  },
+  contact(row: BranchContactRecord) {
+    return { id: row.public_id, phone: row.phone, gst_number: row.gst_number };
   },
   summaries(rows: readonly BranchSummaryRecord[]) {
     return rows.map((row) => serializeSummary(row));

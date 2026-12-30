@@ -72,7 +72,7 @@ export function patientPrescriptionsRoutes(
         schema: {
           summary: 'Write a prescription',
           description:
-            "Writes a draft prescription for a patient: `doctor_membership_id` and `prescription_date`; optional `appointment_id` (a visit of the patient's — a 400 otherwise), `items` (up to 30 lines; a line's `medicine_id` must be a live medicine — a 400 on `items`, P15, P16), `advice`, `lab_report`, `procedure_today` (up to 2000 each), `follow_up_date`, `print_language`. Numbered `RX-<n>` per organization. Requires patient_prescription:create.",
+            "Writes a draft prescription for a patient: `doctor_membership_id` and `prescription_date`; optional `appointment_id` (a visit of the patient's — a 400 otherwise), `items` (up to 30 lines; a line's `days`, 1–365, stand apart from its `remarks`; its `medicine_id` must be a live medicine — a 400 on `items`, P15, P16), `advice`, `lab_report`, `procedure_today` (up to 2000 each), `follow_up_date`, `print_language`. Numbered `RX-<n>` per organization. Requires patient_prescription:create.",
           tags: ['Patient file'],
           params: patientPrescriptionsParentParamsDto,
           body: CreatePatientPrescriptionDto,
@@ -105,7 +105,7 @@ export function patientPrescriptionsRoutes(
         schema: {
           summary: 'Change a draft prescription',
           description:
-            'Changes any field of a draft (at least one; null clears an optional one; `items` replaces the lines). An approved prescription is final — a 409 `prescription_approved` (P15). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires patient_prescription:update.',
+            'Changes any field of a draft (at least one; null clears an optional one; `items` replaces the lines, each with its `days` apart from its `remarks`). An approved prescription is final — a 409 `prescription_approved` (P15). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires patient_prescription:update.',
           tags: ['Patient file'],
           params: patientPrescriptionsIdParamsDto,
           body: UpdatePatientPrescriptionDto,

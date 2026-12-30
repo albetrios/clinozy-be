@@ -39,6 +39,7 @@ src/
     │   │   │   ├── app-package-repair.integration.test.ts
     │   │   │   ├── app-patient-edge-cases.integration.test.ts
     │   │   │   ├── app-previous-release-writes.integration.test.ts
+    │   │   │   ├── app-printed-doses.integration.test.ts
     │   │   │   ├── app-races.integration.test.ts
     │   │   │   ├── app-read-only-mode.integration.test.ts
     │   │   │   ├── app-record-access.integration.test.ts
@@ -364,6 +365,8 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── leads-claim.rules.unit.test.ts
     │   │   │   │   │   └── leads.service.unit.test.ts
+    │   │   │   ├── events/
+    │   │   │   │   └── leads.events.ts
     │   │   │   ├── seed/
     │   │   │   │   ├── index.ts
     │   │   │   │   ├── leads.bulk.seed.ts
@@ -1614,6 +1617,7 @@ src/
     │   │   │   │   │   ├── notification.validator.unit.test.ts
     │   │   │   │   │   └── notification.worker.unit.test.ts
     │   │   │   ├── events/
+    │   │   │   │   ├── lead.event-handlers.ts
     │   │   │   │   └── membership-invitation.event-handlers.ts
     │   │   │   ├── queues/
     │   │   │   │   ├── notification.job.schema.ts

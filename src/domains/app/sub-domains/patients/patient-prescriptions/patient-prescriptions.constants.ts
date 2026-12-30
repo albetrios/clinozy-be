@@ -16,5 +16,8 @@ export const PATIENT_PRESCRIPTION_PRINT_LANGUAGE_VALUES = ['english', 'gujarati'
 /** Most lines on one prescription or kit (P16). */
 export const PATIENT_PRESCRIPTION_ITEMS_MAX = 30;
 
+/** The most days one line runs — a year. */
+export const PATIENT_PRESCRIPTION_LINE_DAYS_MAX = 365;
+
 /** The longest advice, lab report or procedure-today text. */
 export const PATIENT_PRESCRIPTION_TEXT_MAX = 2000;

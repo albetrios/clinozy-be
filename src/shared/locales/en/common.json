@@ -17,7 +17,9 @@
     "invitationAcceptedTitle": "Invitation accepted",
     "invitationAcceptedMessage": "{{inviteeName}} accepted your invitation to join {{organizationName}}.",
     "invitationDeclinedTitle": "Invitation declined",
-    "invitationDeclinedMessage": "{{inviteeName}} declined your invitation to join {{organizationName}}."
+    "invitationDeclinedMessage": "{{inviteeName}} declined your invitation to join {{organizationName}}.",
+    "leadAssignedTitle": "New lead for you",
+    "leadAssignedMessage": "{{personName}} (lead #{{leadNumber}}) is now assigned to you."
   },
   "teamAlerts": {
     "deadLetterJobsSubject": "{{count}} background jobs reached the dead-letter queue",
