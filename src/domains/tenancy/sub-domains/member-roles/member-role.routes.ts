@@ -13,7 +13,10 @@ import {
   roleIdParamsDto,
   updateMemberRoleDto,
 } from './member-role.dto.js';
-import { putMemberRolePermissionsDto } from './member-role-permission/member-role-permission.dto.js';
+import {
+  patchMemberRolePermissionsDto,
+  putMemberRolePermissionsDto,
+} from './member-role-permission/member-role-permission.dto.js';
 
 /** Services required to wire the member-role and role-permission routes. */
 export interface MemberRoleRoutesDeps {
@@ -23,7 +26,7 @@ export interface MemberRoleRoutesDeps {
 
 /**
  * Fastify plugin that registers the active organization's roles (launch §2.D): list, get, create,
- * change, delete with why, restore (T12), plus the nested `:role_id/permissions` read and replace.
+ * change, delete with why, restore (T12), plus the nested `:role_id/permissions` read, replace and change.
  * One code set gates them (T8): `role:read|create|update|delete`, resolved against the signed JWT
  * `org` claim; every `POST` takes `X-Idempotency-Key` (T13).
  */
@@ -171,6 +174,24 @@ export function memberRoleRoutes(deps: MemberRoleRoutesDeps): FastifyPluginAsync
         },
       },
       permissionController.putRolePermissions,
+    );
+    zodApplication.patch<{ Params: { role_id: string } }>(
+      '/organization/roles/:role_id/permissions',
+      {
+        // R4: organization-scoped admin mutation — cap per (organization, actor).
+        ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.ROLE_UPDATE)],
+        schema: {
+          summary: 'Change role permissions',
+          description:
+            "Gives a role the codes in `add_permission_codes`, takes away those in `remove_permission_codes`, leaves its other codes alone and returns the whole list. At least one code, none in both lists; a code already there, or already gone, is no error. Saves of one role run one after the other. You need to hold every code of the role, before and after (a 403). A role with `is_locked` is a 403 `role_locked`; the role the organization's owner holds as their main role is a 403 `owner_role_fixed`. Requires role:update.",
+          tags: ['Permission'],
+          params: roleIdParamsDto,
+          body: patchMemberRolePermissionsDto,
+        },
+      },
+      permissionController.patchRolePermissions,
     );
   };
 }

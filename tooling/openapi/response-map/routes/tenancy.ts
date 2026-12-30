@@ -310,6 +310,11 @@ export const tenancyRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapPaginated(schemas.memberRolePermissionSchema, schemas.memberRolePermissionExamples),
     example: null,
   },
+  'PATCH /api/v1/tenancy/organization/roles/{role_id}/permissions': {
+    statusCode: 200,
+    schema: wrapPaginated(schemas.memberRolePermissionSchema, schemas.memberRolePermissionExamples),
+    example: null,
+  },
   'PUT /api/v1/tenancy/organization/roles/{role_id}/permissions': {
     statusCode: 200,
     schema: wrapPaginated(schemas.memberRolePermissionSchema, schemas.memberRolePermissionExamples),

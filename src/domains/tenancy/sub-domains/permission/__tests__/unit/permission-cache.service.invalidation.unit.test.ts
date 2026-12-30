@@ -265,6 +265,26 @@ describe('permission-cache service invalidation', () => {
       );
     expect(commitCall).toBeUndefined();
   });
+
+  it('a waiting check reads Postgres at once when Redis goes away while it waits', async () => {
+    vi.mocked(redisConnection.get).mockRejectedValue(new Error('redis down'));
+    mockedRedisSet(redisConnection.set)
+      .mockResolvedValueOnce(null)
+      .mockRejectedValue(new Error('redis down'));
+    const recompute = vi.fn().mockResolvedValue(['tenancy:read']);
+
+    const result = await withPermissionCacheRecomputeLock({
+      userId: 'user_public_id',
+      organizationId: 'org_public_id',
+      recompute,
+    });
+
+    expect(result).toEqual(['tenancy:read']);
+    expect(recompute).toHaveBeenCalledTimes(1);
+    // The first claim, then the one that found Redis gone: no polling on after that.
+    expect(redisConnection.set).toHaveBeenCalledTimes(2);
+  });
+
   describe('a failed invalidation never fails open (B2-9)', () => {
     /** A Redis whose cache still holds the pre-change set for every user. */
     function staleCacheReads() {

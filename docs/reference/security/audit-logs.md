@@ -73,6 +73,7 @@ through a resolver that sees deleted organizations.
 | `tenancy.role.delete` | `role` | Role deleted |
 | `tenancy.role.restore` | `role` | Deleted role restored |
 | `tenancy.role_permissions.put` | `role` | Role's permission set replaced (`metadata.permission_codes`) |
+| `tenancy.role_permissions.patch` | `role` | Some of a role's permissions added or removed (`metadata.added_permission_codes`, `metadata.removed_permission_codes`, and the whole list after in `metadata.permission_codes`) |
 | `tenancy.notification_policy.create` | `notification_policy` | Notification policy created |
 | `tenancy.notification_policy.update` | `notification_policy` | Notification policy changed |
 | `tenancy.notification_policy.delete` | `notification_policy` | Notification policy deleted |

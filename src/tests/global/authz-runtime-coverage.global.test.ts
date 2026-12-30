@@ -103,6 +103,8 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
   // ── model: grant (tier-and-grant.security.test.ts) ─────────────────────────
   'PUT /api/v1/tenancy/organization/roles/:role_id/permissions':
     'tier-and-grant: cannot grant un-held permission → 403',
+  'PATCH /api/v1/tenancy/organization/roles/:role_id/permissions':
+    'tier-and-grant: cannot grant un-held permission → 403',
 
   // ── model: email (invitation-email.security.test.ts) ───────────────────────
   'POST /api/v1/tenancy/membership-invitations/:membership_invitation_id/accept':

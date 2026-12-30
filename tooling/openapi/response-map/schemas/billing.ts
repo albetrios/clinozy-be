@@ -120,14 +120,46 @@ export const paymentRetrySchema = {
       description:
         'Present only when `failed`: why, translated into the request language (never Stripe’s own text).',
     },
+    card: {
+      type: 'object',
+      nullable: true,
+      description: 'The card that was tried; null when none was or it is not known.',
+      properties: { brand: { type: 'string' }, last4: { type: 'string' } },
+      required: ['brand', 'last4'],
+    },
   },
-  required: ['status', 'invoice_id', 'next_action_url'],
+  required: ['status', 'invoice_id', 'next_action_url', 'card'],
 };
 
 export const paymentRetryExample = {
   status: 'requires_action',
   invoice_id: 'in_1Q2w3E4r5T6y7U8i9O0p',
   next_action_url: 'https://invoice.stripe.com/i/acct_example/test_example',
+  card: { brand: 'visa', last4: '4242' },
+};
+
+// ── Payment set-up (the first payment of an INCOMPLETE subscription) ──
+export const paymentSetupSchema = {
+  type: 'object',
+  properties: {
+    client_secret: {
+      type: 'string',
+      nullable: true,
+      description:
+        'What Stripe.js confirms the first payment with; null when nothing is to be paid.',
+    },
+    payment_received: {
+      type: 'boolean',
+      description:
+        'True, with a null `client_secret`, once the bill of an INCOMPLETE subscription is paid at Stripe: the status turns when Stripe’s event lands.',
+    },
+  },
+  required: ['client_secret', 'payment_received'],
+};
+
+export const paymentSetupExample = {
+  client_secret: null,
+  payment_received: true,
 };
 
 // ── Stripe webhook acknowledgement (protocol-owned 200) ──

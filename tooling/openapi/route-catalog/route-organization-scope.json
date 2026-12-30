@@ -81,6 +81,7 @@
   "PATCH /api/v1/tenancy/organization/memberships/:membership_id": "both",
   "PATCH /api/v1/tenancy/organization/notification-policies/:notification_policy_id": "both",
   "PATCH /api/v1/tenancy/organization/roles/:role_id": "both",
+  "PATCH /api/v1/tenancy/organization/roles/:role_id/permissions": "both",
   "PATCH /api/v1/tenancy/organization/settings": "both",
   "PATCH /api/v1/users/:user_id": "both",
   "PATCH /api/v1/users/me": "both",

@@ -36,6 +36,8 @@ vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({
 import { StripePaymentProvider } from '@/domains/billing/sub-domains/subscription/stripe-payment-provider.js';
 import { ServiceUnavailableError } from '@/shared/errors/index.js';
 
+/** The default card Stripe charges. */
+const DEFAULT_CARD = { brand: 'visa', last4: '4242' };
 const HOSTED_INVOICE_URL = 'https://invoice.stripe.com/i/acct_test/hosted_retry';
 
 function makeProvider(): StripePaymentProvider {
@@ -52,6 +54,7 @@ function latestInvoice({
   return {
     invoice: { id: 'in_latest', status, hosted_invoice_url: HOSTED_INVOICE_URL },
     hasPaymentMethod,
+    card: hasPaymentMethod ? DEFAULT_CARD : null,
   };
 }
 
@@ -91,7 +94,7 @@ describe('StripePaymentProvider.retryLatestInvoicePayment', () => {
       idempotencyKey: 'invoice-pay:org_public:client-key',
     });
 
-    expect(outcome).toEqual({ status: 'paid', invoiceId: 'in_latest' });
+    expect(outcome).toEqual({ status: 'paid', invoiceId: 'in_latest', card: DEFAULT_CARD });
     expect(stripeMocks.retrieveStripeSubscriptionLatestInvoice).toHaveBeenCalledWith({
       subscriptionId: 'sub_provider',
     });
@@ -118,7 +121,7 @@ describe('StripePaymentProvider.retryLatestInvoicePayment', () => {
 
     await expect(
       makeProvider().retryLatestInvoicePayment({ providerSubscriptionId: 'sub_provider' }),
-    ).resolves.toEqual({ status: 'paid', invoiceId: 'in_latest' });
+    ).resolves.toEqual({ status: 'paid', invoiceId: 'in_latest', card: DEFAULT_CARD });
     expect(stripeMocks.payStripeInvoice).toHaveBeenCalledTimes(1);
   });
 
@@ -129,7 +132,7 @@ describe('StripePaymentProvider.retryLatestInvoicePayment', () => {
 
     await expect(
       makeProvider().retryLatestInvoicePayment({ providerSubscriptionId: 'sub_provider' }),
-    ).resolves.toEqual({ status: 'paid', invoiceId: 'in_latest' });
+    ).resolves.toEqual({ status: 'paid', invoiceId: 'in_latest', card: null });
     expect(stripeMocks.payStripeInvoice).not.toHaveBeenCalled();
   });
 
@@ -177,6 +180,7 @@ describe('StripePaymentProvider.retryLatestInvoicePayment', () => {
     ).resolves.toEqual({
       status: 'failed',
       invoiceId: 'in_latest',
+      card: null,
       failureReason: 'no_payment_method',
     });
     expect(stripeMocks.payStripeInvoice).not.toHaveBeenCalled();
@@ -192,7 +196,12 @@ describe('StripePaymentProvider.retryLatestInvoicePayment', () => {
 
     await expect(
       makeProvider().retryLatestInvoicePayment({ providerSubscriptionId: 'sub_provider' }),
-    ).resolves.toEqual({ status: 'failed', invoiceId: 'in_latest', failureReason });
+    ).resolves.toEqual({
+      status: 'failed',
+      invoiceId: 'in_latest',
+      card: DEFAULT_CARD,
+      failureReason,
+    });
   });
 
   it.each([
@@ -214,6 +223,7 @@ describe('StripePaymentProvider.retryLatestInvoicePayment', () => {
       ).resolves.toEqual({
         status: 'requires_action',
         invoiceId: 'in_latest',
+        card: DEFAULT_CARD,
         nextActionUrl: HOSTED_INVOICE_URL,
       });
     },
@@ -231,6 +241,7 @@ describe('StripePaymentProvider.retryLatestInvoicePayment', () => {
     ).resolves.toEqual({
       status: 'requires_action',
       invoiceId: 'in_latest',
+      card: DEFAULT_CARD,
       nextActionUrl: 'https://invoice.stripe.com/i/acct_test/after_pay',
     });
   });
@@ -248,6 +259,50 @@ describe('StripePaymentProvider.retryLatestInvoicePayment', () => {
       makeProvider().retryLatestInvoicePayment({ providerSubscriptionId: 'sub_provider' }),
     ).rejects.toBe(mapped);
     expect(outboundErrorMocks.toClientFacingOutboundError).toHaveBeenCalledWith(outage);
+  });
+
+  it.each([
+    [
+      'its payment method',
+      { payment_method: { id: 'pm_tried', card: { brand: 'mastercard', last4: '0002' } } },
+    ],
+    [
+      "its PaymentIntent's last attempt",
+      {
+        payment_intent: {
+          last_payment_error: { payment_method: { card: { brand: 'mastercard', last4: '0002' } } },
+        },
+      },
+    ],
+  ])('names the card in the error, not the default — %s', async (_label, fields) => {
+    stripeMocks.payStripeInvoice.mockRejectedValue(
+      new Stripe.errors.StripeCardError({
+        message: 'Your card was declined.',
+        type: 'card_error',
+        code: 'card_declined',
+        ...fields,
+      } as never),
+    );
+
+    await expect(
+      makeProvider().retryLatestInvoicePayment({ providerSubscriptionId: 'sub_provider' }),
+    ).resolves.toMatchObject({ status: 'failed', card: { brand: 'mastercard', last4: '0002' } });
+  });
+
+  it('an invoice someone else paid since the read answers paid, naming no card', async () => {
+    stripeMocks.retrieveStripeSubscriptionLatestInvoice
+      .mockResolvedValueOnce(latestInvoice({ status: 'open' }))
+      .mockResolvedValueOnce(latestInvoice({ status: 'paid' }));
+    stripeMocks.payStripeInvoice.mockRejectedValue(
+      new Stripe.errors.StripeInvalidRequestError({
+        message: 'Invoice is already paid',
+        type: 'invalid_request_error',
+      }),
+    );
+
+    await expect(
+      makeProvider().retryLatestInvoicePayment({ providerSubscriptionId: 'sub_provider' }),
+    ).resolves.toEqual({ status: 'paid', invoiceId: 'in_latest', card: null });
   });
 
   it('a failed read stays an error and charges nothing', async () => {

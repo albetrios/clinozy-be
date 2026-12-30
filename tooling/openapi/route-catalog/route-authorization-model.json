@@ -153,6 +153,10 @@
     "model": "grant",
     "verifyNoMutation": true
   },
+  "PATCH /api/v1/tenancy/organization/roles/:role_id/permissions": {
+    "model": "grant",
+    "verifyNoMutation": true
+  },
   "GET /api/v1/tenancy/organizations/by-slug/:slug": {
     "model": "organization"
   },

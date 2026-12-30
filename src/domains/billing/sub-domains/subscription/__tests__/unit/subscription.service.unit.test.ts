@@ -313,33 +313,37 @@ describe('SubscriptionService', () => {
     expect(stripeMocks.cancelStripeSubscription).not.toHaveBeenCalled();
   });
 
-  it('create returns the row the webhook already inserted instead of cancelling it', async () => {
-    stripeMocks.isStripeConfigured.mockReturnValue(true);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
-    vi.mocked(repository.create).mockRejectedValueOnce(
-      Object.assign(new Error('duplicate key value violates unique constraint'), {
-        code: '23505',
-        constraint: 'idx_subscriptions_provider_subscription_id_unique',
-      }),
-    );
-    const findByProviderSubscriptionId = vi.fn().mockResolvedValue(subscriptionRow);
-    (
-      repository as unknown as { findByProviderSubscriptionId: unknown }
-    ).findByProviderSubscriptionId = findByProviderSubscriptionId;
+  // The webhook's row breaks both indexes at once; Postgres reports whichever it checks first.
+  it.each(['idx_subscriptions_provider_subscription_id_unique', 'idx_subscriptions_org'])(
+    'create returns the row the webhook already inserted instead of cancelling it (%s)',
+    async (constraint) => {
+      stripeMocks.isStripeConfigured.mockReturnValue(true);
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
+        ...plan,
+        stripe_price_monthly_id: 'price_monthly',
+      } as never);
+      vi.mocked(repository.create).mockRejectedValueOnce(
+        Object.assign(new Error('duplicate key value violates unique constraint'), {
+          code: '23505',
+          constraint,
+        }),
+      );
+      const findByProviderSubscriptionId = vi.fn().mockResolvedValue(subscriptionRow);
+      (
+        repository as unknown as { findByProviderSubscriptionId: unknown }
+      ).findByProviderSubscriptionId = findByProviderSubscriptionId;
 
-    const result = await service.create({
-      scope,
-      body: { plan_id: 'plan_public', billing_cycle: 'monthly' },
-      created_by_user_public_id: 'user_public',
-    });
+      const result = await service.create({
+        scope,
+        body: { plan_id: 'plan_public', billing_cycle: 'monthly' },
+        created_by_user_public_id: 'user_public',
+      });
 
-    expect(findByProviderSubscriptionId).toHaveBeenCalledWith('sub_stripe');
-    expect(result.public_id).toBe(subscriptionRow.public_id);
-    expect(stripeMocks.cancelStripeSubscription).not.toHaveBeenCalled();
-  });
+      expect(findByProviderSubscriptionId).toHaveBeenCalledWith('sub_stripe');
+      expect(result.public_id).toBe(subscriptionRow.public_id);
+      expect(stripeMocks.cancelStripeSubscription).not.toHaveBeenCalled();
+    },
+  );
 
   it('changePlan runs one at a time per subscription and maps contention to a retryable 409', async () => {
     await service.changePlan({
@@ -401,6 +405,9 @@ describe('SubscriptionService', () => {
     vi.mocked(repository.create).mockRejectedValueOnce(
       Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' }),
     );
+    (
+      repository as unknown as { findByProviderSubscriptionId: unknown }
+    ).findByProviderSubscriptionId = vi.fn().mockResolvedValue(null);
 
     await expect(
       service.create({

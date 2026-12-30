@@ -92,6 +92,7 @@ describe('createSubscriptionController auth matrix', () => {
     expect(service.cancel).toHaveBeenCalledWith({
       scope: expect.objectContaining({ organizationPublicId }),
       subscription_public_id: subscriptionPublicId,
+      body: {},
       idempotencyKey: undefined,
     });
   });

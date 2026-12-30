@@ -276,7 +276,7 @@ Domain folder = DB schema; each **sub-domain** is a folder with its own controll
   - Active organization: `GET|PATCH|DELETE /api/v1/tenancy/organization`.
   - Settings: `GET|PATCH /api/v1/tenancy/organization/settings`.
   - Notification policies: `GET|POST /api/v1/tenancy/organization/notification-policies`, `PATCH|DELETE .../notification-policies/:notification_policy_id`.
-  - Roles: `GET|POST /api/v1/tenancy/organization/roles`, `GET|PATCH|DELETE .../roles/:role_id`; role permissions `GET|PUT .../roles/:role_id/permissions`.
+  - Roles: `GET|POST /api/v1/tenancy/organization/roles`, `GET|PATCH|DELETE .../roles/:role_id`; role permissions `GET|PUT|PATCH .../roles/:role_id/permissions`.
   - Memberships: `GET|POST /api/v1/tenancy/organization/memberships`, `GET|PATCH|DELETE .../memberships/:membership_id`; `POST /api/v1/tenancy/organization/leave`, `POST /api/v1/tenancy/organization/transfer-ownership`.
   - Invitations: `POST .../memberships/:membership_id/invitation/resend`, `DELETE .../memberships/:membership_id/invitation` (invites are created via `POST .../organization/memberships`); cross-organization accept is account-level: `POST /api/v1/tenancy/membership-invitations/:membership_invitation_id/accept`.
   - Permissions (global): `GET /api/v1/tenancy/permissions`.

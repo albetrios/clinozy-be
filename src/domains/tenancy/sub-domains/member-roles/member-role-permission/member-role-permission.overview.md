@@ -19,5 +19,7 @@ No routes file: the parent `member-roles` routes register this resource's endpoi
 
 ## Key invariants
 
-- `PUT` replaces the role's **entire** permission set atomically (DELETE + INSERT in one transaction), then calls `invalidateOrganizationPermissions` — an O(1) bump of the whole org's permission-cache namespace, so stale grants never survive a role edit.
-- Guards reject granting non-grantable permission codes and any edit to the owner role.
+- `PATCH` (`add_permission_codes`, `remove_permission_codes`) changes only the codes it names: missing ones are inserted, held ones deleted, every other row keeps who added it and when; a code already there or already gone is no error.
+- `PUT` replaces the role's **entire** permission set atomically (DELETE + INSERT in one transaction).
+- Both take the role's row `FOR UPDATE` before reading its current codes, so saves of one role run one after the other and a role deleted meanwhile is a 404. After the commit both call `invalidateOrganizationPermissions` — an O(1) bump of the whole org's permission-cache namespace, so stale grants never survive a role edit.
+- Both share one guard path: a locked role and the owner's main role are refused, and the caller must hold every code of the role before and after.

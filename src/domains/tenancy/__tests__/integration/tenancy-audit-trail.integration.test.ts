@@ -387,7 +387,7 @@ describe('tenancy audit trail — organization governance changes reach the audi
     await expectEveryStagedRowToDrain();
   });
 
-  it('records role creation with the role id, and a role-permission replacement', async () => {
+  it('records role creation with the role id, and a role-permission replacement and change', async () => {
     const { token, organization, owner } = await createOrganizationContext();
 
     const created = await send({
@@ -405,6 +405,19 @@ describe('tenancy audit trail — organization governance changes reach the audi
       payload: { permission_codes: [TENANCY_PERMISSIONS.MEMBERSHIP_READ] },
     });
     expect(replaced.statusCode).toBe(200);
+    const changed = await send({
+      token,
+      method: 'PATCH',
+      path: `/tenancy/organization/roles/${roleId}/permissions`,
+      payload: {
+        // The first is there already: only the second is recorded as added.
+        add_permission_codes: [
+          TENANCY_PERMISSIONS.MEMBERSHIP_READ,
+          TENANCY_PERMISSIONS.ORGANIZATION_READ,
+        ],
+      },
+    });
+    expect(changed.statusCode, changed.body).toBe(200);
 
     const scoped = {
       actor_user_public_id: owner.public_id,
@@ -420,6 +433,20 @@ describe('tenancy audit trail — organization governance changes reach the audi
         metadata: {
           role_public_id: roleId,
           permission_codes: [TENANCY_PERMISSIONS.MEMBERSHIP_READ],
+        },
+      }),
+    ]);
+    expect(await stagedRows('tenancy.role_permissions.patch')).toEqual([
+      expect.objectContaining({
+        ...scoped,
+        metadata: {
+          role_public_id: roleId,
+          added_permission_codes: [TENANCY_PERMISSIONS.ORGANIZATION_READ],
+          removed_permission_codes: [],
+          permission_codes: [
+            TENANCY_PERMISSIONS.MEMBERSHIP_READ,
+            TENANCY_PERMISSIONS.ORGANIZATION_READ,
+          ],
         },
       }),
     ]);

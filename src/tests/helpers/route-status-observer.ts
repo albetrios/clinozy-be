@@ -1,9 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ObservedRouteResponse } from '@/app.js';
 import { ROUTE_COVERAGE_OBSERVED_DIRECTORY_NAME } from '@tooling/route-coverage/constants.js';
-
-let flushCounter = 0;
 
 /** One captured request/response body pair for a `(method, route, status)` key. */
 export type CapturedRouteExample = {
@@ -55,8 +54,8 @@ export function isRouteExampleCaptureEnabled(): boolean {
  * `pnpm routes:examples`, which sanitizes and curates them into the committed
  * OpenAPI example fixtures.
  *
- * One file per app instance (pid + counter) keeps concurrent vitest lanes
- * from interleaving writes; the consumers deduplicate across files.
+ * One file per app instance, under a random name, keeps concurrent vitest lanes from
+ * interleaving writes and a long run, whose process ids repeat, from overwriting one; the consumers deduplicate across files.
  */
 export function createRouteStatusObserver(): RouteStatusObserver {
   const observed = new Set<string>();
@@ -90,14 +89,11 @@ export function createRouteStatusObserver(): RouteStatusObserver {
       }
       const observedDirectory = join(process.cwd(), ROUTE_COVERAGE_OBSERVED_DIRECTORY_NAME);
       mkdirSync(observedDirectory, { recursive: true });
-      flushCounter += 1;
-      const observedFile = join(observedDirectory, `observed-${process.pid}-${flushCounter}.txt`);
+      const name = randomUUID();
+      const observedFile = join(observedDirectory, `observed-${name}.txt`);
       writeFileSync(observedFile, `${[...observed].sort().join('\n')}\n`);
       if (examples.size > 0) {
-        const examplesFile = join(
-          observedDirectory,
-          `examples-${process.pid}-${flushCounter}.json`,
-        );
+        const examplesFile = join(observedDirectory, `examples-${name}.json`);
         writeFileSync(
           examplesFile,
           `${JSON.stringify(Object.fromEntries([...examples.entries()].sort()), null, 2)}\n`,

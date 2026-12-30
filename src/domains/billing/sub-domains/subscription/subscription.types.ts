@@ -150,19 +150,46 @@ export type PaymentRetryFailureReason =
  * (`PaymentProvider.retryLatestInvoicePayment`, 5-C2) — before serialization. `invoiceId` is the
  * provider's own invoice id (Stripe's `in_…`, as `GET /billing/invoices` shows it).
  */
-export type PaymentRetryOutcome =
-  | { status: 'paid'; invoiceId: string }
-  | { status: 'failed'; invoiceId: string; failureReason: PaymentRetryFailureReason }
-  | { status: 'requires_action'; invoiceId: string; nextActionUrl: string | null };
+export type PaymentRetryOutcome = {
+  invoiceId: string;
+  /** The card that was tried; `null` when none was, or the provider did not say which. */
+  card: PaymentCard | null;
+} & (
+  | { status: 'paid' }
+  | { status: 'failed'; failureReason: PaymentRetryFailureReason }
+  | { status: 'requires_action'; nextActionUrl: string | null }
+);
+
+/** A card as a person recognizes it: its brand and last four digits, never more of it. */
+export interface PaymentCard {
+  brand: string;
+  last4: string;
+}
 
 /**
  * The public body of a payment retry — snake_case; `next_action_url` is the
  * provider's hosted invoice page when `requires_action`, else `null`; `failure_message` is present only
- * when `failed`.
+ * when `failed`; `card` is the card that was tried, `null` when none was or it is not known.
  */
 export interface PaymentRetryOutput {
   status: PaymentRetryStatus;
+  card: PaymentCard | null;
   invoice_id: string;
   next_action_url: string | null;
   failure_message?: string;
 }
+
+/**
+ * What the payment form of an unpaid subscription needs. `payment_received` is `true`, with no
+ * secret, once its bill is paid at the provider while the local status still waits for the webhook.
+ */
+export interface PaymentSetupOutput {
+  client_secret: string | null;
+  payment_received: boolean;
+}
+
+/**
+ * How ending an unpaid subscription went (`PaymentProvider.endUnpaidSubscription`): `ended` — it can
+ * no longer be paid — or `payment_received` — it was paid meanwhile, so nothing was ended.
+ */
+export type EndUnpaidSubscriptionOutcome = 'ended' | 'payment_received';

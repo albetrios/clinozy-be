@@ -241,6 +241,8 @@
     "eachSpecialtyOnce": "Cada especialidad una sola vez",
     "eachDayOnce": "Cada día una sola vez",
     "sendAtLeastOneField": "Envía al menos un campo",
+    "sendAtLeastOneCode": "Envía al menos un código",
+    "addOrRemoveCodeNotBoth": "Añade un código o quítalo, no ambas cosas",
     "moreThanZero": "Mayor que 0",
     "splitsAddUpToAmount": "Las partes deben sumar el importe",
     "offeringIdOrMedicineId": "Envía un offering_id o un medicine_id",
@@ -403,6 +405,9 @@
   "paymentProviderResourceMissing": "El proveedor de pagos ya no tiene este registro de facturación. Actualice e inténtelo de nuevo.",
   "defaultCardInUse": "El plan se cobra en esta tarjeta. Añade otra tarjeta o haz que otra sea la predeterminada y luego quita esta.",
   "subscriptionNotPastDue": "Solo una suscripción con el pago vencido o impagada puede reintentar su pago.",
+  "subscriptionPaymentReceived": "El pago de este plan se acaba de recibir, así que no se cambió nada. El plan se activará en un momento.",
+  "subscriptionNotPaidYet": "Esta suscripción aún no está pagada, así que no hay nada que reanudar.",
+  "billingCycleFixed": "El ciclo de facturación solo se puede cambiar antes de pagar el plan.",
   "noOpenInvoice": "Esta suscripción no tiene ninguna factura pendiente que pagar.",
   "paymentRetryFailed": {
     "declined": "Tu tarjeta fue rechazada. Prueba con otra tarjeta o contacta con tu banco.",
