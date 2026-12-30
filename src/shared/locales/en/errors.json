@@ -247,6 +247,7 @@
     "splitsAddUpToAmount": "The splits add up to the amount",
     "offeringIdOrMedicineId": "Send an offering_id or a medicine_id",
     "contactIdOrContactNotBoth": "Send contact_id or contact, not both",
+    "noKnownAllergiesBesideAllergy": "Remove the allergies before saying there are none known",
     "multipleOfFiveMinutes": "A multiple of 5 minutes",
     "walkInPlacedAtNow": "A walk-in is placed at now",
     "requiredForBooking": "Required for a booking",

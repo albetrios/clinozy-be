@@ -104,6 +104,8 @@ export interface DemoPatientPlan {
   caseKey: string;
   status: 'new' | 'regular' | 'vip' | 'inactive';
   allergies: readonly string[];
+  /** Asked at the desk: none known. The others with no allergy were not asked yet. */
+  hasNoKnownAllergies: boolean;
   /** The enquiry they came from, when they did (`leads[lead]`). */
   lead?: number;
 }
@@ -820,6 +822,7 @@ class DemoClinicPlanner {
       caseKey: item.key,
       status,
       allergies: index % 9 === 4 ? [faker.helpers.arrayElement(DEMO_ALLERGIES)] : [],
+      hasNoKnownAllergies: index % 9 !== 4 && index % 3 === 0,
     });
 
     const consultation = this.planConsultation({ person, branch, item, firstVisit, firstSeen });

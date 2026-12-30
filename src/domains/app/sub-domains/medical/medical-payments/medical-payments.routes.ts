@@ -44,7 +44,7 @@ export function medicalPaymentsRoutes(services: {
         ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
         schema: {
           summary: "List the medical store's payments",
-          description: `The store's Payments tab: ${STORE_SLICE_TEXT} Requires medicine:read.`,
+          description: `The store's Payments tab: ${STORE_SLICE_TEXT} \`meta.covers_every_branch\` says whether the store's payments listed are over every branch of the clinic, closed ones included — false when the caller sees some branches only, or \`branch_id\` leaves one out, or a filter names no record here. Requires medicine:read.`,
           tags: ['Medical store'],
           querystring: listMedicalPaymentsQueryDto,
         },

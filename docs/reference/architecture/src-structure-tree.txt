@@ -30,6 +30,7 @@ src/
     │   │   ├── integration/
     │   │   │   ├── app-automation.integration.test.ts
     │   │   │   ├── app-branch-access.integration.test.ts
+    │   │   │   ├── app-branch-cover.integration.test.ts
     │   │   │   ├── app-branch-edge-cases.integration.test.ts
     │   │   │   ├── app-exports.integration.test.ts
     │   │   │   ├── app-idempotency-replay.integration.test.ts
@@ -93,7 +94,8 @@ src/
     │   │   │   │   │   ├── billing-packages.integration.test.ts
     │   │   │   │   │   ├── billing-races.integration.test.ts
     │   │   │   │   │   ├── billing.integration.test.ts
-    │   │   │   │   │   └── invoice-numbering.integration.test.ts
+    │   │   │   │   │   ├── invoice-numbering.integration.test.ts
+    │   │   │   │   │   └── invoices-branch-cover.integration.test.ts
     │   │   │   ├── day-closes/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
@@ -666,6 +668,7 @@ src/
     │   │   ├── patients/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── patient-allergies.integration.test.ts
     │   │   │   │   │   ├── patient-packages.integration.test.ts
     │   │   │   │   │   └── patients.integration.test.ts
     │   │   │   │   └── unit/

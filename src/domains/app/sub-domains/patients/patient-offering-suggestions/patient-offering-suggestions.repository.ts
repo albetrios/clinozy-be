@@ -53,19 +53,24 @@ export class PatientOfferingSuggestionsRepository extends BaseRecordRepository {
     });
   }
 
-  /** PK9: whether another live row holds the offering in the patient's plan (an accepted one only until invoiced in full). */
-  async hasHeldRow(options: {
+  /**
+   * PK9, TR10: which of these offerings another live row of the patient's plan holds — the one rule
+   * for the plan page and a check-in's next offerings. Planned and next time hold; an accepted row
+   * holds only until invoiced in full; a declined one does not.
+   */
+  async findHeldOfferingIds(options: {
     patientId: number;
-    offeringId: number;
-    exceptId?: number;
-  }): Promise<boolean> {
+    offeringIds: readonly number[];
+    exceptId?: number | undefined;
+  }): Promise<Set<number>> {
+    if (options.offeringIds.length === 0) return new Set();
     const rows = await getRequestDatabase()
-      .select({ id: patient_offering_suggestions.id })
+      .selectDistinct({ offering_id: patient_offering_suggestions.offering_id })
       .from(patient_offering_suggestions)
       .where(
         and(
           eq(patient_offering_suggestions.patient_id, options.patientId),
-          eq(patient_offering_suggestions.offering_id, options.offeringId),
+          inArray(patient_offering_suggestions.offering_id, [...options.offeringIds]),
           inArray(patient_offering_suggestions.status, [
             ...PATIENT_OFFERING_SUGGESTION_HELD_STATUS_VALUES,
           ]),
@@ -76,9 +81,8 @@ export class PatientOfferingSuggestionsRepository extends BaseRecordRepository {
             ? undefined
             : ne(patient_offering_suggestions.id, options.exceptId),
         ),
-      )
-      .limit(1);
-    return rows.length > 0;
+      );
+    return new Set(rows.map((row) => row.offering_id));
   }
 
   /** PK9: the plan's total — its live planned and accepted rows (rupees). */

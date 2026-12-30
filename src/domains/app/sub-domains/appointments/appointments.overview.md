@@ -105,4 +105,5 @@ no nested sub-domains (`visits/` went).
   delete; the doctor and therapist handle the contact.
 - **Tenant isolation:** ENABLE + FORCE RLS on the organization GUC with the retention-cleanup arm;
   branch visibility is the service's (D9) — a closed branch's visits stay visible to who works
-  there, who may cancel them or move them to an open branch (LS7, LS8).
+  there, who may cancel them or move them to an open branch (LS7, LS8); the list's
+  `meta.covers_every_branch` says whether it is over every branch, closed ones too (PF20).

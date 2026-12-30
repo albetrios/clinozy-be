@@ -26,6 +26,7 @@ export function serializePatient({
     has_data_consent: row.has_data_consent as boolean,
     has_photo_consent: row.has_photo_consent as boolean,
     allergies: row.allergies as string[],
+    has_no_known_allergies: row.has_no_known_allergies as boolean,
     contraindications: row.contraindications as string[],
     created_at: row.created_at.toISOString(),
     updated_at: row.updated_at.toISOString(),

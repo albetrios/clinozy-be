@@ -29,3 +29,9 @@ export interface PatientCheckInOutput {
   created_at: string;
   updated_at: string;
 }
+
+/** A check-in as its create answers it: also what the plan already held (TR10). */
+export interface PatientCheckInCreateOutput extends PatientCheckInOutput {
+  /** The asked `next_offering_ids` the plan already held, so none was planned again */
+  held_offering_ids: string[];
+}

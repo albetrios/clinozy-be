@@ -99,6 +99,28 @@ describe('validateCreateUpload — MIME, size, and ownership', () => {
     expect(result.file_name).toBe('photo.jpeg');
   });
 
+  it.each(['WhatsApp face.jfif', 'FACE.JFIF'])(
+    'accepts %s for image/jpeg: Windows saves some JPG photos so (bug 67)',
+    (fileName) => {
+      const result = validateCreateUpload({
+        ...baseUserUpload,
+        content_type: 'image/jpeg',
+        file_name: fileName,
+      });
+      expect(result.file_name).toBe(fileName);
+    },
+  );
+
+  it.each([
+    { content_type: 'image/png', file_name: 'face.jfif' },
+    { content_type: 'image/jpeg', file_name: 'face.exe' },
+    { content_type: 'image/jpeg', file_name: 'face.jfif.exe' },
+  ])('still refuses $file_name sent as $content_type (bug 67)', (file) => {
+    expect(() => validateCreateUpload({ ...baseUserUpload, ...file })).toThrow(
+      'errors:uploadFilenameExtensionMismatch',
+    );
+  });
+
   it('accepts filename without an extension', () => {
     const result = validateCreateUpload({
       ...baseUserUpload,

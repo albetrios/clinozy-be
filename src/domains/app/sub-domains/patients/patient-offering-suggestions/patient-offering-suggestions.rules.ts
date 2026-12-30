@@ -115,16 +115,21 @@ export function createPatientOfferingSuggestionsRules(
     exceptId?: number | undefined;
   }) {
     await patientsRepository.holdPlan(row.patient_id as number);
-    const held = await repository.hasHeldRow({
+    const held = await repository.findHeldOfferingIds({
       patientId: row.patient_id as number,
-      offeringId: row.offering_id as number,
-      ...(exceptId === undefined ? {} : { exceptId }),
+      offeringIds: [row.offering_id as number],
+      exceptId,
     });
-    if (held) {
+    if (held.size > 0) {
       throw new ConflictError('errors:patientOfferingSuggestionExists').withReason(
         'suggestion_exists',
       );
     }
+  }
+
+  /** How much of a plan row live invoices' lines invoiced (PK7). */
+  async function invoicedQuantityOf(id: number): Promise<number> {
+    return (await invoicesRepository.findInvoicedQuantities([id])).get(id) ?? 0;
   }
 
   return {
@@ -144,8 +149,7 @@ export function createPatientOfferingSuggestionsRules(
     },
     prepareUpdate: async (values, existing, context) => {
       await assertReasonReadable({ values, existing, context });
-      const invoiced =
-        (await invoicesRepository.findInvoicedQuantities([existing.id])).get(existing.id) ?? 0;
+      const invoiced = await invoicedQuantityOf(existing.id);
       if (typeof values.quantity === 'number' && values.quantity < invoiced) {
         throw fieldValidationError({
           field: 'quantity',
@@ -164,7 +168,12 @@ export function createPatientOfferingSuggestionsRules(
       }
     },
     prepareRestore: async (deleted: BaseRecordRow) => {
-      if (isHeld(deleted.status)) await assertNotInPlan({ row: deleted, exceptId: deleted.id });
+      const isHolding = holdsOffering({
+        status: deleted.status,
+        quantity: Number(deleted.quantity),
+        invoiced: await invoicedQuantityOf(deleted.id),
+      });
+      if (isHolding) await assertNotInPlan({ row: deleted, exceptId: deleted.id });
     },
     decorate: async (outputs, context) => {
       const idsByPublicId = await resolveRecordIds({

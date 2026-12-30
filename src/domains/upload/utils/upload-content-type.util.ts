@@ -6,11 +6,11 @@ import { SVG_CONTENT_TYPE } from './upload-svg.util.js';
  * Maps an allowed content type to the filename extensions that are permitted for it.
  * The first entry is the canonical extension used when generating S3 keys; subsequent
  * entries are accepted aliases when validating a client-declared filename (e.g. `.jpeg`
- * for `image/jpeg`). All extensions include the leading dot and are lowercase.
+ * for `image/jpeg`, and `.jfif`, which Windows gives some JPG photos). All extensions include the leading dot and are lowercase.
  */
 export const CONTENT_TYPE_TO_EXTENSIONS: Readonly<Record<string, readonly string[]>> = {
   'image/png': ['.png'],
-  'image/jpeg': ['.jpg', '.jpeg'],
+  'image/jpeg': ['.jpg', '.jpeg', '.jfif'],
   'image/webp': ['.webp'],
   'image/svg+xml': ['.svg'],
   'application/pdf': ['.pdf'],

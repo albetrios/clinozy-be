@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -182,5 +182,43 @@ describe('Contacts — age instead of a birth date (feat-approximate-age)', () =
     flow.expectValue('leads exactly 40: Bina', '[.data[].contact_id] | join(",")', bina);
     await flow.expect(200, 'leads from 50', 'GET', `/app/leads?q=${lastName}&age_from=50`);
     flow.expectValue('leads from 50: Dina', '[.data[].contact_id] | join(",")', dina);
+  });
+
+  it('two people change one birth at once: one is saved whole, the other is a 409 (bug 63)', async () => {
+    flow.as('owner');
+    await flow.expect(200, 'create Esha, 50', 'POST', '/app/contacts', {
+      ...contactBody('Esha', '06', { age: 50 }),
+    });
+    const path = `/app/contacts/${flow.last('.data.id')}`;
+    const BIRTH =
+      '[.data.date_of_birth, .data.date_of_birth_is_approximate] | map(tostring) | join(",")';
+    const rounds = 8;
+    for (let round = 0; round < rounds; round += 1) {
+      await flow.expect(200, 'both open her', 'GET', path);
+      const opened = { expected_updated_at: flow.last('.data.updated_at') };
+      const birthday = addDaysToCalendarDate({ date: yearsAgo(30 + round), days: -40 });
+      const saves = [
+        {
+          role: 'front_desk' as const,
+          body: { age: 20 + round },
+          birth: `${yearsAgo(20 + round)},true`,
+        },
+        { role: 'doctor' as const, body: { date_of_birth: birthday }, birth: `${birthday},false` },
+      ];
+      // Each goes first in turn, so either may win
+      if (round % 2 === 1) saves.reverse();
+      const answers = await Promise.all(
+        saves.map(({ role, body }) =>
+          new AppFlow(app, fixture).as(role).call('PATCH', path, { ...body, ...opened }),
+        ),
+      );
+      expect(answers.map((answer) => answer.status).sort(), `round ${round}`).toEqual([200, 409]);
+      expect(answers.find((answer) => answer.status === 409)?.body).toMatchObject({
+        error: { reason: 'record_changed' },
+      });
+      const winner = saves[answers.findIndex((answer) => answer.status === 200)];
+      await flow.expect(200, 'what is stored', 'GET', path);
+      expect(flow.last(BIRTH), `round ${round}: the winner's birth`).toBe(winner?.birth);
+    }
   });
 });

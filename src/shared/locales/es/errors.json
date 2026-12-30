@@ -247,6 +247,7 @@
     "splitsAddUpToAmount": "Las partes deben sumar el importe",
     "offeringIdOrMedicineId": "Envía un offering_id o un medicine_id",
     "contactIdOrContactNotBoth": "Envía contact_id o contact, no ambos",
+    "noKnownAllergiesBesideAllergy": "Quita las alergias antes de indicar que no se conoce ninguna",
     "multipleOfFiveMinutes": "Un múltiplo de 5 minutos",
     "walkInPlacedAtNow": "Una visita sin cita se registra en el momento actual",
     "requiredForBooking": "Obligatorio para una reserva",

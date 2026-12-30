@@ -597,6 +597,7 @@ class DemoClinicWriter {
           has_data_consent: true,
           has_photo_consent: true,
           allergies: [...patient.allergies],
+          has_no_known_allergies: patient.hasNoKnownAllergies,
           ...(patient.lead === undefined ? {} : { lead_id: this.leadIds[patient.lead] ?? null }),
           created_by_user_id: this.frontDeskId,
           created_at: opened,
