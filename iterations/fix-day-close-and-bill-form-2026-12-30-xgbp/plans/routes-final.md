@@ -9,15 +9,16 @@ Started from `main` at `33ee449` on branch `fix/day-close-and-bill-form`. Shaped
 
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Day closes | `billing/day-closes/` | 0 new, 4 changed (+ the auto-close) | payments | **final (rev 1, confirmed 2026-12-30)** |
+| 1 | Day closes | `billing/day-closes/` | 0 new, 4 changed (+ the auto-close) | payments | **final (rev 2, confirmed 2026-12-30)** |
 | 2 | Branches | `branches/` | 0 new, 1 changed | — | **final (rev 1, confirmed 2026-12-30)** |
 | 3 | Invoices | `billing/invoices/` (+ `medical/medical-sales/`) | 0 new, 4 changed | branches | **final (rev 1, confirmed 2026-12-30)** |
 
 App total: **0 routes added, 0 removed**; three columns on day-close events, one on invoices, one event kind; no permission changes.
 
-## 1. Day closes — final (rev 1, confirmed 2026-12-30)
+## 1. Day closes — final (rev 2, confirmed 2026-12-30)
 
-1. **Decisions:** [DC2 – DC8](decisions.md).
+1. **Decisions:** [DC2 – DC8, DC13 – DC16](decisions.md). Rev 2 (kickoff): the carry reaches every open carried day up to the next
+   closed day; an opening waits for a close in flight; payment edits lock days in date order; the sweep's read arm on events.
 2. **Open questions:** none.
 3. **Tables:** `app.day_close_events` gains `counted_cash`, `expected_cash` (money) and `difference_reason` (text ≤ 280) — written on a
    `closed` and an `auto_closed` event, null on the others — and `opening_cash` (money), written on `opened`, `recounted` and the new
@@ -42,11 +43,15 @@ App total: **0 routes added, 0 removed**; three columns on day-close events, one
 10. **Rules worth knowing:**
     - Close compares under the day's `FOR UPDATE` lock, after summing the live payments, so a payment written a moment before is seen;
       a close without `expected_cash` behaves as today.
-    - When a day closes — by a person or by the auto-close — the branch's next day close (the first by date after it) is taken
-      `FOR UPDATE`; when it is `open` and its opening is `carried` and differs from the count, its `opening_cash` becomes the count and
-      a `carried` event records the new opening. A recounted opening and a closed day never change. Days lock in date order, so two
-      closes cannot wait on each other.
-    - The auto-close skips an open day with a `reopened` event in the last 24 hours, in the sweep's probe and in the job.
+    - When a day closes — by a person or by the auto-close — the branch's later day closes are taken `FOR UPDATE` one by one in date
+      order up to its next closed day; each that is `open` with a `carried` opening that differs from the count gets the count as its
+      `opening_cash` and a `carried` event records the new opening. A recounted opening and a closed day never change. Opening a day
+      first takes the branch's previous day close `FOR SHARE`, so it reads the count of a close in flight. Every lock on days goes in
+      date order — a payment edit that moves a payment between days too — so two writes cannot wait on each other.
+    - The auto-close skips an open day with a `reopened` event in the last 24 hours, in the sweep's probe and in the job; the probe
+      reads `app.day_close_events` through the maintenance read arm `app.day_closes` already has.
+    - A `closed` / `auto_closed` event written without figures (by the previous release) takes them from its day; an `opened` /
+      `recounted` one its opening (a previous-release trigger).
     - The `closed` event's text stays as today (`Counted …, expected …`), for readers that do not take the figures.
 11. **Code changes:** `day-closes.dto.ts` (close body), `day-closes.rules.ts` (compare, reopen window, event figures, the carry),
     `day-closes.repository.ts` (the carry, the event figures), `day-close-auto-close.repository.ts` (grace, figures, the carry),
