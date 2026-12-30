@@ -8,7 +8,9 @@
 --
 -- - Every file already there reads no ("Not asked yet"): the default is a constant, so the column is
 --   added without rewriting the table, and no row is filled.
--- - The check is added NOT VALID, then validated: one read of the table, which cannot fail.
+-- - The check is added NOT VALID: every write from here on obeys it, and the rows already there are not
+--   read. The next file validates them, so that read does not run under this file's exclusive lock on
+--   the table — the column, the trigger and the check each take a moment.
 -- - The previous release keeps writing the list alone while this deploys, and after a rollback: a trigger
 --   clears the field when its write puts an allergy on a marked file, as the new release does itself.
 --   Temporary — dropped with the other previous-release triggers (docs/reference/data/migrations.md).
@@ -40,9 +42,15 @@ WHEN (OLD.has_no_known_allergies AND NEW.has_no_known_allergies AND cardinality(
 EXECUTE FUNCTION app.fn_patients_no_known_allergies_for_previous_release();
 --> statement-breakpoint
 
-ALTER TABLE app.patients DROP CONSTRAINT IF EXISTS chk_patients_has_no_known_allergies;
---> statement-breakpoint
-ALTER TABLE app.patients ADD CONSTRAINT chk_patients_has_no_known_allergies
-  CHECK (NOT has_no_known_allergies OR cardinality(allergies) = 0) NOT VALID;
---> statement-breakpoint
-ALTER TABLE app.patients VALIDATE CONSTRAINT chk_patients_has_no_known_allergies;
+-- Only when it is not there: a re-run must not put an unvalidated check in place of a validated one.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'app.patients'::regclass AND conname = 'chk_patients_has_no_known_allergies'
+  ) THEN
+    ALTER TABLE app.patients ADD CONSTRAINT chk_patients_has_no_known_allergies
+      CHECK (NOT has_no_known_allergies OR cardinality(allergies) = 0) NOT VALID;
+  END IF;
+END;
+$$;

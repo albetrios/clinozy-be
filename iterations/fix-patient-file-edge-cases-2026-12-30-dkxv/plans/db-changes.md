@@ -11,7 +11,9 @@ Intake hash `e2c55f32c3bb` · 2026-12-30.
 
 **Holds** the clinical side of a contact. **Table** `app.patients`. **Added** one yes/no field: somebody asked, and the
 patient has no known allergy ([PF11](decisions.md)). It is never yes while the list holds an allergy. **Old records** start at
-no, which reads "Not asked yet"; none is rewritten. **Sources** `BRIEF.md:14`. **Open** none. RLS unchanged.
+no, which reads "Not asked yet"; none is rewritten. **Migrations** two:
+`20261230045352` adds the field, its check and the trigger for the previous release; `20261230053851` validates the check on
+its own, so patients stay readable and writable meanwhile ([PF21](decisions.md)). **Sources** `BRIEF.md:14`. **Open** none. RLS unchanged.
 
 ```mermaid
 erDiagram
