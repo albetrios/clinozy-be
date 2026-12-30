@@ -39,6 +39,8 @@ and the next offerings put in the plan (launch ROUTE #134 — routes-final 7.I, 
   call-back task when it turns on.
 - **Next offerings live in the plan (TR10):** `next_offering_ids` (create only, up to 10 active
   offerings) become `planned` suggestions linked by `patient_check_in_id`; one the plan already
-  holds is skipped, and the list reads them back.
+  holds — the plan page's own rule, `PatientOfferingSuggestionsRepository.findHeldOfferingIds` — is
+  skipped and named in the create's `held_offering_ids`; the check-in is saved either way, and the
+  list reads the planned ones back.
 - **The links (TR3):** the visit and the session are the patient's; `check_in_date` is never in the
   future.

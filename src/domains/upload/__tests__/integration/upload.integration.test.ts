@@ -165,6 +165,125 @@ describe('Upload Domain — Integration', () => {
     });
   });
 
+  describe('a JPG photo named .jfif, and what a refused file answers (bug 67)', () => {
+    const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+    let token: string;
+
+    beforeEach(async () => {
+      const user = await createTestUser();
+      token = await generateTestToken({ userId: user.public_id });
+    });
+
+    const post = (path: string, payload: Record<string, unknown> = {}) =>
+      injectAuthenticated(app, { method: 'POST', url: testApiPath(path), token, payload });
+
+    const request = (file: Record<string, unknown>) =>
+      post('/uploads', {
+        purpose: 'user-file',
+        for: 'user',
+        content_type: 'image/jpeg',
+        file_size: 1024,
+        ...file,
+      });
+
+    /** Requests and confirms a file whose stored bytes are `body`. */
+    async function store({ fileName, body }: { fileName: string; body: Buffer }) {
+      mockDefaultObjectStorage().getObjectFirstBytes.mockResolvedValue({
+        body,
+        contentType: 'image/jpeg',
+        eTag: '"etag"',
+      });
+      const created = await request({ file_name: fileName });
+      expect(created.statusCode, created.body).toBe(200);
+      const { id } = (created.json() as { data: { id: string } }).data;
+      const confirmed = await post(`/uploads/${id}/confirm`);
+      const [row] = await getOperatorDatabase()
+        .select()
+        .from(uploads)
+        .where(eq(uploads.public_id, id));
+      return { confirmed, row: row! };
+    }
+
+    /** What the website reads of a refusal. */
+    const refusalOf = (response: Awaited<ReturnType<typeof post>>) => {
+      const { error } = response.json() as {
+        error: { code: string; reason?: string; detail: string; errors: unknown[] };
+      };
+      return {
+        status: response.statusCode,
+        code: error.code,
+        reason: error.reason,
+        detail: error.detail,
+        errors: error.errors,
+      };
+    };
+
+    it.each(['WhatsApp face.jfif', 'FACE.JFIF'])('saves %s, kept as .jpg', async (fileName) => {
+      const { confirmed, row } = await store({ fileName, body: JPEG_BYTES });
+      expect(confirmed.statusCode, confirmed.body).toBe(200);
+      expect(row).toMatchObject({
+        status: 'UPLOADED',
+        file_name: fileName,
+        mime_type: 'image/jpeg',
+      });
+      expect(row.file_key).toMatch(/^user-files\/.+\.jpg$/);
+    });
+
+    it.each(['notes.jpg', 'notes.jfif'])(
+      'refuses %s with text inside, at the confirm',
+      async (fileName) => {
+        const { confirmed, row } = await store({ fileName, body: Buffer.from('just some text') });
+        const message = 'Uploaded object could not be verified against its declared type and size';
+        expect(refusalOf(confirmed)).toEqual({
+          status: 400,
+          code: 'invalid_field',
+          reason: undefined,
+          detail: message,
+          errors: [{ field: 'file', message }],
+        });
+        expect(row.status).toBe('FAILED');
+      },
+    );
+
+    it.each([
+      {
+        why: 'a name with ".."',
+        file: { file_name: 'face..front.jpg' },
+        field: 'file_name',
+        message: 'Filename contains path separators or control characters, which are not allowed',
+      },
+      {
+        why: 'a wrong ending',
+        file: { file_name: 'face.exe' },
+        field: 'file_name',
+        message:
+          'Filename extension ".exe" does not match content type "image/jpeg". Allowed extensions: .jpg, .jpeg, .jfif',
+      },
+      {
+        why: 'a file over 10 MB',
+        file: { file_name: 'face.jpg', file_size: 10 * 1024 * 1024 + 1 },
+        // Over the largest cap of any purpose the body schema answers, before the purpose's own check
+        field: 'body.file_size',
+        message: 'Too big: expected number to be <=10485760',
+        detail: 'Invalid values for fields in request',
+      },
+      {
+        why: 'a photo over the 2 MB of its purpose',
+        file: { file_name: 'face.jpg', purpose: 'avatar', file_size: 2 * 1024 * 1024 + 1 },
+        field: 'file_size',
+        message: 'File size 2097153 exceeds maximum 2097152 bytes for purpose "avatar"',
+      },
+    ])('says why for $why', async ({ file, field, message, detail = message }) => {
+      expect(refusalOf(await request(file))).toEqual({
+        status: 400,
+        code: 'invalid_field',
+        reason: undefined,
+        detail,
+        errors: [{ field, message }],
+      });
+    });
+  });
+
   describe('GET /api/v1/uploads/:publicId', () => {
     const unknownUploadPublicId = 'upl_abcdefghijklmnopqrstu';
 

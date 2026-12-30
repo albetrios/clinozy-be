@@ -2140,6 +2140,26 @@ export const patientCheckInsRecordExample = {
   updated_at: '2026-10-09T09:00:00.000Z',
 };
 
+/** `PatientCheckInCreateOutput` — a check-in as its create answers it (TR10). */
+export const patientCheckInsCreatedSchema = {
+  ...patientCheckInsRecordSchema,
+  properties: {
+    ...patientCheckInsRecordSchema.properties,
+    held_offering_ids: {
+      type: 'array',
+      items: { type: 'string' },
+      description:
+        'The asked `next_offering_ids` the plan already held, so none was planned again (TR10)',
+    },
+  },
+};
+
+/** Example `PatientCheckInCreateOutput`. */
+export const patientCheckInsCreatedExample = {
+  ...patientCheckInsRecordExample,
+  held_offering_ids: ['off_m3n8b5vcx2z7l4k9j6h1g'],
+};
+
 /** `PatientReviewOutput` — a review the patient gave (launch #134, routes-final 7.J.6). */
 export const patientReviewsRecordSchema = {
   type: 'object',

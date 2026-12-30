@@ -34,7 +34,8 @@ ROUTE #135 — routes-final 7.M, PK7–PK10). Table `app.patient_offering_sugges
 
 ## Key invariants
 
-- **No duplicates (PK9):** one live row holds an offering — planned, next time or accepted (409
+- **No duplicates (PK9):** one live row holds an offering — planned, next time, or accepted until
+  invoiced in full (`findHeldOfferingIds`, the one rule) (409
   `suggestion_exists` on add, on moving a declined row back, on restore); declined rows stay as a
   record. A check-in's next offerings (TR10) skip what the plan holds. The check and the write hold
   the patient (`PatientsRepository.holdPlan`), so two adds at the same moment make one line.

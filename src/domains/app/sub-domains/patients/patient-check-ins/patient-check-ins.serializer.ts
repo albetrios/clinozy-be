@@ -1,6 +1,9 @@
 import type { BaseRecordRow } from '@/domains/app/base-record.repository.js';
 import type { BaseRecordReferenceLookup } from '@/domains/app/base-record.types.js';
-import type { PatientCheckInOutput } from './patient-check-ins.types.js';
+import type {
+  PatientCheckInCreateOutput,
+  PatientCheckInOutput,
+} from './patient-check-ins.types.js';
 
 /**
  * Shapes an `app.patient_check_ins` row as the API returns it (routes-final 7.I.6). The trend, the
@@ -34,4 +37,15 @@ export function serializePatientCheckIn({
     created_at: row.created_at.toISOString(),
     updated_at: row.updated_at.toISOString(),
   };
+}
+
+/** Shapes a created check-in: as read, with the asked offerings the plan already held (TR10). */
+export function serializeCreatedPatientCheckIn({
+  checkIn,
+  heldOfferingIds,
+}: {
+  checkIn: PatientCheckInOutput;
+  heldOfferingIds: string[];
+}): PatientCheckInCreateOutput {
+  return { ...checkIn, held_offering_ids: heldOfferingIds };
 }

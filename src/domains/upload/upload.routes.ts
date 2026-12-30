@@ -21,7 +21,7 @@ export const uploadRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Request pre-signed upload URL',
         description:
-          'Returns a pre-signed S3 URL for direct file upload. Specify the file purpose, content type, and size. An organization upload must target the active organization (with its MFA requirement) and needs UPLOAD_MANAGE there; an organization-file is also admitted by the right to add a file to a record: a patient photo or report, a review, a payment, a contact message. upload_method POST: submit a multipart form to upload_url with every entry of fields, then the file. upload_method PUT: send the file as the body with every entry of headers (the URL signs them). The browser sends the bytes straight to storage, so the bucket CORS must admit the web app origin.',
+          'Returns a pre-signed S3 URL for direct file upload. Specify the file purpose, content type, and size. An ending in file_name must match content_type (image/jpeg: .jpg, .jpeg or .jfif). An organization upload must target the active organization (with its MFA requirement) and needs UPLOAD_MANAGE there; an organization-file is also admitted by the right to add a file to a record: a patient photo or report, a review, a payment, a contact message. upload_method POST: submit a multipart form to upload_url with every entry of fields, then the file. upload_method PUT: send the file as the body with every entry of headers (the URL signs them). The browser sends the bytes straight to storage, so the bucket CORS must admit the web app origin.',
         tags: ['Upload'],
         body: createUploadDto,
       },
