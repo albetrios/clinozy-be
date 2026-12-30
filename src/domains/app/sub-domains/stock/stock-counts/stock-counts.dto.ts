@@ -11,18 +11,19 @@ export const stockCountsIdParamsDto = z
   })
   .strict();
 
-/** One counted item: the item and how much is there. */
+/** One counted item: the item, how much is there, and the stock the person saw while counting. */
 const stockCountLineDto = z
   .object({
     stock_item_id: recordIdSchema,
     counted_quantity: stockQuantitySchema,
+    expected_quantity: stockQuantitySchema.optional(),
   })
   .strict();
 
 /**
  * Body of `POST /app/stock-counts` (9.C.8 #14): `lines*` — 1–500 counted items
- * (`stock_item_id*`, `counted_quantity*` 0 or more), each item once. The system quantities are the
- * server's.
+ * (`stock_item_id*`, `counted_quantity*` 0 or more, optional `expected_quantity` — the stock seen
+ * while counting), each item once. The system quantities are the server's.
  */
 export const CreateStockCountDto = z
   .object({

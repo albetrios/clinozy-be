@@ -4,8 +4,8 @@ import { toAmount } from '@/shared/utils/validation/record-fields.util.js';
 import type { StockPurchaseOutput } from './stock-purchases.types.js';
 
 /**
- * Shapes an `app.stock_purchases` row as the API returns it (routes-final 9.D.6). The lines and
- * the payments are the rules' `decorate`.
+ * Shapes an `app.stock_purchases` row as the API returns it (routes-final 9.D.6). The lines,
+ * the vendor's name and the payments are the rules' `decorate`.
  */
 export function serializeStockPurchase({
   row,
@@ -18,6 +18,7 @@ export function serializeStockPurchase({
     id: row.public_id,
     stock_purchase_number: Number(row.stock_purchase_number),
     stock_vendor_id: references.publicIdOf({ field: 'stock_vendor_id', row }),
+    stock_vendor_name: null,
     bill_number: (row.bill_number as string | null) ?? null,
     purchase_date: row.purchase_date as string,
     items: [],

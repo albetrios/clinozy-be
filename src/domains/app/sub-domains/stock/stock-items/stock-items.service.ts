@@ -22,7 +22,7 @@ import {
  * - **Algorithm:** the shared {@link BaseRecordService} on `app.stock_items` — the
  *   organization's, no branch (S3); the vendor is a reference; the rules write the opening
  *   movement and refuse a delete while stock is left (S5, S6). A create answers with the item as
- *   its opening left it. Reading needs `stock_item:read`, the CSV `stock_item:export`, adding
+ *   its opening left it, a change as its count left it. Reading needs `stock_item:read`, the CSV `stock_item:export`, adding
  *   `stock_item:create`, changing `stock_item:update`, deleting and restoring `stock_item:delete`
  *   (the routes' gates, S2).
  * - **Failure modes:** `NotFoundError('Stock item')`; `ValidationError` for a bad body or query, a
@@ -76,5 +76,14 @@ export class StockItemsService extends BaseRecordService<StockItemOutput> {
       createName,
     });
     return this.get({ scope, publicId: created.id, actingUserPublicId, visibility });
+  }
+
+  /** S6: changes an item and answers with it as its counted quantity, if one came, left it. */
+  override async update(
+    options: Parameters<BaseRecordService<StockItemOutput>['update']>[0],
+  ): Promise<StockItemOutput> {
+    const updated = await super.update(options);
+    const { scope, actingUserPublicId, visibility } = options;
+    return this.get({ scope, publicId: updated.id, actingUserPublicId, visibility });
   }
 }

@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, type SQL, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { BaseRecordRepository, nullsLastSortKeys } from '@/domains/app/base-record.repository.js';
 import { STOCK_ITEM_LEVEL } from './stock-items.constants.js';
@@ -146,22 +146,45 @@ export class StockItemsRepository extends BaseRecordRepository {
 
   /**
    * The balances of live items by id, for a count's system quantities (S9): what each shows at three
-   * decimals, and whether anything at all is left.
+   * decimals, and whether anything at all is left. Taken in id order, so two counts of the same
+   * items at the same moment wait for each other instead of locking each other out.
    */
   async findQuantities(
     ids: readonly number[],
-  ): Promise<Map<number, { shown: string; hasStock: boolean }>> {
+  ): Promise<Map<number, { name: string; shown: string; hasStock: boolean }>> {
     if (ids.length === 0) return new Map();
     const rows = await getRequestDatabase()
       .select({
         id: stock_items.id,
+        name: stock_items.name,
         shown: sql<string>`round(${stock_items.quantity}, 3)::text`,
         hasStock: sql<boolean>`${stock_items.quantity} > 0`,
       })
       .from(stock_items)
       .where(and(inArray(stock_items.id, [...ids]), isNull(stock_items.deleted_at)))
+      .orderBy(asc(stock_items.id))
       .for('update');
     return new Map(rows.map(({ id, ...balance }) => [id, balance]));
+  }
+
+  /** The names of the organization's deleted items among these public ids — to name what is gone. */
+  async findDeletedNames(options: {
+    organizationId: number;
+    publicIds: readonly string[];
+  }): Promise<string[]> {
+    if (options.publicIds.length === 0) return [];
+    const rows = await getRequestDatabase()
+      .select({ name: stock_items.name })
+      .from(stock_items)
+      .where(
+        and(
+          eq(stock_items.organization_id, options.organizationId),
+          inArray(stock_items.public_id, [...options.publicIds]),
+          isNotNull(stock_items.deleted_at),
+        ),
+      )
+      .orderBy(asc(stock_items.name));
+    return rows.map((row) => row.name);
   }
 
   /** S10: the latest purchase line's rate. */

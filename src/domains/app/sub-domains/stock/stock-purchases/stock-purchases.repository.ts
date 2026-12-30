@@ -7,11 +7,12 @@ import { stock_vendors } from '@/domains/app/sub-domains/stock/stock-vendors/sto
 import { buildContainsLikePattern } from '@/shared/utils/http/list-query.util.js';
 import { stock_purchase_items, stock_purchases } from './stock-purchases.schema.js';
 
-/** One line of a purchase as a purchase reads it — the item's public id joined in (S10). */
+/** One line of a purchase as a purchase reads it — the item's public id and name joined in (S10). */
 export interface StockPurchaseItemRow {
   stock_purchase_id: number;
   line_number: number;
   stock_item_id: string;
+  stock_item_name: string;
   quantity: string;
   rate: string;
   amount: string;
@@ -77,7 +78,18 @@ export class StockPurchasesRepository extends BaseRecordRepository {
       .values([...rows]);
   }
 
-  /** S10: the lines of a page of purchases, in line order. */
+  /** The vendor of each purchase by name, a deleted one too — a bill keeps saying who sent it. */
+  async findVendorNames(purchaseIds: readonly number[]): Promise<Map<number, string>> {
+    if (purchaseIds.length === 0) return new Map();
+    const rows = await getRequestDatabase()
+      .select({ id: stock_purchases.id, name: stock_vendors.name })
+      .from(stock_purchases)
+      .innerJoin(stock_vendors, eq(stock_vendors.id, stock_purchases.stock_vendor_id))
+      .where(inArray(stock_purchases.id, [...purchaseIds]));
+    return new Map(rows.map(({ id, name }) => [id, name]));
+  }
+
+  /** S10: the lines of a page of purchases, in line order — a deleted item's too. */
   async findItems(purchaseIds: readonly number[]): Promise<StockPurchaseItemRow[]> {
     if (purchaseIds.length === 0) return [];
     return getRequestDatabase()
@@ -85,6 +97,7 @@ export class StockPurchasesRepository extends BaseRecordRepository {
         stock_purchase_id: stock_purchase_items.stock_purchase_id,
         line_number: stock_purchase_items.line_number,
         stock_item_id: stock_items.public_id,
+        stock_item_name: stock_items.name,
         quantity: stock_purchase_items.quantity,
         rate: stock_purchase_items.rate,
         amount: stock_purchase_items.amount,

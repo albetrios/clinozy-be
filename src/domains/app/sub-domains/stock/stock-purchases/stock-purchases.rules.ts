@@ -369,6 +369,7 @@ export function createStockPurchasesRules(repository: StockPurchasesRepository):
       });
       const ids = [...idsByPublicId.values()];
       const items = await repository.findItems(ids);
+      const vendorNames = await repository.findVendorNames(ids);
       const paymentIds = await repository.findPaymentIds(ids);
       for (const output of outputs) {
         const id = idsByPublicId.get(String(output.id));
@@ -377,10 +378,12 @@ export function createStockPurchasesRules(repository: StockPurchasesRepository):
           .map((item) => ({
             line_number: item.line_number,
             stock_item_id: item.stock_item_id,
+            stock_item_name: item.stock_item_name,
             quantity: Number(item.quantity),
             rate: toAmount(item.rate) ?? 0,
             amount: toAmount(item.amount) ?? 0,
           }));
+        output.stock_vendor_name = id === undefined ? null : (vendorNames.get(id) ?? null);
         output.payment_ids = id === undefined ? [] : (paymentIds.get(id) ?? []);
       }
     },

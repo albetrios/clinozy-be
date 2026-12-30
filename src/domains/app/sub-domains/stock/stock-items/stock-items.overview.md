@@ -34,7 +34,9 @@ S6). Table `app.stock_items`.
 
 ## Key invariants
 
-- **The quantity moves only with a movement (S5):** never in a `PATCH`; the opening quantity is
+- **The quantity moves only with a movement (S5):** a `PATCH` with `counted_quantity` writes an
+  `adjust` one in the same save, against the `expected_quantity` the person saw (`409
+  stock_changed`, nothing half saved); the opening quantity is
   an `opening` movement; a movement leaves `updated_at` alone (D43 is about the details).
 - **`last_rate`** follows the latest purchase line (S10).
 - **`lasts_days_to` (D81):** the items whose `lasts_days` is at most the value ("runs out within a

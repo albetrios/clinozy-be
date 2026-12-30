@@ -34,6 +34,8 @@ Tables `app.stock_purchases` and `app.stock_purchase_items`.
 
 ## Key invariants
 
+- **A bill keeps its names:** `stock_vendor_name` and each line's `stock_item_name` are read from the
+  vendor and the item, deleted ones too, so a renamed one shows its new name.
 - **Lines are what arrived (S10):** each writes a `received` movement and sets the item's
   `last_rate`; fixed once saved (`409 purchase_received`). A `new_item` line uses the live item of
   that name (any case), else adds one with the item defaults and the purchase's vendor (D81).

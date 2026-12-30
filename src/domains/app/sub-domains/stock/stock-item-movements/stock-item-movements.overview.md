@@ -16,7 +16,7 @@ S14). Table `app.stock_item_movements` — append-only.
 | `stock-item-movements.schema.ts` | the table: the type fixes the sign, what made it, the unique revert link, RLS |
 | `stock-item-movements.constants.ts` | the types and their signs, the revert reasons |
 | `stock-item-movements.ledger.ts` | the guarded balance and the movement row — every stock writer's one way in |
-| `stock-item-movements.rules.ts` | a movement by hand (`adjust` from the counted quantity), the treatment check, the revert |
+| `stock-item-movements.rules.ts` | a movement by hand (`adjust` from the counted quantity, against the `expected_quantity` seen — else a `409 stock_changed`), the treatment check, the revert |
 | `stock-item-movements.repository.ts` | the shared reads and the insert, what reverted each row, each row's purchase and reverted-movement text, a purchase's receipts |
 | `stock-item-movements.{dto,validator,serializer,types}.ts` | request shapes, the response with `reverted_by_stock_item_movement_id` and the row's text (`stock_purchase_number`, `bill_number`, `reverts_type`, `reverts_created_at`) |
 | `stock-item-movements.service.ts` / `.controller.ts` / `.routes.ts` | routes 8–12 — listed on their own and under the item |

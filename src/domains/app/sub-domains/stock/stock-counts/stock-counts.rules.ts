@@ -2,6 +2,7 @@ import { findMembershipIdOfUser, resolveRecordIds } from '@/domains/app/base-rec
 import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
 import { STOCK_ITEM_MOVEMENT_TYPE } from '@/domains/app/sub-domains/stock/stock-item-movements/stock-item-movements.constants.js';
 import {
+  assertBalancesAsSeen,
   quantityMilli,
   quantityText,
   writeStockMovement,
@@ -39,9 +40,24 @@ function linesError({
   return fieldValidationError({ field: 'lines', messageKey, messageParams });
 }
 
+/** The 400 for counted items that are not here: the deleted ones by name, never by an id. */
+async function unknownItemsError(options: {
+  organizationId: number;
+  publicIds: readonly string[];
+}) {
+  const names = await itemsRepository.findDeletedNames(options);
+  return names.length > 0
+    ? linesError({
+        messageKey: 'errors:validation.stockCountItemsDeleted',
+        messageParams: { names: names.join(', ') },
+      })
+    : linesError({ messageKey: 'errors:validation.stockCountUnknownItem' });
+}
+
 /**
  * S9: the counted lines with the system quantities — the items live here, their balances taken
- * `FOR UPDATE` (so nothing moves them before the count's movements); at least one differs.
+ * `FOR UPDATE` (so nothing moves them before the count's movements) and still what the person saw;
+ * at least one differs.
  */
 async function prepareLines({
   lines,
@@ -55,14 +71,25 @@ async function prepareLines({
     organizationId: context.organizationId,
     publicIds: lines.map((line) => line.stock_item_id),
   });
-  const unknown = lines.find((line) => !ids.has(line.stock_item_id));
-  if (unknown) {
-    throw linesError({
-      messageKey: 'errors:validation.stockCountUnknownItem',
-      messageParams: { id: unknown.stock_item_id },
+  const balances = await itemsRepository.findQuantities([...ids.values()]);
+  // Read under the lock: an item deleted since its id was resolved is gone here too
+  const unknown = lines.filter((line) => !balances.has(ids.get(line.stock_item_id) ?? Number.NaN));
+  if (unknown.length > 0) {
+    throw await unknownItemsError({
+      organizationId: context.organizationId,
+      publicIds: unknown.map((line) => line.stock_item_id),
     });
   }
-  const balances = await itemsRepository.findQuantities([...ids.values()]);
+  assertBalancesAsSeen(
+    lines.map((line) => {
+      const balance = balances.get(ids.get(line.stock_item_id)!);
+      return {
+        name: balance?.name,
+        quantity: balance?.shown,
+        expected: line.expected_quantity,
+      };
+    }),
+  );
   const pending = lines.map((line) => {
     const stockItemId = ids.get(line.stock_item_id)!;
     const balance = balances.get(stockItemId);
@@ -87,11 +114,13 @@ async function prepareLines({
  *
  * @remarks
  * - **Algorithm:** a save checks the items and takes their balances `FOR UPDATE` (the system
- *   quantities — the server's, never sent), wants at least one difference, stamps the caller as
- *   its author (K2); once written, its lines go in and each differing one moves the item to the
+ *   quantities — the server's, never sent), refuses an item whose balance is not the one the
+ *   person saw (`expected_quantity`), wants at least one difference, stamps the caller as its
+ *   author (K2); once written, its lines go in and each differing one moves the item to the
  *   counted quantity with an `adjust` movement noted "Stock check". Every read adds the lines and
  *   `changed_item_count`.
- * - **Failure modes:** `ValidationError` on `lines`.
+ * - **Failure modes:** `ValidationError` on `lines` (a deleted item by its name);
+ *   `ConflictError` `stock_changed`.
  */
 export function createStockCountsRules(repository: StockCountsRepository): BaseRecordRules {
   return {

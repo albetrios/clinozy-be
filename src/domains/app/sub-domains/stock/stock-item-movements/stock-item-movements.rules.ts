@@ -19,6 +19,7 @@ import {
 } from './stock-item-movements.constants.js';
 import { RevertStockItemMovementDto } from './stock-item-movements.dto.js';
 import {
+  assertBalancesAsSeen,
   moveStock,
   quantityMilli,
   oppositeChange,
@@ -76,6 +77,16 @@ async function moveOf(values: Record<string, unknown>): Promise<StockMove> {
     kind: inMeasure ? 'measure' : 'units',
     change: quantityText(taking ? -amount : amount),
   };
+}
+
+/** An `adjust` is counted against the stock the person saw — its row locked, so it stays that figure. */
+async function assertCountedAsSeen(values: Record<string, unknown>): Promise<void> {
+  const expected = values.expected_quantity as number | undefined;
+  delete values.expected_quantity;
+  if (expected === undefined) return;
+  const stockItemId = values.stock_item_id as number;
+  const balance = (await itemsRepository.findQuantities([stockItemId])).get(stockItemId);
+  if (balance) assertBalancesAsSeen([{ name: balance.name, quantity: balance.shown, expected }]);
 }
 
 /**
@@ -146,7 +157,8 @@ async function revertMovement(input: BaseRecordActionInput): Promise<BaseRecordR
  *   purchase's `stock_purchase_number` and `bill_number`, a revert's `reverts_type` and
  *   `reverts_created_at` (D81) — two reads for the whole page.
  * - **Failure modes:** `ValidationError` on `quantity`, `measure_quantity`, `patient_treatment_id`; `ConflictError`
- *   `not_enough_stock`, `already_reverted`.
+ *   `not_enough_stock`, `already_reverted`, `stock_changed` (an `adjust` counted against another
+ *   stock than the one there).
  */
 export function createStockItemMovementsRules(
   repository: StockItemMovementsRepository,
@@ -154,6 +166,7 @@ export function createStockItemMovementsRules(
   return {
     prepareCreate: async (values, context) => {
       await assertTreatmentDone(values.patient_treatment_id);
+      await assertCountedAsSeen(values);
       const { change, after } = await moveStock({
         stockItemId: values.stock_item_id as number,
         move: await moveOf(values),
