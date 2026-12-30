@@ -180,13 +180,16 @@ One more protects against the release before fix-patient-file-edge-cases (test:
 | ---------------- | ------ | --------- |
 | `trg_patients_no_known_allergies_for_previous_release` | `has_no_known_allergies` when that release, which writes `allergies` alone, puts an allergy on a file marked "no known allergies" (`chk_patients_has_no_known_allergies`) | `20261230045352_patients_has_no_known_allergies` |
 
-One more fills what the release before fix-day-close-and-bill-form leaves out (test:
-`day-close-figures-and-carry.integration.test.ts`):
+Three more complete what the release before fix-day-close-and-bill-form leaves out (tests:
+`day-close-figures-and-carry.integration.test.ts`, which keeps the two day-close triggers off to prove
+this release's own writes and turns them on where it replays that release, and
+`invoice-gst-number.integration.test.ts`):
 
 | Trigger (`app.`) | Fills | Migration |
 | ---------------- | ----- | --------- |
 | `trg_day_close_events_figures_for_previous_release` | a new `closed` / `auto_closed` event's `counted_cash`, `expected_cash` and `difference_reason` from its day, an `opened` / `recounted` one's `opening_cash` — that release writes the text alone (bug 81) | `20261230075717_day_close_event_figures` |
 | `trg_invoices_gst_number_for_previous_release` | a new bill's `gst_number` from its branch — that release writes none (bug 76; `invoice-gst-number.integration.test.ts`) | `20261230081818_invoices_gst_number` |
+| `trg_day_closes_carry_for_previous_release` | carries a close's count to the later open days whose opening was carried, and re-carries a carried day that reopens — that release does neither (bug 77, DC20). Deferred to the commit and read again then, so a no-op for this release's own close and reopen, which carry earlier in the same transaction | `20261230110429_day_closes_carry_for_previous_release` |
 
 Tests: `src/domains/app/__tests__/integration/app-previous-release-writes.integration.test.ts` (each
 v9.4.1 write, replayed) and `app-upload-binding.integration.test.ts` (binding on the old write, and the
@@ -194,7 +197,8 @@ backfill). **Contract (follow-up):** once the new release is live and a rollback
 one migration drops the nine triggers and the five `app.fn_*_for_previous_release()` functions above, and the
 previous-release suite goes with it. The two v9.7.2 triggers go, with
 `MedicinesRepository.markCostsWithGst`, only once a rollback to v9.7.2 is ruled out; the package
-guard, the allergy trigger, the day-close event trigger and the invoice GSTIN trigger go, each with its function, once a rollback
+guard, the allergy trigger, the day-close event trigger, the invoice GSTIN trigger and the day-close carry trigger go, each with its
+function (the carry trigger with `fn_day_close_carried_text_for_previous_release` too), once a rollback
 to the release before it is.
 
 ### Long-held locks in the release after v9.4.1
@@ -220,11 +224,21 @@ now() - interval '5 seconds'`), and expect sign-in to pause for a few seconds at
 `20261230081818_invoices_gst_number.sql` (bug 76) fills every bill's `gst_number` from its branch in
 one `UPDATE`, between `NO FORCE` and `FORCE` row-level security on `app.branches` and `app.invoices`:
 ACCESS EXCLUSIVE on both from the first statement until commit, so every read of a branch or a bill
-(scope checks, `/app/branches/my`, every invoice read) waits for the whole file. Measured locally
+(scope checks, `/app/branches/my`, every invoice read) waits for the whole file — and so does every
+insert, or `branch_id` change, on the 15 tables that point at a branch (patients, appointments,
+payments, leads, tasks, medical sales, day closes, bills …): their foreign-key check needs a lock on
+`app.branches`. An app connection gives up after a 3 s lock wait (`DATABASE_LOCK_TIMEOUT_MS`) and answers
+409. Measured locally
 (Postgres 17.10), on a synthetic copy of `app.invoices` with its 12 indexes (partial ones as full) and
 300,000 bills whose branch has a GSTIN: 7.5 s — about 2.5 s per 100,000 bills (not measured on
-production data). `20261230092209_repair_stale_carried_openings.sql` takes the same locks on
-`app.day_closes` and `app.day_close_events` but reads only the open days. Deploy off-peak, with no
+production data) — past about 120,000 such bills those writes give up for the rest of the file.
+**Before the deploy**, count them on a copy of production (`SELECT count(*) FROM app.invoices AS invoice
+JOIN app.branches AS branch ON branch.id = invoice.branch_id WHERE branch.gst_number IS NOT NULL`); above
+120,000, split the fill into batches first (DC21). `20261230075717_day_close_event_figures.sql` holds
+ACCESS EXCLUSIVE on `app.day_closes` and `app.day_close_events` while it fills every opening and close
+event from its text, so every payment write (it reads its day `FOR SHARE`) waits for the file;
+`20261230092209_repair_stale_carried_openings.sql` and `20261230110429_day_closes_carry_for_previous_release.sql` take the same
+locks but read only the open days (the second also validates three checks on the events table). Deploy off-peak, with no
 long transaction open (the query above): each file waits up to the 5 s `lock_timeout` for its locks,
 up to three attempts.
 

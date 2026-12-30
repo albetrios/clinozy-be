@@ -13,8 +13,7 @@
 --   trigger fills it from the branch, as the new release does itself. Temporary — dropped with the other
 --   previous-release triggers (docs/reference/data/migrations.md).
 --
--- A re-run changes no bill (the runner applies each file once by name; re-run after the next file, the
--- check goes back to NOT VALID until that file runs again). The tables are FORCE RLS and the migrator is RLS-subject: the fill runs
+-- A re-run changes no bill and keeps the check as it is (the runner applies each file once by name). The tables are FORCE RLS and the migrator is RLS-subject: the fill runs
 -- between NO FORCE and FORCE, in one transaction; the tables are taken in the order a bill takes them.
 
 ALTER TABLE app.branches NO FORCE ROW LEVEL SECURITY;
@@ -40,12 +39,18 @@ ALTER TABLE app.branches FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.invoices FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 
-ALTER TABLE app.invoices
-  DROP CONSTRAINT IF EXISTS chk_invoices_gst_number;
---> statement-breakpoint
-ALTER TABLE app.invoices
-  ADD CONSTRAINT chk_invoices_gst_number
-  CHECK (gst_number ~ '^\d{2}[A-Z]{5}\d{4}[A-Z]\d[Z][A-Z\d]$') NOT VALID;
+DO $$
+BEGIN
+  -- A re-run keeps the validated check (20261230045352 guards its check the same way).
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'app.invoices'::regclass AND conname = 'chk_invoices_gst_number'
+  ) THEN
+    ALTER TABLE app.invoices
+      ADD CONSTRAINT chk_invoices_gst_number
+      CHECK (gst_number ~ '^\d{2}[A-Z]{5}\d{4}[A-Z]\d[Z][A-Z\d]$') NOT VALID;
+  END IF;
+END $$;
 --> statement-breakpoint
 
 CREATE OR REPLACE FUNCTION app.fn_invoices_gst_number_for_previous_release() RETURNS trigger

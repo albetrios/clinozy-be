@@ -66,7 +66,7 @@ export function pendingCreditsRoutes(service: PendingCreditsService): FastifyPlu
         schema: {
           summary: 'Get a pending credit',
           description:
-            'Returns one pending credit with what is settled and left, and its settlements. Requires payment:read.',
+            'Returns one pending credit with what is settled and left, `given_back_amount` (the money given back — its refunds no reversal undid; a give-back is undone through its refund, bug 79), and its settlements. Requires payment:read.',
           tags: ['Payment'],
           params: pendingCreditsIdParamsDto,
         },

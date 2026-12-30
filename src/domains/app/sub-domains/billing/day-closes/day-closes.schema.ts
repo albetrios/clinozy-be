@@ -227,6 +227,14 @@ export const day_close_events = appSchema
         'chk_day_close_events_kind',
         sql`${table.kind} IN (${sqlLiteralList(DAY_CLOSE_EVENT_KIND_VALUES)})`,
       ),
+      // Bug 77 review: a count and an opening never below zero, as on the day; an event keeps only
+      // its own kind's figures — a close its count, expected cash and reason, an opening its opening.
+      check('chk_day_close_events_counted_cash', sql`${table.counted_cash} >= 0`),
+      check('chk_day_close_events_opening_cash', sql`${table.opening_cash} >= 0`),
+      check(
+        'chk_day_close_events_figures',
+        sql`(${table.kind} IN ('closed', 'auto_closed') OR (${table.counted_cash} IS NULL AND ${table.expected_cash} IS NULL AND ${table.difference_reason} IS NULL)) AND (${table.kind} IN ('opened', 'recounted', 'carried') OR ${table.opening_cash} IS NULL)`,
+      ),
       pgPolicy('day_close_events_tenant_isolation', {
         as: 'permissive',
         for: 'all',

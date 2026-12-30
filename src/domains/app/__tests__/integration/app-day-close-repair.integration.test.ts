@@ -11,7 +11,11 @@ import {
 import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import { runRepairMigrations } from '@/domains/app/__tests__/factories/app-repair.factory.js';
 
-const REPAIR = '20261230092209_repair_stale_carried_openings.sql';
+/** The repair at deploy, and its second pass beside the previous-release carry trigger (DC20). */
+const REPAIRS = [
+  '20261230092209_repair_stale_carried_openings.sql',
+  '20261230110429_day_closes_carry_for_previous_release.sql',
+];
 
 /**
  * The open days the previous release left with a stale carried opening (iteration
@@ -36,7 +40,7 @@ describe('App — repair of carried openings left stale before the day-close fix
   async function branch(name: string): Promise<string> {
     branchCount += 1;
     await flow.expect(200, `branch ${name}`, 'POST', '/app/branches', {
-      name: `${name} ${S}`,
+      name: `${name} ${branchCount} ${S}`,
       address_line_one: '12 Ring Road',
       area: name,
       city: 'Surat',
@@ -105,92 +109,96 @@ describe('App — repair of carried openings left stale before the day-close fix
     await app.close();
   });
 
-  it('the bug: an open day started before an earlier day closed takes its count, with its line — up to the next closed day', async () => {
-    flow.as('owner');
-    const chain = await branch('Chain');
-    await closeDay(await openDay(chain, day(-5), 1000), 1000);
-    const lateClose = await openDay(chain, day(-4));
-    const recounted = await openDay(chain, day(-3), 700);
-    const stale = await openDay(chain, day(-2));
-    const closedStale = await openDay(chain, day(-1));
-    await closeDay(closedStale, 1000);
-    const afterClosed = await openDay(chain, day(0));
-    await cash(chain, day(-4), 500);
-    await closeDay(lateClose, 1500);
-    expect.soft(await opening(stale), 'this release carries the late close').toBe('1500:carried');
-    await asTheOldReleaseLeftIt(stale, 1000);
-    expect.soft(await opening(stale), 'as the old release left it').toBe('1000:carried');
+  describe.each(REPAIRS)('%s', (REPAIR) => {
+    it('the bug: an open day started before an earlier day closed takes its count, with its line — up to the next closed day', async () => {
+      flow.as('owner');
+      const chain = await branch('Chain');
+      await closeDay(await openDay(chain, day(-5), 1000), 1000);
+      const lateClose = await openDay(chain, day(-4));
+      const recounted = await openDay(chain, day(-3), 700);
+      const stale = await openDay(chain, day(-2));
+      const closedStale = await openDay(chain, day(-1));
+      await closeDay(closedStale, 1000);
+      const afterClosed = await openDay(chain, day(0));
+      await cash(chain, day(-4), 500);
+      await closeDay(lateClose, 1500);
+      expect.soft(await opening(stale), 'this release carries the late close').toBe('1500:carried');
+      await asTheOldReleaseLeftIt(stale, 1000);
+      expect.soft(await opening(stale), 'as the old release left it').toBe('1000:carried');
 
-    // Another branch's open day on the same dates, carried from its own older close.
-    const other = await branch('Other');
-    await closeDay(await openDay(other, day(-5), 300), 300);
-    const otherDay = await openDay(other, day(-2));
+      // Another branch's open day on the same dates, carried from its own older close.
+      const other = await branch('Other');
+      await closeDay(await openDay(other, day(-5), 300), 300);
+      const otherDay = await openDay(other, day(-2));
 
-    const notices = await runRepairMigrations({ files: [REPAIR] });
-    expect.soft(notices, 'the deploy log says how many').toContain(changed(1));
-    expect.soft(await opening(stale), 'the late close’s count').toBe('1500:carried');
-    flow.expectValue('its expected cash follows', '.data.expected_cash', 1500);
-    flow.expectValue(
-      'its log says so',
-      '[.data.events[] | "\\(.kind):\\(.opening_cash)"] | join(" ")',
-      'opened:1000 carried:1500',
-    );
-    flow.expectValue('by no one: the repair', '.data.events[-1].membership_id', 'null');
-    flow.expectValue(
-      'worded as this release words it',
-      '.data.events[-1].text',
-      carriedEventText({ countedCash: 1500, from: day(-4), was: 1000 }),
-    );
-    expect.soft(await opening(recounted), 'a recount stays').toBe('700:recounted');
-    expect
-      .soft(await opening(closedStale), 'a closed day stays: its cash was counted')
-      .toBe('1000:carried');
-    expect
-      .soft(await opening(afterClosed), 'past the next closed day nothing moves')
-      .toBe('1000:carried');
-    expect.soft(await opening(otherDay), 'another branch keeps its own close').toBe('300:carried');
-  });
-
-  it('a day whose later close was reopened since keeps the count it carried, as the release does', async () => {
-    flow.as('owner');
-    const kept = await branch('Kept');
-    const earlier = await openDay(kept, day(-3), 100);
-    const yesterday = await openDay(kept, day(-1));
-    const today = await openDay(kept, day(0));
-    await closeDay(earlier, 100);
-    await cash(kept, day(-1), 50);
-    await closeDay(yesterday, 150);
-    await flow.expect(200, 'reopen yesterday', 'POST', `/app/day-closes/${yesterday}/reopen`, {
-      reason: 'Recount',
+      const notices = await runRepairMigrations({ files: [REPAIR] });
+      expect.soft(notices, 'the deploy log says how many').toContain(changed(1));
+      expect.soft(await opening(stale), 'the late close’s count').toBe('1500:carried');
+      flow.expectValue('its expected cash follows', '.data.expected_cash', 1500);
+      flow.expectValue(
+        'its log says so',
+        '[.data.events[] | "\\(.kind):\\(.opening_cash)"] | join(" ")',
+        'opened:1000 carried:1500',
+      );
+      flow.expectValue('by no one: the repair', '.data.events[-1].membership_id', 'null');
+      flow.expectValue(
+        'worded as this release words it',
+        '.data.events[-1].text',
+        carriedEventText({ countedCash: 1500, from: day(-4), was: 1000 }),
+      );
+      expect.soft(await opening(recounted), 'a recount stays').toBe('700:recounted');
+      expect
+        .soft(await opening(closedStale), 'a closed day stays: its cash was counted')
+        .toBe('1000:carried');
+      expect
+        .soft(await opening(afterClosed), 'past the next closed day nothing moves')
+        .toBe('1000:carried');
+      expect
+        .soft(await opening(otherDay), 'another branch keeps its own close')
+        .toBe('300:carried');
     });
-    expect.soft(await opening(today), 'the release keeps yesterday’s count').toBe('150:carried');
 
-    const notices = await runRepairMigrations({ files: [REPAIR] });
-    expect.soft(notices).toContain(changed(0));
-    expect.soft(await opening(today), 'the repair too').toBe('150:carried');
-    expect.soft(await opening(yesterday), 'the reopened day keeps its own').toBe('100:carried');
-  });
+    it('a day whose later close was reopened since keeps the count it carried, as the release does', async () => {
+      flow.as('owner');
+      const kept = await branch('Kept');
+      const earlier = await openDay(kept, day(-3), 100);
+      const yesterday = await openDay(kept, day(-1));
+      const today = await openDay(kept, day(0));
+      await closeDay(earlier, 100);
+      await cash(kept, day(-1), 50);
+      await closeDay(yesterday, 150);
+      await flow.expect(200, 'reopen yesterday', 'POST', `/app/day-closes/${yesterday}/reopen`, {
+        reason: 'Recount',
+      });
+      expect.soft(await opening(today), 'the release keeps yesterday’s count').toBe('150:carried');
 
-  it('a re-run changes nothing', async () => {
-    flow.as('owner');
-    const again = await branch('Again');
-    await closeDay(await openDay(again, day(-2), 200), 200);
-    const late = await openDay(again, day(-1));
-    const stale = await openDay(again, day(0));
-    await cash(again, day(-1), 40);
-    await closeDay(late, 240);
-    await asTheOldReleaseLeftIt(stale, 200);
-    expect.soft(await runRepairMigrations({ files: [REPAIR] })).toContain(changed(1));
+      const notices = await runRepairMigrations({ files: [REPAIR] });
+      expect.soft(notices).toContain(changed(0));
+      expect.soft(await opening(today), 'the repair too').toBe('150:carried');
+      expect.soft(await opening(yesterday), 'the reopened day keeps its own').toBe('100:carried');
+    });
 
-    const stamps = async (): Promise<string> => {
-      const rows = await operatorQuery<{ stamp: string }[]>`
-        SELECT concat_ws('|', (SELECT max(updated_at) FROM app.day_closes),
-          (SELECT count(*) FROM app.day_close_events), (SELECT sum(opening_cash) FROM app.day_closes)) AS stamp`;
-      return rows[0]!.stamp;
-    };
-    const before = await stamps();
-    expect.soft(await runRepairMigrations({ files: [REPAIR] })).toContain(changed(0));
-    expect(await stamps()).toBe(before);
-    expect(await opening(stale)).toBe('240:carried');
+    it('a re-run changes nothing', async () => {
+      flow.as('owner');
+      const again = await branch('Again');
+      await closeDay(await openDay(again, day(-2), 200), 200);
+      const late = await openDay(again, day(-1));
+      const stale = await openDay(again, day(0));
+      await cash(again, day(-1), 40);
+      await closeDay(late, 240);
+      await asTheOldReleaseLeftIt(stale, 200);
+      expect.soft(await runRepairMigrations({ files: [REPAIR] })).toContain(changed(1));
+
+      const stamps = async (): Promise<string> => {
+        const rows = await operatorQuery<{ stamp: string }[]>`
+          SELECT concat_ws('|', (SELECT max(updated_at) FROM app.day_closes),
+            (SELECT count(*) FROM app.day_close_events), (SELECT sum(opening_cash) FROM app.day_closes)) AS stamp`;
+        return rows[0]!.stamp;
+      };
+      const before = await stamps();
+      expect.soft(await runRepairMigrations({ files: [REPAIR] })).toContain(changed(0));
+      expect(await stamps()).toBe(before);
+      expect(await opening(stale)).toBe('240:carried');
+    });
   });
 });

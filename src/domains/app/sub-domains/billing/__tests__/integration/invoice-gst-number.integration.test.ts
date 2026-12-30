@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { operatorQuery, withOperatorTransaction } from '@/tests/helpers/operator-database.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   APP_FIXTURE_ROLES,
@@ -11,6 +11,10 @@ import {
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  PREVIOUS_RELEASE_TRIGGER,
+  withPreviousReleaseTriggers,
+} from '@/domains/app/__tests__/factories/app-repair.factory.js';
 
 /**
  * A bill keeps its branch's GSTIN, and every member reads a branch's printed header (iteration
@@ -48,27 +52,18 @@ describe('Bills keep their GSTIN; a branch prints the same for everyone (bug 76)
     return flow.last('.data.gst_number');
   }
 
-  /** Sets a branch's GSTIN as the operator (no role needed to prove what a bill keeps). */
   /**
    * Runs `work` with the previous release's GSTIN trigger off: it fills a bill written without a
    * GSTIN from the branch, so with it on a create that forgets the field would still pass here.
    */
-  async function withoutPreviousReleaseTrigger(work: () => Promise<void>): Promise<void> {
-    const trigger = async (state: 'DISABLE' | 'ENABLE') =>
-      withOperatorTransaction(async (transaction) => {
-        await transaction.unsafe('SET LOCAL ROLE clinozy_be_owner');
-        await transaction.unsafe(
-          `ALTER TABLE app.invoices ${state} TRIGGER trg_invoices_gst_number_for_previous_release`,
-        );
-      });
-    await trigger('DISABLE');
-    try {
-      await work();
-    } finally {
-      await trigger('ENABLE');
-    }
-  }
+  const withoutPreviousReleaseTrigger = (work: () => Promise<void>) =>
+    withPreviousReleaseTriggers({
+      triggers: [PREVIOUS_RELEASE_TRIGGER.invoiceGstNumber],
+      enabled: false,
+      work,
+    });
 
+  /** Sets a branch's GSTIN as the operator (no role needed to prove what a bill keeps). */
   async function setBranchGst(branch: string, gst: string | null): Promise<void> {
     await operatorQuery`UPDATE app.branches SET gst_number = ${gst} WHERE public_id = ${branch}`;
   }

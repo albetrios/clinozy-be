@@ -14,6 +14,7 @@ import {
   runOrganizationScopedWorkerJob,
 } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { carriedEventText } from '@/domains/app/sub-domains/billing/day-closes/day-closes.repository.js';
 import { findOrganizationsWithDaysToClose } from '@/domains/app/sub-domains/billing/day-closes/day-close-auto-close.repository.js';
 import { runDayCloseAutoCloseJob } from '@/domains/app/sub-domains/billing/day-closes/workers/day-close-auto-close.processor.js';
 import { DAY_CLOSE_AUTO_CLOSE_BELOW_ZERO_REASON } from '@/domains/app/sub-domains/billing/day-closes/workers/day-close-auto-close.constants.js';
@@ -27,6 +28,11 @@ import {
   AppFlow,
   calendarDay,
 } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  PREVIOUS_RELEASE_TRIGGER,
+  setPreviousReleaseTriggers,
+  withPreviousReleaseTriggers,
+} from '@/domains/app/__tests__/factories/app-repair.factory.js';
 
 /**
  * Day close — what a close keeps, the carried opening and the reopen window (iteration
@@ -164,14 +170,30 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
     return `${response.status}:${jsonQuery(response.body, '.error.reason // "ok"')}`;
   }
 
+  /**
+   * The previous release's day-close triggers: they fill an event's figures and carry a close, so
+   * while they are on a test of this release's own figures or carry passes without them. Off for
+   * the suite; on only where a test replays the previous release.
+   */
+  const PREVIOUS_RELEASE_TRIGGERS = [
+    PREVIOUS_RELEASE_TRIGGER.dayCloseEventFigures,
+    PREVIOUS_RELEASE_TRIGGER.dayCloseCarry,
+  ];
+
+  /** Runs `work` as the previous release meets this one: its triggers on. */
+  const asThePreviousReleaseMeetsThisOne = (work: () => Promise<void>) =>
+    withPreviousReleaseTriggers({ triggers: PREVIOUS_RELEASE_TRIGGERS, enabled: true, work });
+
   beforeAll(async () => {
     ({ app } = await createTestApp());
     await cleanupDatabase();
     fixture = await createAppFixture(app);
     flow = new AppFlow(app, fixture);
+    await setPreviousReleaseTriggers({ triggers: PREVIOUS_RELEASE_TRIGGERS, enabled: false });
   });
 
   afterAll(async () => {
+    await setPreviousReleaseTriggers({ triggers: PREVIOUS_RELEASE_TRIGGERS, enabled: true });
     await app.close();
   });
 
@@ -301,12 +323,26 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
       flow.call('POST', `/app/day-closes/${westDay}/close`, body, { idempotencyKey: key }),
       flow.call('POST', `/app/day-closes/${westDay}/close`, body, { idempotencyKey: key }),
     ]);
+    // The second click gets the first answer again, or the key's own conflict — the first is still
+    // running, or both claimed the key at once (`conflict`, no reason) — never a second close
+    // refused as `transition_not_allowed`.
+    const answers = [click, again]
+      .map((response) =>
+        response.status === 200
+          ? '200'
+          : `${response.status}:${String(jsonQuery(response.body, '.error.code'))}:${String(jsonQuery(response.body, '.error.reason // "none"'))}`,
+      )
+      .sort();
     expect
       .soft(
-        [click.status, again.status].every((status) => status === 200 || status === 409),
+        [
+          ['200', '200'],
+          ['200', '409:conflict_in_flight:none'],
+          ['200', '409:conflict:none'],
+        ],
         'a double click is answered once',
       )
-      .toBe(true);
+      .toContainEqual(answers);
     const replay = await flow.call('POST', `/app/day-closes/${westDay}/close`, body, {
       idempotencyKey: key,
     });
@@ -415,60 +451,67 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
   });
 
   it('81: older events are filled from their text once; the previous release writes them with figures', async () => {
-    flow.as('owner');
-    const history = await branch('History');
-    const yesterday = await openDay(history, day(-1), 3000);
-    await closeDay(yesterday, 2900, { difference_reason: 'Taxi', expected_cash: 3000 });
-    const id = await internalId(yesterday);
-    const organization = fixture.organization.id;
-    // Events as the previous release wrote them: figures only in the text.
-    await operatorQuery`
-      INSERT INTO app.day_close_events (public_id, organization_id, day_close_id, kind, text, counted_cash)
-      VALUES
-        (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'closed', 'Counted ₹1,02,900.00, expected ₹1,03,000.00', 0),
-        (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'auto_closed', 'Auto-closed: counted ₹0.00, expected ₹-500.00', 0),
-        (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'auto_closed', 'Auto-closed: counted as expected ₹3,000.00', 0),
-        (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'recounted', 'Recounted ₹2,500.00 (carried ₹2,000.00)', 0)`;
-    await operatorQuery`
-      UPDATE app.day_close_events SET counted_cash = NULL
-      WHERE day_close_id = ${id} AND text IN (
-        'Counted ₹1,02,900.00, expected ₹1,03,000.00',
-        'Auto-closed: counted ₹0.00, expected ₹-500.00',
-        'Auto-closed: counted as expected ₹3,000.00',
-        'Recounted ₹2,500.00 (carried ₹2,000.00)')`;
-    const migration = readFileSync('migrations/20261230075717_day_close_event_figures.sql', 'utf8');
-    const fill = migration.slice(
-      migration.indexOf('UPDATE app.day_close_events AS event'),
-      migration.indexOf('AND event.opening_cash IS NULL;') +
-        'AND event.opening_cash IS NULL;'.length,
-    );
-    await operatorQuery.unsafe(fill);
-    await operatorQuery.unsafe(fill);
-    const filled = await operatorQuery<Array<{ line: string }>>`
-      SELECT concat_ws(':', kind, counted_cash, expected_cash, opening_cash) AS line
-      FROM app.day_close_events WHERE day_close_id = ${id} AND created_by_user_id IS NULL ORDER BY id`;
-    expect
-      .soft(
-        filled.map((row) => row.line),
-        'each figure from its own text, run twice',
-      )
-      .toEqual([
-        'closed:102900.00:103000.00',
-        'auto_closed:0.00:-500.00',
-        'auto_closed:3000.00:3000.00',
-        'recounted:2500.00',
-      ]);
+    await asThePreviousReleaseMeetsThisOne(async () => {
+      flow.as('owner');
+      const history = await branch('History');
+      const yesterday = await openDay(history, day(-1), 3000);
+      await closeDay(yesterday, 2900, { difference_reason: 'Taxi', expected_cash: 3000 });
+      const id = await internalId(yesterday);
+      const organization = fixture.organization.id;
+      // Events as the previous release wrote them: figures only in the text.
+      await operatorQuery`
+        INSERT INTO app.day_close_events (public_id, organization_id, day_close_id, kind, text, counted_cash)
+        VALUES
+          (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'closed', 'Counted ₹1,02,900.00, expected ₹1,03,000.00', 0),
+          (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'auto_closed', 'Auto-closed: counted ₹0.00, expected ₹-500.00', 0),
+          (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'auto_closed', 'Auto-closed: counted as expected ₹3,000.00', 0)`;
+      await operatorQuery`
+        INSERT INTO app.day_close_events (public_id, organization_id, day_close_id, kind, text, opening_cash)
+        VALUES (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'recounted', 'Recounted ₹2,500.00 (carried ₹2,000.00)', 0)`;
+      await operatorQuery`
+        UPDATE app.day_close_events SET counted_cash = NULL, opening_cash = NULL
+        WHERE day_close_id = ${id} AND text IN (
+          'Counted ₹1,02,900.00, expected ₹1,03,000.00',
+          'Auto-closed: counted ₹0.00, expected ₹-500.00',
+          'Auto-closed: counted as expected ₹3,000.00',
+          'Recounted ₹2,500.00 (carried ₹2,000.00)')`;
+      const migration = readFileSync(
+        'migrations/20261230075717_day_close_event_figures.sql',
+        'utf8',
+      );
+      const fill = migration.slice(
+        migration.indexOf('UPDATE app.day_close_events AS event'),
+        migration.indexOf('AND event.opening_cash IS NULL;') +
+          'AND event.opening_cash IS NULL;'.length,
+      );
+      await operatorQuery.unsafe(fill);
+      await operatorQuery.unsafe(fill);
+      const filled = await operatorQuery<Array<{ line: string }>>`
+        SELECT concat_ws(':', kind, counted_cash, expected_cash, opening_cash) AS line
+        FROM app.day_close_events WHERE day_close_id = ${id} AND created_by_user_id IS NULL ORDER BY id`;
+      expect
+        .soft(
+          filled.map((row) => row.line),
+          'each figure from its own text, run twice',
+        )
+        .toEqual([
+          'closed:102900.00:103000.00',
+          'auto_closed:0.00:-500.00',
+          'auto_closed:3000.00:3000.00',
+          'recounted:2500.00',
+        ]);
 
-    // The previous release writes a close event with no figures, after its day.
-    await operatorQuery`
-      INSERT INTO app.day_close_events (public_id, organization_id, day_close_id, kind, text)
-      VALUES (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'closed', 'Counted ₹2,900.00, expected ₹3,000.00')`;
-    const [previous] = await operatorQuery<Array<{ line: string }>>`
-      SELECT concat_ws(':', counted_cash, expected_cash, difference_reason) AS line
-      FROM app.day_close_events WHERE day_close_id = ${id} ORDER BY id DESC LIMIT 1`;
-    expect
-      .soft(previous?.line, "the previous release's close takes its day's figures")
-      .toBe('2900.00:3000.00:Taxi');
+      // The previous release writes a close event with no figures, after its day.
+      await operatorQuery`
+        INSERT INTO app.day_close_events (public_id, organization_id, day_close_id, kind, text)
+        VALUES (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'closed', 'Counted ₹2,900.00, expected ₹3,000.00')`;
+      const [previous] = await operatorQuery<Array<{ line: string }>>`
+        SELECT concat_ws(':', counted_cash, expected_cash, difference_reason) AS line
+        FROM app.day_close_events WHERE day_close_id = ${id} ORDER BY id DESC LIMIT 1`;
+      expect
+        .soft(previous?.line, "the previous release's close takes its day's figures")
+        .toBe('2900.00:3000.00:Taxi');
+    });
   });
 
   it('77: a close carries its count to the later open days with a carried opening, up to the next closed day', async () => {
@@ -510,6 +553,62 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
       '.data.events | map(.kind) | join("+")',
       'opened+recounted',
     );
+  });
+
+  it("77: the previous release's close carries and its reopen re-carries, as this release's do (rollout, rollback)", async () => {
+    await asThePreviousReleaseMeetsThisOne(async () => {
+      flow.as('owner');
+      const rollout = await branch('Rollout');
+      await closeDay(await openDay(rollout, day(-3), 1000), 1000);
+      const middle = await openDay(rollout, day(-2));
+      const last = await openDay(rollout, day(-1));
+      const closeAsThePreviousRelease = (id: string, counted: number) => operatorQuery`
+        UPDATE app.day_closes
+        SET status = 'closed', counted_cash = ${counted}, expected_cash = 1000, difference_reason = 'Found',
+          close_kind = 'manual', closed_at = now(), updated_at = GREATEST(created_at, now())
+        WHERE public_id = ${id}`;
+      const reopenAsThePreviousRelease = (id: string) => operatorQuery`
+        UPDATE app.day_closes
+        SET status = 'open', counted_cash = NULL, expected_cash = NULL, difference_reason = NULL,
+          close_kind = NULL, closed_at = NULL, closed_by_membership_id = NULL,
+          updated_at = GREATEST(created_at, now())
+        WHERE public_id = ${id}`;
+      const carriedLines = async (id: string): Promise<string> => {
+        await flow.expect(200, 'the day', 'GET', `/app/day-closes/${id}`);
+        return flow.last('[.data.events[] | select(.kind == "carried") | .text] | join(" | ")');
+      };
+
+      // During the rollout the previous release closes the middle day; it carries nothing itself.
+      await closeAsThePreviousRelease(middle, 1800);
+      expect
+        .soft(await opening(last), 'the later carried day takes its count')
+        .toBe('1800:carried');
+      expect
+        .soft(await carriedLines(last), 'with its line, worded as this release words it')
+        .toBe(carriedEventText({ countedCash: 1800, from: day(-2), was: 1000 }));
+
+      // After a rollback: the later day is closed; the middle one is reopened (it re-reads the same
+      // close before it) and closed again at 2000 — a closed day keeps its opening — and then the
+      // later day is reopened: it takes the count it missed.
+      await closeDay(last, 1800, { expected_cash: 1800 });
+      await reopenAsThePreviousRelease(middle);
+      expect.soft(await opening(middle), 'nothing missed: the same count').toBe('1000:carried');
+      expect.soft(await carriedLines(middle), 'and no line').toBe('');
+      await closeAsThePreviousRelease(middle, 2000);
+      expect.soft(await opening(last), 'a closed day is never changed').toBe('1800:carried');
+      await reopenAsThePreviousRelease(last);
+      expect
+        .soft(await opening(last), 'the reopened day takes the count it missed')
+        .toBe('2000:carried');
+      expect
+        .soft(await carriedLines(last), 'one line per carry')
+        .toBe(
+          [
+            carriedEventText({ countedCash: 1800, from: day(-2), was: 1000 }),
+            carriedEventText({ countedCash: 2000, from: day(-2), was: 1800 }),
+          ].join(' | '),
+        );
+    });
   });
 
   it('77: the bug — yesterday closed after today started takes today along (the person, then the auto-close)', async () => {

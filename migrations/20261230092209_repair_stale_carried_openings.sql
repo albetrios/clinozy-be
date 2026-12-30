@@ -35,7 +35,8 @@ BEGIN
     CROSS JOIN LATERAL (
       SELECT earlier.counted_cash, earlier.close_date, earlier.closed_at
       FROM app.day_closes AS earlier
-      WHERE earlier.branch_id = day.branch_id
+      WHERE earlier.organization_id = day.organization_id
+        AND earlier.branch_id = day.branch_id
         AND earlier.status = 'closed'
         AND earlier.close_date < day.close_date
       ORDER BY earlier.close_date DESC
@@ -73,7 +74,7 @@ BEGIN
       stale.organization_id,
       stale.id,
       'carried',
-      'Opening ' || amounts[1] || ', carried from ' || stale.from_date::TEXT || ' (was ' || amounts[2] || ')',
+      'Opening ' || amounts[1] || ', carried from ' || to_char(stale.from_date, 'YYYY-MM-DD') || ' (was ' || amounts[2] || ')',
       stale.counted
     );
     repaired := repaired + 1;
