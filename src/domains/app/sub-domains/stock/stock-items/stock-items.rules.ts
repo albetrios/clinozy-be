@@ -1,5 +1,6 @@
 import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
 import {
+  assertBalancesAsSeen,
   quantityMilli,
   quantityText,
   writeStockMovement,
@@ -10,9 +11,13 @@ import {
   STOCK_ITEM_DEFAULT_MAX_QUANTITY,
   STOCK_ITEM_DEFAULT_MIN_QUANTITY,
 } from './stock-items.constants.js';
+import type { StockItemsRepository } from './stock-items.repository.js';
 
 /** The opening quantities in flight, by their write context — set by `prepareCreate`, read by `afterWrite`. */
 const pendingOpenings = new WeakMap<BaseRecordWriteContext, number>();
+
+/** The counted quantities that differ, by their write context — set by `prepareUpdate`, read by `afterWrite`. */
+const pendingCounts = new WeakMap<BaseRecordWriteContext, number>();
 
 /**
  * S6: the item's cross-field rules on the values a write would leave — the size and its measure
@@ -47,17 +52,49 @@ export function assertStockItemValues(values: Record<string, unknown>): void {
  * @remarks
  * - **Algorithm:** a create takes `opening_quantity` out of the row and, once it is written, moves
  *   it in with an `opening` movement (S5 — the item starts at 0); after that the quantity changes
- *   only through a movement or a count. A delete is refused while any is left.
- * - **Failure modes:** `ConflictError` `item_has_stock`.
+ *   only through a movement or a count. A change with a `counted_quantity` takes it out of the row
+ *   too: compared on the locked item with the version the person counted at, then — when it differs —
+ *   written as an `adjust` movement, so the fields and the count are saved together or not at all.
+ *   A delete is refused while any is left.
+ * - **Failure modes:** `ConflictError` `item_has_stock`, `stock_changed`.
  */
-export function createStockItemsRules(): BaseRecordRules {
+export function createStockItemsRules(
+  repository: Pick<StockItemsRepository, 'findById'>,
+): BaseRecordRules {
   return {
     prepareCreate: (values, context) => {
       const opening = quantityMilli(values.opening_quantity);
       delete values.opening_quantity;
       if (opening > 0) pendingOpenings.set(context, opening);
     },
+    prepareUpdate: (values, existing, context) => {
+      const counted = values.counted_quantity as number | undefined;
+      const expected = values.expected_quantity_version as number | undefined;
+      delete values.counted_quantity;
+      delete values.expected_quantity_version;
+      if (counted === undefined) return;
+      assertBalancesAsSeen([{ name: existing.name, version: existing.quantity_version, expected }]);
+      const countedMilli = quantityMilli(counted);
+      // Nothing (0) clears any rest at all, however small
+      const differs =
+        countedMilli === 0
+          ? Number(existing.quantity) !== 0
+          : countedMilli !== quantityMilli(existing.quantity);
+      if (differs) pendingCounts.set(context, countedMilli);
+    },
     afterWrite: async (row, change, context) => {
+      const countedMilli = pendingCounts.get(context);
+      if (countedMilli !== undefined) {
+        pendingCounts.delete(context);
+        await writeStockMovement({
+          context,
+          stockItemId: row.id,
+          type: STOCK_ITEM_MOVEMENT_TYPE.ADJUST,
+          move: { kind: 'count_units', counted: quantityText(countedMilli) },
+        });
+        // The answer is this row: the item as its count left it, read in the same transaction
+        Object.assign(row, await repository.findById(row.id));
+      }
       if (change.kind !== 'create') return;
       const opening = pendingOpenings.get(context);
       pendingOpenings.delete(context);

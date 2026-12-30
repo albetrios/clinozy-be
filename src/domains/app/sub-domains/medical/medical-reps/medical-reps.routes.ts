@@ -31,7 +31,7 @@ export function medicalRepsRoutes(service: MedicalRepsService): FastifyPluginAsy
         schema: {
           summary: 'List medical reps',
           description:
-            "Returns one page of the store's MRs — the MRs tab and the picker — each with its manufacturers, `next_visit_on`, `is_visit_overdue` and its latest visit (`last_visit_on`, `last_samples`). `q` searches the name and phone; `manufacturer_id` and `is_visit_overdue` narrow; sort `name` (default, A–Z), `next_visit_on` (none last) or `created_at`. Requires medicine:read.",
+            "Returns one page of the store's MRs — the MRs tab and the picker — each with its manufacturers, `next_visit_on`, `is_visit_overdue` and its latest visit (`last_visit_on`, `last_samples`). `q` searches the name and phone — every word of it, in any order, a mobile typed any way (spaces, `+91`, a leading `0`, Arabic or Hindi digits); `manufacturer_id` and `is_visit_overdue` narrow; sort `name` (default, A–Z), `next_visit_on` (none last) or `created_at`. Requires medicine:read.",
           tags: ['Medical store'],
           querystring: listMedicalRepsQueryDto,
         },

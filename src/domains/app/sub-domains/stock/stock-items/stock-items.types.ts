@@ -16,6 +16,8 @@ export interface StockItemOutput {
   size_per_unit: number | null;
   measure_unit: string | null;
   quantity: number;
+  /** Goes up with every movement — a count sends back the one it was typed against */
+  quantity_version: number;
   min_quantity: number;
   max_quantity: number;
   usage_per_week: number;

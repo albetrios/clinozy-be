@@ -903,6 +903,23 @@ describe('Contacts — integration (routes-final §4.A–4.B)', () => {
     );
     flow.expectValue('# 0n: Pia', NAMES, 'Pia');
 
+    const inHindi = (value: string) =>
+      value.replace(/\d/g, (digit) => String.fromCharCode(0x0966 + Number(digit)));
+    const piaIds = '[.data[] | (.contact.id // .contact_id // .id)] | join(",")';
+    for (const [path, id] of [
+      [`/app/contacts?q=${encodeURIComponent(inHindi(`PT-${piaPatientNumber}`))}`, pia],
+      [`/app/contacts?q=${encodeURIComponent(inHindi(`PT\u2011${piaPatientNumber}`))}`, pia],
+      [`/app/contacts?q=${encodeURIComponent(inHindi(`#${leoLeadNumber}`))}&ids=${leo}`, leo],
+      [`/app/contacts?q=${encodeURIComponent(inHindi(`C-${leoContactNumber}`))}`, leo],
+      [`/app/patients?q=${encodeURIComponent(inHindi(`#${piaPatientNumber}`))}`, pia],
+      [`/app/patients?q=${encodeURIComponent(inHindi(`PT-${piaPatientNumber}`))}`, pia],
+      [`/app/leads?q=${encodeURIComponent(inHindi(`#${leoLeadNumber}`))}`, leo],
+      [`/app/leads?q=${encodeURIComponent(inHindi(`C-${leoContactNumber}`))}`, leo],
+    ] as const) {
+      await flow.expect(200, `Hindi digits ${path}`, 'GET', path);
+      flow.expectValue(`${decodeURIComponent(path)}: the person`, piaIds, id);
+    }
+
     await flow.expect(200, 'PT-n', 'GET', `/app/contacts?q=PT-${piaPatientNumber}`);
     flow.expectValue('PT-n: exactly the patient', NAMES, 'Pia');
     await flow.expect(200, 'pt n, lower case', 'GET', `/app/contacts?q=pt${piaPatientNumber}`);
@@ -941,5 +958,111 @@ describe('Contacts — integration (routes-final §4.A–4.B)', () => {
       `/app/contacts?q=%23${leoLeadNumber}&ids=${leo}`,
     );
     flow.expectValue('a deleted lead is not found', '.data | length', 0);
+  });
+
+  it('finds a person by handle, email and number as typed, in all four lists (NS6)', async () => {
+    flow.as('owner');
+    const number = `${digits}20`;
+    const spaced = `${number.slice(0, 5)} ${number.slice(5)}`;
+    /** `value` with its digits in the script whose zero is at `zero`. */
+    const inScript = (value: string, zero: number) =>
+      value.replace(/\d/g, (digit) => String.fromCharCode(zero + Number(digit)));
+    await flow.expect(
+      200,
+      'create Kavita',
+      'POST',
+      '/app/contacts',
+      contactBody('Kavita', primaryPhone(`+91${number}`), {
+        email: 'meera.12.05@example.com',
+        instagram_handles: ['kavya.12.05', '@dr_skin.24.07'],
+      }),
+    );
+    const kavita = flow.last('.data.id');
+    await flow.expect(200, "Kavita's lead", 'POST', '/app/leads', {
+      contact_id: kavita,
+      branch_id: fixture.branches.vesu,
+    });
+    await flow.expect(
+      200,
+      'Kavita walks in (her patient file opens)',
+      'POST',
+      '/app/appointments',
+      {
+        contact_id: kavita,
+        branch_id: fixture.branches.vesu,
+        doctor_membership_id: fixture.members.doctor.membershipPublicId,
+        service_label: 'Consultation',
+        is_walk_in: true,
+      },
+    );
+
+    const ofContact = '[.data[].contact.id] | join(",")';
+    const lists = [
+      { path: '/app/contacts', ids: '[.data[].id] | join(",")' },
+      { path: '/app/leads', ids: ofContact },
+      { path: '/app/patients', ids: '[.data[].contact_id] | join(",")' },
+      { path: '/app/appointments', ids: ofContact },
+    ];
+    const found = [
+      '@kavya.12.05',
+      'kavya.12.05',
+      '@KAVYA.12.05 kavita',
+      'dr_skin.24.07',
+      '@dr_skin.24.07',
+      'meera.12.05@example.com',
+      '12.05@example',
+      `Kavita +91 ${spaced.replace(' ', '-')}`,
+      `${spaced} kavita`,
+      spaced,
+      number,
+      `0${spaced}`,
+      inScript(number, 0x0660),
+      inScript(`+91 ${spaced}`, 0x06f0),
+      inScript(`0${spaced}`, 0x0966),
+      `${inScript(number.slice(0, 5), 0x0966)} ${number.slice(5)} kavita`,
+      `\u202a+91 ${spaced}\u202c`,
+      `\u200e${number}`,
+      `\u2066${spaced} kavita\u2069`,
+      spaced.replace(' ', '\u2011'),
+      `+91\u2013${spaced.replace(' ', '\u2212')} kavita`,
+      '\u202a@kavya.12.05\u202c',
+    ];
+    for (const { path, ids } of lists) {
+      for (const q of found) {
+        await flow.expect(200, `q ${q}`, 'GET', `${path}?q=${encodeURIComponent(q)}`);
+        flow.expectValue(`${path} q=${q}: Kavita`, ids, kavita);
+      }
+      for (const q of ['@kavya.12.06', 'kavya_12.05', '@kavya%05', `${spaced} nobody`]) {
+        await flow.expect(200, `q ${q}`, 'GET', `${path}?q=${encodeURIComponent(q)}`);
+        flow.expectValue(`${path} q=${q}: nobody`, ids, '');
+      }
+    }
+  });
+
+  it('still finds a name that itself holds Arabic or Hindi digits, as typed', async () => {
+    flow.as('owner');
+    await flow.expect(
+      200,
+      'create a name with such digits',
+      'POST',
+      '/app/contacts',
+      contactBody('Ward ١٢٣ कक्ष ४५६७', primaryPhone(`+91${digits}21`)),
+    );
+    const ward = flow.last('.data.id');
+    for (const q of ['١٢٣', 'ward ١٢٣', '४५६७', 'कक्ष ४५६७']) {
+      await flow.expect(200, `q ${q}`, 'GET', `/app/contacts?q=${encodeURIComponent(q)}`);
+      flow.expectValue(`q=${q}: found`, `[.data[].id] | index("${ward}") != null`, true);
+    }
+    const number = `${digits}21`;
+    for (const q of [
+      `ward ١٢٣ ${number}`,
+      `ward ١٢٣ ${number.slice(0, 5)}`,
+      `${number.slice(0, 5)} ٢٣ ward`,
+      `४५६७ ١٢٣ ${number.slice(0, 5)} ${number.slice(5)}`,
+      `ward ١٢٣ +91 ${number}`,
+    ]) {
+      await flow.expect(200, `q ${q}`, 'GET', `/app/contacts?q=${encodeURIComponent(q)}`);
+      flow.expectValue(`q=${q}: exactly that one`, '[.data[].id] | join(",")', ward);
+    }
   });
 });

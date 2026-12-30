@@ -2,6 +2,8 @@
 export interface StockPurchaseItemOutput {
   line_number: number;
   stock_item_id: string;
+  /** The item's name now — a deleted item keeps its last one */
+  stock_item_name: string;
   quantity: number;
   rate: number;
   amount: number;
@@ -19,6 +21,8 @@ export interface StockPurchaseOutput {
   /** The "#16" running number */
   stock_purchase_number: number;
   stock_vendor_id: string | null;
+  /** The vendor's name now — a deleted vendor keeps their last one */
+  stock_vendor_name: string | null;
   bill_number: string | null;
   purchase_date: string;
   items: StockPurchaseItemOutput[];

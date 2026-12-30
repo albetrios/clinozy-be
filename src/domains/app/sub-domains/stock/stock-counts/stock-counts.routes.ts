@@ -45,7 +45,7 @@ export function stockCountsRoutes(service: StockCountsService): FastifyPluginAsy
         schema: {
           summary: 'Save a stock count',
           description:
-            'Saves a stock check: `lines*` — 1–500 counted items (`stock_item_id*`, `counted_quantity*` 0 or more), each item once; an unknown or deleted item, or nothing that differs, is a 400 `lines`. The server takes each item\'s quantity as the system quantity and moves each differing item to its counted quantity with an `adjust` movement noted "Stock check". The caller is its author. A count is never changed or deleted — a wrong one is followed by another count or a revert. Requires stock_item:update.',
+            'Saves a stock check: `lines*` — 1–500 counted items (`stock_item_id*`, `counted_quantity*` 0 or more, `expected_quantity_version`), each item once; an unknown item, a deleted one (its name in the message) or nothing that differs is a 400 `lines`. Send as `expected_quantity_version` the `quantity_version` of the item as it was read when the person counted: an item whose stock moved since — also when it came back to the same figure — is a 409 `stock_changed` naming every such item, and nothing is saved — read the items and count those again. The server takes each item\'s quantity as the system quantity and moves each differing item to its counted quantity with an `adjust` movement noted "Stock check". The caller is its author. A count is never changed or deleted — a wrong one is followed by another count or a revert. Requires stock_item:update.',
           tags: ['Stock'],
           body: CreateStockCountDto,
         },

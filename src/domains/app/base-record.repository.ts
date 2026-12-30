@@ -35,6 +35,7 @@ import {
   cursorTimestampSelection,
   parseListCursor,
 } from '@/shared/utils/http/pagination.util.js';
+import { foldTypedNumber } from '@/shared/utils/text/typed-search.util.js';
 import { generatePublicId, type PublicIdEntity } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
@@ -141,6 +142,11 @@ export interface BaseRecordTableConfig {
    * CT9 — "iyer meera"); otherwise `q` is one phrase.
    */
   searchEveryWord?: boolean;
+  /**
+   * A phone number typed any way in `q` (`+91 98765-43210`, a leading `0`, Hindi digits) matches by
+   * its digits — for a table whose search columns hold a phone number.
+   */
+  searchReadsTypedNumbers?: boolean;
   /** The running-number column a numeric `q` (`2841`, `#2841`, `PT-0412`) also matches. */
   numberColumn?: string;
   /** Sortable fields → `text` or `created_at` keyset (a `created_at` entry is always present). */
@@ -845,8 +851,11 @@ export class BaseRecordRepository {
       ],
       q,
       everyWord: this.config.searchEveryWord ?? false,
+      readsTypedNumbers: this.config.searchReadsTypedNumbers ?? false,
     });
-    const digits = q?.match(/^\s*(?:#|[a-z]{1,4}-)?0*(\d{1,9})\s*$/i)?.[1];
+    // The number is read in any script and with any dash; the text above matches as typed. Digits
+    // apart (`24 7`, `98.5`) are no record's number, though they may be part of a phone number.
+    const digits = /^(?:#|[a-z]{1,4}-)?0*(\d{1,9})$/i.exec(foldTypedNumber(q ?? ''))?.[1];
     if (!this.config.numberColumn || digits === undefined) return text;
     const number = eq(this.column(this.config.numberColumn), Number(digits));
     return text ? (or(text, number) as SQL) : number;

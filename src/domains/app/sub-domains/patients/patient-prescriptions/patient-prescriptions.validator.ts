@@ -1,5 +1,6 @@
 import type { BaseRecordListInput } from '@/domains/app/base-record.types.js';
 import { fieldValidationError } from '@/shared/errors/index.js';
+import { foldTypedNumber } from '@/shared/utils/text/typed-search.util.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import {
   addDaysToCalendarDate,
@@ -32,7 +33,7 @@ export function validateUpdatePatientPrescription(data: unknown): UpdatePatientP
  */
 export function validateListPatientPrescriptionsQuery(data: unknown): BaseRecordListInput {
   const query = parseWithSchema({ schema: listPatientPrescriptionsQueryDto, data });
-  if (query.q !== undefined && !PRESCRIPTION_NUMBER_QUERY.test(query.q)) {
+  if (query.q !== undefined && !PRESCRIPTION_NUMBER_QUERY.test(foldTypedNumber(query.q))) {
     throw fieldValidationError({
       field: 'q',
       messageKey: 'errors:validation.prescriptionNumberQuery',

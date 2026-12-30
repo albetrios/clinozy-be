@@ -47,7 +47,7 @@ export class StockItemsService extends BaseRecordService<StockItemOutput> {
         },
       },
       checkValues: assertStockItemValues,
-      ...createStockItemsRules(),
+      ...createStockItemsRules(repository),
     });
   }
 

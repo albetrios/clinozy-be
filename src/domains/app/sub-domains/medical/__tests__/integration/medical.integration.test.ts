@@ -2019,4 +2019,101 @@ describe('Medical store — integration (routes-final §11)', () => {
       1,
     );
   });
+
+  it('finds a supplier and an MR by the mobile as typed, and by name (11.B, 11.F)', async () => {
+    flow.as('owner');
+    const number = `${digits}61`;
+    const spaced = `${number.slice(0, 5)} ${number.slice(5)}`;
+    /** `value` with its digits in the script whose zero is at `zero`. */
+    const inScript = (value: string, zero: number) =>
+      value.replace(/\d/g, (digit) => String.fromCharCode(zero + Number(digit)));
+    for (const path of ['/app/suppliers', '/app/medical-reps']) {
+      await flow.expect(200, `${path}: add`, 'POST', path, {
+        name: `Typed 24 7 @ 50%_off ١٢٣ ${T}`,
+        phone: `+91${number}`,
+      });
+      const typed = flow.last('.data.id');
+      await flow.expect(200, `${path}: add without a phone`, 'POST', path, {
+        name: `Quiet 98.5 ${T}`,
+      });
+      const quiet = flow.last('.data.id');
+      const searches: [q: string, ids: string][] = [
+        [spaced, typed],
+        [`+91 ${spaced}`, typed],
+        [`+91-${spaced.replace(' ', '-')}`, typed],
+        [`0${spaced}`, typed],
+        [number, typed],
+        [`+91${number}`, typed],
+        [`91${number}`, typed],
+        [inScript(number, 0x0660), typed],
+        [inScript(`+91 ${spaced}`, 0x06f0), typed],
+        [inScript(`0${spaced}`, 0x0966), typed],
+        [`typed 24 7 @ 50%_off ١٢٣ ${T}`, typed],
+        ['50%_off', typed],
+        ['50%off', ''],
+        ['24 7', typed],
+        ['١٢٣', typed],
+        ['98.5', quiet],
+        [`quiet 98.5 ${T}`, quiet],
+        [`typed ${spaced}`, typed],
+        [`+91 ${spaced} ${T}`, typed],
+        [`quiet ${spaced}`, ''],
+        [`١٢٣ ${number.slice(0, 5)} typed`, typed],
+        [`typed ١٢٣ ${number}`, typed],
+        [`\u202a+91 ${spaced}\u202c`, typed],
+        [spaced.replace(' ', '\u2011'), typed],
+        [spaced.replace(' ', '\u2013'), typed],
+        [`${spaced}0`, ''],
+      ];
+      for (const [q, ids] of searches) {
+        await flow.expect(200, `q ${q}`, 'GET', `${path}?q=${encodeURIComponent(q)}`);
+        const isFound = ids === '' ? '.data | length' : `[.data[].id] | index("${ids}") != null`;
+        flow.expectValue(`${path} q=${q}`, isFound, ids === '' ? 0 : true);
+      }
+      await flow.expect(200, 'only that one', 'GET', `${path}?q=${encodeURIComponent(spaced)}`);
+      flow.expectValue(`${path}: only the typed number`, IDS, typed);
+    }
+  });
+
+  it("finds a sale and who owes by the buyer's mobile or handle as typed (11.H, MD25)", async () => {
+    flow.as('owner');
+    await flow.expect(200, "Bela's handle", 'PATCH', `/app/contacts/${bela}`, {
+      instagram_handles: ['bela.12.05'],
+    });
+    const number = `${digits}32`;
+    const spaced = `${number.slice(0, 5)} ${number.slice(5)}`;
+    const inHindi = spaced.replace(/\d/g, (digit) => String.fromCharCode(0x0966 + Number(digit)));
+    const isHers = `[(.data | length >= 1), (.data | all(.contact.id == "${bela}"))] | map(tostring) | join(",")`;
+    for (const path of ['/app/medical-sales', '/app/medical-sales/dues']) {
+      for (const q of [
+        number,
+        spaced,
+        `+91 ${spaced}`,
+        `0${spaced}`,
+        inHindi,
+        'bela.12.05',
+        '@bela.12.05',
+        `bela ${T}`,
+      ]) {
+        await flow.expect(200, `q ${q}`, 'GET', `${path}?q=${encodeURIComponent(q)}`);
+        flow.expectValue(`${path} q=${q}: only hers`, isHers, 'true,true');
+      }
+    }
+    await flow.expect(200, 'a sale', 'GET', `/app/medical-sales?contact_id=${bela}&limit=1`);
+    const sale = flow.last('.data[0].id');
+    const saleNumber = flow.last('.data[0].sale_number');
+    const saleNumberInHindi = saleNumber.replace(/\d/g, (digit) =>
+      String.fromCharCode(0x0966 + Number(digit)),
+    );
+    for (const q of [
+      saleNumber,
+      `#${saleNumber}`,
+      `S-${saleNumber}`,
+      saleNumberInHindi,
+      `S-${saleNumberInHindi}`,
+    ]) {
+      await flow.expect(200, `q ${q}`, 'GET', `/app/medical-sales?q=${encodeURIComponent(q)}`);
+      flow.expectValue(`sales q=${q}: that sale`, `[.data[].id] | index("${sale}") != null`, true);
+    }
+  });
 });

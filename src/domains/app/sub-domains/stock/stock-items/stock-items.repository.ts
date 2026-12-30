@@ -1,6 +1,10 @@
-import { and, eq, gte, inArray, isNull, type SQL, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
-import { BaseRecordRepository, nullsLastSortKeys } from '@/domains/app/base-record.repository.js';
+import {
+  BaseRecordRepository,
+  type BaseRecordRow,
+  nullsLastSortKeys,
+} from '@/domains/app/base-record.repository.js';
 import { STOCK_ITEM_LEVEL } from './stock-items.constants.js';
 import { stock_items } from './stock-items.schema.js';
 
@@ -117,7 +121,7 @@ export class StockItemsRepository extends BaseRecordRepository {
    * @remarks
    * - **Algorithm:** the row is taken `FOR UPDATE`, so the balance the change is measured from is
    *   the one the update moves; the change is their difference, so an item's changes always add up
-   *   to its balance.
+   *   to its balance. A trigger counts `quantity_version` up with it, whoever writes.
    */
   async moveQuantity(options: { id: number; move: StockMove }): Promise<StockMoveResult | null> {
     const before = await this.lockQuantity(options.id);
@@ -146,22 +150,57 @@ export class StockItemsRepository extends BaseRecordRepository {
 
   /**
    * The balances of live items by id, for a count's system quantities (S9): what each shows at three
-   * decimals, and whether anything at all is left.
+   * decimals, whether anything at all is left, and how many times it was moved. Taken in id order,
+   * as a purchase's receipts are, so writes of the same items at the same moment wait for each other
+   * instead of locking each other out.
    */
   async findQuantities(
     ids: readonly number[],
-  ): Promise<Map<number, { shown: string; hasStock: boolean }>> {
+  ): Promise<Map<number, { name: string; shown: string; hasStock: boolean; version: number }>> {
     if (ids.length === 0) return new Map();
     const rows = await getRequestDatabase()
       .select({
         id: stock_items.id,
+        name: stock_items.name,
         shown: sql<string>`round(${stock_items.quantity}, 3)::text`,
         hasStock: sql<boolean>`${stock_items.quantity} > 0`,
+        version: stock_items.quantity_version,
       })
       .from(stock_items)
       .where(and(inArray(stock_items.id, [...ids]), isNull(stock_items.deleted_at)))
+      .orderBy(asc(stock_items.id))
       .for('update');
     return new Map(rows.map(({ id, ...balance }) => [id, balance]));
+  }
+
+  /**
+   * The shared update — except that a change of nothing on the item itself (its count alone, which
+   * is a movement) leaves the row, and so its `updated_at`, as it is (D43).
+   */
+  override async update(
+    ...[id, values, ...rest]: Parameters<BaseRecordRepository['update']>
+  ): Promise<BaseRecordRow | null> {
+    return Object.keys(values).length === 0 ? this.findById(id) : super.update(id, values, ...rest);
+  }
+
+  /** The names of the organization's deleted items among these public ids — to name what is gone. */
+  async findDeletedNames(options: {
+    organizationId: number;
+    publicIds: readonly string[];
+  }): Promise<string[]> {
+    if (options.publicIds.length === 0) return [];
+    const rows = await getRequestDatabase()
+      .select({ name: stock_items.name })
+      .from(stock_items)
+      .where(
+        and(
+          eq(stock_items.organization_id, options.organizationId),
+          inArray(stock_items.public_id, [...options.publicIds]),
+          isNotNull(stock_items.deleted_at),
+        ),
+      )
+      .orderBy(asc(stock_items.name));
+    return rows.map((row) => row.name);
   }
 
   /** S10: the latest purchase line's rate. */
