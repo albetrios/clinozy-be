@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { jsonQuery } from '@/tests/helpers/json-query.helper.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import {
   type AppFixture,
   createAppFixture,
@@ -144,6 +145,14 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     await flow.expect(409, 'the same figure', 'POST', COUNTS, check([roller.id, 7, 1]));
     flow.expectValue('its reason', REASON, 'stock_changed');
     await flow.expect(200, 'counted again', 'POST', COUNTS, check([roller.id, 9, 3]));
+  });
+
+  it('notices a move by a writer that knows nothing of the version', async () => {
+    const roller = await stocked(10);
+    // What the previous release still does during a deploy, and a repair in SQL
+    await operatorQuery`update app.stock_items set quantity = quantity - 3 where public_id = ${roller.id}`;
+    await flow.expect(409, 'counted before it', 'POST', COUNTS, check([roller.id, 9, 1]));
+    flow.expectValue('its reason', REASON, 'stock_changed');
   });
 
   it('never locks out a purchase that receives the same items the other way round', async () => {

@@ -121,7 +121,7 @@ export class StockItemsRepository extends BaseRecordRepository {
    * @remarks
    * - **Algorithm:** the row is taken `FOR UPDATE`, so the balance the change is measured from is
    *   the one the update moves; the change is their difference, so an item's changes always add up
-   *   to its balance.
+   *   to its balance. A trigger counts `quantity_version` up with it, whoever writes.
    */
   async moveQuantity(options: { id: number; move: StockMove }): Promise<StockMoveResult | null> {
     const before = await this.lockQuantity(options.id);
@@ -129,10 +129,7 @@ export class StockItemsRepository extends BaseRecordRepository {
     const after = balanceAfter(options.move);
     const rows = await getRequestDatabase()
       .update(stock_items)
-      .set({
-        quantity: after,
-        quantity_version: sql`${stock_items.quantity_version} + 1`,
-      } as never)
+      .set({ quantity: after } as never)
       .where(and(eq(stock_items.id, options.id), isNull(stock_items.deleted_at), gte(after, 0)))
       .returning({
         change: sql<string>`(${stock_items.quantity} - ${before}::numeric)::text`,

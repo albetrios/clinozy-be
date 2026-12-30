@@ -121,29 +121,26 @@ function partsByScript(words: readonly string[]): string[] {
 
 /**
  * A run of numbers in a word search. Spaces do not say whether it is one number (`98250 11241`) or
- * several (`१२३ 98250`, a name's and a mobile's), so besides {@link numberTerm} it reads as its
- * words apart, all of which must match: each word on its own — unless the run is one whole mobile,
- * whose halves would find other people — and, with other digits beside ASCII ones, the ASCII
- * number whole.
+ * several, so where the typing itself tells them apart — other digits beside ASCII ones (`१२३ 98250`,
+ * a name's and a mobile's), a `+` further on — it reads as its parts too, all of which must match.
+ * ASCII digits with spaces alone stay one number: a half-typed mobile (`97127 11`) must not find
+ * people who hold the two pieces in different places.
  */
 function numberRunTerm(run: string): SearchTerm | undefined {
   const term = numberTerm(run);
   const words = searchWords(run);
-  if (!term || words.length < 2) return term;
-  const isWholeMobile = phoneQueryDigits(run)?.length === LOCAL_NUMBER_LENGTH;
   const hasOtherDigits = run !== foldDigits(run);
+  const isSeveral = hasOtherDigits || words.slice(1).some((word) => word.startsWith('+'));
+  if (!term || words.length < 2 || !isSeveral) return term;
+  const isWholeMobile = phoneQueryDigits(run)?.length === LOCAL_NUMBER_LENGTH;
   return termOf([
     ...term,
-    ...(isWholeMobile ? [] : [present(words.map(numberTerm))]),
-    ...(hasOtherDigits
-      ? [
-          present(
-            partsByScript(words).map((part) =>
-              part === foldDigits(part) || !isWholeMobile ? numberTerm(part) : [part],
-            ),
-          ),
-        ]
-      : []),
+    ...(hasOtherDigits && !isWholeMobile ? [present(words.map(numberTerm))] : []),
+    present(
+      partsByScript(words).map((part) =>
+        part === foldDigits(part) || !isWholeMobile ? numberTerm(part) : [part],
+      ),
+    ),
   ]);
 }
 

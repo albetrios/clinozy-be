@@ -107,8 +107,10 @@ describe('typed-search.util', () => {
     ]) {
       expect(matches(saved, typedWordTerms(q)), q).toBe(q !== '45 98812 41231');
     }
-    expect(matches('Ward 12 9881241231', typedWordTerms('12 98812 41231'))).toBe(true);
-    expect(matches('Ward 12 9881241231', typedWordTerms('98812 12 ward'))).toBe(true);
+    // Half typed, ASCII digits with a space are one number: never people who hold the pieces apart.
+    expect(matches('Ward 11 9712734111', typedWordTerms('97127 11'))).toBe(false);
+    expect(matches('Ward 9712711234', typedWordTerms('97127 11'))).toBe(true);
+    expect(matches('Ward 24 9881241231', typedWordTerms('24 +91 98812 41231'))).toBe(true);
     // A whole number stays one number, never its two halves in two others.
     expect(matches('9881299999 8888841231', typedWordTerms('98812 41231'))).toBe(false);
   });
