@@ -12,9 +12,12 @@
 --    that closes carries its count to the later open days of its branch whose opening was carried, up
 --    to the next closed day (`carryCountedCash`); a carried day that reopens takes the count of the
 --    last closed day before it (`prepareDayReopen`), each with a `carried` event worded as the
---    release words it. It waits for the commit and reads the day again: this release has done both
---    in the same transaction by then, so the trigger finds nothing left for it. Temporary — dropped
---    with the other previous-release triggers (docs/reference/data/migrations.md).
+--    release words it, by who closed or reopened it. It runs with the update, so that release's
+--    auto-close, which closes a branch's due days one after another in one transaction, reads the
+--    next day's opening already carried. For this release it writes what this release writes next
+--    (its own carry then finds the same amount; its reopen carries in the same update): the suite
+--    keeps it off to prove this release's own carry. Temporary — dropped with the other
+--    previous-release triggers (docs/reference/data/migrations.md).
 -- 2. The repair of 20261230092209 runs once more under the same rule, for a day a close of the
 --    previous release left stale between that file and this one. A re-run changes nothing.
 -- 3. The figures each event keeps are checked (the review, minor): a count and an opening are never
@@ -99,43 +102,32 @@ $$;
 ALTER FUNCTION app.fn_day_close_carried_text_for_previous_release(NUMERIC, DATE, NUMERIC)
   OWNER TO clinozy_be_owner;
 --> statement-breakpoint
+-- The trigger runs as the release's own role and calls it: EXECUTE is revoked from PUBLIC by default
+-- (20261010135529), so the roles that close a day get it, as 20261225110000 grants its function.
+GRANT EXECUTE ON FUNCTION app.fn_day_close_carried_text_for_previous_release(NUMERIC, DATE, NUMERIC)
+  TO clinozy_be_app, clinozy_be_maintenance;
+--> statement-breakpoint
 
 -- The previous release's close carries, and its reopen of a carried day re-carries, as this one does.
--- Deferred to the commit and read again then: by that time this release has carried in the same
--- transaction itself (`carryCountedCash`, `prepareDayReopen`), so the trigger finds the same amounts
--- and writes nothing — and a test of this release's carry fails when the carry is gone, with the
--- trigger on or off.
 CREATE OR REPLACE FUNCTION app.fn_day_closes_carry_for_previous_release() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = app, pg_catalog
 AS $$
 DECLARE
-  day RECORD;
-  writer BIGINT;
-  after_date DATE;
+  -- Who wrote it, as this release attributes it: nobody for the hourly auto-close.
+  writer BIGINT := CASE WHEN NEW.close_kind = 'auto' THEN NULL ELSE NEW.updated_by_user_id END;
+  after_date DATE := NEW.close_date;
   next_day RECORD;
   held RECORD;
   last_close RECORD;
+  reopener BIGINT;
 BEGIN
-  -- The day as it stands at the commit, not as the update that queued this left it.
-  SELECT organization_id, branch_id, close_date, status, opening_source, opening_cash, counted_cash,
-    close_kind, closed_by_membership_id, updated_by_user_id
-  INTO day
-  FROM app.day_closes
-  WHERE id = NEW.id
-  FOR UPDATE;
-  IF NOT FOUND OR day.status <> NEW.status THEN
-    RETURN NULL;
-  END IF;
-  -- Who wrote it, as this release attributes it: nobody for the hourly auto-close.
-  writer := CASE WHEN day.close_kind = 'auto' THEN NULL ELSE day.updated_by_user_id END;
-  IF day.status = 'closed' THEN
-    after_date := day.close_date;
+  IF NEW.status = 'closed' THEN
     LOOP
       SELECT id, close_date, status INTO next_day
       FROM app.day_closes
-      WHERE organization_id = day.organization_id
-        AND branch_id = day.branch_id
+      WHERE organization_id = NEW.organization_id
+        AND branch_id = NEW.branch_id
         AND close_date > after_date
       ORDER BY close_date
       LIMIT 1;
@@ -146,9 +138,9 @@ BEGIN
       FOR UPDATE;
       EXIT WHEN NOT FOUND OR held.status <> 'open';
       after_date := next_day.close_date;
-      CONTINUE WHEN held.opening_source <> 'carried' OR held.opening_cash = day.counted_cash;
+      CONTINUE WHEN held.opening_source <> 'carried' OR held.opening_cash = NEW.counted_cash;
       UPDATE app.day_closes
-      SET opening_cash = day.counted_cash,
+      SET opening_cash = NEW.counted_cash,
         updated_at = GREATEST(created_at, now()),
         updated_by_user_id = writer
       WHERE id = next_day.id;
@@ -158,47 +150,52 @@ BEGIN
       )
       VALUES (
         'dce_' || substr(replace(gen_random_uuid()::TEXT, '-', ''), 1, 21),
-        day.organization_id,
+        NEW.organization_id,
         next_day.id,
         'carried',
         app.fn_day_close_carried_text_for_previous_release(
-          day.counted_cash, day.close_date, held.opening_cash
+          NEW.counted_cash, NEW.close_date, held.opening_cash
         ),
-        day.counted_cash,
-        day.closed_by_membership_id,
+        NEW.counted_cash,
+        NEW.closed_by_membership_id,
         writer,
         -- As this release writes a carry: the moment it lands, never before the day's opening.
         clock_timestamp()
       );
     END LOOP;
-  ELSIF day.opening_source = 'carried' THEN
+  ELSIF NEW.opening_source = 'carried' THEN
     SELECT counted_cash, close_date INTO last_close
     FROM app.day_closes
-    WHERE organization_id = day.organization_id
-      AND branch_id = day.branch_id
+    WHERE organization_id = NEW.organization_id
+      AND branch_id = NEW.branch_id
       AND status = 'closed'
-      AND close_date < day.close_date
+      AND close_date < NEW.close_date
     ORDER BY close_date DESC
     LIMIT 1;
-    IF FOUND AND last_close.counted_cash <> day.opening_cash THEN
+    IF FOUND AND last_close.counted_cash <> NEW.opening_cash THEN
+      -- The reopener's membership, as this release's reopen names it on the line.
+      SELECT id INTO reopener
+      FROM tenancy.memberships
+      WHERE organization_id = NEW.organization_id AND user_id = writer AND deleted_at IS NULL;
       UPDATE app.day_closes
       SET opening_cash = last_close.counted_cash,
         updated_at = GREATEST(created_at, now()),
         updated_by_user_id = writer
       WHERE id = NEW.id;
       INSERT INTO app.day_close_events (
-        public_id, organization_id, day_close_id, kind, text, opening_cash, created_by_user_id,
-        occurred_at
+        public_id, organization_id, day_close_id, kind, text, opening_cash, membership_id,
+        created_by_user_id, occurred_at
       )
       VALUES (
         'dce_' || substr(replace(gen_random_uuid()::TEXT, '-', ''), 1, 21),
-        day.organization_id,
+        NEW.organization_id,
         NEW.id,
         'carried',
         app.fn_day_close_carried_text_for_previous_release(
-          last_close.counted_cash, last_close.close_date, day.opening_cash
+          last_close.counted_cash, last_close.close_date, NEW.opening_cash
         ),
         last_close.counted_cash,
+        reopener,
         writer,
         clock_timestamp()
       );
@@ -212,9 +209,8 @@ ALTER FUNCTION app.fn_day_closes_carry_for_previous_release() OWNER TO clinozy_b
 --> statement-breakpoint
 DROP TRIGGER IF EXISTS trg_day_closes_carry_for_previous_release ON app.day_closes;
 --> statement-breakpoint
-CREATE CONSTRAINT TRIGGER trg_day_closes_carry_for_previous_release
+CREATE TRIGGER trg_day_closes_carry_for_previous_release
 AFTER UPDATE OF status ON app.day_closes
-DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW
 WHEN (OLD.status IS DISTINCT FROM NEW.status)
 EXECUTE FUNCTION app.fn_day_closes_carry_for_previous_release();

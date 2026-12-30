@@ -7,6 +7,7 @@ import { jsonQuery } from '@/tests/helpers/json-query.helper.js';
 import {
   operatorQuery,
   waitForLockWait,
+  type OperatorQuery,
   withOperatorTransaction,
 } from '@/tests/helpers/operator-database.js';
 import {
@@ -555,28 +556,57 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
     );
   });
 
+  /**
+   * Runs `work` as the previous release writes in production: the application role, in the
+   * organization's context — row-level security and the function grants apply (the operator, a
+   * member of the owner role, would pass where the release fails).
+   */
+  async function asThePreviousRelease(
+    work: (transaction: OperatorQuery) => Promise<unknown>,
+  ): Promise<void> {
+    await withOperatorTransaction(async (transaction) => {
+      await transaction.unsafe('SET LOCAL ROLE clinozy_be_app');
+      await transaction`
+        SELECT set_config('app.current_organization_public_id', ${fixture.organization.publicId}, true)`;
+      await work(transaction);
+    });
+  }
+
+  /** A day's `carried` lines, oldest first, as `text · by member`. */
+  async function carriedLines(id: string): Promise<string> {
+    await flow.expect(200, 'the day', 'GET', `/app/day-closes/${id}`);
+    return flow.last(
+      '[.data.events[] | select(.kind == "carried") | "\\(.text) · \\(.membership_id != null)"] | join(" | ")',
+    );
+  }
+
   it("77: the previous release's close carries and its reopen re-carries, as this release's do (rollout, rollback)", async () => {
     await asThePreviousReleaseMeetsThisOne(async () => {
       flow.as('owner');
+      const owner = fixture.members.owner;
       const rollout = await branch('Rollout');
       await closeDay(await openDay(rollout, day(-3), 1000), 1000);
       const middle = await openDay(rollout, day(-2));
       const last = await openDay(rollout, day(-1));
-      const closeAsThePreviousRelease = (id: string, counted: number) => operatorQuery`
-        UPDATE app.day_closes
-        SET status = 'closed', counted_cash = ${counted}, expected_cash = 1000, difference_reason = 'Found',
-          close_kind = 'manual', closed_at = now(), updated_at = GREATEST(created_at, now())
-        WHERE public_id = ${id}`;
-      const reopenAsThePreviousRelease = (id: string) => operatorQuery`
-        UPDATE app.day_closes
-        SET status = 'open', counted_cash = NULL, expected_cash = NULL, difference_reason = NULL,
-          close_kind = NULL, closed_at = NULL, closed_by_membership_id = NULL,
-          updated_at = GREATEST(created_at, now())
-        WHERE public_id = ${id}`;
-      const carriedLines = async (id: string): Promise<string> => {
-        await flow.expect(200, 'the day', 'GET', `/app/day-closes/${id}`);
-        return flow.last('[.data.events[] | select(.kind == "carried") | .text] | join(" | ")');
-      };
+      const closeAsThePreviousRelease = (id: string, counted: number) =>
+        asThePreviousRelease(
+          (transaction) => transaction`
+            UPDATE app.day_closes
+            SET status = 'closed', counted_cash = ${counted}, expected_cash = 1000,
+              difference_reason = 'Found', close_kind = 'manual', closed_at = now(),
+              closed_by_membership_id = ${owner.membershipId}, updated_by_user_id = ${owner.userId},
+              updated_at = GREATEST(created_at, now())
+            WHERE public_id = ${id}`,
+        );
+      const reopenAsThePreviousRelease = (id: string) =>
+        asThePreviousRelease(
+          (transaction) => transaction`
+            UPDATE app.day_closes
+            SET status = 'open', counted_cash = NULL, expected_cash = NULL, difference_reason = NULL,
+              close_kind = NULL, closed_at = NULL, closed_by_membership_id = NULL,
+              updated_by_user_id = ${owner.userId}, updated_at = GREATEST(created_at, now())
+            WHERE public_id = ${id}`,
+        );
 
       // During the rollout the previous release closes the middle day; it carries nothing itself.
       await closeAsThePreviousRelease(middle, 1800);
@@ -584,12 +614,15 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
         .soft(await opening(last), 'the later carried day takes its count')
         .toBe('1800:carried');
       expect
-        .soft(await carriedLines(last), 'with its line, worded as this release words it')
-        .toBe(carriedEventText({ countedCash: 1800, from: day(-2), was: 1000 }));
+        .soft(
+          await carriedLines(last),
+          'with its line, worded as this release words it, by who closed',
+        )
+        .toBe(`${carriedEventText({ countedCash: 1800, from: day(-2), was: 1000 })} · true`);
 
       // After a rollback: the later day is closed; the middle one is reopened (it re-reads the same
       // close before it) and closed again at 2000 — a closed day keeps its opening — and then the
-      // later day is reopened: it takes the count it missed.
+      // later day is reopened: it takes the count it missed, by who reopened it.
       await closeDay(last, 1800, { expected_cash: 1800 });
       await reopenAsThePreviousRelease(middle);
       expect.soft(await opening(middle), 'nothing missed: the same count').toBe('1000:carried');
@@ -601,14 +634,85 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
         .soft(await opening(last), 'the reopened day takes the count it missed')
         .toBe('2000:carried');
       expect
-        .soft(await carriedLines(last), 'one line per carry')
+        .soft(await carriedLines(last), 'one line per carry, each by its member')
         .toBe(
           [
-            carriedEventText({ countedCash: 1800, from: day(-2), was: 1000 }),
-            carriedEventText({ countedCash: 2000, from: day(-2), was: 1800 }),
+            `${carriedEventText({ countedCash: 1800, from: day(-2), was: 1000 })} · true`,
+            `${carriedEventText({ countedCash: 2000, from: day(-2), was: 1800 })} · true`,
           ].join(' | '),
         );
     });
+  });
+
+  it("77: the previous release's auto-close of two days in one run closes the second on the first's count", async () => {
+    await asThePreviousReleaseMeetsThisOne(async () => {
+      flow.as('owner');
+      const backlog = await branch('Backlog');
+      await closeDay(await openDay(backlog, day(-5), 100), 100);
+      const first = await openDay(backlog, day(-4));
+      const second = await openDay(backlog, day(-3));
+      const third = await openDay(backlog, day(-2));
+      await cash(backlog, day(-4), 150);
+      // The previous release's job: each due day of the branch in date order, in one transaction —
+      // taken `FOR UPDATE`, its expected cash from its opening and its money, closed as counted.
+      await asThePreviousRelease(async (transaction) => {
+        for (const [id, received] of [
+          [first, 150],
+          [second, 0],
+        ] as const) {
+          const [held] = await transaction<Array<{ opening: string }>>`
+            SELECT opening_cash AS opening FROM app.day_closes WHERE public_id = ${id} FOR UPDATE`;
+          const expected = Number(held?.opening) + received;
+          await transaction`
+            UPDATE app.day_closes
+            SET status = 'closed', expected_cash = ${expected}, counted_cash = ${expected},
+              difference_reason = NULL, close_kind = 'auto', closed_at = now(),
+              updated_at = GREATEST(created_at, now())
+            WHERE public_id = ${id}`;
+        }
+      });
+      expect
+        .soft(await branchDays(backlog), 'the second day opens and closes on the first one’s count')
+        .toBe(
+          [
+            `${day(-5)}:100:recounted:closed`,
+            `${day(-4)}:100:carried:closed`,
+            `${day(-3)}:250:carried:closed`,
+            `${day(-2)}:250:carried:open`,
+          ].join(' '),
+        );
+      await flow.expect(200, 'the second day', 'GET', `/app/day-closes/${second}`);
+      flow.expectValue('closed at that count', '.data.counted_cash', 250);
+      const fromTheFirst = `${carriedEventText({ countedCash: 250, from: day(-4), was: 100 })} · false`;
+      expect.soft(await carriedLines(second), 'its line, by no one: the job').toBe(fromTheFirst);
+      expect
+        .soft(
+          await carriedLines(third),
+          'the day after it too, once — the second close finds it carried',
+        )
+        .toBe(fromTheFirst);
+    });
+  });
+
+  it("77: this release's close with the previous release's triggers on writes the same log — one line per later day", async () => {
+    const closeAndRead = async (name: string) => {
+      flow.as('owner');
+      const same = await branch(name);
+      await closeDay(await openDay(same, day(-4), 1000), 1000);
+      const counted = await openDay(same, day(-3));
+      const later = [await openDay(same, day(-2)), await openDay(same, day(-1))];
+      await cash(same, day(-3), 300);
+      await closeDay(counted, 1300, { expected_cash: 1300 });
+      return Promise.all(later.map((id) => carriedLines(id)));
+    };
+    const off = await closeAndRead('Same off');
+    let on: string[] = [];
+    await asThePreviousReleaseMeetsThisOne(async () => {
+      on = await closeAndRead('Same on');
+    });
+    const line = `${carriedEventText({ countedCash: 1300, from: day(-3), was: 1000 })} · true`;
+    expect.soft(off, 'this release alone').toEqual([line, line]);
+    expect.soft(on, 'with the triggers on: the same, never twice').toEqual(off);
   });
 
   it('77: the bug — yesterday closed after today started takes today along (the person, then the auto-close)', async () => {

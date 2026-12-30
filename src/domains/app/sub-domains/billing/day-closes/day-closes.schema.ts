@@ -20,12 +20,23 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import {
+  DAY_CLOSE_EVENT_KIND,
   DAY_CLOSE_EVENT_KIND_VALUES,
   DAY_CLOSE_KIND_VALUES,
   DAY_CLOSE_OPENING_SOURCE_VALUES,
   DAY_CLOSE_STATUS,
   DAY_CLOSE_STATUS_VALUES,
 } from '@/domains/app/sub-domains/billing/day-closes/day-closes.constants.js';
+
+/** The event kinds that keep a close's figures — its count, expected cash and reason. */
+const CLOSE_EVENT_KINDS = [DAY_CLOSE_EVENT_KIND.CLOSED, DAY_CLOSE_EVENT_KIND.AUTO_CLOSED];
+
+/** The event kinds that keep an opening. */
+const OPENING_EVENT_KINDS = [
+  DAY_CLOSE_EVENT_KIND.OPENED,
+  DAY_CLOSE_EVENT_KIND.RECOUNTED,
+  DAY_CLOSE_EVENT_KIND.CARRIED,
+];
 
 /** `'closed'` / `'open'` as SQL literals. */
 const CLOSED = sqlLiteral(DAY_CLOSE_STATUS.CLOSED);
@@ -233,7 +244,7 @@ export const day_close_events = appSchema
       check('chk_day_close_events_opening_cash', sql`${table.opening_cash} >= 0`),
       check(
         'chk_day_close_events_figures',
-        sql`(${table.kind} IN ('closed', 'auto_closed') OR (${table.counted_cash} IS NULL AND ${table.expected_cash} IS NULL AND ${table.difference_reason} IS NULL)) AND (${table.kind} IN ('opened', 'recounted', 'carried') OR ${table.opening_cash} IS NULL)`,
+        sql`(${table.kind} IN (${sqlLiteralList(CLOSE_EVENT_KINDS)}) OR (${table.counted_cash} IS NULL AND ${table.expected_cash} IS NULL AND ${table.difference_reason} IS NULL)) AND (${table.kind} IN (${sqlLiteralList(OPENING_EVENT_KINDS)}) OR ${table.opening_cash} IS NULL)`,
       ),
       pgPolicy('day_close_events_tenant_isolation', {
         as: 'permissive',
