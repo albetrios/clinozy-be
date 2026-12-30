@@ -189,7 +189,7 @@ this release's own writes and turns them on where it replays that release, and
 | ---------------- | ----- | --------- |
 | `trg_day_close_events_figures_for_previous_release` | a new `closed` / `auto_closed` event's `counted_cash`, `expected_cash` and `difference_reason` from its day, an `opened` / `recounted` one's `opening_cash` — that release writes the text alone (bug 81) | `20261230075717_day_close_event_figures` |
 | `trg_invoices_gst_number_for_previous_release` | a new bill's `gst_number` from its branch — that release writes none (bug 76; `invoice-gst-number.integration.test.ts`) | `20261230081818_invoices_gst_number` |
-| `trg_day_closes_carry_for_previous_release` | carries a close's count to the later open days whose opening was carried, and re-carries a carried day that reopens — that release does neither (bug 77, DC20, DC23). It runs with the update, so that release's auto-close reads the next day already carried when it closes a branch's days in one run; its text function is granted to the app and maintenance roles, which fire it. For this release it writes what this release writes next — its own carry then finds the same amount — so the day-close suite keeps it off to prove this release's carry and replays the previous release as `clinozy_be_app` | `20261230110429_day_closes_carry_for_previous_release` |
+| `trg_day_closes_carry_for_previous_release` | carries a close's count to the later open days whose opening was carried, and re-carries a carried day that reopens — that release does neither (bug 77, DC20, DC23). It runs with the update, so that release's auto-close reads the next day already carried when it closes a branch's days in one run; its text function is granted to the app and maintenance roles, which fire it. For this release it finds nothing to do: this release carries a close before the status changes (DC24), so the trigger takes the later days at once — they are the close's own — and finds each at the count. The day-close suite keeps it off to prove this release's carry and replays the previous release as `clinozy_be_app` | `20261230110429_day_closes_carry_for_previous_release` |
 
 Tests: `src/domains/app/__tests__/integration/app-previous-release-writes.integration.test.ts` (each
 v9.4.1 write, replayed) and `app-upload-binding.integration.test.ts` (binding on the old write, and the
@@ -205,7 +205,7 @@ While the release before fix-day-close-and-bill-form still runs — the rollout,
 its payment move locks the payment's own day and then its new day, not in date order. A close of the
 new day that carries to the later days (this release's carry, or the carry trigger for that release's
 close) can then meet it in a deadlock: Postgres ends one after about a second, and its request is a
-retryable 409 (DC23). Within this release every day lock is in date order (DC13).
+retryable 409 (DC23). Within this release every day lock a carry can wait on is in date order (DC13).
 
 ### Long-held locks in the release after v9.4.1
 

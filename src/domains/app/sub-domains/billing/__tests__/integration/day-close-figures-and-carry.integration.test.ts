@@ -596,7 +596,7 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
               difference_reason = 'Found', close_kind = 'manual', closed_at = now(),
               closed_by_membership_id = ${owner.membershipId}, updated_by_user_id = ${owner.userId},
               updated_at = GREATEST(created_at, now())
-            WHERE public_id = ${id}`,
+            WHERE public_id = ${id} AND organization_id = ${fixture.organization.id}`,
         );
       const reopenAsThePreviousRelease = (id: string) =>
         asThePreviousRelease(
@@ -605,7 +605,7 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
             SET status = 'open', counted_cash = NULL, expected_cash = NULL, difference_reason = NULL,
               close_kind = NULL, closed_at = NULL, closed_by_membership_id = NULL,
               updated_by_user_id = ${owner.userId}, updated_at = GREATEST(created_at, now())
-            WHERE public_id = ${id}`,
+            WHERE public_id = ${id} AND organization_id = ${fixture.organization.id}`,
         );
 
       // During the rollout the previous release closes the middle day; it carries nothing itself.
@@ -661,14 +661,14 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
           [second, 0],
         ] as const) {
           const [held] = await transaction<Array<{ opening: string }>>`
-            SELECT opening_cash AS opening FROM app.day_closes WHERE public_id = ${id} FOR UPDATE`;
+            SELECT opening_cash AS opening FROM app.day_closes WHERE public_id = ${id} AND organization_id = ${fixture.organization.id} FOR UPDATE`;
           const expected = Number(held?.opening) + received;
           await transaction`
             UPDATE app.day_closes
             SET status = 'closed', expected_cash = ${expected}, counted_cash = ${expected},
               difference_reason = NULL, close_kind = 'auto', closed_at = now(),
               updated_at = GREATEST(created_at, now())
-            WHERE public_id = ${id}`;
+            WHERE public_id = ${id} AND organization_id = ${fixture.organization.id}`;
         }
       });
       expect
@@ -713,6 +713,58 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
     const line = `${carriedEventText({ countedCash: 1300, from: day(-3), was: 1000 })} · true`;
     expect.soft(off, 'this release alone').toEqual([line, line]);
     expect.soft(on, 'with the triggers on: the same, never twice').toEqual(off);
+  });
+
+  it("77: a close that waits on two later days in turn waits on each in its own statement — it lands (the previous release's triggers on)", async () => {
+    // Each wait stays under the 3 s lock wait, and the two together pass the 5 s statement limit:
+    // waited inside the one status update, the close would time out (504) where it is a slow 200.
+    const holdMilliseconds = 2_700;
+    const pause = (milliseconds: number) =>
+      new Promise((resolve) => setTimeout(resolve, milliseconds));
+    await asThePreviousReleaseMeetsThisOne(async () => {
+      flow.as('owner');
+      const slow = await branch('Slow saves');
+      await closeDay(await openDay(slow, day(-4), 100), 100);
+      const closing = await openDay(slow, day(-3));
+      const later = [await openDay(slow, day(-2)), await openDay(slow, day(-1))];
+      const [firstId, secondId] = await Promise.all(later.map((id) => internalId(id)));
+      // Two saves on the later days hold them FOR SHARE, as a payment does: the first until the
+      // close has waited on it a while, the second as long again once the first is gone.
+      let firstGone!: () => void;
+      const afterFirst = new Promise<void>((resolve) => {
+        firstGone = resolve;
+      });
+      let secondTaken!: () => void;
+      const secondHeld = new Promise<void>((resolve) => {
+        secondTaken = resolve;
+      });
+      const second = withOperatorTransaction(async (transaction) => {
+        await transaction`SELECT id FROM app.day_closes WHERE id = ${secondId} FOR SHARE`;
+        secondTaken();
+        await afterFirst;
+        await pause(holdMilliseconds);
+      });
+      await secondHeld;
+      const { close } = await withOperatorTransaction(async (transaction) => {
+        await transaction`SELECT id FROM app.day_closes WHERE id = ${firstId} FOR SHARE`;
+        const pending = flow.call('POST', `/app/day-closes/${closing}/close`, {
+          counted_cash: 250,
+          difference_reason: 'Found',
+        });
+        await waitForLockWait({
+          tableName: 'day_closes',
+          failureMessage: 'the close did not wait for the first later day',
+        });
+        await pause(holdMilliseconds);
+        return { close: pending };
+      });
+      firstGone();
+      await second;
+      expect.soft(outcome(await close), 'closed, slowly').toBe('200:ok');
+      expect
+        .soft(await Promise.all(later.map((id) => opening(id))), 'both later days carried')
+        .toEqual(['250:carried', '250:carried']);
+    });
   });
 
   it('77: the bug — yesterday closed after today started takes today along (the person, then the auto-close)', async () => {

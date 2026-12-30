@@ -14,10 +14,11 @@
 --    last closed day before it (`prepareDayReopen`), each with a `carried` event worded as the
 --    release words it, by who closed or reopened it. It runs with the update, so that release's
 --    auto-close, which closes a branch's due days one after another in one transaction, reads the
---    next day's opening already carried. For this release it writes what this release writes next
---    (its own carry then finds the same amount; its reopen carries in the same update): the suite
---    keeps it off to prove this release's own carry. Temporary — dropped with the other
---    previous-release triggers (docs/reference/data/migrations.md).
+--    next day's opening already carried. For this release it finds nothing to do: this release
+--    carries a close before it changes the status (DC24) — the later days are its own by then, so the
+--    trigger takes them at once and finds each at the count — and its reopen carries in the same
+--    update. The suite keeps it off to prove this release's own carry. Temporary — dropped with the
+--    other previous-release triggers (docs/reference/data/migrations.md).
 -- 2. The repair of 20261230092209 runs once more under the same rule, for a day a close of the
 --    previous release left stale between that file and this one. A re-run changes nothing.
 -- 3. The figures each event keeps are checked (the review, minor): a count and an opening are never

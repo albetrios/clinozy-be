@@ -39,10 +39,9 @@ interface PendingDayEvent extends DayCloseEventFigures {
   text: string | null;
 }
 
-/** What a step writes after its row: its events, and a close's count to carry forward (bug 77). */
+/** What a step writes after its row: its events. */
 interface PendingDayWrite {
   events: PendingDayEvent[];
-  carry?: { branchId: number; closeDate: string; countedCash: number };
 }
 
 /** The writes in flight, by their write context — set by `prepare*`, read by `afterWrite`. */
@@ -186,7 +185,10 @@ async function prepareDayReopen({
  * B25, B6: closes a day — takes it `FOR UPDATE`, stores the expected cash, wants a reason for a
  * difference. Bug 80: when the page sends the expected cash it showed and the day's is now another
  * (cash recorded while the drawer was counted), 409 `expected_cash_moved` and nothing is written.
- * Bug 77: the count is then carried to the later carried openings (`afterWrite`).
+ * Bug 77: the count is then carried to the later carried openings — before the status changes
+ * (DC24), so the later days are this close's own when the update runs: the previous release's
+ * carry trigger re-takes them at once and finds each at the count, and every wait on a later day
+ * stays in a statement of its own.
  */
 async function prepareDayClose(options: {
   repository: DayClosesRepository;
@@ -217,10 +219,19 @@ async function prepareDayClose(options: {
       messageKey: 'errors:validation.dayCloseDifferenceReasonRequired',
     });
   }
+  const membershipId = await membershipOf(context);
   Object.assign(values, {
     expected_cash: expected,
     close_kind: DAY_CLOSE_KIND.MANUAL,
-    closed_by_membership_id: await membershipOf(context),
+    closed_by_membership_id: membershipId,
+  });
+  await repository.carryCountedCash({
+    organizationId: context.organizationId,
+    branchId: existing.branch_id as number,
+    closeDate: String(existing.close_date),
+    countedCash: counted,
+    membershipId,
+    userId: context.userId,
   });
   pendingWrites.set(context, {
     events: [
@@ -232,11 +243,6 @@ async function prepareDayClose(options: {
         differenceReason: (values.difference_reason as string | null) ?? null,
       },
     ],
-    carry: {
-      branchId: existing.branch_id as number,
-      closeDate: String(existing.close_date),
-      countedCash: counted,
-    },
   });
 }
 
@@ -251,7 +257,7 @@ async function prepareDayClose(options: {
  *   `FOR UPDATE` (B6), refuses an expected cash that moved since the page read it (bug 80), stores
  *   the expected cash — the opening plus the cash received less the cash paid in the day's live
  *   payments — wants a reason when the count differs, then carries the count to the later carried
- *   openings (bug 77). Reopening — today and yesterday only (bug 81) — clears the close (the next
+ *   openings before the day's status changes (bug 77, DC24). Reopening — today and yesterday only (bug 81) — clears the close (the next
  *   close recomputes). Each step writes its event with the figures it keeps (B27, bug 81); a page
  *   reads the live figures, the totals per member and the events.
  * - **Failure modes:** `ValidationError` on `close_date`, `difference_reason`; `ConflictError`
@@ -274,14 +280,6 @@ export function createDayClosesRules(repository: DayClosesRepository): BaseRecor
           ...event,
           organizationId: context.organizationId,
           dayCloseId: row.id,
-          membershipId,
-          userId: context.userId,
-        });
-      }
-      if (pending.carry) {
-        await repository.carryCountedCash({
-          ...pending.carry,
-          organizationId: context.organizationId,
           membershipId,
           userId: context.userId,
         });

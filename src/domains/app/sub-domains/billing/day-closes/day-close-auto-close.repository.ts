@@ -188,7 +188,9 @@ export class DayCloseAutoCloseRepository {
    * expected cash is below zero); false when it is no longer open — or reopened in the last 24 hours
    * (bug 81: read again once the lock is held, in a statement of its own, so a reopen that committed
    * while the job waited is seen). Takes it `FOR UPDATE` first, so a payment write on that day waits
-   * (B6); then carries the count forward (bug 77).
+   * (B6); carries the count forward (bug 77), then closes it — carried first, as a person's close
+   * (DC24), so the previous release's carry trigger finds the later days this job's own and at the
+   * count.
    */
   async closeAsExpected(options: { organizationId: number; dayCloseId: number }): Promise<boolean> {
     const locked = await this.databaseHandle
@@ -218,6 +220,14 @@ export class DayCloseAutoCloseRepository {
     const opening = paiseOf(locked[0].opening);
     const expected = (opening + paiseOf(figures.cash_in) - paiseOf(figures.cash_out)) / 100;
     const { counted, differenceReason } = autoCloseCountOf(expected);
+    await carryCountedCash(this.databaseHandle, {
+      organizationId: options.organizationId,
+      branchId: locked[0].branchId,
+      closeDate: locked[0].closeDate,
+      countedCash: counted,
+      membershipId: null,
+      userId: null,
+    });
     await this.databaseHandle
       .update(day_closes)
       .set({
@@ -243,14 +253,6 @@ export class DayCloseAutoCloseRepository {
       countedCash: counted,
       expectedCash: expected,
       differenceReason,
-      membershipId: null,
-      userId: null,
-    });
-    await carryCountedCash(this.databaseHandle, {
-      organizationId: options.organizationId,
-      branchId: locked[0].branchId,
-      closeDate: locked[0].closeDate,
-      countedCash: counted,
       membershipId: null,
       userId: null,
     });

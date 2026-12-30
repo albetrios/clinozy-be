@@ -243,7 +243,7 @@ export interface DayCloseCarry {
 }
 
 /**
- * Bug 77 (DC13): carries a just-closed day's count to the later open days whose opening was
+ * Bug 77 (DC13): carries a closing day's count to the later open days whose opening was
  * carried, up to the branch's next closed day — so a day started before the day before it was
  * closed opens with that day's count, not an older one. Returns how many openings changed.
  *
