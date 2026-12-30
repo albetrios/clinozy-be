@@ -94,10 +94,11 @@ describe('App — printed doses, dates and days', () => {
       await flow.expect(200, 'a note with a number', 'PATCH', draft, { items: tablets.items });
       flow.expectValue('is no count of days', '.data.items[0].days', 30);
       // That tab's own way to write days replaces them, and a tab with the field can clear them.
-      await flow.expect(200, 'in Japanese', 'PATCH', draft, {
-        items: line({ remarks: '7日朝' }).items,
-      });
-      flow.expectValue('no second count', '.data.items[0].days', 'null');
+      for (const remarks of ['7日朝', '7 din', 'يوم واحد', 'يومين']) {
+        await flow.expect(200, 'days first', 'PATCH', draft, { items: line({ days: 30 }).items });
+        await flow.expect(200, remarks, 'PATCH', draft, { items: line({ remarks }).items });
+        flow.expectValue('no second count', '.data.items[0].days', 'null');
+      }
       await flow.expect(200, 'days first', 'PATCH', draft, { items: line({ days: 30 }).items });
       await flow.expect(200, 'an old tab’s days', 'PATCH', draft, line({ remarks: '10 days' }));
       flow.expectValue('no second count', '.data.items[0].days', 'null');

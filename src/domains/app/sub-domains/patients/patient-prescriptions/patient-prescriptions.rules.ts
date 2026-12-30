@@ -58,7 +58,7 @@ export async function assertLineMedicinesLive(options: {
 
 /** The day words a website without the `days` field writes after a number, in its languages. */
 const DAY_WORDS: ReadonlySet<string> = new Set(
-  'd day days día días dia dias jour jours tag tage tagen giorno giorni दिन أيام يوم يومًا 일'.split(
+  'd day days día días dia dias jour jours tag tage tagen giorno giorni din दिन أيام يوم يومًا 일'.split(
     ' ',
   ),
 );
@@ -72,7 +72,8 @@ const DAY_SIGNS: ReadonlySet<string> = new Set(['日', '天']);
  */
 function startsWithDays(note: string): boolean {
   const text = note.trimStart().toLowerCase();
-  if (text.startsWith('يومان')) return true;
+  // Arabic writes one and two days in words: يوم واحد, يومان, يومين.
+  if (text.startsWith('يوم')) return true;
   const count = /^\d{1,3}/.exec(text)?.[0];
   if (!count) return false;
   const after = text.slice(count.length).trimStart();
