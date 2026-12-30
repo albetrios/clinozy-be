@@ -56,12 +56,29 @@ export async function assertLineMedicinesLive(options: {
   });
 }
 
+/** The day words a website without the `days` field writes after a number, in its languages. */
+const DAY_WORDS: ReadonlySet<string> = new Set(
+  'd day days día días dia dias jour jours tag tage tagen giorno giorni दिन أيام يوم يومًا 일'.split(
+    ' ',
+  ),
+);
+
+/** Chinese and Japanese write no space after the day: "7日朝". */
+const DAY_SIGNS: ReadonlySet<string> = new Set(['日', '天']);
+
 /**
- * A note that starts with a count of days — "10 days", "10 Tage", "10日" — as a website without the
- * `days` field writes them. "2 tablets after food" is a note, not a count.
+ * Whether a note starts with a count of days — "10 days", "10 Tage", "10日" — as a website without
+ * the `days` field writes them. "2 tablets after food" is a note, not a count.
  */
-const NOTE_WITH_DAYS =
-  /^\s*(?:\d{1,3}\s*(?:(?:d|days?|d[ií]as?|jours?|tag(?:en?)?|giorn[io]|दिन|أيام|يوم(?:[اً]+)?)(?![\p{L}\p{M}])|[日天일])|يوم)/iu;
+function startsWithDays(note: string): boolean {
+  const text = note.trimStart().toLowerCase();
+  if (text.startsWith('يومان')) return true;
+  const count = /^\d{1,3}/.exec(text)?.[0];
+  if (!count) return false;
+  const after = text.slice(count.length).trimStart();
+  const word = /^[\p{L}\p{M}]+/u.exec(after)?.[0] ?? '';
+  return DAY_WORDS.has(word) || DAY_SIGNS.has(after.charAt(0));
+}
 
 /**
  * A changed prescription's lines with the days a website tab from before the field could not see:
@@ -76,7 +93,7 @@ export function keepUnnamedDays(options: { items: unknown; kept: unknown }): unk
     const index = saved.findIndex((candidate) => candidate.medicine_name === line.medicine_name);
     const [match] = index === -1 ? [] : saved.splice(index, 1);
     if (line.days !== undefined || !match?.days) return line;
-    if (NOTE_WITH_DAYS.test(line.remarks ?? '')) return line;
+    if (startsWithDays(line.remarks ?? '')) return line;
     return { ...line, days: match.days };
   });
 }
