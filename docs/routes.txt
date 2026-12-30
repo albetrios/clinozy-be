@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Clinozy Backend
-  Total routes: 455
+  Total routes: 456
 ================================================================================
 
 Legend:
@@ -547,11 +547,11 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 455
+  Total routes    : 456
   Public          : 16
   Authenticated   : 54
   Role-guarded    : 9
-  Perm-guarded    : 371
+  Perm-guarded    : 372
   Token-guarded   : 5
   Team-only (O)   : 16
 
