@@ -162,8 +162,16 @@ describe('App — printed doses, dates and days', () => {
         UPDATE app.branches SET is_active = false WHERE public_id = ${fixture.branches.adajan}`;
       await flow.as('doctor').expect(200, 'closed', 'GET', contactOf(fixture.branches.adajan));
       await flow.expect(404, 'unknown', 'GET', contactOf('brn_aaaaaaaaaaaaaaaaaaaaa'));
+      // Bug 76: every member reads it — of their own clinic only, a closed branch included.
+      const otherClinic = new AppFlow(app, await createAppFixture(app));
+      await otherClinic
+        .as('owner')
+        .expect(404, 'another clinic’s closed branch', 'GET', contactOf(fixture.branches.adajan));
       await operatorQuery`
         UPDATE app.branches SET is_active = true WHERE public_id = ${fixture.branches.adajan}`;
+      await otherClinic
+        .as('owner')
+        .expect(404, 'another clinic’s branch', 'GET', contactOf(fixture.branches.adajan));
     });
   });
 

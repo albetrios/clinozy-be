@@ -69,7 +69,6 @@ describe('Undo a give-back from Pending (bug 79)', () => {
     return { bill, receipt, credit, refund: flow.last('.data[0].id') };
   }
 
-  /** The bill's paid and refunded amounts and the credit's status and left amount. */
   /** ₹400 of a ₹1,000 credit given back as money, the other ₹600 used on a second bill. */
   async function givenBackInPart(): Promise<{ credit: string; refund: string }> {
     flow.as('owner');
@@ -117,6 +116,7 @@ describe('Undo a give-back from Pending (bug 79)', () => {
     return { credit, refund };
   }
 
+  /** The bill's paid and refunded amounts and the credit's status and left amount. */
   async function state(ids: { bill: string; credit: string }): Promise<string> {
     flow.as('owner');
     await flow.expect(200, 'the bill', 'GET', `/app/invoices/${ids.bill}`);

@@ -13,7 +13,8 @@
 --   trigger fills it from the branch, as the new release does itself. Temporary — dropped with the other
 --   previous-release triggers (docs/reference/data/migrations.md).
 --
--- A re-run changes nothing. The tables are FORCE RLS and the migrator is RLS-subject: the fill runs
+-- A re-run changes no bill (the runner applies each file once by name; re-run after the next file, the
+-- check goes back to NOT VALID until that file runs again). The tables are FORCE RLS and the migrator is RLS-subject: the fill runs
 -- between NO FORCE and FORCE, in one transaction; the tables are taken in the order a bill takes them.
 
 ALTER TABLE app.branches NO FORCE ROW LEVEL SECURITY;

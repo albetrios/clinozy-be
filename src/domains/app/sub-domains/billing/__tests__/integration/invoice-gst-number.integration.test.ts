@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { operatorQuery, withOperatorTransaction } from '@/tests/helpers/operator-database.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   APP_FIXTURE_ROLES,
@@ -49,6 +49,26 @@ describe('Bills keep their GSTIN; a branch prints the same for everyone (bug 76)
   }
 
   /** Sets a branch's GSTIN as the operator (no role needed to prove what a bill keeps). */
+  /**
+   * Runs `work` with the previous release's GSTIN trigger off: it fills a bill written without a
+   * GSTIN from the branch, so with it on a create that forgets the field would still pass here.
+   */
+  async function withoutPreviousReleaseTrigger(work: () => Promise<void>): Promise<void> {
+    const trigger = async (state: 'DISABLE' | 'ENABLE') =>
+      withOperatorTransaction(async (transaction) => {
+        await transaction.unsafe('SET LOCAL ROLE clinozy_be_owner');
+        await transaction.unsafe(
+          `ALTER TABLE app.invoices ${state} TRIGGER trg_invoices_gst_number_for_previous_release`,
+        );
+      });
+    await trigger('DISABLE');
+    try {
+      await work();
+    } finally {
+      await trigger('ENABLE');
+    }
+  }
+
   async function setBranchGst(branch: string, gst: string | null): Promise<void> {
     await operatorQuery`UPDATE app.branches SET gst_number = ${gst} WHERE public_id = ${branch}`;
   }
@@ -92,14 +112,19 @@ describe('Bills keep their GSTIN; a branch prints the same for everyone (bug 76)
 
   it('a clinic bill and a pharmacy bill keep the GSTIN of the day they were made', async () => {
     await setBranchGst(adajan, FIRST_GST);
-    const clinic = await clinicBill(adajan);
-    flow.expectValue('the new bill answers with it', '.data.gst_number', FIRST_GST);
-    await flow.expect(200, 'a pharmacy sale', 'POST', '/app/medical-sales', {
-      branch_id: adajan,
-      contact_id: contact,
-      items: [{ medicine_id: medicine, quantity: 1 }],
+    let clinic = '';
+    let pharmacy = '';
+    // This release's creates write it themselves — the previous release's trigger is off.
+    await withoutPreviousReleaseTrigger(async () => {
+      clinic = await clinicBill(adajan);
+      flow.expectValue('the new bill answers with it', '.data.gst_number', FIRST_GST);
+      await flow.expect(200, 'a pharmacy sale', 'POST', '/app/medical-sales', {
+        branch_id: adajan,
+        contact_id: contact,
+        items: [{ medicine_id: medicine, quantity: 1 }],
+      });
+      pharmacy = flow.last('.data.invoice.id');
     });
-    const pharmacy = flow.last('.data.invoice.id');
 
     await setBranchGst(adajan, LATER_GST);
     expect.soft(await gstOf(clinic), 'the clinic bill keeps its GSTIN').toBe(FIRST_GST);
