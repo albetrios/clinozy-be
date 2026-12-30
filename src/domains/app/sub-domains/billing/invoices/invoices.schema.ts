@@ -20,7 +20,6 @@ import {
 } from 'drizzle-orm/pg-core';
 import { appSchema, maintenanceBypassArm } from '@/infrastructure/database/pg-schemas.js';
 import { sqlLiteral, sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
-import { GST_NUMBER_PATTERN } from '@/shared/constants/record-fields.constants.js';
 import { users } from '@/domains/user/user.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
@@ -34,6 +33,7 @@ import { offerings } from '@/domains/app/sub-domains/offerings/offerings.schema.
 import { patient_offering_suggestions } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.schema.js';
 import { patient_prescriptions } from '@/domains/app/sub-domains/patients/patient-prescriptions/patient-prescriptions.schema.js';
 import {
+  GST_NUMBER_PATTERN,
   HSN_CODE_PATTERN,
   RECORD_DELETE_REASON_VALUES,
 } from '@/shared/constants/record-fields.constants.js';
