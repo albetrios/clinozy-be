@@ -619,6 +619,11 @@ export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
         type: 'number',
         description: 'What is paid on every invoice the filters match, every page (D81)',
       },
+      covers_every_branch: {
+        type: 'boolean',
+        description:
+          'Whether the totals are over every branch of the clinic, closed ones included — false when the caller sees some branches only, or `branch_id` leaves one out (PF16)',
+      },
     }),
     example: null,
   },

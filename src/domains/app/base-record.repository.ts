@@ -10,6 +10,7 @@ import {
   isNotNull,
   isNull,
   lt,
+  notInArray,
   or,
   type SQL,
   sql,
@@ -605,6 +606,33 @@ export async function listVisibleBranchIds(options: {
       ),
     );
   return rows.map((row) => row.id);
+}
+
+/**
+ * Whether a list's branch condition leaves out no branch of the organization, closed ones included — so
+ * what the list adds up is the whole clinic's (bug 72, PF16).
+ *
+ * @remarks
+ * - **Algorithm:** no condition covers every branch; else no branch may lie outside its ids. It reads the
+ *   condition the list itself filters by — the caller's branches and the picked ones together — and
+ *   says nothing of what another branch holds. A branch is never deleted (D3, D16), so there is no other.
+ */
+export async function coversEveryBranch(options: {
+  organizationId: number;
+  branchScope: BaseRecordListQuery['branchScope'];
+}): Promise<boolean> {
+  if (!options.branchScope) return true;
+  const outside = await getRequestDatabase()
+    .select({ id: branches.id })
+    .from(branches)
+    .where(
+      and(
+        eq(branches.organization_id, options.organizationId),
+        notInArray(branches.id, [...options.branchScope.ids]),
+      ),
+    )
+    .limit(1);
+  return outside.length === 0;
 }
 
 /**

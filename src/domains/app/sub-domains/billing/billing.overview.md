@@ -47,5 +47,7 @@ different folder and schema.
 - **The desk's reads (D81):** `q` finds the billed person (the contact's names and numbers) on
   invoices, payments and pending credits; their rows carry `created_by_membership_id` (who
   recorded it); ledger rows carry the numbers of what they point at; the invoice list sums
-  `meta.due_total` / `meta.paid_total`; the invoice previews answer a bill's lines and totals
+  `meta.due_total` / `meta.paid_total`, and `meta.covers_every_branch` says whether that is over every
+  branch — closed ones too, the caller's branches and the picked ones together (PF16) — and never
+  that another branch holds a due (PF15); the invoice previews answer a bill's lines and totals
   without writing; billing applies the best live offer (M26).

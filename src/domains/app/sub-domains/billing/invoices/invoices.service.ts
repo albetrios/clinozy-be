@@ -1,5 +1,6 @@
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
+import { coversEveryBranch } from '@/domains/app/base-record.repository.js';
 import { BaseRecordService } from '@/domains/app/base-record.service.js';
 import type { BaseRecordVisibility } from '@/domains/app/base-record.types.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
@@ -26,7 +27,8 @@ import {
  *   references, the credited team the `member_ids` link (B15). The rules plan and write the lines
  *   and their amounts in the save's transaction (B5, B9–B13, B28) — a new line at its billed price,
  *   the best live offer (M26); the previews plan the same way and write nothing (D81, Q2). The
- *   list's `meta.due_total` and `meta.paid_total` sum every page the filters match (D81). Reading
+ *   list's `meta.due_total` and `meta.paid_total` sum every page the filters match (D81);
+ *   `meta.covers_every_branch` says whether those are over every branch of the clinic (PF16). Reading
  *   needs `payment:read`, billing (and its preview) `payment:create`, changing (and its preview)
  *   `payment:update`, deleting and restoring `payment:delete`, the export `payment:export` (the
  *   routes' gates, B2).
@@ -57,6 +59,10 @@ export class InvoicesService extends BaseRecordService<InvoiceOutput> {
       listMeta: async ({ organizationId, query }) => ({
         due_total: await repository.sumOver({ organizationId, query, column: 'due_amount' }),
         paid_total: await repository.sumOver({ organizationId, query, column: 'paid_amount' }),
+        covers_every_branch: await coversEveryBranch({
+          organizationId,
+          branchScope: query.branchScope,
+        }),
       }),
       ...createInvoicesRules(repository),
     });
