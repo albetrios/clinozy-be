@@ -92,6 +92,7 @@ export class AppointmentsService extends BaseRecordService<AppointmentOutput> {
       listMeta: async ({ organizationId, query }) => ({
         covers_every_branch: await coversEveryBranch({ organizationId, query }),
       }),
+      emptyListMeta: { covers_every_branch: false },
       conflicts: SLOT_TAKEN_CONFLICTS,
       transitions: {
         confirm: {

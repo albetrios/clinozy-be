@@ -81,6 +81,7 @@ export class PaymentsService extends BaseRecordService<PaymentOutput> {
       listMeta: async ({ organizationId, query }) => ({
         covers_every_branch: await coversEveryBranch({ organizationId, query }),
       }),
+      emptyListMeta: { covers_every_branch: false },
       ...createPaymentsRules(paymentsRepository),
     });
   }

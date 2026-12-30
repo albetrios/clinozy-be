@@ -12,7 +12,7 @@ Started from `main` at `02e1897` on branch `fix/patient-file-edge-cases`. Shaped
 | 1 | Patients | `app/sub-domains/patients/` | 0 new, 4 changed | — | **final (rev 1, confirmed 2026-12-30)** |
 | 2 | Uploads | `upload/` | 0 new, 1 changed | — | **final (rev 1, confirmed 2026-12-30)** |
 | 3 | Invoices | `app/sub-domains/billing/invoices/` | 0 new, 1 changed | — | **final (rev 1, confirmed 2026-12-30)** |
-| 4 | Payments | `app/sub-domains/billing/payments/` | 0 new, 1 changed | — | **final (rev 1, confirmed 2026-12-30)** |
+| 4 | Payments | `app/sub-domains/billing/payments/` | 0 new, 2 changed | — | **final (rev 1, confirmed 2026-12-30)** |
 | 5 | Appointments | `app/sub-domains/appointments/` | 0 new, 1 changed | — | **final (rev 1, confirmed 2026-12-30)** |
 
 Total: **0 routes added, 0 removed**; one column; no permission changes.
@@ -156,7 +156,7 @@ As today: Bearer, `200` with `{ data, meta }`.
 
 ### 3.6 Objects returned
 
-`meta.covers_every_branch`: true when the caller sees the bills of every branch of the clinic, closed ones too.
+`meta.covers_every_branch`: true when the caller sees the bills of every branch of the clinic, closed ones too; false when a filter names no record here, where the totals are absent as before.
 
 ### 3.7 Routes
 
@@ -210,13 +210,14 @@ As today: Bearer, `200` with `{ data, meta }`.
 
 ### 4.6 Objects returned
 
-`meta.covers_every_branch`: true when the list is over the payments of every branch of the clinic, closed ones too.
+`meta.covers_every_branch`: true when the list is over the payments of every branch of the clinic, closed ones too; false when a filter names no record here.
 
 ### 4.7 Routes
 
 | # | Method | Path | Purpose | Gate | Idem |
 | --- | --- | --- | --- | --- | --- |
 | 1 | GET | `/app/payments` | List **(changed: `meta`)** | as today | — |
+| 2 | GET | `/app/medical-payments` | The store's slice, from the same service **(changed: `meta`)** | as today | — |
 
 ### 4.8 Request details
 
@@ -264,7 +265,7 @@ As today: Bearer, `200` with `{ data, meta }`.
 
 ### 5.6 Objects returned
 
-`meta.covers_every_branch`: true when the list is over the visits of every branch of the clinic, closed ones too; false with `branch_id` or `branch_ids` that leave one out.
+`meta.covers_every_branch`: true when the list is over the visits of every branch of the clinic, closed ones too; false with `branch_id` or `branch_ids` that leave one out, or a filter that names no record here; the room and machine filters do not count.
 
 ### 5.7 Routes
 

@@ -1,7 +1,10 @@
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { grantTestBranchMember } from '@/tests/factories/branches.factory.js';
+import { generateTestToken } from '@/tests/helpers/test-auth.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
+import { injectRoute } from '@/tests/helpers/test-http-inject.helper.js';
+import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import {
   type AppFixture,
@@ -83,6 +86,94 @@ describe('Payments and appointments — whether the list covers every branch (bu
   it('staff of one branch: not every branch, and nothing of the other', async () => {
     await expectCover('front_desk', 'false,0');
     await expectCover('front_desk', 'false,0', `&branch_id=${adajan}`);
+  });
+
+  it('appointments: several branches in `branch_ids` cover every one only when all are picked', async () => {
+    const pick = (ids: string[]) =>
+      `/app/appointments?contact_id=${farhan}&branch_ids=${ids.join(',')}`;
+    await owner.expect(200, 'both', 'GET', pick([vesu, adajan]));
+    owner.expectValue('the Owner, both branches', COVER, 'true,1');
+    await owner.expect(200, 'Vesu', 'GET', pick([vesu]));
+    owner.expectValue('the Owner, one of them', COVER, 'false,0');
+    const member = new AppFlow(app, fixture).as('front_desk');
+    await member.expect(200, 'both', 'GET', pick([vesu, adajan]));
+    member.expectValue('staff of one branch, both picked', COVER, 'false,0');
+  });
+
+  it('a filter that names no record here answers false, an unknown branch like an unseen one', async () => {
+    await owner.expect(200, 'a contact', 'POST', '/app/contacts', {
+      first_name: 'Removed',
+      phones: [{ phone: `+913${S.slice(-7)}02`, is_primary: true }],
+    });
+    const removed = owner.last('.data.id');
+    await owner.expect(204, 'removed', 'DELETE', `/app/contacts/${removed}?reason=mistake`);
+    for (const role of ['owner', 'front_desk'] as const) {
+      const member = new AppFlow(app, fixture).as(role);
+      for (const list of ['/app/invoices', ...LISTS]) {
+        await member.expect(200, `${role} ${list}`, 'GET', `${list}?contact_id=${removed}`);
+        member.expectValue(`${role} ${list}: a removed contact`, COVER, 'false,0');
+      }
+    }
+
+    const unknown = `${adajan.slice(0, -4)}zzzz`;
+    const member = new AppFlow(app, fixture).as('front_desk');
+    const answers: unknown[] = [];
+    for (const branch of [unknown, adajan]) {
+      await member.expect(200, 'a branch', 'GET', `/app/appointments?branch_id=${branch}`);
+      member.expectValue('not covered', COVER, 'false,0');
+      const { meta } = member.lastBody() as { meta: Record<string, unknown> };
+      answers.push({ ...meta, request_id: null });
+    }
+    expect(answers[0], 'nothing tells the two apart').toEqual(answers[1]);
+  });
+
+  it('an API key: every branch only with branch:read', async () => {
+    const steppedUp = new AppFlow(app, fixture).withToken(
+      await generateTestToken({
+        userId: fixture.members.owner.userPublicId,
+        organizationPublicId: fixture.organization.publicId,
+        stepUp: true,
+      }),
+    );
+    const keyWith = async (scopes: string[]) => {
+      await steppedUp.expect(200, 'a key', 'POST', '/tenancy/organization/api-keys', {
+        name: `Key ${scopes.length}`,
+        scopes,
+      });
+      return steppedUp.last('.data.raw_key');
+    };
+    const reads = ['payment:read', 'appointment:read'];
+    for (const { key, want } of [
+      { key: await keyWith(reads), want: { covers: false, rows: 0 } },
+      { key: await keyWith([...reads, 'branch:read']), want: { covers: true, rows: 1 } },
+    ]) {
+      for (const list of ['/app/invoices', ...LISTS]) {
+        const response = await injectRoute(app, {
+          method: 'GET',
+          url: testApiPath(`${list}?contact_id=${farhan}`),
+          headers: { 'x-api-key': key },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        const body = response.json() as { data: unknown[]; meta: Record<string, unknown> };
+        // Farhan has no bill
+        const rows = list === '/app/invoices' ? 0 : want.rows;
+        expect([body.meta.covers_every_branch, body.data.length], list).toEqual([
+          want.covers,
+          rows,
+        ]);
+      }
+    }
+  });
+
+  it("the store's payments answer it as the ledger does", async () => {
+    for (const [role, want] of [
+      ['owner', 'true'],
+      ['pharmacist', 'false'],
+    ] as const) {
+      const member = new AppFlow(app, fixture).as(role);
+      await member.expect(200, role, 'GET', '/app/medical-payments');
+      member.expectValue(role, '.meta.covers_every_branch', want);
+    }
   });
 
   it('a closed branch counts: covered by who works there too, not by who does not', async () => {

@@ -10,7 +10,7 @@ import * as schemas from '@tooling/openapi/response-map/resource-schemas.js';
 /** `meta.covers_every_branch` of a branch-scoped list (PF16, PF20) — `subject` is what it speaks of. */
 const coversEveryBranchMeta = (subject: string) => ({
   type: 'boolean',
-  description: `Whether ${subject} over every branch of the clinic, closed ones included — false when the caller sees some branches only, or the branch filter leaves one out`,
+  description: `Whether ${subject} over every branch of the clinic, closed ones included — false when the caller sees some branches only, or the branch filter leaves one out, or a filter names no record here`,
 });
 
 export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
@@ -1313,7 +1313,9 @@ export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
   },
   'GET /api/v1/app/medical-payments': {
     statusCode: 200,
-    schema: wrapPaginated(schemas.paymentsRecordSchema, [schemas.paymentsRecordExample]),
+    schema: wrapPaginated(schemas.paymentsRecordSchema, [schemas.paymentsRecordExample], {
+      covers_every_branch: coversEveryBranchMeta("the store's payments listed are"),
+    }),
     example: null,
   },
   'GET /api/v1/app/medical-payments/exports': {

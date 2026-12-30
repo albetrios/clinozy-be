@@ -33,4 +33,5 @@ expenses and their reversals.
   8.C) with their codes and rules — a change only on an open day, a settled payment reversed,
   never edited. No second set of money routes.
 - **The store's slice** is the payments repository's `is_medical_store` derived filter — the same
-  condition for the list and the CSV (`medical-payments-YYYY-MM-DD.csv`).
+  condition for the list and the CSV (`medical-payments-YYYY-MM-DD.csv`). The list answers the ledger's
+  `meta.covers_every_branch` (PF20), here of the store's payments.

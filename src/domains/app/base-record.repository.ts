@@ -617,7 +617,8 @@ export async function listVisibleBranchIds(options: {
  * - **Algorithm:** reads the conditions the list itself filters by — `branchScope` (the caller's
  *   branches and the picked ones together) and an equality on `branch_id` (the appointments' single
  *   branch filter). Neither covers every branch; else no branch may lie outside them. It says nothing
- *   of what another branch holds. A branch is never deleted (D3, D16), so there is no other.
+ *   of what another branch holds. A room's or a machine's filter is none of these: it does not count.
+ *   A branch is never deleted (D3, D16), so there is no other.
  */
 export async function coversEveryBranch(options: {
   organizationId: number;

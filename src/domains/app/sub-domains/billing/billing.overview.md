@@ -49,5 +49,6 @@ different folder and schema.
   recorded it); ledger rows carry the numbers of what they point at; the invoice list sums
   `meta.due_total` / `meta.paid_total`, and `meta.covers_every_branch` says whether that is over every
   branch — closed ones too, the caller's branches and the picked ones together (PF16) — and never
-  that another branch holds a due (PF15); the ledger's list answers the flag too (PF20); the invoice previews answer a bill's lines and totals
+  that another branch holds a due (PF15); the ledger's list answers the flag too
+  (PF20); false when a filter names no record here; the invoice previews answer a bill's lines and totals
   without writing; billing applies the best live offer (M26).

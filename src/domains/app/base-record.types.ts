@@ -454,6 +454,11 @@ export interface BaseRecordDescriptor<Output> extends BaseRecordRules {
     organizationId: number;
     query: BaseRecordListQuery;
   }) => Promise<Readonly<Record<string, unknown>>>;
+  /**
+   * The `meta` of a page left empty before the query ran — a filter that names no record here — for
+   * what a client must not take as absent (`covers_every_branch: false`).
+   */
+  emptyListMeta?: Readonly<Record<string, unknown>>;
   transitions?: Readonly<Record<string, BaseRecordTransition>>;
   /**
    * The column naming the member a record belongs to (a doctor's prescription kits, P17): a create

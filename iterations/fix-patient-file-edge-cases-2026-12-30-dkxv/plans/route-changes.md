@@ -8,6 +8,7 @@ Intake hash `e2c55f32c3bb` · 2026-12-30.
 | Patients | 0 | 4 | 0 |
 | Billing | 0 | 2 | 0 |
 | Appointments | 0 | 1 | 0 |
+| Medical store | 0 | 1 | 0 |
 | Upload | 0 | 1 | 0 |
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
@@ -20,6 +21,7 @@ Intake hash `e2c55f32c3bb` · 2026-12-30.
 | RC-6 | CHANGED — `meta` says whether the totals cover every branch | GET | `/api/v1/app/invoices` | payment · read | bug 72 | `BRIEF.md:17` | — |
 | RC-7 | CHANGED — `meta` says whether the list covers every branch | GET | `/api/v1/app/payments` | payment · read | bug 72 | `BRIEF.md:17` | — |
 | RC-8 | CHANGED — `meta` says whether the list covers every branch | GET | `/api/v1/app/appointments` | appointment · read | bug 72 | `BRIEF.md:17` | — |
+| RC-9 | CHANGED — `meta` says whether the store's payments cover every branch (the ledger's service) | GET | `/api/v1/app/medical-payments` | medicine · read | bug 72 | `BRIEF.md:17` | — |
 
 ## Before → after
 
@@ -29,6 +31,6 @@ Intake hash `e2c55f32c3bb` · 2026-12-30.
 | RC-2 | upload | input | `.jpg`, `.jpeg` | also `.jfif` | bug 67 |
 | RC-3 – RC-5 | patient | input, output | a list of allergies | also whether the patient has no known allergy | PF11 |
 | RC-6 | invoices list | output | the totals | also whether they cover every branch | PF16 |
-| RC-7, RC-8 | payments list, appointments list | output | the rows | also whether they cover every branch | PF20 |
+| RC-7 – RC-9 | payments list, appointments list, store payments list | output | the rows | also whether they cover every branch | PF20 |
 
 Every change adds; the website of today keeps working.

@@ -61,6 +61,7 @@ export class InvoicesService extends BaseRecordService<InvoiceOutput> {
         paid_total: await repository.sumOver({ organizationId, query, column: 'paid_amount' }),
         covers_every_branch: await coversEveryBranch({ organizationId, query }),
       }),
+      emptyListMeta: { covers_every_branch: false },
       ...createInvoicesRules(repository),
     });
   }
