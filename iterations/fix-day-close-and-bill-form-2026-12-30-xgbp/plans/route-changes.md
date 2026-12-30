@@ -1,0 +1,32 @@
+# fix-day-close-and-bill-form-2026-12-30-xgbp — route changes
+
+Iteration `fix-day-close-and-bill-form-2026-12-30-xgbp` · MODE initial (Baseline `none`, [DC1](decisions.md)) · Intake mode `brief` ·
+Intake hash `48b4a270e1bd` · 2026-12-30.
+
+| Area | NEW | CHANGED | REMOVED |
+| --- | --- | --- | --- |
+| Day close | 0 | 4 | 0 |
+| Branches | 0 | 1 | 0 |
+| Invoices | 0 | 4 | 0 |
+
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-1 | CHANGED — takes an optional `expected_cash`; refused when it moved | POST | `/api/v1/app/day-closes/{day_close_id}/close` | payment · update | close a day | `BRIEF.md` › 80 | — |
+| RC-2 | CHANGED — today and yesterday only | POST | `/api/v1/app/day-closes/{day_close_id}/reopen` | payment · delete | reopen a day | `BRIEF.md` › 81 | — |
+| RC-3 | CHANGED — events carry their figures | GET | `/api/v1/app/day-closes` | payment · read | list days | `BRIEF.md` › 81, 82 | — |
+| RC-4 | CHANGED — as RC-3 | GET | `/api/v1/app/day-closes/{day_close_id}` | payment · read | read a day | `BRIEF.md` › 81, 82 | — |
+| RC-5 | CHANGED — also name and address | GET | `/api/v1/app/branches/{branch_id}/contact` | organization · read | a paper's branch | `BRIEF.md` › 76 | — |
+| RC-6 | CHANGED — keeps the branch's GSTIN | POST | `/api/v1/app/invoices` | payment · create | make a bill | `BRIEF.md` › 76 | — |
+| RC-7 | CHANGED — its invoice keeps the GSTIN | POST | `/api/v1/app/medical-sales` | as today | make a sale | `BRIEF.md` › 76 | — |
+| RC-8 | CHANGED — returns `gst_number` | GET | `/api/v1/app/invoices` | payment · read | list bills | `BRIEF.md` › 76 | — |
+| RC-9 | CHANGED — as RC-8 | GET | `/api/v1/app/invoices/{invoice_id}` | payment · read | read a bill | `BRIEF.md` › 76 | — |
+
+## Before → after
+
+| # | Route | What changes | Before | After | Why |
+| --- | --- | --- | --- | --- | --- |
+| RC-1 | close a day | input, behaviour | count and reason only; any moved expected cash closed silently | the expected cash seen may be sent; a moved one is refused with the new amount | DC2, DC3 |
+| RC-2 | reopen a day | behaviour | any closed day | today and yesterday only | DC4 |
+| RC-3, RC-4 | read days | output | events: kind, text, who, when | also counted, expected, reason, opening | DC6 |
+| RC-5 | branch contact | output | phone, GSTIN | also name and address | DC9 |
+| RC-6 – RC-9 | bills | output, behaviour | GSTIN read live from the branch | kept on the bill when made | DC10 |
