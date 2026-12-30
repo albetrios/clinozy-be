@@ -18,7 +18,7 @@ import { pending_credits } from './pending-credits.schema.js';
  * record reads and writes, plus the settled amount its settlements keep (B24).
  *
  * @remarks
- * - **Algorithm:** `q` on the typed party name, the contact (their names and numbers, D81) or the
+ * - **Algorithm:** `q` on the typed party name, the contact (their names and numbers, typed any way, D81) or the
  *   number (`CR-2`); sorts `created_at` (newest
  *   first) and `settle_by` (soonest first, none last); the settle-by range is a column range; the
  *   derived filter `is_medical_store` keeps the medical store's credits (D90 — naming a `medical`
@@ -33,6 +33,7 @@ export class PendingCreditsRepository extends BaseRecordRepository {
       entity: 'pendingCredit',
       searchColumns: ['party_name'],
       searchExpressions: [contactSearchSql(pending_credits.contact_id)],
+      searchReadsTypedNumbers: true,
       numberColumn: 'pending_credit_number',
       sortColumns: { created_at: 'created_at' },
       sortKeys: {

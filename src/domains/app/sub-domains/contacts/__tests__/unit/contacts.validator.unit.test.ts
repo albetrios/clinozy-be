@@ -49,21 +49,25 @@ describe('contacts.validator — the contact search', () => {
     expect(validateListContactsQuery({ q: 'riya' }).sort).toBe('match');
   });
 
-  it('keeps text and typed numbers as the search text', () => {
-    expect(validateListContactsQuery({ q: 'riya' }).q).toBe('riya');
-    expect(validateListContactsQuery({ q: '+91 98765 43210' }).q).toBe('9876543210');
-    expect(validateListContactsQuery({ q: 'pta' }).q).toBe('pta');
+  it('keeps text and typed numbers as the search text, as typed', () => {
+    for (const q of ['riya', '+91 98765 43210', 'pta', 'Meera +91 98250-11241']) {
+      expect(validateListContactsQuery({ q }).q, q).toBe(q);
+      expect(validateListContactsQuery({ q }).sort, q).toBe('match');
+    }
   });
 
-  it('reads a number inside a text as its digits, the words as typed (NS6)', () => {
-    expect(validateListContactsQuery({ q: 'Meera +91 98250-11241' }).q).toBe('Meera 9825011241');
-    expect(validateListContactsQuery({ q: '98250 11241 meera iyer' }).q).toBe(
-      '9825011241 meera iyer',
-    );
-    expect(validateListContactsQuery({ q: 'Meera 98250' }).q).toBe('Meera 98250');
-    expect(validateListContactsQuery({ q: 'iyer meera' }).q).toBe('iyer meera');
-    expect(validateListContactsQuery({ q: 'meera 098250 11241' }).q).toBe('meera 9825011241');
-    expect(validateListContactsQuery({ q: 'Meera iyer' }).sort).toBe('match');
+  it('keeps a handle and an email with their numbers and dots', () => {
+    for (const q of ['@kavya.12.05', 'kavya.12.05', 'meera.12.05@example.com', 'dr_24.07']) {
+      expect(validateListContactsQuery({ q }).q, q).toBe(q);
+      expect(readContactLinkedSearch({ q }), q).toEqual({ text: q });
+    }
+  });
+
+  it('reads a number typed in Arabic or Hindi digits, and a name of three such digits', () => {
+    expect(readContactLinkedSearch({ q: '٢٣٧١' })).toEqual({ text: '٢٣٧١', recordNumber: 2371 });
+    expect(readContactLinkedSearch({ q: '१२३' })).toEqual({ text: '१२३', recordNumber: 123 });
+    expect(validateListContactsQuery({ q: '۱۲۳' }).q).toBe('۱۲۳');
+    expect(() => validateListContactsQuery({ q: '۱۲' })).toThrow(ValidationError);
   });
 
   it('refuses a search too short to read (400 q)', () => {
@@ -94,11 +98,10 @@ describe('contacts.validator — a list about a contact (leads L7, patients P9)'
     expect(readContactLinkedSearch({ q: 'PT-0412' })).toEqual({ text: 'PT-0412' });
   });
 
-  it('reads a number inside a text as its digits (NS6)', () => {
-    expect(readContactLinkedSearch({ q: 'Meera +91 98250-11241' })).toEqual({
-      text: 'Meera 9825011241',
-    });
-    expect(readContactLinkedSearch({ q: 'iyer meera' })).toEqual({ text: 'iyer meera' });
+  it('keeps a number inside a text as typed, for the search condition to read (NS6)', () => {
+    for (const q of ['Meera +91 98250-11241', 'iyer meera', '098250 11241']) {
+      expect(readContactLinkedSearch({ q }), q).toEqual({ text: q });
+    }
   });
 });
 

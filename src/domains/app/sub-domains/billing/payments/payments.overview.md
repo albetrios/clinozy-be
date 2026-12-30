@@ -18,7 +18,7 @@ Tables `app.payments` (splits as columns) and `app.payment_edits` (what each cha
 | `payments.ledger.ts` | the money helpers every billing write shares: splits ↔ columns, the day lock, the invoice's paid amount, the pending credit's settled amount, the activity entry, `recordPayment` |
 | `payments.rules.ts` | what each kind needs, the day lock, the money a write moves, the recorded edits, the reverse action, a page's link numbers and who recorded each row |
 | `payments.{dto,validator,serializer,types}.ts` | request shapes, the ledger query, the response with `splits`, `edit_count`, `last_edit`, `created_by_membership_id` and the link numbers (`invoice`, `invoice_credit_note_number`, `pending_credit_number`, `stock_purchase`, `medical_purchase_order`) |
-| `payments.repository.ts` / `.service.ts` / `.controller.ts` / `.routes.ts` | routes 12–20 (the edits page is the controller's own handler); `q` by the payee, the billed contact or the number; the billing helpers the sub-domains share — the member who recorded a row (`findRecordedByMemberships`, `membershipOfUserSql`) and `q` on the billed contact (`contactSearchSql`) |
+| `payments.repository.ts` / `.service.ts` / `.controller.ts` / `.routes.ts` | routes 12–20 (the edits page is the controller's own handler); `q` by the payee, the billed contact (a mobile typed any way, a handle with or without `@`) or the number; the billing helpers the sub-domains share — the member who recorded a row (`findRecordedByMemberships`, `membershipOfUserSql`) and `q` on the billed contact (`contactSearchSql`) |
 
 ## Routes
 

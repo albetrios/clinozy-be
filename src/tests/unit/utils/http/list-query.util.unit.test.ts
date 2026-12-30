@@ -9,7 +9,6 @@ import {
   finishKeysetPage,
   listSearchSortSchema,
   resolveKeysetSort,
-  searchWords,
 } from '@/shared/utils/http/list-query.util.js';
 import { parseListCursor } from '@/shared/utils/http/pagination.util.js';
 
@@ -92,12 +91,24 @@ describe('list-query.util', () => {
       const one = buildSearchCondition({ columns: [roles.name], q: 'meera', everyWord: true });
       expect(dialect.sqlToQuery(one as SQL).params).toEqual(['%meera%']);
     });
-  });
-
-  describe('searchWords', () => {
-    it('splits on any whitespace and drops empty words', () => {
-      expect(searchWords('  Meera\t iyer  9825 ')).toEqual(['Meera', 'iyer', '9825']);
-      expect(searchWords('   ')).toEqual([]);
+    it('reads a typed phone number as its digits or as typed, escaped and as parameters', () => {
+      const dialect = new PgDialect();
+      const paramsOf = (q: string, everyWord: boolean) =>
+        dialect.sqlToQuery(
+          buildSearchCondition({
+            columns: [roles.name],
+            q,
+            everyWord,
+            readsTypedNumbers: true,
+          }) as SQL,
+        ).params;
+      expect(paramsOf('+91 98532 21039', false)).toEqual(['%9853221039%', '%+91 98532 21039%']);
+      expect(paramsOf('Agency 24 7', false)).toEqual(['%Agency 24 7%']);
+      expect(paramsOf('50%_off 98532 21039', true)).toEqual([
+        '%50\\%\\_off%',
+        '%9853221039%',
+        '%98532 21039%',
+      ]);
     });
   });
 

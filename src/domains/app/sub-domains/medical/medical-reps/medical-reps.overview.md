@@ -35,3 +35,5 @@ Tables `app.medical_reps` and `app.medical_rep_manufacturers`. Their visits nest
 
 - **The visit reminder (MD8):** the `medical_rep_visit` task rule opens a pharmacist-queue task on
   `next_visit_on`; logging the visit moves or clears the date and the task closes.
+- **Search:** every word of `q` is in the name or the phone, in any order; a mobile typed any way (spaces, `+91`, a
+  leading `0`, Arabic or Hindi digits) matches by its digits, as in the contact search.

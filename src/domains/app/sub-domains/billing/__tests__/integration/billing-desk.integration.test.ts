@@ -485,6 +485,68 @@ describe('Billing — the desk (D81, ROUTE #159)', () => {
     flow.expectValue('none for Meera', '.data | length', 0);
   });
 
+  it('finds the person by a mobile or a handle as typed, and keeps payee and bill numbers', async () => {
+    flow.as('owner');
+    const number = `${digits}31`;
+    const spaced = `${number.slice(0, 5)} ${number.slice(5)}`;
+    const inHindi = spaced.replace(/\d/g, (digit) => String.fromCharCode(0x0966 + Number(digit)));
+    await flow.expect(200, "Kavya's handle", 'PATCH', `/app/contacts/${kavya}`, {
+      instagram_handles: ['kavya.12.05'],
+    });
+    const isHers = `[(.data | length >= 1), (.data | all(.contact.id == "${kavya}"))] | map(tostring) | join(",")`;
+    for (const path of ['/app/invoices', '/app/payments', '/app/pending-credits']) {
+      for (const q of [
+        number,
+        spaced,
+        `+91 ${spaced}`,
+        `+91${number}`,
+        `0${spaced}`,
+        inHindi,
+        'kavya.12.05',
+        '@kavya.12.05',
+      ]) {
+        await flow.expect(200, `q ${q}`, 'GET', `${path}?q=${encodeURIComponent(q)}`);
+        flow.expectValue(`${path} q=${q}: only hers`, isHers, 'true,true');
+      }
+    }
+
+    await flow.expect(200, 'an expense to a payee with numbers', 'POST', '/app/payments', {
+      kind: 'expense',
+      branch_id: vesu,
+      payee_name: `Open 24 7 १२३ 98.5 ${S}`,
+      expense_category: 'maintenance',
+      splits: [{ mode: 'cash', amount: 10 }],
+    });
+    const expense = flow.last('.data.id');
+    const expenseNumber = flow.last('.data.payment_number');
+    for (const q of [
+      `open 24 7 १२३ 98.5 ${S}`,
+      '24 7',
+      '१२३',
+      '98.5',
+      `PAY-${expenseNumber}`,
+      expenseNumber,
+    ]) {
+      await flow.expect(200, `q ${q}`, 'GET', `/app/payments?q=${encodeURIComponent(q)}`);
+      flow.expectValue(
+        `payments q=${q}: the expense`,
+        `[.data[].id] | index("${expense}") != null`,
+        true,
+      );
+    }
+    await flow.expect(200, 'a bill', 'GET', `/app/invoices/${invoicePaid}`);
+    const billNumber = flow.last('.data.invoice_number');
+    const billSequence = flow.last('.data.invoice_sequence');
+    for (const q of [billNumber, billNumber.slice(0, 7), `#${billSequence}`, billSequence]) {
+      await flow.expect(200, `q ${q}`, 'GET', `/app/invoices?q=${encodeURIComponent(q)}&limit=100`);
+      flow.expectValue(
+        `invoices q=${q}: the bill`,
+        `[.data[].id] | index("${invoicePaid}") != null`,
+        true,
+      );
+    }
+  });
+
   it('serves who recorded each row and the numbers of what a ledger row points at (D81, G-P2, G-P3)', async () => {
     flow.as('front_desk');
     await flow.expect(200, 'a receipt on the facial', 'POST', '/app/payments', {
