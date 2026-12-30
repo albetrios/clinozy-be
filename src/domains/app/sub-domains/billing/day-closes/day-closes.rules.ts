@@ -24,6 +24,7 @@ import {
   DAY_CLOSE_STATUS,
 } from './day-closes.constants.js';
 import {
+  carriedEventText,
   type DayCloseEventFigures,
   type DayCloseFigures,
   type DayClosesRepository,
@@ -98,7 +99,7 @@ async function prepareDayOpen(options: {
   const branchId = values.branch_id as number;
   // Bug 77: a close of the day before, in flight, finishes first — its count is the one carried.
   await repository.lockDayBefore({ branchId, before: date });
-  const carried = (await repository.findLastCountedCash({ branchId, before: date })) ?? 0;
+  const carried = (await repository.findLastCount({ branchId, before: date }))?.countedCash ?? 0;
   values.opening_source ??= DAY_CLOSE_OPENING_SOURCE.CARRIED;
   const recounted = values.opening_source === DAY_CLOSE_OPENING_SOURCE.RECOUNTED;
   if (!recounted) values.opening_cash = carried;
@@ -126,13 +127,16 @@ async function prepareDayOpen(options: {
  * B25: reopens a closed day — the count cleared, the reason kept on its event, the close's figures
  * kept on the close's own event (bug 81). Only today and yesterday reopen (D77, bug 81): an older
  * day is 422 `reopen_too_old`. A closed branch's day stays closed without `branch:read`: reopening
- * is what lets its money change (LS20).
+ * is what lets its money change (LS20). Bug 77: a carried opening follows the day before it again —
+ * a close the carry could not reach while this day was closed is taken now, with a `carried` event.
  */
 async function prepareDayReopen({
+  repository,
   values,
   existing,
   context,
 }: {
+  repository: DayClosesRepository;
   values: Record<string, unknown>;
   existing: BaseRecordRow;
   context: BaseRecordWriteContext;
@@ -145,9 +149,28 @@ async function prepareDayReopen({
       date: String(existing.close_date),
     }).withReason('reopen_too_old');
   }
-  pendingWrites.set(context, {
-    events: [{ kind: DAY_CLOSE_EVENT_KIND.REOPENED, text: String(values.reason) }],
-  });
+  const events: PendingDayEvent[] = [
+    { kind: DAY_CLOSE_EVENT_KIND.REOPENED, text: String(values.reason) },
+  ];
+  if (existing.opening_source === DAY_CLOSE_OPENING_SOURCE.CARRIED) {
+    const branchId = existing.branch_id as number;
+    const date = String(existing.close_date);
+    // This day is held already; the day before is taken FOR SHARE so its close in flight lands first.
+    // Safe out of date order: a carry reads this day closed until the reopen commits, never waits on it.
+    await repository.lockDayBefore({ branchId, before: date });
+    const last = await repository.findLastCount({ branchId, before: date });
+    const carried = last?.countedCash ?? 0;
+    const was = toAmount(existing.opening_cash) ?? 0;
+    if (last !== null && paiseOf(carried) !== paiseOf(was)) {
+      values.opening_cash = carried;
+      events.push({
+        kind: DAY_CLOSE_EVENT_KIND.CARRIED,
+        text: carriedEventText({ countedCash: carried, from: last.closeDate, was }),
+        openingCash: carried,
+      });
+    }
+  }
+  pendingWrites.set(context, { events });
   delete values.reason;
   Object.assign(values, {
     expected_cash: null,
@@ -239,7 +262,7 @@ export function createDayClosesRules(repository: DayClosesRepository): BaseRecor
     prepareCreate: (values, context) => prepareDayOpen({ repository, values, context }),
     prepareTransition: (action, values, existing, context) =>
       action === 'reopen'
-        ? prepareDayReopen({ values, existing, context })
+        ? prepareDayReopen({ repository, values, existing, context })
         : prepareDayClose({ repository, values, existing, context }),
     afterWrite: async (row, _change, context) => {
       const pending = pendingWrites.get(context);

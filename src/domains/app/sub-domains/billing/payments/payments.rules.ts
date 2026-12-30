@@ -441,10 +441,14 @@ async function reversePayment(input: BaseRecordActionInput): Promise<BaseRecordR
   if (existing.kind === PAYMENT_KIND.REVERSAL || (await repository.hasReversal(existing.id))) {
     throw new ConflictError('errors:paymentAlreadyReversed').withReason('already_reversed');
   }
-  const day = await repository.lockDay({
-    branchId: existing.branch_id as number,
-    date: await organizationDayOf({ context, at: existing.paid_at as Date }),
-  });
+  const branchId = existing.branch_id as number;
+  const paidAt = body.paid_at === undefined ? serverDate() : new Date(body.paid_at);
+  const paymentDay = await organizationDayOf({ context, at: existing.paid_at as Date });
+  const reversalDay = await organizationDayOf({ context, at: paidAt });
+  // Every day lock in date order (bug 77, DC13): a reversal dated before its payment's day takes its
+  // own day first — the second take below, in recordPayment, finds it held.
+  if (reversalDay < paymentDay) await repository.lockDay({ branchId, date: reversalDay });
+  const day = await repository.lockDay({ branchId, date: paymentDay });
   if (day?.status !== DAY_CLOSE_STATUS.CLOSED) {
     throw new ConflictError('errors:paymentDayOpen').withReason('day_open');
   }
@@ -456,8 +460,8 @@ async function reversePayment(input: BaseRecordActionInput): Promise<BaseRecordR
         existing.direction === PAYMENT_DIRECTION.RECEIVED
           ? PAYMENT_DIRECTION.PAID
           : PAYMENT_DIRECTION.RECEIVED,
-      branch_id: existing.branch_id as number,
-      paid_at: body.paid_at === undefined ? serverDate() : new Date(body.paid_at),
+      branch_id: branchId,
+      paid_at: paidAt,
       amount: existing.amount,
       cash_amount: existing.cash_amount,
       upi_amount: existing.upi_amount,

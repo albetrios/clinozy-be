@@ -490,7 +490,7 @@
   "paymentReversalOutdated": "Esta reversión no se puede restaurar: el pago que deshizo se cambió o se eliminó entretanto",
   "paymentInvoiceMoved": "Este pago no puede volver a su factura: la factura se eliminó o ahora es de otra persona",
   "paymentUndoneLocked": "Este pago ya se deshizo: elimina primero su reversión",
-  "dayCloseExpectedCashMoved": "Se registró efectivo mientras contabas: el efectivo esperado ahora es {{expected}}. Revisa el conteo y vuelve a cerrar",
+  "dayCloseExpectedCashMoved": "El efectivo esperado cambió mientras contabas: ahora es {{expected}}. Revisa el conteo y vuelve a cerrar",
   "dayCloseReopenTooOld": "Solo se pueden reabrir hoy y ayer: {{date}} es demasiado antiguo",
   "paymentDayClosed": "El día {{date}} está cerrado en esta sucursal: su dinero no puede cambiar",
   "paymentDayOpen": "El día de este pago sigue abierto: elimínalo en lugar de revertirlo",

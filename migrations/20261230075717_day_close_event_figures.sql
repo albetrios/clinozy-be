@@ -19,8 +19,13 @@
 --    other previous-release triggers (docs/reference/data/migrations.md).
 --
 -- A re-run changes nothing. The tables are FORCE RLS and the migrator is RLS-subject: the fill runs
--- between NO FORCE and FORCE, one transaction, ACCESS EXCLUSIVE on both tables until commit, taken in
--- the order a close takes them (the day, then its events). One pass over the events.
+-- between NO FORCE and FORCE, one transaction, ACCESS EXCLUSIVE on both tables until commit — taken
+-- first, together, in the order a close takes them (the day, then its events), so a close of the
+-- previous release in flight finishes before it instead of meeting it in a deadlock. One pass over
+-- the events.
+
+LOCK TABLE app.day_closes, app.day_close_events IN ACCESS EXCLUSIVE MODE;
+--> statement-breakpoint
 
 ALTER TABLE app.day_close_events ADD COLUMN IF NOT EXISTS counted_cash NUMERIC(12, 2);
 --> statement-breakpoint

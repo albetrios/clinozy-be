@@ -100,7 +100,7 @@ export function dayClosesRoutes(service: DayClosesService): FastifyPluginAsync {
         schema: {
           summary: 'Reopen a closed day',
           description:
-            "Reopens a closed day with `reason*` (1–280 — kept on the `reopened` event); the count is cleared and the next close recomputes — the close's count, expected cash and reason stay on its `closed` event. Only today and yesterday reopen: an older day is a 422 `reopen_too_old` (bug 81). A reopened day is left to its person for 24 hours before the auto-close may close it. An open day is a 409 `transition_not_allowed`. Requires payment:delete — reopening a counted day is the Owner's, the Admin's and the Accountant's, not the counter's who closed it (launch D83).",
+            "Reopens a closed day with `reason*` (1–280 — kept on the `reopened` event); the count is cleared and the next close recomputes — the close's count, expected cash and reason stay on its `closed` event. Only today and yesterday reopen: an older day is a 422 `reopen_too_old` (bug 81). A carried opening takes the last count before the day again — a close of the day before that landed while this day was closed — with a `carried` event (bug 77). A reopened day is left to its person for 24 hours before the auto-close may close it. An open day is a 409 `transition_not_allowed`. Requires payment:delete — reopening a counted day is the Owner's, the Admin's and the Accountant's, not the counter's who closed it (launch D83).",
           tags: ['Payment'],
           params: dayClosesIdParamsDto,
           body: ReopenDayCloseDto,

@@ -95,12 +95,12 @@ function moneyColumn(value: number | null | undefined): string | null {
 }
 
 /** B25: the counted cash of a branch's last closed day before `before` — the carried opening. */
-export async function selectLastCountedCash(
+export async function selectLastCount(
   database: PostgresDatabaseHandle,
   options: { branchId: number; before: string },
-): Promise<number | null> {
+): Promise<DayCloseLastCount | null> {
   const rows = await database
-    .select({ counted: day_closes.counted_cash })
+    .select({ counted: day_closes.counted_cash, closeDate: day_closes.close_date })
     .from(day_closes)
     .where(
       and(
@@ -111,7 +111,24 @@ export async function selectLastCountedCash(
     )
     .orderBy(desc(day_closes.close_date))
     .limit(1);
-  return rows[0] ? numberOf(rows[0].counted) : null;
+  return rows[0]
+    ? { closeDate: String(rows[0].closeDate), countedCash: numberOf(rows[0].counted) }
+    : null;
+}
+
+/** A branch's last closed day before a date and its count — where a carried opening comes from. */
+export interface DayCloseLastCount {
+  closeDate: string;
+  countedCash: number;
+}
+
+/** Bug 77: the text of a `carried` event — the new opening, the day it came from, the old one. */
+export function carriedEventText(options: {
+  countedCash: number;
+  from: string;
+  was: number;
+}): string {
+  return `Opening ${rupees(options.countedCash)}, carried from ${options.from} (was ${rupees(options.was)})`;
 }
 
 /**
@@ -181,6 +198,11 @@ export async function insertDayCloseEvent(
     opening_cash: moneyColumn(options.openingCash),
     membership_id: options.membershipId,
     created_by_user_id: options.userId,
+    // A carry lands when an earlier day's close does, which may have waited on this day's opening:
+    // its time is the moment it was written, so the log never reads it before the opening.
+    ...(options.kind === DAY_CLOSE_EVENT_KIND.CARRIED
+      ? { occurred_at: sql`clock_timestamp()` }
+      : {}),
   });
 }
 
@@ -230,8 +252,11 @@ export interface DayCloseCarry {
  *   read, and an open one taken `FOR UPDATE` and read again (a close in flight on it wins — then it
  *   is closed and the walk stops). A carried opening that differs takes the count, with a `carried`
  *   event; a recounted one keeps its own and the walk goes on past it; the first closed day ends
- *   it, unlocked. Every day lock in the app is taken in date order and closed days are never taken
- *   `FOR UPDATE` here, so the walk cannot deadlock with a payment, a reversal or an opening.
+ *   it, unlocked. Every day lock in the app is taken in date order — a payment edit's two days, a
+ *   reversal's (its own day first when it is dated before its payment's), the day before an opening
+ *   — so the walk cannot deadlock with a payment, a reversal or an opening. A day reopening holds
+ *   itself, then the day before it `FOR SHARE`: the walk reads it closed until that commits, so it
+ *   never waits on it.
  * - **Failure modes:** none of its own; waits while a later day's payment or close is in flight.
  * - **Side effects:** updates `app.day_closes.opening_cash`; inserts `carried` events.
  */
@@ -279,7 +304,11 @@ export async function carryCountedCash(
       organizationId: carry.organizationId,
       dayCloseId: next.id,
       kind: DAY_CLOSE_EVENT_KIND.CARRIED,
-      text: `Opening ${rupees(carry.countedCash)}, carried from ${carry.closeDate} (was ${rupees(opening)})`,
+      text: carriedEventText({
+        countedCash: carry.countedCash,
+        from: carry.closeDate,
+        was: opening,
+      }),
       openingCash: carry.countedCash,
       membershipId: carry.membershipId,
       userId: carry.userId,
@@ -322,9 +351,12 @@ export class DayClosesRepository extends BaseRecordRepository {
       .for('update');
   }
 
-  /** B25: the counted cash of a branch's last closed day before `date` — the carried opening. */
-  async findLastCountedCash(options: { branchId: number; before: string }): Promise<number | null> {
-    return selectLastCountedCash(getRequestDatabase(), options);
+  /** B25: a branch's last closed day before `before` and its count — the carried opening. */
+  async findLastCount(options: {
+    branchId: number;
+    before: string;
+  }): Promise<DayCloseLastCount | null> {
+    return selectLastCount(getRequestDatabase(), options);
   }
 
   /** Bug 77: takes the branch's nearest day before `before` `FOR SHARE` ({@link lockDayBefore}). */

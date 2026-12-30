@@ -19,7 +19,7 @@ import {
   insertDayCloseEvent,
   lockDayBefore,
   selectDayCloseFigures,
-  selectLastCountedCash,
+  selectLastCount,
 } from './day-closes.repository.js';
 import { autoCloseCountOf } from './day-closes.rules.js';
 import {
@@ -161,10 +161,12 @@ export class DayCloseAutoCloseRepository {
       before: options.closeDate,
     });
     const carried =
-      (await selectLastCountedCash(this.databaseHandle, {
-        branchId: options.branchId,
-        before: options.closeDate,
-      })) ?? 0;
+      (
+        await selectLastCount(this.databaseHandle, {
+          branchId: options.branchId,
+          before: options.closeDate,
+        })
+      )?.countedCash ?? 0;
     const rows = await this.databaseHandle
       .insert(day_closes)
       .values({
@@ -184,8 +186,9 @@ export class DayCloseAutoCloseRepository {
   /**
    * B26: closes an open day with the count taken as expected (nothing, with a reason, when the
    * expected cash is below zero); false when it is no longer open — or reopened in the last 24 hours
-   * (bug 81: read again under the lock). Takes it `FOR UPDATE` first, so a payment write on that
-   * day waits (B6); then carries the count forward (bug 77).
+   * (bug 81: read again once the lock is held, in a statement of its own, so a reopen that committed
+   * while the job waited is seen). Takes it `FOR UPDATE` first, so a payment write on that day waits
+   * (B6); then carries the count forward (bug 77).
    */
   async closeAsExpected(options: { organizationId: number; dayCloseId: number }): Promise<boolean> {
     const locked = await this.databaseHandle
@@ -194,12 +197,17 @@ export class DayCloseAutoCloseRepository {
         status: day_closes.status,
         branchId: day_closes.branch_id,
         closeDate: day_closes.close_date,
-        due: sql<boolean>`${NOT_REOPENED_LATELY}`,
       })
       .from(day_closes)
       .where(eq(day_closes.id, options.dayCloseId))
       .for('update');
-    if (locked[0]?.status !== DAY_CLOSE_STATUS.OPEN || locked[0].due !== true) return false;
+    if (locked[0]?.status !== DAY_CLOSE_STATUS.OPEN) return false;
+    // A new statement, a new snapshot: the locking one read the events as they were before it waited.
+    const [grace] = await this.databaseHandle
+      .select({ due: sql<boolean>`${NOT_REOPENED_LATELY}` })
+      .from(day_closes)
+      .where(eq(day_closes.id, options.dayCloseId));
+    if (grace?.due !== true) return false;
     const figures: DayCloseFigures =
       (
         await selectDayCloseFigures(this.databaseHandle, {
