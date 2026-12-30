@@ -12,17 +12,17 @@ Intake hash `48b4a270e1bd` · 2026-12-30.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — takes an optional `expected_cash`; refused when it moved | POST | `/api/v1/app/day-closes/{day_close_id}/close` | payment · update | close a day | `BRIEF.md` › 80 | — |
-| RC-2 | CHANGED — today and yesterday only | POST | `/api/v1/app/day-closes/{day_close_id}/reopen` | payment · delete | reopen a day | `BRIEF.md` › 81 | — |
-| RC-3 | CHANGED — events carry their figures | GET | `/api/v1/app/day-closes` | payment · read | list days | `BRIEF.md` › 81, 82 | — |
-| RC-4 | CHANGED — as RC-3 | GET | `/api/v1/app/day-closes/{day_close_id}` | payment · read | read a day | `BRIEF.md` › 81, 82 | — |
-| RC-5 | CHANGED — also name and address | GET | `/api/v1/app/branches/{branch_id}/contact` | organization · read | a paper's branch | `BRIEF.md` › 76 | — |
-| RC-6 | CHANGED — keeps the branch's GSTIN | POST | `/api/v1/app/invoices` | payment · create | make a bill | `BRIEF.md` › 76 | — |
-| RC-7 | CHANGED — its invoice keeps the GSTIN | POST | `/api/v1/app/medical-sales` | as today | make a sale | `BRIEF.md` › 76 | — |
-| RC-8 | CHANGED — returns `gst_number` | GET | `/api/v1/app/invoices` | payment · read | list bills | `BRIEF.md` › 76 | — |
-| RC-9 | CHANGED — as RC-8 | GET | `/api/v1/app/invoices/{invoice_id}` | payment · read | read a bill | `BRIEF.md` › 76 | — |
-| RC-10 | CHANGED — returns `given_back_amount` | GET | `/api/v1/app/pending-credits` | payment · read | list credits | DC18 (review of bug 79) | — |
-| RC-11 | CHANGED — as RC-10 | GET | `/api/v1/app/pending-credits/{pending_credit_id}` | payment · read | read a credit | DC18 (review of bug 79) | — |
+| RC-1 | CHANGED — takes an optional `expected_cash`; refused when it moved | POST | `/api/v1/app/day-closes/{day_close_id}/close` | payment · update | close a day | `BRIEF.md` › 80 | `POST /api/v1/app/day-closes/{day_close_id}/close` · `95a9227f` |
+| RC-2 | CHANGED — today and yesterday only | POST | `/api/v1/app/day-closes/{day_close_id}/reopen` | payment · delete | reopen a day | `BRIEF.md` › 81 | `POST /api/v1/app/day-closes/{day_close_id}/reopen` · `95a9227f` |
+| RC-3 | CHANGED — events carry their figures | GET | `/api/v1/app/day-closes` | payment · read | list days | `BRIEF.md` › 81, 82 | `GET /api/v1/app/day-closes` · `95a9227f` |
+| RC-4 | CHANGED — as RC-3 | GET | `/api/v1/app/day-closes/{day_close_id}` | payment · read | read a day | `BRIEF.md` › 81, 82 | `GET /api/v1/app/day-closes/{day_close_id}` · `95a9227f` |
+| RC-5 | CHANGED — also name and address | GET | `/api/v1/app/branches/{branch_id}/contact` | organization · read | a paper's branch | `BRIEF.md` › 76 | `GET /api/v1/app/branches/{branch_id}/contact` · `6b692af2` |
+| RC-6 | CHANGED — keeps the branch's GSTIN | POST | `/api/v1/app/invoices` | payment · create | make a bill | `BRIEF.md` › 76 | `POST /api/v1/app/invoices` · `6b692af2` |
+| RC-7 | CHANGED — its invoice keeps the GSTIN | POST | `/api/v1/app/medical-sales` | as today | make a sale | `BRIEF.md` › 76 | `POST /api/v1/app/medical-sales` · `6b692af2` |
+| RC-8 | CHANGED — returns `gst_number` | GET | `/api/v1/app/invoices` | payment · read | list bills | `BRIEF.md` › 76 | `GET /api/v1/app/invoices` · `6b692af2` |
+| RC-9 | CHANGED — as RC-8 | GET | `/api/v1/app/invoices/{invoice_id}` | payment · read | read a bill | `BRIEF.md` › 76 | `GET /api/v1/app/invoices/{invoice_id}` · `6b692af2` |
+| RC-10 | CHANGED — returns `given_back_amount` | GET | `/api/v1/app/pending-credits` | payment · read | list credits | DC18 (review of bug 79) | `GET /api/v1/app/pending-credits` · `8296a474` |
+| RC-11 | CHANGED — as RC-10 | GET | `/api/v1/app/pending-credits/{pending_credit_id}` | payment · read | read a credit | DC18 (review of bug 79) | `GET /api/v1/app/pending-credits/{pending_credit_id}` · `8296a474` |
 
 ## Before → after
 

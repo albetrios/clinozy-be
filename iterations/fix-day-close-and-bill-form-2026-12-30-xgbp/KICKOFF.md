@@ -34,13 +34,13 @@
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Day-close events keep their figures; the kind `carried` (stage 1) | table | — | `/be-build-requirement`, `be-db-migration-maintainer` | A-8, A-9 | Claude | open |
-| 2 | Bug 80: the close checks the expected cash seen (RC-1) | feature | 1 | `/be-build-requirement` | A-7 | Claude | open |
-| 3 | Bug 81: reopen today and yesterday; a day of grace; figures on each close (RC-2 – RC-4, WC-1) | feature | 1 | `/be-build-requirement`, `be-workers-events` | A-8, A-9 | Claude | open |
-| 4 | Bug 77: a carried opening follows a later close (WC-1) | feature | 1, 3 | `/be-build-requirement`, `be-workers-events` | A-4 | Claude | open |
-| 5 | Invoices keep the GSTIN (stage 2) | table | — | `/be-build-requirement`, `be-db-migration-maintainer` | A-3 | Claude | open |
-| 6 | Bug 76: a paper's branch and the bill's GSTIN (RC-5 – RC-9) | feature | 5 | `/be-build-requirement` | A-3 | Claude | open |
-| 7 | Bug 79: the undo path proven (no change) | feature | — | `/be-build-requirement` | A-6 | Claude | open |
+| 1 | Day-close events keep their figures; the kind `carried` (stage 1) | table | — | `/be-build-requirement`, `be-db-migration-maintainer` | A-8, A-9 | Claude | done |
+| 2 | Bug 80: the close checks the expected cash seen (RC-1) | feature | 1 | `/be-build-requirement` | A-7 | Claude | done |
+| 3 | Bug 81: reopen today and yesterday; a day of grace; figures on each close (RC-2 – RC-4, WC-1) | feature | 1 | `/be-build-requirement`, `be-workers-events` | A-8, A-9 | Claude | done |
+| 4 | Bug 77: a carried opening follows a later close (WC-1) | feature | 1, 3 | `/be-build-requirement`, `be-workers-events` | A-4 | Claude | done |
+| 5 | Invoices keep the GSTIN (stage 2) | table | — | `/be-build-requirement`, `be-db-migration-maintainer` | A-3 | Claude | done |
+| 6 | Bug 76: a paper's branch and the bill's GSTIN (RC-5 – RC-9) | feature | 5 | `/be-build-requirement` | A-3 | Claude | done |
+| 7 | Bug 79: the undo path proven (no change) | feature | — | `/be-build-requirement` | A-6 | Claude | done |
 | 8 | The cards' steps on the running app; reviews and gates | flow | 1 – 7 | `be-kickoff-iteration` › Close | A-3 – A-9 | Claude | open |
 
 ## 6. Requirements index

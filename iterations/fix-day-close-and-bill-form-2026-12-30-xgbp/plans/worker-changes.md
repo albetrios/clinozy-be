@@ -7,9 +7,9 @@ Intake hash `48b4a270e1bd` · 2026-12-30.
 | --- | --- | --- |
 | 0 | 1 | 0 |
 
-| # | Change | Background work | When it runs | What it touches | On failure | Who is told | Requirement | Source |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| WC-1 | CHANGED | close past days nobody closed | hourly, as today | Day close and its events | retried; never closes a day twice | nobody | `background.day-close-auto-close` | `BRIEF.md` › 77, 81, 82 |
+| # | Change | Background work | When it runs | What it touches | On failure | Who is told | Requirement | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WC-1 | CHANGED | close past days nobody closed | hourly, as today | Day close and its events | retried; never closes a day twice | nobody | `background.day-close-auto-close` | `BRIEF.md` › 77, 81, 82 | queue `day-close-auto-close` (its job and sweep) · `95a9227f`, `08749727` |
 
 ## Before → after
 

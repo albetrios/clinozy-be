@@ -16,6 +16,7 @@ import {
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { findOrganizationsWithDaysToClose } from '@/domains/app/sub-domains/billing/day-closes/day-close-auto-close.repository.js';
 import { runDayCloseAutoCloseJob } from '@/domains/app/sub-domains/billing/day-closes/workers/day-close-auto-close.processor.js';
+import { DAY_CLOSE_AUTO_CLOSE_BELOW_ZERO_REASON } from '@/domains/app/sub-domains/billing/day-closes/workers/day-close-auto-close.constants.js';
 import {
   type AppFixture,
   createAppFixture,
@@ -516,6 +517,32 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
       'carried by the server',
       '.data.events[-1] | "\\(.kind):\\(.opening_cash):\\(.membership_id)"',
       'carried:5000:null',
+    );
+  });
+
+  it('82: the auto-close of a day below zero keeps its expected cash, its ₹0 count and why on its event', async () => {
+    flow.as('owner');
+    const below = await branch('Below');
+    const short = await openDay(below, day(-3), 100);
+    await flow.expect(200, 'cash out ₹600', 'POST', '/app/payments', {
+      kind: 'expense',
+      branch_id: below,
+      payee_name: `Plumber ${S}`,
+      expense_category: 'maintenance',
+      splits: [{ mode: 'cash', amount: 600 }],
+      paid_at: at(day(-3)),
+    });
+    await runAutoClose();
+    await flow.expect(200, 'the day', 'GET', `/app/day-closes/${short}`);
+    flow.expectValue(
+      'closed by the server: ₹0 counted against −₹500, a gap of ₹500',
+      '"\\(.data.close_kind):\\(.data.counted_cash):\\(.data.expected_cash):\\(.data.difference)"',
+      'auto:0:-500:500',
+    );
+    flow.expectValue(
+      'its event keeps the figures and why',
+      '.data.events[-1] | "\\(.kind):\\(.counted_cash):\\(.expected_cash):\\(.difference_reason)"',
+      `auto_closed:0:-500:${DAY_CLOSE_AUTO_CLOSE_BELOW_ZERO_REASON}`,
     );
   });
 
