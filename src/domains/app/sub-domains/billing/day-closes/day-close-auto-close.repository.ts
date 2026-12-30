@@ -11,11 +11,13 @@ import {
   DAY_CLOSE_OPENING_SOURCE,
   DAY_CLOSE_STATUS,
 } from './day-closes.constants.js';
-import { day_closes } from './day-closes.schema.js';
+import { day_close_events, day_closes } from './day-closes.schema.js';
 import {
+  carryCountedCash,
   type DayCloseFigures,
   EMPTY_DAY_CLOSE_FIGURES,
   insertDayCloseEvent,
+  lockDayBefore,
   selectDayCloseFigures,
   selectLastCountedCash,
 } from './day-closes.repository.js';
@@ -23,6 +25,7 @@ import { autoCloseCountOf } from './day-closes.rules.js';
 import {
   DAY_CLOSE_AUTO_CLOSE_AFTER_DAYS,
   DAY_CLOSE_AUTO_CLOSE_DAYS_PER_JOB,
+  DAY_CLOSE_AUTO_CLOSE_REOPEN_GRACE_HOURS,
   DAY_CLOSE_AUTO_CLOSE_SWEEP_BATCH,
 } from './workers/day-close-auto-close.constants.js';
 import { paiseOf, rupees } from '@/shared/utils/validation/record-fields.util.js';
@@ -44,6 +47,15 @@ const LAST_DUE_DAY = sql`(now() at time zone ${organizations.timezone})::date - 
 /** How far back unopened money is looked for — as far as a day can be opened (8.E.8 #29). */
 const LOOKBACK = sql`now() - make_interval(days => ${DAY_CLOSE_BACKDATE_DAYS_MAX + 1})`;
 
+/**
+ * Bug 81: an open day close nobody reopened in the last 24 hours — a reopened day is left for its
+ * person to close (the job closes it once the grace has passed).
+ */
+const NOT_REOPENED_LATELY = sql`not exists (select 1 from ${day_close_events}
+  where ${day_close_events.day_close_id} = ${day_closes.id}
+    and ${day_close_events.kind} = ${DAY_CLOSE_EVENT_KIND.REOPENED}
+    and ${day_close_events.occurred_at} > now() - make_interval(hours => ${DAY_CLOSE_AUTO_CLOSE_REOPEN_GRACE_HOURS}))`;
+
 /** Live payments of an organization on a day with no day close row at all. */
 const UNOPENED_PAYMENT_DAYS = sql`${payments.organization_id} = ${organizations.id}
   and ${payments.deleted_at} is null
@@ -53,12 +65,13 @@ const UNOPENED_PAYMENT_DAYS = sql`${payments.organization_id} = ${organizations.
 
 /**
  * The sweep's read (WC-39, B26): the organizations with a past day to close — an open day close
- * up to two days before their today, or live money on such a day nobody opened — oldest first,
- * one batch.
+ * up to two days before their today that nobody reopened in the last 24 hours (bug 81), or live
+ * money on such a day nobody opened — oldest first, one batch.
  *
  * @remarks
  * - **Algorithm:** one read of `tenancy.organizations` with two `exists` probes, under the
- *   global retention cleanup context (the `app.payments` and `app.day_closes` policies' read arm).
+ *   global retention cleanup context (the `app.payments`, `app.day_closes` and
+ *   `app.day_close_events` policies' read arm).
  * - **Failure modes:** `WorkerDatabaseContextError` outside that context.
  */
 export async function findOrganizationsWithDaysToClose(
@@ -69,7 +82,7 @@ export async function findOrganizationsWithDaysToClose(
     .select({ id: organizations.public_id })
     .from(organizations)
     .where(
-      sql`exists (select 1 from ${day_closes} where ${day_closes.organization_id} = ${organizations.id} and ${day_closes.status} = ${DAY_CLOSE_STATUS.OPEN} and ${day_closes.close_date} <= ${LAST_DUE_DAY})
+      sql`exists (select 1 from ${day_closes} where ${day_closes.organization_id} = ${organizations.id} and ${day_closes.status} = ${DAY_CLOSE_STATUS.OPEN} and ${day_closes.close_date} <= ${LAST_DUE_DAY} and ${NOT_REOPENED_LATELY})
         or exists (select 1 from ${payments} where ${UNOPENED_PAYMENT_DAYS})`,
     )
     .orderBy(organizations.id)
@@ -83,10 +96,13 @@ export async function findOrganizationsWithDaysToClose(
  *
  * @remarks
  * - **Algorithm:** the due days are the organization's open day closes up to two days before its
- *   today and the unopened days its live money fell on, in branch and date order (so a carried
- *   opening follows the close before it). Closing one locks it `FOR UPDATE` (B6), sums its live
- *   payments' cash and stores the count as expected (`close_kind = auto`) — or as nothing, with a
- *   difference reason, when the expected cash is below zero.
+ *   today — not one reopened in the last 24 hours (bug 81) — and the unopened days its live money
+ *   fell on, in branch and date order (so a carried opening follows the close before it). Opening
+ *   an unopened day first takes the day before it `FOR SHARE` (bug 77). Closing one locks it
+ *   `FOR UPDATE` (B6), sums its live payments' cash and stores the count as expected
+ *   (`close_kind = auto`) — or as nothing, with a difference reason, when the expected cash is
+ *   below zero — keeps the figures on its event (bug 81) and carries the count to the later carried
+ *   openings (bug 77).
  */
 export class DayCloseAutoCloseRepository {
   constructor(private readonly databaseHandle: WorkerDatabaseHandle) {}
@@ -114,6 +130,7 @@ export class DayCloseAutoCloseRepository {
         where ${day_closes.organization_id} = ${organizationId}
           and ${day_closes.status} = ${DAY_CLOSE_STATUS.OPEN}
           and ${day_closes.close_date} <= ${LAST_DUE_DAY}
+          and ${NOT_REOPENED_LATELY}
       union
       select distinct null::bigint, ${payments.branch_id}, ${PAYMENT_LOCAL_DAY}::text
         from ${payments} join ${organizations} on ${organizations.id} = ${payments.organization_id}
@@ -130,14 +147,19 @@ export class DayCloseAutoCloseRepository {
   }
 
   /**
-   * Opens a day nobody opened, with the branch's last counted cash (`carried`, B25) — null when
-   * someone opened it meanwhile (the next run sees it).
+   * Opens a day nobody opened, with the branch's last counted cash (`carried`, B25) — read after the
+   * day before is taken `FOR SHARE` (bug 77) — null when someone opened it meanwhile (the next run
+   * sees it).
    */
   async openUnopenedDay(options: {
     organizationId: number;
     branchId: number;
     closeDate: string;
   }): Promise<number | null> {
+    await lockDayBefore(this.databaseHandle, {
+      branchId: options.branchId,
+      before: options.closeDate,
+    });
     const carried =
       (await selectLastCountedCash(this.databaseHandle, {
         branchId: options.branchId,
@@ -161,16 +183,23 @@ export class DayCloseAutoCloseRepository {
 
   /**
    * B26: closes an open day with the count taken as expected (nothing, with a reason, when the
-   * expected cash is below zero); false when it is no longer open.
-   * Takes it `FOR UPDATE` first, so a payment write on that day waits (B6).
+   * expected cash is below zero); false when it is no longer open — or reopened in the last 24 hours
+   * (bug 81: read again under the lock). Takes it `FOR UPDATE` first, so a payment write on that
+   * day waits (B6); then carries the count forward (bug 77).
    */
   async closeAsExpected(options: { organizationId: number; dayCloseId: number }): Promise<boolean> {
     const locked = await this.databaseHandle
-      .select({ opening: day_closes.opening_cash, status: day_closes.status })
+      .select({
+        opening: day_closes.opening_cash,
+        status: day_closes.status,
+        branchId: day_closes.branch_id,
+        closeDate: day_closes.close_date,
+        due: sql<boolean>`${NOT_REOPENED_LATELY}`,
+      })
       .from(day_closes)
       .where(eq(day_closes.id, options.dayCloseId))
       .for('update');
-    if (locked[0]?.status !== DAY_CLOSE_STATUS.OPEN) return false;
+    if (locked[0]?.status !== DAY_CLOSE_STATUS.OPEN || locked[0].due !== true) return false;
     const figures: DayCloseFigures =
       (
         await selectDayCloseFigures(this.databaseHandle, {
@@ -203,6 +232,17 @@ export class DayCloseAutoCloseRepository {
         differenceReason === null
           ? `Auto-closed: counted as expected ${rupees(expected)}`
           : `Auto-closed: counted ${rupees(counted)}, expected ${rupees(expected)}`,
+      countedCash: counted,
+      expectedCash: expected,
+      differenceReason,
+      membershipId: null,
+      userId: null,
+    });
+    await carryCountedCash(this.databaseHandle, {
+      organizationId: options.organizationId,
+      branchId: locked[0].branchId,
+      closeDate: locked[0].closeDate,
+      countedCash: counted,
       membershipId: null,
       userId: null,
     });

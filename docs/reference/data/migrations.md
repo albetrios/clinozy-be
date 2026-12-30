@@ -180,13 +180,21 @@ One more protects against the release before fix-patient-file-edge-cases (test:
 | ---------------- | ------ | --------- |
 | `trg_patients_no_known_allergies_for_previous_release` | `has_no_known_allergies` when that release, which writes `allergies` alone, puts an allergy on a file marked "no known allergies" (`chk_patients_has_no_known_allergies`) | `20261230045352_patients_has_no_known_allergies` |
 
+One more fills what the release before fix-day-close-and-bill-form leaves out (test:
+`day-close-figures-and-carry.integration.test.ts`):
+
+| Trigger (`app.`) | Fills | Migration |
+| ---------------- | ----- | --------- |
+| `trg_day_close_events_figures_for_previous_release` | a new `closed` / `auto_closed` event's `counted_cash`, `expected_cash` and `difference_reason` from its day, an `opened` / `recounted` one's `opening_cash` — that release writes the text alone (bug 81) | `20261230075717_day_close_event_figures` |
+
 Tests: `src/domains/app/__tests__/integration/app-previous-release-writes.integration.test.ts` (each
 v9.4.1 write, replayed) and `app-upload-binding.integration.test.ts` (binding on the old write, and the
 backfill). **Contract (follow-up):** once the new release is live and a rollback to v9.4.1 is ruled out,
 one migration drops the nine triggers and the five `app.fn_*_for_previous_release()` functions above, and the
 previous-release suite goes with it. The two v9.7.2 triggers go, with
 `MedicinesRepository.markCostsWithGst`, only once a rollback to v9.7.2 is ruled out; the package
-guard and the allergy trigger go, each with its function, once a rollback to the release before it is.
+guard, the allergy trigger and the day-close event trigger go, each with its function, once a rollback
+to the release before it is.
 
 ### Long-held locks in the release after v9.4.1
 

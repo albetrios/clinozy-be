@@ -1,8 +1,10 @@
-import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { PostgresDatabaseHandle } from '@/infrastructure/database/utils/database-handle.types.js';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import { paiseOf, rupees, toAmount } from '@/shared/utils/validation/record-fields.util.js';
 import { BaseRecordRepository } from '@/domains/app/base-record.repository.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { PAYMENT_DIRECTION } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
@@ -11,7 +13,11 @@ import {
   paymentDay,
 } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
 import { payments } from '@/domains/app/sub-domains/billing/payments/payments.schema.js';
-import { DAY_CLOSE_STATUS } from './day-closes.constants.js';
+import {
+  DAY_CLOSE_EVENT_KIND,
+  DAY_CLOSE_OPENING_SOURCE,
+  DAY_CLOSE_STATUS,
+} from './day-closes.constants.js';
 import { day_close_events, day_closes } from './day-closes.schema.js';
 
 /** A day's live money (B25, B27): cash in and out, the net by mode, how many entries. */
@@ -29,12 +35,16 @@ export interface DayCloseMemberTotal {
   amount: number;
 }
 
-/** A day-close event as a page reads it (B27). */
+/** A day-close event as a page reads it (B27): what happened, and the figures it kept. */
 export interface DayCloseEventRow {
   day_close_id: number;
   id: string;
   kind: string;
   text: string | null;
+  counted_cash: string | null;
+  expected_cash: string | null;
+  difference_reason: string | null;
+  opening_cash: string | null;
   membership_id: string | null;
   occurred_at: Date;
 }
@@ -57,14 +67,31 @@ function numberOf(value: unknown): number {
   return Number(value ?? 0);
 }
 
+/**
+ * The figures an event keeps (bugs 81, 77): a close's count, expected cash and reason; an opening's
+ * cash (`opened`, `recounted`, `carried`). Each is kept as it was then — a later reopen or close
+ * never changes an earlier event.
+ */
+export interface DayCloseEventFigures {
+  countedCash?: number | null;
+  expectedCash?: number | null;
+  differenceReason?: string | null;
+  openingCash?: number | null;
+}
+
 /** What a step records of a day (B27). */
-export interface DayCloseEventInsert {
+export interface DayCloseEventInsert extends DayCloseEventFigures {
   organizationId: number;
   dayCloseId: number;
   kind: string;
   text: string | null;
   membershipId: number | null;
   userId: number | null;
+}
+
+/** A money figure as its `numeric(12,2)` column takes it (null stays null). */
+function moneyColumn(value: number | null | undefined): string | null {
+  return value === null || value === undefined ? null : (paiseOf(value) / 100).toFixed(2);
 }
 
 /** B25: the counted cash of a branch's last closed day before `before` — the carried opening. */
@@ -148,9 +175,117 @@ export async function insertDayCloseEvent(
     day_close_id: options.dayCloseId,
     kind: options.kind,
     text: options.text,
+    counted_cash: moneyColumn(options.countedCash),
+    expected_cash: moneyColumn(options.expectedCash),
+    difference_reason: options.differenceReason ?? null,
+    opening_cash: moneyColumn(options.openingCash),
     membership_id: options.membershipId,
     created_by_user_id: options.userId,
   });
+}
+
+/**
+ * Bug 77: takes the branch's nearest day close before `before` `FOR SHARE`, so an opening read
+ * while that day is being closed waits for its count (the close holds it `FOR UPDATE`).
+ *
+ * @remarks
+ * - **Algorithm:** one `SELECT … ORDER BY close_date DESC LIMIT 1 FOR SHARE`, whatever its status:
+ *   the nearest row is the one whose close would carry to the new day first.
+ * - **Failure modes:** none of its own; waits while that day's close or reopen is in flight.
+ */
+export async function lockDayBefore(
+  database: PostgresDatabaseHandle,
+  options: { branchId: number; before: string },
+): Promise<void> {
+  await database
+    .select({ id: day_closes.id })
+    .from(day_closes)
+    .where(
+      and(eq(day_closes.branch_id, options.branchId), lt(day_closes.close_date, options.before)),
+    )
+    .orderBy(desc(day_closes.close_date))
+    .limit(1)
+    .for('share');
+}
+
+/** Who carries a closed day's count forward (bug 77). */
+export interface DayCloseCarry {
+  organizationId: number;
+  branchId: number;
+  /** The day just closed. */
+  closeDate: string;
+  countedCash: number;
+  /** The person who closed it, or null for the auto-close. */
+  membershipId: number | null;
+  userId: number | null;
+}
+
+/**
+ * Bug 77 (DC13): carries a just-closed day's count to the later open days whose opening was
+ * carried, up to the branch's next closed day — so a day started before the day before it was
+ * closed opens with that day's count, not an older one. Returns how many openings changed.
+ *
+ * @remarks
+ * - **Algorithm:** walks the branch's later days in date order, one at a time: the next row is
+ *   read, and an open one taken `FOR UPDATE` and read again (a close in flight on it wins — then it
+ *   is closed and the walk stops). A carried opening that differs takes the count, with a `carried`
+ *   event; a recounted one keeps its own and the walk goes on past it; the first closed day ends
+ *   it, unlocked. Every day lock in the app is taken in date order and closed days are never taken
+ *   `FOR UPDATE` here, so the walk cannot deadlock with a payment, a reversal or an opening.
+ * - **Failure modes:** none of its own; waits while a later day's payment or close is in flight.
+ * - **Side effects:** updates `app.day_closes.opening_cash`; inserts `carried` events.
+ */
+export async function carryCountedCash(
+  database: PostgresDatabaseHandle,
+  carry: DayCloseCarry,
+): Promise<number> {
+  let after = carry.closeDate;
+  let changed = 0;
+  for (;;) {
+    const [next] = await database
+      .select({ id: day_closes.id, closeDate: day_closes.close_date, status: day_closes.status })
+      .from(day_closes)
+      .where(and(eq(day_closes.branch_id, carry.branchId), gt(day_closes.close_date, after)))
+      .orderBy(asc(day_closes.close_date))
+      .limit(1);
+    if (next === undefined || next.status !== DAY_CLOSE_STATUS.OPEN) return changed;
+    const [day] = await database
+      .select({
+        status: day_closes.status,
+        source: day_closes.opening_source,
+        opening: day_closes.opening_cash,
+      })
+      .from(day_closes)
+      .where(eq(day_closes.id, next.id))
+      .for('update');
+    if (day === undefined || day.status !== DAY_CLOSE_STATUS.OPEN) return changed;
+    after = next.closeDate;
+    const opening = toAmount(day.opening) ?? 0;
+    if (
+      day.source !== DAY_CLOSE_OPENING_SOURCE.CARRIED ||
+      paiseOf(opening) === paiseOf(carry.countedCash)
+    ) {
+      continue;
+    }
+    await database
+      .update(day_closes)
+      .set({
+        opening_cash: moneyColumn(carry.countedCash),
+        updated_at: databaseUpdatedAtTimestamp(day_closes.created_at),
+        updated_by_user_id: carry.userId,
+      } as never)
+      .where(eq(day_closes.id, next.id));
+    await insertDayCloseEvent(database, {
+      organizationId: carry.organizationId,
+      dayCloseId: next.id,
+      kind: DAY_CLOSE_EVENT_KIND.CARRIED,
+      text: `Opening ${rupees(carry.countedCash)}, carried from ${carry.closeDate} (was ${rupees(opening)})`,
+      openingCash: carry.countedCash,
+      membershipId: carry.membershipId,
+      userId: carry.userId,
+    });
+    changed += 1;
+  }
 }
 
 /**
@@ -162,7 +297,9 @@ export async function insertDayCloseEvent(
  * - **Algorithm:** sorts `close_date` (newest first) and `created_at`. A day's payments are its
  *   branch's live payments whose organization date of `paid_at` is the day (B6) — one grouped read
  *   per page. Closing reads the day close `FOR UPDATE`, so a payment write (which reads it
- *   `FOR SHARE`) and a close never interleave.
+ *   `FOR SHARE`) and a close never interleave; a close then carries its count forward
+ *   ({@link carryCountedCash}) and an opening first takes the day before it `FOR SHARE`
+ *   ({@link lockDayBefore}) — bug 77.
  */
 export class DayClosesRepository extends BaseRecordRepository {
   constructor() {
@@ -188,6 +325,16 @@ export class DayClosesRepository extends BaseRecordRepository {
   /** B25: the counted cash of a branch's last closed day before `date` — the carried opening. */
   async findLastCountedCash(options: { branchId: number; before: string }): Promise<number | null> {
     return selectLastCountedCash(getRequestDatabase(), options);
+  }
+
+  /** Bug 77: takes the branch's nearest day before `before` `FOR SHARE` ({@link lockDayBefore}). */
+  async lockDayBefore(options: { branchId: number; before: string }): Promise<void> {
+    await lockDayBefore(getRequestDatabase(), options);
+  }
+
+  /** Bug 77: carries a closed day's count to the later carried openings ({@link carryCountedCash}). */
+  async carryCountedCash(carry: DayCloseCarry): Promise<number> {
+    return carryCountedCash(getRequestDatabase(), carry);
   }
 
   /** The live money of each day close on a page (B25, B27). */
@@ -251,6 +398,10 @@ export class DayClosesRepository extends BaseRecordRepository {
         id: day_close_events.public_id,
         kind: day_close_events.kind,
         text: day_close_events.text,
+        counted_cash: day_close_events.counted_cash,
+        expected_cash: day_close_events.expected_cash,
+        difference_reason: day_close_events.difference_reason,
+        opening_cash: day_close_events.opening_cash,
         membership_id: memberships.public_id,
         occurred_at: day_close_events.occurred_at,
       })

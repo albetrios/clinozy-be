@@ -169,14 +169,17 @@ export const day_closes = appSchema
   .enableRLS();
 
 /**
- * Drizzle table for `app.day_close_events` — what happened to a day: opened, recounted, closed,
- * auto-closed, reopened (launch ROUTE #136, routes-final 8.E, B27).
+ * Drizzle table for `app.day_close_events` — what happened to a day: opened, recounted, carried,
+ * closed, auto-closed, reopened (launch ROUTE #136, routes-final 8.E, B27).
  *
  * @remarks
  * - **Notes:** append-only — no `updated_*` or soft-delete columns; goes with its day
  *   (`CASCADE`); who did it a K8 composite key `RESTRICT` (K2), none for the auto-close worker.
- *   Written by each step in its transaction and returned inside the day close. RLS on the
- *   organization GUC.
+ *   Written by each step in its transaction and returned inside the day close. Each keeps its own
+ *   figures (fix-day-close-and-bill-form, bug 81): a close its count, expected cash and reason —
+ *   a reopen clears them from the day, never from here — and an opening, recount or carry the
+ *   opening it set. RLS on the organization GUC, plus the auto-close sweep's read arm (the
+ *   maintenance role under `app.global_retention_cleanup`), as on `app.day_closes`.
  */
 export const day_close_events = appSchema
   .table(
@@ -192,6 +195,10 @@ export const day_close_events = appSchema
         .references((): AnyPgColumn => day_closes.id, { onDelete: 'cascade' }),
       kind: varchar('kind', { length: 11 }).notNull(),
       text: varchar('text', { length: 280 }),
+      counted_cash: numeric('counted_cash', { precision: 12, scale: 2 }),
+      expected_cash: numeric('expected_cash', { precision: 12, scale: 2 }),
+      difference_reason: varchar('difference_reason', { length: 280 }),
+      opening_cash: numeric('opening_cash', { precision: 12, scale: 2 }),
       membership_id: bigint('membership_id', { mode: 'number' }),
       occurred_at: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -227,7 +234,8 @@ export const day_close_events = appSchema
         using: sql`${table.organization_id} = (
             SELECT id FROM tenancy.organizations
             WHERE public_id = current_setting('app.current_organization_public_id', true)
-          )`,
+          )
+          OR ${maintenanceBypassArm('app.global_retention_cleanup')}`,
         withCheck: sql`${table.organization_id} = (
             SELECT id FROM tenancy.organizations
             WHERE public_id = current_setting('app.current_organization_public_id', true)

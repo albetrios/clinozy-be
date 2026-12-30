@@ -1,0 +1,609 @@
+import { readFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { createTestApp } from '@/tests/helpers/test-app.js';
+import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { jsonQuery } from '@/tests/helpers/json-query.helper.js';
+import {
+  operatorQuery,
+  waitForLockWait,
+  withOperatorTransaction,
+} from '@/tests/helpers/operator-database.js';
+import {
+  runGlobalRetentionWorkerJob,
+  runOrganizationScopedWorkerJob,
+} from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { findOrganizationsWithDaysToClose } from '@/domains/app/sub-domains/billing/day-closes/day-close-auto-close.repository.js';
+import { runDayCloseAutoCloseJob } from '@/domains/app/sub-domains/billing/day-closes/workers/day-close-auto-close.processor.js';
+import {
+  type AppFixture,
+  createAppFixture,
+} from '@/domains/app/__tests__/factories/app-fixture.factory.js';
+import {
+  type AppFlowResponse,
+  AppFlow,
+  calendarDay,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
+
+/**
+ * Day close — what a close keeps, the carried opening and the reopen window (iteration
+ * fix-day-close-and-bill-form-2026-12-30-xgbp, bugs 77, 80 and 81; routes-final § 1 rev 2):
+ *
+ * - 80: a close refused when the expected cash moved after the counter read it, and the races of a
+ *   payment, a second close and a double click with a close;
+ * - 81: reopen only today and yesterday, each close's figures kept on its event (older events filled
+ *   from their text, the previous release's filled from the day), and the auto-close leaving a day
+ *   reopened in the last 24 hours alone;
+ * - 77: a carried opening follows a close of an earlier day — through open days up to the next closed
+ *   one, by a person or by the auto-close — an opening waits for a close in flight, and a payment
+ *   moved between days cannot deadlock with the carry.
+ *
+ * Every situation of the plan's limit list has its own test; the races run two real writes at once
+ * on the server, and the lock tests hold the lock on an operator connection, so they fail without
+ * the lock they prove.
+ */
+describe('Day close — figures, the carried opening, the reopen window (bugs 77, 80, 81)', () => {
+  const S = String(Date.now());
+  const REASON = '.error.reason';
+  /** A day's opening as `opening:source`. */
+  const OPENING = '"\\(.data.opening_cash):\\(.data.opening_source)"';
+  /** A day's events as `kind:counted:expected:reason:opening`, joined by spaces. */
+  const EVENTS =
+    '[.data.events[] | "\\(.kind):\\(.counted_cash):\\(.expected_cash):\\(.difference_reason):\\(.opening_cash)"] | join(" ")';
+
+  let app: FastifyInstance;
+  let fixture: AppFixture;
+  let flow: AppFlow;
+  let branchCount = 0;
+
+  /** 10:00 on `date` in the fixture's time zone (India). */
+  const at = (date: string) => `${date}T10:00:00+05:30`;
+  /** The fixture organization's day `offset` days from today. */
+  const day = (offset: number) => calendarDay(fixture, offset);
+
+  /** A branch of this run, so each test's days are its own; its id. */
+  async function branch(name: string): Promise<string> {
+    branchCount += 1;
+    await flow.expect(200, `branch ${name}`, 'POST', '/app/branches', {
+      name: `${name} ${S}`,
+      address_line_one: '12 Ring Road',
+      area: name,
+      city: 'Surat',
+      postal_code: '395007',
+      phone: '+919876543210',
+      email: `${name.toLowerCase().replaceAll(' ', '-')}.${branchCount}.${S}@fixture.example`,
+    });
+    return flow.last('.data.id');
+  }
+
+  /** Opens `date` — carried, or recounted at `recount`; its id. */
+  async function openDay(branchId: string, date: string, recount?: number): Promise<string> {
+    await flow.expect(200, `open ${date}`, 'POST', '/app/day-closes', {
+      branch_id: branchId,
+      close_date: date,
+      ...(recount === undefined ? {} : { opening_source: 'recounted', opening_cash: recount }),
+    });
+    return flow.last('.data.id');
+  }
+
+  /** A `POST /app/payments` body: cash in (`money_back`) on `date`. */
+  function cashIn(branchId: string, date: string, amount: number): Record<string, unknown> {
+    return {
+      kind: 'money_back',
+      branch_id: branchId,
+      splits: [{ mode: 'cash', amount }],
+      paid_at: at(date),
+    };
+  }
+
+  /** Records cash in on `date`; its id. */
+  async function cash(branchId: string, date: string, amount: number): Promise<string> {
+    await flow.expect(
+      200,
+      `cash ${amount} on ${date}`,
+      'POST',
+      '/app/payments',
+      cashIn(branchId, date, amount),
+    );
+    return flow.last('.data.id');
+  }
+
+  /** Closes a day at `counted`. */
+  async function closeDay(id: string, counted: number, extra: Record<string, unknown> = {}) {
+    await flow.expect(200, `close at ${counted}`, 'POST', `/app/day-closes/${id}/close`, {
+      counted_cash: counted,
+      ...extra,
+    });
+  }
+
+  /** Reads a day; its opening as `opening:source`. */
+  async function opening(id: string): Promise<string> {
+    await flow.expect(200, 'the day', 'GET', `/app/day-closes/${id}`);
+    return flow.last(OPENING);
+  }
+
+  /** A day's internal id, for the operator's locks and rows. */
+  async function internalId(publicId: string): Promise<number> {
+    const [row] = await operatorQuery<Array<{ id: string }>>`
+      SELECT id FROM app.day_closes WHERE public_id = ${publicId}`;
+    return Number(row?.id);
+  }
+
+  /** Every day of a branch, oldest first, as `date:opening:source:status`. */
+  async function branchDays(branchId: string): Promise<string> {
+    await flow.expect(
+      200,
+      'the branch days',
+      'GET',
+      `/app/day-closes?branch_id=${branchId}&limit=100&order=asc`,
+    );
+    return flow.last(
+      '[.data[] | "\\(.close_date):\\(.opening_cash):\\(.opening_source):\\(.status)"] | join(" ")',
+    );
+  }
+
+  /** The sweep's organizations, then the fixture organization's auto-close job. */
+  async function runAutoClose(): Promise<{ swept: boolean; closedCount: number }> {
+    const organizationPublicId = fixture.organization.publicId;
+    const due = await runGlobalRetentionWorkerJob((databaseHandle) =>
+      findOrganizationsWithDaysToClose(databaseHandle),
+    );
+    const result = await runOrganizationScopedWorkerJob({
+      job: { organizationPublicId },
+      processor: (databaseHandle) =>
+        runDayCloseAutoCloseJob({ databaseHandle, organizationPublicId }),
+    });
+    return { swept: due.includes(organizationPublicId), closedCount: result.closedCount };
+  }
+
+  /** `status:reason` of an answer (`ok` for no reason). */
+  function outcome(response: AppFlowResponse): string {
+    return `${response.status}:${jsonQuery(response.body, '.error.reason // "ok"')}`;
+  }
+
+  beforeAll(async () => {
+    ({ app } = await createTestApp());
+    await cleanupDatabase();
+    fixture = await createAppFixture(app);
+    flow = new AppFlow(app, fixture);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('81: the auto-close leaves a day reopened in the last 24 hours alone — the sweep and the job', async () => {
+    flow.as('owner');
+    const grace = await branch('Grace');
+    const reopenedLately = await openDay(grace, day(-2), 100);
+    await operatorQuery`
+      INSERT INTO app.day_close_events (public_id, organization_id, day_close_id, kind, text, occurred_at)
+      VALUES (${generatePublicId('dayCloseEvent')}, ${fixture.organization.id},
+        ${await internalId(reopenedLately)}, 'reopened', 'An entry is wrong', now() - interval '1 hour')`;
+    const first = await runAutoClose();
+    expect.soft(first.swept, 'the sweep passes over a day reopened an hour ago').toBe(false);
+    expect.soft(first.closedCount, 'the job closes nothing').toBe(0);
+
+    const reopenedLongAgo = await openDay(grace, day(-3), 100);
+    await operatorQuery`
+      INSERT INTO app.day_close_events (public_id, organization_id, day_close_id, kind, text, occurred_at)
+      VALUES (${generatePublicId('dayCloseEvent')}, ${fixture.organization.id},
+        ${await internalId(reopenedLongAgo)}, 'reopened', 'An entry is wrong', now() - interval '25 hours')`;
+    const second = await runAutoClose();
+    expect.soft(second.swept, 'a day reopened 25 hours ago is due').toBe(true);
+    expect
+      .soft(await branchDays(grace), 'the older day closed, the reopened one left open')
+      .toBe(`${day(-3)}:100:recounted:closed ${day(-2)}:100:recounted:open`);
+  });
+
+  it('80: a close refused when the expected cash moved while the drawer was counted', async () => {
+    flow.as('owner');
+    const north = await branch('North');
+    const today = await openDay(north, day(0), 2000);
+    await flow.expect(200, 'the day as the counter reads it', 'GET', `/app/day-closes/${today}`);
+    const seen = Number(flow.last('.data.expected_cash'));
+    expect.soft(seen, 'the expected cash on screen').toBe(2000);
+    await cash(north, day(0), 500);
+    await flow.expect(
+      409,
+      'close on the screen of before',
+      'POST',
+      `/app/day-closes/${today}/close`,
+      {
+        counted_cash: 1980,
+        difference_reason: 'Short by 20',
+        expected_cash: seen,
+      },
+    );
+    flow.expectValue('refused: the cash moved', REASON, 'expected_cash_moved');
+    flow.expectValue(
+      'the detail names the expected cash now',
+      '.error.detail | contains("2,500.00")',
+      true,
+    );
+    await flow.expect(200, 'nothing written', 'GET', `/app/day-closes/${today}`);
+    flow.expectValue(
+      'still open, no close',
+      '[.data.status, (.data.events | map(.kind) | join("+"))] | join(",")',
+      'open,opened+recounted',
+    );
+    await closeDay(today, 2480, { difference_reason: 'Short by 20', expected_cash: 2500 });
+    flow.expectValue(
+      'closed on the expected cash it read again',
+      '"\\(.data.expected_cash):\\(.data.counted_cash):\\(.data.difference)"',
+      '2500:2480:-20',
+    );
+    flow.expectValue(
+      'the close keeps its figures',
+      '.data.events[-1] | "\\(.kind):\\(.counted_cash):\\(.expected_cash):\\(.difference_reason)"',
+      'closed:2480:2500:Short by 20',
+    );
+
+    const older = await branch('Older client');
+    const olderDay = await openDay(older, day(0), 700);
+    await closeDay(olderDay, 700);
+    flow.expectValue(
+      'a close without the expected cash closes as before',
+      '"\\(.data.status):\\(.data.expected_cash)"',
+      'closed:700',
+    );
+  });
+
+  it('80: cash recorded and the day closed at the same moment — one wins, never both', async () => {
+    flow.as('owner');
+    const east = await branch('East');
+    const today = await openDay(east, day(0), 1000);
+    const [payment, close] = await Promise.all([
+      flow.call('POST', '/app/payments', cashIn(east, day(0), 300)),
+      flow.call('POST', `/app/day-closes/${today}/close`, {
+        counted_cash: 1000,
+        expected_cash: 1000,
+      }),
+    ]);
+    const both = `${outcome(payment)} ${outcome(close)}`;
+    expect
+      .soft(['200:ok 409:expected_cash_moved', '409:day_closed 200:ok'], `one wins: ${both}`)
+      .toContain(both);
+    await flow.expect(200, 'the day after both', 'GET', `/app/day-closes/${today}`);
+    flow.expectValue(
+      'the day agrees with the winner',
+      '"\\(.data.status):\\(.data.expected_cash)"',
+      payment.status === 200 ? 'open:1300' : 'closed:1000',
+    );
+  });
+
+  it('80: two closes at once and a double click — one close', async () => {
+    flow.as('owner');
+    const south = await branch('South');
+    const today = await openDay(south, day(0), 400);
+    const [first, second] = await Promise.all([
+      flow.call('POST', `/app/day-closes/${today}/close`, {
+        counted_cash: 400,
+        expected_cash: 400,
+      }),
+      flow.call('POST', `/app/day-closes/${today}/close`, {
+        counted_cash: 400,
+        expected_cash: 400,
+      }),
+    ]);
+    expect
+      .soft([outcome(first), outcome(second)].sort(), 'one closes, the other is told')
+      .toEqual(['200:ok', '409:transition_not_allowed']);
+
+    const west = await branch('West');
+    const westDay = await openDay(west, day(0), 400);
+    const key = `double-click-${S}`;
+    const body = { counted_cash: 400, expected_cash: 400 };
+    const [click, again] = await Promise.all([
+      flow.call('POST', `/app/day-closes/${westDay}/close`, body, { idempotencyKey: key }),
+      flow.call('POST', `/app/day-closes/${westDay}/close`, body, { idempotencyKey: key }),
+    ]);
+    expect
+      .soft(
+        [click.status, again.status].every((status) => status === 200 || status === 409),
+        'a double click is answered once',
+      )
+      .toBe(true);
+    const replay = await flow.call('POST', `/app/day-closes/${westDay}/close`, body, {
+      idempotencyKey: key,
+    });
+    expect.soft(replay.status, 'a retry after the answer replays it').toBe(200);
+    await flow.expect(200, 'the day', 'GET', `/app/day-closes/${westDay}`);
+    flow.expectValue('one close event', '[.data.events[] | select(.kind == "closed")] | length', 1);
+  });
+
+  it('81: reopen only today and yesterday, by the roles that reopen; each close keeps its figures', async () => {
+    flow.as('owner');
+    const reopen = await branch('Reopen');
+    const old = await openDay(reopen, day(-2), 300);
+    await closeDay(old, 300);
+    await flow.expect(
+      422,
+      'reopen the day before yesterday',
+      'POST',
+      `/app/day-closes/${old}/reopen`,
+      {
+        reason: 'An entry is wrong',
+      },
+    );
+    flow.expectValue('too old to reopen', REASON, 'reopen_too_old');
+    await flow.expect(200, 'still closed', 'GET', `/app/day-closes/${old}`);
+    flow.expectValue('nothing changed', '"\\(.data.status):\\(.data.counted_cash)"', 'closed:300');
+
+    const yesterday = await openDay(reopen, day(-1), 1000);
+    await closeDay(yesterday, 900, { difference_reason: 'Taxi for Bharat', expected_cash: 1000 });
+    flow.as('front_desk');
+    await flow.expect(
+      403,
+      'the front desk does not reopen',
+      'POST',
+      `/app/day-closes/${yesterday}/reopen`,
+      {
+        reason: 'x',
+      },
+    );
+    flow.as('owner');
+    await flow.expect(200, 'reopen yesterday', 'POST', `/app/day-closes/${yesterday}/reopen`, {
+      reason: 'An entry is wrong',
+    });
+    await closeDay(yesterday, 1000, { expected_cash: 1000 });
+    flow.expectValue(
+      'both closes keep their count, expected cash and reason',
+      EVENTS,
+      'opened:null:null:null:1000 recounted:null:null:null:1000 closed:900:1000:Taxi for Bharat:null reopened:null:null:null:null closed:1000:1000:null:null',
+    );
+
+    const today = await openDay(reopen, day(0), 50);
+    await closeDay(today, 50);
+    await flow.expect(200, 'reopen today', 'POST', `/app/day-closes/${today}/reopen`, {
+      reason: 'Recount',
+    });
+  });
+
+  it('81: a reopen while the auto-close runs — both finish, no count lost', async () => {
+    flow.as('owner');
+    const race = await branch('Race');
+    const yesterday = await openDay(race, day(-1), 600);
+    await closeDay(yesterday, 550, { difference_reason: 'Change given', expected_cash: 600 });
+    const older = await openDay(race, day(-4), 200);
+    const [reopened] = await Promise.all([
+      flow.call('POST', `/app/day-closes/${yesterday}/reopen`, { reason: 'An entry is wrong' }),
+      runAutoClose(),
+    ]);
+    expect.soft(outcome(reopened), 'the reopen').toBe('200:ok');
+    await flow.expect(200, 'yesterday', 'GET', `/app/day-closes/${yesterday}`);
+    flow.expectValue('open again', '.data.status', 'open');
+    flow.expectValue(
+      'its close kept on the event',
+      '[.data.events[] | select(.kind == "closed") | "\\(.counted_cash):\\(.expected_cash):\\(.difference_reason)"] | join(" ")',
+      '550:600:Change given',
+    );
+    await flow.expect(200, 'the older day', 'GET', `/app/day-closes/${older}`);
+    flow.expectValue(
+      'the job closed the older day',
+      '"\\(.data.status):\\(.data.close_kind)"',
+      'closed:auto',
+    );
+  });
+
+  it('81: older events are filled from their text once; the previous release writes them with figures', async () => {
+    flow.as('owner');
+    const history = await branch('History');
+    const yesterday = await openDay(history, day(-1), 3000);
+    await closeDay(yesterday, 2900, { difference_reason: 'Taxi', expected_cash: 3000 });
+    const id = await internalId(yesterday);
+    const organization = fixture.organization.id;
+    // Events as the previous release wrote them: figures only in the text.
+    await operatorQuery`
+      INSERT INTO app.day_close_events (public_id, organization_id, day_close_id, kind, text, counted_cash)
+      VALUES
+        (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'closed', 'Counted ₹1,02,900.00, expected ₹1,03,000.00', 0),
+        (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'auto_closed', 'Auto-closed: counted ₹0.00, expected ₹-500.00', 0),
+        (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'auto_closed', 'Auto-closed: counted as expected ₹3,000.00', 0),
+        (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'recounted', 'Recounted ₹2,500.00 (carried ₹2,000.00)', 0)`;
+    await operatorQuery`
+      UPDATE app.day_close_events SET counted_cash = NULL
+      WHERE day_close_id = ${id} AND text IN (
+        'Counted ₹1,02,900.00, expected ₹1,03,000.00',
+        'Auto-closed: counted ₹0.00, expected ₹-500.00',
+        'Auto-closed: counted as expected ₹3,000.00',
+        'Recounted ₹2,500.00 (carried ₹2,000.00)')`;
+    const migration = readFileSync('migrations/20261230075717_day_close_event_figures.sql', 'utf8');
+    const fill = migration.slice(
+      migration.indexOf('UPDATE app.day_close_events AS event'),
+      migration.indexOf('AND event.opening_cash IS NULL;') +
+        'AND event.opening_cash IS NULL;'.length,
+    );
+    await operatorQuery.unsafe(fill);
+    await operatorQuery.unsafe(fill);
+    const filled = await operatorQuery<Array<{ line: string }>>`
+      SELECT concat_ws(':', kind, counted_cash, expected_cash, opening_cash) AS line
+      FROM app.day_close_events WHERE day_close_id = ${id} AND created_by_user_id IS NULL ORDER BY id`;
+    expect
+      .soft(
+        filled.map((row) => row.line),
+        'each figure from its own text, run twice',
+      )
+      .toEqual([
+        'closed:102900.00:103000.00',
+        'auto_closed:0.00:-500.00',
+        'auto_closed:3000.00:3000.00',
+        'recounted:2500.00',
+      ]);
+
+    // The previous release writes a close event with no figures, after its day.
+    await operatorQuery`
+      INSERT INTO app.day_close_events (public_id, organization_id, day_close_id, kind, text)
+      VALUES (${generatePublicId('dayCloseEvent')}, ${organization}, ${id}, 'closed', 'Counted ₹2,900.00, expected ₹3,000.00')`;
+    const [previous] = await operatorQuery<Array<{ line: string }>>`
+      SELECT concat_ws(':', counted_cash, expected_cash, difference_reason) AS line
+      FROM app.day_close_events WHERE day_close_id = ${id} ORDER BY id DESC LIMIT 1`;
+    expect
+      .soft(previous?.line, "the previous release's close takes its day's figures")
+      .toBe('2900.00:3000.00:Taxi');
+  });
+
+  it('77: a close carries its count to the later open days with a carried opening, up to the next closed day', async () => {
+    flow.as('owner');
+    const carry = await branch('Carry');
+    const first = await openDay(carry, day(-7), 1000);
+    await closeDay(first, 1000);
+    const carriedDay = await openDay(carry, day(-6));
+    const recountedDay = await openDay(carry, day(-5), 700);
+    const laterCarried = await openDay(carry, day(-4));
+    const closedLater = await openDay(carry, day(-3), 400);
+    await closeDay(closedLater, 400);
+    const afterClosed = await openDay(carry, day(-2));
+    expect.soft(await opening(laterCarried), 'carried from the first close').toBe('1000:carried');
+    expect.soft(await opening(afterClosed), 'carried from the later close').toBe('400:carried');
+
+    await closeDay(carriedDay, 1200, { difference_reason: 'Found 200', expected_cash: 1000 });
+    expect
+      .soft(await branchDays(carry), 'the count follows until the next closed day')
+      .toBe(
+        [
+          `${day(-7)}:1000:recounted:closed`,
+          `${day(-6)}:1000:carried:closed`,
+          `${day(-5)}:700:recounted:open`,
+          `${day(-4)}:1200:carried:open`,
+          `${day(-3)}:400:recounted:closed`,
+          `${day(-2)}:400:carried:open`,
+        ].join(' '),
+      );
+    await flow.expect(200, 'the carried day', 'GET', `/app/day-closes/${laterCarried}`);
+    flow.expectValue(
+      'its log says so, by who closed',
+      '.data.events | map("\\(.kind):\\(.opening_cash):\\(.membership_id != null)") | join(" ")',
+      'opened:1000:true carried:1200:true',
+    );
+    await flow.expect(200, 'the recounted day', 'GET', `/app/day-closes/${recountedDay}`);
+    flow.expectValue(
+      'a recount keeps its opening',
+      '.data.events | map(.kind) | join("+")',
+      'opened+recounted',
+    );
+  });
+
+  it('77: the bug — yesterday closed after today started takes today along (the person, then the auto-close)', async () => {
+    flow.as('owner');
+    const bug = await branch('Bug');
+    const before = await openDay(bug, day(-3), 2000);
+    await closeDay(before, 2000);
+    await cash(bug, day(-1), 3000);
+    const today = await openDay(bug, day(0));
+    expect.soft(await opening(today), 'today started from the close before').toBe('2000:carried');
+    const yesterday = await openDay(bug, day(-1));
+    await closeDay(yesterday, 5000, { expected_cash: 5000 });
+    expect
+      .soft(await opening(today), "today's opening follows yesterday's count")
+      .toBe('5000:carried');
+
+    const job = await branch('Job');
+    const start = await openDay(job, day(-5), 2000);
+    await closeDay(start, 2000);
+    await cash(job, day(-3), 3000);
+    const jobToday = await openDay(job, day(0));
+    expect
+      .soft(await opening(jobToday), 'today started from the close before')
+      .toBe('2000:carried');
+    await runAutoClose();
+    expect
+      .soft(await opening(jobToday), 'the auto-close of the unopened day carries too')
+      .toBe('5000:carried');
+    await flow.expect(200, 'today', 'GET', `/app/day-closes/${jobToday}`);
+    flow.expectValue(
+      'carried by the server',
+      '.data.events[-1] | "\\(.kind):\\(.opening_cash):\\(.membership_id)"',
+      'carried:5000:null',
+    );
+  });
+
+  it('77: an opening read while the day before closes waits for its count — held, and two real saves', async () => {
+    flow.as('owner');
+    const held = await branch('Held');
+    const before = await openDay(held, day(-3), 1000);
+    await closeDay(before, 1000);
+    const yesterday = await openDay(held, day(-1));
+    const yesterdayId = await internalId(yesterday);
+    const { opened } = await withOperatorTransaction(async (transaction) => {
+      await transaction`SELECT id FROM app.day_closes WHERE id = ${yesterdayId} FOR UPDATE`;
+      await transaction`
+        UPDATE app.day_closes SET status = 'closed', expected_cash = 1000, counted_cash = 1500,
+          difference_reason = 'Found 500', close_kind = 'manual', closed_at = now()
+        WHERE id = ${yesterdayId}`;
+      const pending = flow.call('POST', '/app/day-closes', { branch_id: held, close_date: day(0) });
+      await waitForLockWait({
+        tableName: 'day_closes',
+        failureMessage: 'the opening did not wait for the close in flight',
+      });
+      return { opened: pending };
+    });
+    const answer = await opened;
+    expect
+      .soft(jsonQuery(answer.body, OPENING), 'the opening is the count of the close it waited for')
+      .toBe('1500:carried');
+
+    const real = await branch('Real');
+    const realBefore = await openDay(real, day(-3), 800);
+    await closeDay(realBefore, 800);
+    const realYesterday = await openDay(real, day(-1));
+    const [close, open] = await Promise.all([
+      flow.call('POST', `/app/day-closes/${realYesterday}/close`, {
+        counted_cash: 900,
+        difference_reason: 'Found 100',
+      }),
+      flow.call('POST', '/app/day-closes', { branch_id: real, close_date: day(0) }),
+    ]);
+    expect.soft(`${outcome(close)} ${outcome(open)}`, 'both saves').toBe('200:ok 200:ok');
+    expect
+      .soft(
+        await opening(jsonQuery(open.body, '.data.id')),
+        "today's opening is yesterday's count, in either order",
+      )
+      .toBe('900:carried');
+  });
+
+  it('77: a payment moved to an earlier day locks the days in date order — no deadlock with a close', async () => {
+    flow.as('owner');
+    const order = await branch('Order');
+    const yesterday = await openDay(order, day(-1), 100);
+    const today = await openDay(order, day(0), 100);
+    const payment = await cash(order, day(0), 100);
+    const yesterdayId = await internalId(yesterday);
+    const todayId = await internalId(today);
+    const { moved, todayFree } = await withOperatorTransaction(async (transaction) => {
+      await transaction`SELECT id FROM app.day_closes WHERE id = ${yesterdayId} FOR UPDATE`;
+      const pending = flow.call('PATCH', `/app/payments/${payment}`, { paid_at: at(day(-1)) });
+      await waitForLockWait({
+        tableName: 'day_closes',
+        failureMessage: 'the payment edit did not wait for the earlier day',
+      });
+      let free = true;
+      try {
+        await operatorQuery`SELECT id FROM app.day_closes WHERE id = ${todayId} FOR UPDATE NOWAIT`;
+      } catch {
+        free = false;
+      }
+      return { moved: pending, todayFree: free };
+    });
+    expect.soft(todayFree, 'while it waits for the earlier day it holds no later one').toBe(true);
+    expect.soft(outcome(await moved), 'the payment moved').toBe('200:ok');
+
+    const real = await branch('Order real');
+    const realYesterday = await openDay(real, day(-1), 100);
+    await openDay(real, day(0));
+    const realPayment = await cash(real, day(0), 100);
+    const [close, move] = await Promise.all([
+      flow.call('POST', `/app/day-closes/${realYesterday}/close`, { counted_cash: 100 }),
+      flow.call('PATCH', `/app/payments/${realPayment}`, { paid_at: at(day(-1)) }),
+    ]);
+    const both = `${outcome(close)} ${outcome(move)}`;
+    expect
+      .soft(
+        ['200:ok 409:day_closed', '200:ok 200:ok', '400:validation_error 200:ok'],
+        `no deadlock: ${both}`,
+      )
+      .toContain(both);
+  });
+});

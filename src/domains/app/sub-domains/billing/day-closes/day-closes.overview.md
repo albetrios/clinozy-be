@@ -15,9 +15,9 @@ Closing locks the day's money (B6); the auto-close worker (WC-39) closes the day
 | File | Role |
 | --- | --- |
 | `day-closes.schema.ts` | the two tables: one row per branch and day, closed exactly when the close's fields are set, the generated difference, RLS (with the sweep's read arm) |
-| `day-closes.constants.ts` | statuses, opening sources, close kinds, event kinds, the backdate limit |
-| `day-closes.rules.ts` | the carried opening, the expected cash at close, the reason check, reopen, the events, a page's live figures |
-| `day-closes.repository.ts` | the shared reads and writes, the day's live money, the close's `FOR UPDATE` |
+| `day-closes.constants.ts` | statuses, opening sources, close kinds, event kinds, the backdate limit, the reopen window |
+| `day-closes.rules.ts` | the carried opening, the expected cash at close (and its check against the page's), the reason check, reopen (today and yesterday), the events with their figures, a page's live figures |
+| `day-closes.repository.ts` | the shared reads and writes, the day's live money, the close's `FOR UPDATE`, the opening's lock on the day before, the carry of a close's count |
 | `day-close-auto-close.repository.ts` | the auto-close worker's reads and writes on its pinned handle |
 | `day-closes.{dto,validator,serializer,types}.ts` | request shapes, the response with figures and events |
 | `day-closes.service.ts` / `.controller.ts` / `.routes.ts` | routes 28–32 |
@@ -31,15 +31,29 @@ Closing locks the day's money (B6); the auto-close worker (WC-39) closes the day
 | `POST /app/day-closes` | `payment:update` |
 | `GET /app/day-closes/{day_close_id}` | `payment:read` |
 | `POST /app/day-closes/{day_close_id}/close` | `payment:update` — whoever counts the drawer: Front desk, Counsellor, Accountant, Owner, Admin (launch D83 (2), the deliberate rule) |
-| `POST /app/day-closes/{day_close_id}/reopen` | `payment:delete` — Owner, Admin, Accountant (launch D83 (2)) |
+| `POST /app/day-closes/{day_close_id}/reopen` | `payment:delete` — Owner, Admin, Accountant (launch D83 (2)); today and yesterday only (bug 81) |
 
 ## Key invariants
 
 - **Expected cash (B25):** the opening plus the cash received less the cash paid in the day's live
-  payments; a count that differs needs a reason.
-- **Never changed or deleted:** opened, closed, reopened — each step an event (B27). An event's
-  `text` is an English log line with that moment's figures (a reopen's: the reason as typed); a
-  client renders by `kind` and the day's figures (D81 PAY-M4).
+  payments; a count that differs needs a reason. A close that sends the expected cash its page
+  showed is refused (409 `expected_cash_moved`, nothing written) when the day's is now another —
+  cash was recorded while the drawer was counted (bug 80).
+- **Never changed or deleted:** opened, recounted, carried, closed, auto-closed, reopened — each step
+  an event (B27) that keeps its own figures: a close's count, expected cash and reason, an
+  opening's cash (bug 81). `text` is an English log line (a reopen's: the reason as typed); a
+  client renders by `kind` and the event's figures, and shows a kind it does not know as a plain
+  line.
+- **The carried opening follows (bug 77, DC13):** a close carries its count to the later open days
+  of its branch whose opening was carried, up to the next closed day — recounted days keep their
+  own and the carry goes on past them — each with a `carried` event; the auto-close carries too.
+  An opening first takes the day before it `FOR SHARE`, so a close in flight finishes first.
+  Every day lock is taken in date order (a payment moved to another day included), and the carry
+  never takes a closed day `FOR UPDATE`, so none of these can deadlock.
+- **Reopen (bug 81, D77):** only today and yesterday (422 `reopen_too_old` before); the count is
+  cleared, the close's figures stay on its event.
 - **Auto close (B26):** a day still open at the end of the day after it closes with the count
   taken as expected (`close_kind = auto`); money on a day nobody opened opens it first. An
-  expected cash below zero is counted as nothing, with a difference reason.
+  expected cash below zero is counted as nothing, with a difference reason. A day reopened in the
+  last 24 hours is left alone (bug 81) — the sweep reads the events through the maintenance read
+  arm of `app.day_close_events`.

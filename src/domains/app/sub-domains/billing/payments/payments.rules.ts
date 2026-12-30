@@ -586,19 +586,15 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
     },
     prepareUpdate: async (values, existing, context) => {
       await assertMoneyBranch({ branchId: existing.branch_id as number, context });
-      await assertPaymentDayOpen({
-        context,
-        branchId: existing.branch_id as number,
-        paidAt: existing.paid_at as Date,
-      });
-      await assertNotReversed({ repository, payment: existing });
-      if (values.paid_at instanceof Date) {
-        await assertPaymentDayOpen({
-          context,
-          branchId: existing.branch_id as number,
-          paidAt: values.paid_at,
-        });
+      // Its day and, when it moves, its new day — taken in date order, like every day lock, so a
+      // move cannot deadlock with a close carrying its count forward (bug 77, DC13).
+      const days = [existing.paid_at as Date];
+      if (values.paid_at instanceof Date) days.push(values.paid_at);
+      days.sort((first, second) => first.getTime() - second.getTime());
+      for (const paidAt of days) {
+        await assertPaymentDayOpen({ context, branchId: existing.branch_id as number, paidAt });
       }
+      await assertNotReversed({ repository, payment: existing });
       applySplits({ values, existing });
       assertLinksKept({ values, existing });
       await assertKindFields({ ...existing, ...values });

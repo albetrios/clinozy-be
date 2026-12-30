@@ -402,13 +402,17 @@ Note app.contacts {
 }
 
 Table app.day_close_events {
+  counted_cash numeric(12, 2)
   created_at timestamptz [not null]
   created_by_user_id bigint
   day_close_id bigint [not null]
+  difference_reason varchar(280)
+  expected_cash numeric(12, 2)
   id bigint [pk, increment, not null]
   kind varchar(11) [not null]
   membership_id bigint
   occurred_at timestamptz [not null]
+  opening_cash numeric(12, 2)
   organization_id bigint [not null]
   public_id varchar(28) [not null]
   text varchar(280)
