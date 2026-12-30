@@ -9,7 +9,7 @@ Each card's steps were run on the running app before any change. Ten bugs were s
 
 | # | Planned | Actually built | Difference | Why | Decision | Commit | Reviewed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bugs 51 and 60: a count checked against the figure seen; a deleted item named (RC-1 – RC-3) | A count is checked against the item's `quantity_version`, which the database counts up with every movement; refused with `stock_changed`, naming the items; a deleted item named; an item and its count saved in one change | a counter in place of the figure, one column and a trigger; a bill's lines received in item order; a count alone leaves `updated_at` | the reviews: a use and a receipt that cancel out; the previous release during a deploy; a rare deadlock | [SN4 – SN7, SN9, SN13, SN14, SN17](plans/decisions.md) | `a2d3ab5`, `f109e5f`, `b8ce6a9` | 2026-12-30 · review agents · standing answer |
+| 1 | Bugs 51 and 60: a count checked against the figure seen; a deleted item named (RC-1 – RC-3) | A count is checked against the item's `quantity_version`, which the database counts up with every movement; refused with `stock_changed`, naming the items; a deleted item named; an item and its count saved in one change | a counter in place of the figure, one column and a trigger; a bill's lines received in item order; a count alone leaves `updated_at` | the reviews: a use and a receipt that cancel out; the previous release during a deploy; a rare deadlock | [SN4 – SN7, SN9, SN13, SN14, SN17](plans/decisions.md) | `a2d3ab5`, `f109e5f`, `b8ce6a9`, `7aff6d2` | 2026-12-30 · review agents · standing answer |
 | 2 | Bug 54: a purchase's names (RC-4) | `stock_vendor_name` and `items[].stock_item_name` on every purchase answer and the export, read from the deleted rows too | — | — | [SN8](plans/decisions.md) | `a2d3ab5` | 2026-12-30 · review agents · standing answer |
 | 3 | Bugs 56, 58 and 61: searches as typed (RC-5 – RC-7) | One reading of a typed search (`typed-search.util.ts`) for contacts, leads, patients, appointments, suppliers and MRs | also invoices, payments, pending credits and medicine sales; pasted direction marks and dashes; record numbers in any digits | the same fault elsewhere; the reviews | [SN15, SN16, SN18](plans/decisions.md) | `d8469d9`, `f109e5f`, `b8ce6a9` | 2026-12-30 · review agents · standing answer |
 | 4 | The cards' steps on the running app; reviews and gates | All eleven replayed, and the limits that need two people | — | — | — | — | 2026-12-30 · review agents · standing answer |
@@ -50,3 +50,9 @@ Website: two majors in the count's refusal (a second press, then a chip, counted
 | Item | Design says | Built as | Since iteration | Decision |
 | --- | --- | --- | --- | --- |
 | — | — | — | — | — |
+
+## Gates
+
+On `7aff6d2`, 2026-12-30: `pnpm ci:local --selected` green (13,031 tests passed, 1 skipped), `pnpm test:rls-role:changed` green
+(920 passed), SonarQube one minor finding, fixed after. Then `main` (#299) was merged in, so no green stamp covers the closing tree in
+`plans/test-report.md`; the push and the pull request's checks test that tree.
