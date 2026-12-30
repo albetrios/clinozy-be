@@ -51,7 +51,10 @@ Closing locks the day's money (B6); the auto-close worker (WC-39) closes the day
   Every day lock is taken in date order — a payment moved to another day, and a reversal dated
   before its payment's day, take the earlier day first — so none of these can deadlock. A
   `carried` event is timed when it is written (`clock_timestamp()`), never before the opening its
-  close waited for.
+  close waited for. The days the previous release left open with an older close's count were
+  carried once at deploy (`migrations/20261230092209_repair_stale_carried_openings.sql`, DC19): an
+  open, carried day whose last earlier close came after its opening was last set takes that count,
+  with a `carried` event by no one; closed days and recounts stay.
 - **Reopen (bug 81, D77):** only today and yesterday (422 `reopen_too_old` before); the count is
   cleared, the close's figures stay on its event. A carried opening follows the day before again
   (bug 77): a close the carry could not reach while this day was closed is taken, with a `carried`

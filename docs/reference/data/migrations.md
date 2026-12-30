@@ -215,6 +215,19 @@ while it already holds `auth.users`, up to three attempts. Deploy these two file
 transaction open (`SELECT pid, now() - xact_start, state, query FROM pg_stat_activity WHERE xact_start <
 now() - interval '5 seconds'`), and expect sign-in to pause for a few seconds at worst.
 
+### Long-held locks in the day-close and bill-form release
+
+`20261230081818_invoices_gst_number.sql` (bug 76) fills every bill's `gst_number` from its branch in
+one `UPDATE`, between `NO FORCE` and `FORCE` row-level security on `app.branches` and `app.invoices`:
+ACCESS EXCLUSIVE on both from the first statement until commit, so every read of a branch or a bill
+(scope checks, `/app/branches/my`, every invoice read) waits for the whole file. Measured locally
+(Postgres 17.10), on a synthetic copy of `app.invoices` with its 12 indexes (partial ones as full) and
+300,000 bills whose branch has a GSTIN: 7.5 s — about 2.5 s per 100,000 bills (not measured on
+production data). `20261230092209_repair_stale_carried_openings.sql` takes the same locks on
+`app.day_closes` and `app.day_close_events` but reads only the open days. Deploy off-peak, with no
+long transaction open (the query above): each file waits up to the 5 s `lock_timeout` for its locks,
+up to three attempts.
+
 ### Expand / contract (keep deploys backward-compatible)
 
 Production runs `pnpm db:migrate` **before** the new application version is rolled out, while the old version still serves traffic. Schema changes must therefore stay compatible with the **currently running** code:
