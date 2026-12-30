@@ -19,6 +19,7 @@ import { runDayCloseAutoCloseJob } from '@/domains/app/sub-domains/billing/day-c
 import { DAY_CLOSE_AUTO_CLOSE_BELOW_ZERO_REASON } from '@/domains/app/sub-domains/billing/day-closes/workers/day-close-auto-close.constants.js';
 import {
   type AppFixture,
+  type AppFixtureRole,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import {
@@ -312,6 +313,31 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
     expect.soft(replay.status, 'a retry after the answer replays it').toBe(200);
     await flow.expect(200, 'the day', 'GET', `/app/day-closes/${westDay}`);
     flow.expectValue('one close event', '[.data.events[] | select(.kind == "closed")] | length', 1);
+  });
+
+  it('77: two people start the same past day at once — one day; the other is told', async () => {
+    for (const [first, second] of [
+      ['owner', 'admin'],
+      ['owner', 'owner'],
+    ] as Array<[AppFixtureRole, AppFixtureRole]>) {
+      flow.as('owner');
+      const north = await branch(`North ${first} ${second}`);
+      const body = { branch_id: north, close_date: day(-1) };
+      const answers = await Promise.all([
+        new AppFlow(app, fixture).as(first).call('POST', '/app/day-closes', body),
+        new AppFlow(app, fixture).as(second).call('POST', '/app/day-closes', body),
+      ]);
+      expect
+        .soft(answers.map(outcome).sort(), `${first} and ${second}: one starts it, one is told`)
+        .toEqual(['200:ok', '409:record_already_exists']);
+      await flow.expect(
+        200,
+        'the day',
+        'GET',
+        `/app/day-closes?branch_id=${north}&close_date_from=${day(-1)}&close_date_to=${day(-1)}`,
+      );
+      flow.expectValue(`${first} and ${second}: one day`, '.data | length', 1);
+    }
   });
 
   it('81: reopen only today and yesterday, by the roles that reopen; each close keeps its figures', async () => {
