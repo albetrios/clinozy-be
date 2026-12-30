@@ -90,6 +90,9 @@ describe('App — printed doses, dates and days', () => {
       await flow.expect(200, 'an old tab', 'PATCH', draft, { items });
       flow.expectValue('its days stay', '.data.items[0].days', 30);
       flow.expectValue('its note changed', '.data.items[0].remarks', 'With milk');
+      const tablets = line({ remarks: '2 tablets after food' });
+      await flow.expect(200, 'a note with a number', 'PATCH', draft, { items: tablets.items });
+      flow.expectValue('is no count of days', '.data.items[0].days', 30);
       // That tab's own way to write days replaces them, and a tab with the field can clear them.
       await flow.expect(200, 'an old tab’s days', 'PATCH', draft, line({ remarks: '10 days' }));
       flow.expectValue('no second count', '.data.items[0].days', 'null');

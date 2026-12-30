@@ -56,14 +56,18 @@ export async function assertLineMedicinesLive(options: {
   });
 }
 
-/** A note that starts with a count, as a website without the `days` field writes the days. */
-const NOTE_WITH_DAYS = /^\s*(?:\d|يوم)/u;
+/**
+ * A note that starts with a count of days — "10 days", "10 Tage", "10日" — as a website without the
+ * `days` field writes them. "2 tablets after food" is a note, not a count.
+ */
+const NOTE_WITH_DAYS =
+  /^\s*(?:\d{1,3}\s*(?:(?:d|days?|d[ií]as?|jours?|tag(?:en?)?|giorn[io]|दिन|أيام|يوم(?:[اً]+)?)(?![\p{L}\p{M}])|[日天일])|يوم)/iu;
 
 /**
  * A changed prescription's lines with the days a website tab from before the field could not see:
  * such a tab sends every line without `days`, and would erase them. A line that does not name the
  * key keeps the days of the saved line of the same medicine — unless its note now starts with a
- * count, which is that tab's own way to write them. `days: null` clears them.
+ * count of days, which is that tab's own way to write them. `days: null` clears them.
  */
 export function keepUnnamedDays(options: { items: unknown; kept: unknown }): unknown {
   if (!(Array.isArray(options.items) && Array.isArray(options.kept))) return options.items;
