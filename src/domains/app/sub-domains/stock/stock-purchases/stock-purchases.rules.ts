@@ -187,13 +187,20 @@ interface PurchaseReceipt {
   quantity: string;
 }
 
+/**
+ * Items are moved in id order, as a count locks them, so writes of the same items at the same moment
+ * wait for each other instead of locking each other out.
+ */
+const inItemOrder = <T>(rows: readonly T[], itemId: (row: T) => number): T[] =>
+  [...rows].sort((a, b) => itemId(a) - itemId(b));
+
 /** S10: receives each line — a `received` movement. */
 async function receiveLines(options: {
   purchase: BaseRecordRow;
   lines: readonly PurchaseReceipt[];
   context: BaseRecordWriteContext;
 }): Promise<void> {
-  for (const line of options.lines) {
+  for (const line of inItemOrder(options.lines, ({ stockItemId }) => stockItemId)) {
     await writeStockMovement({
       context: options.context,
       stockItemId: line.stockItemId,
@@ -237,17 +244,17 @@ async function writePurchase(options: {
   const pending = pendingPurchases.get(context);
   pendingPurchases.delete(context);
   if (!pending) return;
-  await options.repository.insertItems(
-    pending.lines.map((line, index) => ({
-      stock_purchase_id: row.id,
-      line_number: index + 1,
-      stock_item_id: line.stockItemId,
-      organization_id: context.organizationId,
-      quantity: quantityText(line.quantityMilli),
-      rate: (line.ratePaise / 100).toFixed(2),
-      amount: (line.amountPaise / 100).toFixed(2),
-    })),
-  );
+  const rows = pending.lines.map((line, index) => ({
+    stock_purchase_id: row.id,
+    line_number: index + 1,
+    stock_item_id: line.stockItemId,
+    organization_id: context.organizationId,
+    quantity: quantityText(line.quantityMilli),
+    rate: (line.ratePaise / 100).toFixed(2),
+    amount: (line.amountPaise / 100).toFixed(2),
+  }));
+  // A line's reference holds its item too, so the lines go in by item as well
+  await options.repository.insertItems(inItemOrder(rows, ({ stock_item_id }) => stock_item_id));
   await receiveLines({
     purchase: row,
     lines: pending.lines.map((line) => ({
@@ -279,7 +286,7 @@ async function revertReceived({
   context: BaseRecordWriteContext;
 }): Promise<void> {
   const received = await movementsRepository.findUnrevertedOfPurchase(existing.id);
-  for (const movement of received) {
+  for (const movement of inItemOrder(received, ({ stock_item_id }) => stock_item_id)) {
     await writeStockMovement({
       context,
       stockItemId: movement.stock_item_id,

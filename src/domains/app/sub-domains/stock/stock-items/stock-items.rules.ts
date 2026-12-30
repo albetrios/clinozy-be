@@ -66,11 +66,11 @@ export function createStockItemsRules(): BaseRecordRules {
     },
     prepareUpdate: (values, existing, context) => {
       const counted = values.counted_quantity as number | undefined;
-      const expected = values.expected_quantity as number | undefined;
+      const expected = values.expected_quantity_version as number | undefined;
       delete values.counted_quantity;
-      delete values.expected_quantity;
+      delete values.expected_quantity_version;
       if (counted === undefined) return;
-      assertBalancesAsSeen([{ name: existing.name, quantity: existing.quantity, expected }]);
+      assertBalancesAsSeen([{ name: existing.name, version: existing.quantity_version, expected }]);
       const countedMilli = quantityMilli(counted);
       // Nothing (0) clears any rest at all, however small
       const differs =

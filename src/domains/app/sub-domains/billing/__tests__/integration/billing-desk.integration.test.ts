@@ -75,6 +75,14 @@ describe('Billing — the desk (D81, ROUTE #159)', () => {
     return flow.last('.data.id');
   }
 
+  /** A stock vendor of this run; its id. */
+  async function stockVendor(): Promise<string> {
+    await flow.expect(200, 'a vendor of the numbered item', 'POST', '/app/stock-vendors', {
+      name: `Numbered vendor ${S}`,
+    });
+    return flow.last('.data.id');
+  }
+
   /** A bill body of offering lines. */
   function bill(
     branch: string,
@@ -489,7 +497,9 @@ describe('Billing — the desk (D81, ROUTE #159)', () => {
     flow.as('owner');
     const number = `${digits}31`;
     const spaced = `${number.slice(0, 5)} ${number.slice(5)}`;
-    const inHindi = spaced.replace(/\d/g, (digit) => String.fromCharCode(0x0966 + Number(digit)));
+    const toHindi = (value: string) =>
+      value.replace(/\d/g, (digit) => String.fromCharCode(0x0966 + Number(digit)));
+    const inHindi = toHindi(spaced);
     await flow.expect(200, "Kavya's handle", 'PATCH', `/app/contacts/${kavya}`, {
       instagram_handles: ['kavya.12.05'],
     });
@@ -502,6 +512,8 @@ describe('Billing — the desk (D81, ROUTE #159)', () => {
         `+91${number}`,
         `0${spaced}`,
         inHindi,
+        `\u202a+91 ${spaced}\u202c`,
+        spaced.replace(' ', '\u2011'),
         'kavya.12.05',
         '@kavya.12.05',
       ]) {
@@ -526,6 +538,8 @@ describe('Billing — the desk (D81, ROUTE #159)', () => {
       '98.5',
       `PAY-${expenseNumber}`,
       expenseNumber,
+      toHindi(`PAY-${expenseNumber}`),
+      toHindi(expenseNumber),
     ]) {
       await flow.expect(200, `q ${q}`, 'GET', `/app/payments?q=${encodeURIComponent(q)}`);
       flow.expectValue(
@@ -537,13 +551,33 @@ describe('Billing — the desk (D81, ROUTE #159)', () => {
     await flow.expect(200, 'a bill', 'GET', `/app/invoices/${invoicePaid}`);
     const billNumber = flow.last('.data.invoice_number');
     const billSequence = flow.last('.data.invoice_sequence');
-    for (const q of [billNumber, billNumber.slice(0, 7), `#${billSequence}`, billSequence]) {
+    for (const q of [
+      billNumber,
+      billNumber.slice(0, 7),
+      `#${billSequence}`,
+      billSequence,
+      toHindi(`#${billSequence}`),
+      toHindi(billSequence),
+    ]) {
       await flow.expect(200, `q ${q}`, 'GET', `/app/invoices?q=${encodeURIComponent(q)}&limit=100`);
       flow.expectValue(
         `invoices q=${q}: the bill`,
         `[.data[].id] | index("${invoicePaid}") != null`,
         true,
       );
+    }
+
+    await flow.expect(200, 'a purchase with a new item', 'POST', '/app/stock-purchases', {
+      bill_number: `NB-${S.slice(-6)}`,
+      items: [{ new_item: { name: `Numbered gauze ${S}` }, quantity: 1, rate: 5 }],
+      stock_vendor_id: await stockVendor(),
+    });
+    await flow.expect(200, 'the item', 'GET', `/app/stock-items?q=Numbered%20gauze%20${S}`);
+    const item = flow.last('.data[0].id');
+    const itemNumber = flow.last('.data[0].stock_item_number');
+    for (const q of [`#${itemNumber}`, toHindi(`#${itemNumber}`), toHindi(itemNumber)]) {
+      await flow.expect(200, `q ${q}`, 'GET', `/app/stock-items?q=${encodeURIComponent(q)}`);
+      flow.expectValue(`stock items q=${q}`, `[.data[].id] | index("${item}") != null`, true);
     }
   });
 

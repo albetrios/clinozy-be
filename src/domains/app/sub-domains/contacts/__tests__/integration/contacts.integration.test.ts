@@ -903,6 +903,23 @@ describe('Contacts — integration (routes-final §4.A–4.B)', () => {
     );
     flow.expectValue('# 0n: Pia', NAMES, 'Pia');
 
+    const inHindi = (value: string) =>
+      value.replace(/\d/g, (digit) => String.fromCharCode(0x0966 + Number(digit)));
+    const piaIds = '[.data[] | (.contact.id // .contact_id // .id)] | join(",")';
+    for (const [path, id] of [
+      [`/app/contacts?q=${encodeURIComponent(inHindi(`PT-${piaPatientNumber}`))}`, pia],
+      [`/app/contacts?q=${encodeURIComponent(inHindi(`PT\u2011${piaPatientNumber}`))}`, pia],
+      [`/app/contacts?q=${encodeURIComponent(inHindi(`#${leoLeadNumber}`))}&ids=${leo}`, leo],
+      [`/app/contacts?q=${encodeURIComponent(inHindi(`C-${leoContactNumber}`))}`, leo],
+      [`/app/patients?q=${encodeURIComponent(inHindi(`#${piaPatientNumber}`))}`, pia],
+      [`/app/patients?q=${encodeURIComponent(inHindi(`PT-${piaPatientNumber}`))}`, pia],
+      [`/app/leads?q=${encodeURIComponent(inHindi(`#${leoLeadNumber}`))}`, leo],
+      [`/app/leads?q=${encodeURIComponent(inHindi(`C-${leoContactNumber}`))}`, leo],
+    ] as const) {
+      await flow.expect(200, `Hindi digits ${path}`, 'GET', path);
+      flow.expectValue(`${decodeURIComponent(path)}: the person`, piaIds, id);
+    }
+
     await flow.expect(200, 'PT-n', 'GET', `/app/contacts?q=PT-${piaPatientNumber}`);
     flow.expectValue('PT-n: exactly the patient', NAMES, 'Pia');
     await flow.expect(200, 'pt n, lower case', 'GET', `/app/contacts?q=pt${piaPatientNumber}`);
@@ -1003,6 +1020,12 @@ describe('Contacts — integration (routes-final §4.A–4.B)', () => {
       inScript(`+91 ${spaced}`, 0x06f0),
       inScript(`0${spaced}`, 0x0966),
       `${inScript(number.slice(0, 5), 0x0966)} ${number.slice(5)} kavita`,
+      `\u202a+91 ${spaced}\u202c`,
+      `\u200e${number}`,
+      `\u2066${spaced} kavita\u2069`,
+      spaced.replace(' ', '\u2011'),
+      `+91\u2013${spaced.replace(' ', '\u2212')} kavita`,
+      '\u202a@kavya.12.05\u202c',
     ];
     for (const { path, ids } of lists) {
       for (const q of found) {
@@ -1029,6 +1052,17 @@ describe('Contacts — integration (routes-final §4.A–4.B)', () => {
     for (const q of ['١٢٣', 'ward ١٢٣', '४५६७', 'कक्ष ४५६७']) {
       await flow.expect(200, `q ${q}`, 'GET', `/app/contacts?q=${encodeURIComponent(q)}`);
       flow.expectValue(`q=${q}: found`, `[.data[].id] | index("${ward}") != null`, true);
+    }
+    const number = `${digits}21`;
+    for (const q of [
+      `ward ١٢٣ ${number}`,
+      `ward ١٢٣ ${number.slice(0, 5)}`,
+      `${number.slice(0, 5)} ٢٣ ward`,
+      `४५६७ ١٢٣ ${number.slice(0, 5)} ${number.slice(5)}`,
+      `ward ١٢٣ +91 ${number}`,
+    ]) {
+      await flow.expect(200, `q ${q}`, 'GET', `/app/contacts?q=${encodeURIComponent(q)}`);
+      flow.expectValue(`q=${q}: exactly that one`, '[.data[].id] | join(",")', ward);
     }
   });
 });

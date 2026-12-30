@@ -2936,6 +2936,10 @@ export const stockItemsRecordSchema = {
     size_per_unit: { type: 'number', nullable: true, description: '1 tube = 30 g' },
     measure_unit: { type: 'string', enum: ['ml', 'g', 'pcs', 'units'], nullable: true },
     quantity: { type: 'number', description: 'The balance — moved only by movements (S5)' },
+    quantity_version: {
+      type: 'integer',
+      description: 'Goes up with every movement — a count sends back the one it was typed against',
+    },
     min_quantity: { type: 'number' },
     max_quantity: { type: 'number' },
     usage_per_week: { type: 'number' },
@@ -2958,6 +2962,7 @@ export const stockItemsRecordExample = {
   size_per_unit: 30,
   measure_unit: 'ml',
   quantity: 3.5,
+  quantity_version: 12,
   min_quantity: 2,
   max_quantity: 6,
   usage_per_week: 1.5,

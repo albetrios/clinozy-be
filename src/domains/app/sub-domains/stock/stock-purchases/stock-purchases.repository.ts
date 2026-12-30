@@ -5,6 +5,7 @@ import { payments } from '@/domains/app/sub-domains/billing/payments/payments.sc
 import { stock_items } from '@/domains/app/sub-domains/stock/stock-items/stock-items.schema.js';
 import { stock_vendors } from '@/domains/app/sub-domains/stock/stock-vendors/stock-vendors.schema.js';
 import { buildContainsLikePattern } from '@/shared/utils/http/list-query.util.js';
+import { foldTypedNumber } from '@/shared/utils/text/typed-search.util.js';
 import { stock_purchase_items, stock_purchases } from './stock-purchases.schema.js';
 
 /** One line of a purchase as a purchase reads it — the item's public id and name joined in (S10). */
@@ -23,7 +24,7 @@ function searchCondition(value: unknown): SQL {
   const q = String(value);
   const pattern = buildContainsLikePattern(q);
   const vendorNamed = sql`exists (select 1 from ${stock_vendors} where ${stock_vendors.id} = ${stock_purchases.stock_vendor_id} and ${stock_vendors.name} ilike ${pattern})`;
-  const digits = /^\s*#?0*(\d{1,9})\s*$/.exec(q)?.[1];
+  const digits = /^\s*#?0*(\d{1,9})\s*$/.exec(foldTypedNumber(q))?.[1];
   return or(
     sql`${stock_purchases.bill_number} ilike ${pattern}`,
     vendorNamed,

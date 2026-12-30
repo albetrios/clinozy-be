@@ -845,6 +845,20 @@ describe('Patients — integration (routes-final §7)', () => {
       `/app/patient-prescriptions?q=RX-${prescriptionNumber}`,
     );
     flow.expectValue('RX-number: it', '[.data[].id] | join(",")', prescription);
+    const inHindi = prescriptionNumber.replace(/\d/g, (digit) =>
+      String.fromCharCode(0x0966 + Number(digit)),
+    );
+    await flow.expect(
+      200,
+      'q: RX-number in Hindi digits',
+      'GET',
+      `/app/patient-prescriptions?q=${encodeURIComponent(`RX-${inHindi}`)}`,
+    );
+    flow.expectValue(
+      'the same one',
+      '[.data[].prescription_number] | join(",")',
+      prescriptionNumber,
+    );
     await flow.expect(400, 'q: not a number', 'GET', '/app/patient-prescriptions?q=tretinoin');
     flow.expectValue('q: field', FIELDS, 'q');
     await flow.expect(

@@ -10,7 +10,7 @@ Started from `main` at `b609f75` on branch `fix/stock-checks-and-typed-numbers`.
 | # | Sub-domain | Folder (`src/domains/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Clinic stock | `app/sub-domains/stock/` | 0 new, 4 changed | items, movements, counts, purchases | **final (confirmed 2026-12-30)** |
-| 2 | Searches | `app/sub-domains/contacts/`, `app/sub-domains/medical/` | 0 new, 3 changed | contacts | **final (confirmed 2026-12-30)** |
+| 2 | Searches | `app/sub-domains/contacts/`, `app/sub-domains/medical/` | 0 new, 7 changed | contacts | **final (confirmed 2026-12-30)** |
 
 App total: **0 routes added, 0 removed**; no permission code added.
 
@@ -20,7 +20,7 @@ App total: **0 routes added, 0 removed**; no permission code added.
 
 ### 1.1 Decisions
 
-SN4 – SN10 in [decisions.md](decisions.md).
+SN4 – SN10, SN13, SN14 in [decisions.md](decisions.md).
 
 ### 1.2 Open questions
 
@@ -28,7 +28,7 @@ None.
 
 ### 1.3 Tables and relations
 
-Unchanged.
+`app.stock_items.quantity_version` — integer, 0 to start, counted up by the one guarded balance update ([SN13](decisions.md)).
 
 ### 1.4 Permissions
 
@@ -38,9 +38,10 @@ Unchanged.
 
 | # | Method | Path | Change |
 | --- | --- | --- | --- |
-| 1 | POST | `/app/stock-counts` | each line takes an optional `expected_quantity`, the figure the person saw, in the item's units. An item whose stock is another figure at the save: `409 stock_changed`, naming the items; nothing is saved. A deleted item: `400` on `lines`, with its name; an id that is no item of the clinic: `400` without the id |
-| 2 | POST | `/app/stock-items/{stock_item_id}/movements` | `adjust` takes an optional `expected_quantity` (the item's units, also when the count is in its measure); `409 stock_changed`. On another type: `400` |
-| 3 | PATCH | `/app/stock-items/{stock_item_id}` | optional `counted_quantity`, with an optional `expected_quantity`: writes an `adjust` movement in the same save; `409 stock_changed` leaves the item as it was. A count equal to the stock writes no movement |
+| 1 | POST | `/app/stock-counts` | each line takes an optional `expected_quantity_version`, the item's `quantity_version` when it was counted. An item whose stock moved since: `409 stock_changed`, naming the items; nothing is saved. A deleted item: `400` on `lines`, with its name; an id that is no item of the clinic: `400` without the id |
+| 2 | POST | `/app/stock-items/{stock_item_id}/movements` | `adjust` takes an optional `expected_quantity_version`; `409 stock_changed`. On another type: `400` |
+| 3 | PATCH | `/app/stock-items/{stock_item_id}` | optional `counted_quantity`, with an optional `expected_quantity_version`: writes an `adjust` movement in the same save; `409 stock_changed` leaves the item as it was. A count equal to the stock writes no movement; a count alone leaves `updated_at` |
+| 3a | GET | every item answer | `quantity_version`: goes up with every movement |
 | 4 | GET | `/app/stock-purchases` and every purchase answer | `stock_vendor_name`, `items[].stock_item_name`: as the vendor and the item are called now, deleted ones included; the export has them too |
 
 ---
@@ -68,5 +69,6 @@ Unchanged.
 | # | Method | Path | Change |
 | --- | --- | --- | --- |
 | 5 | GET | `/app/contacts`, `/app/leads`, `/app/patients`, `/app/appointments` | `q`: digits are a phone only when they stand alone; a handle is found with or without `@`; other scripts' digits are read as 0-9 |
+| 5a | GET | `/app/invoices`, `/app/payments`, `/app/pending-credits`, `/app/medical-sales` and its dues | `q`: a typed mobile or handle, the same reading ([SN15](decisions.md)) |
 | 6 | GET | `/app/suppliers` | `q`: a typed mobile is read as the contact search reads it |
 | 7 | GET | `/app/medical-reps` | the same |

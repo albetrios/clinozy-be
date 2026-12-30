@@ -25,28 +25,27 @@ export function quantityText(milli: number): string {
   return (milli / 1000).toFixed(3);
 }
 
-/** A balance and the figure the person saw when they counted — undefined from a website that sends none. */
+/** An item's balance version, and the one the person saw — undefined from a website that sends none. */
 export interface SeenBalance {
   name: unknown;
-  /** The balance now. */
-  quantity: unknown;
-  /** What the screen showed. */
+  /** `quantity_version` now. */
+  version: unknown;
+  /** The one behind the figure on the screen. */
   expected: number | undefined;
 }
 
 /**
- * Refuses a count typed against another balance than the one there now: nobody can tell whether what
+ * Refuses a count of an item whose stock moved since the person saw it: nobody can tell whether what
  * moved in between was before or after the counting, so the items are counted again.
  *
  * @remarks
- * - **Algorithm:** compared in thousandths, what a screen shows and sends (S4); a balance without a
- *   seen figure is not compared.
+ * - **Algorithm:** every movement counts the version up, so a use and a receipt that cancel out are
+ *   seen too; a balance without a seen version is not compared.
  * - **Failure modes:** `ConflictError` `stock_changed` naming every item that moved.
  */
 export function assertBalancesAsSeen(balances: readonly SeenBalance[]): void {
   const moved = balances.filter(
-    ({ quantity, expected }) =>
-      expected !== undefined && quantityMilli(quantity) !== quantityMilli(expected),
+    ({ version, expected }) => expected !== undefined && Number(version) !== expected,
   );
   if (moved.length === 0) return;
   throw new ConflictError('errors:stockChanged', {

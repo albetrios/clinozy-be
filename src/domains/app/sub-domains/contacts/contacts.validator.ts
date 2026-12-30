@@ -2,7 +2,11 @@ import type { BaseRecordListInput } from '@/domains/app/base-record.types.js';
 import { fieldValidationError, type ValidationError } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import { splitRecordIds } from '@/shared/utils/validation/record-fields.util.js';
-import { foldDigits, phoneQueryDigits } from '@/shared/utils/text/typed-search.util.js';
+import {
+  foldDigits,
+  foldTypedNumber,
+  phoneQueryDigits,
+} from '@/shared/utils/text/typed-search.util.js';
 import { PATIENT_NUMBER_PREFIX } from '@/domains/app/sub-domains/patients/patients.constants.js';
 import {
   CreateContactDto,
@@ -112,17 +116,18 @@ export function readContactLinkedSearch({
   options?: { recordPrefix?: string } | undefined;
 }): ContactLinkedSearch | undefined {
   if (q === undefined) return undefined;
+  const typedNumber = foldTypedNumber(q);
   const prefixed =
     options.recordPrefix === undefined
       ? undefined
-      : prefixedNumberDigits({ query: q, prefix: options.recordPrefix });
-  const recordNumber = prefixed ?? RECORD_NUMBER_QUERY.exec(q)?.[1];
+      : prefixedNumberDigits({ query: typedNumber, prefix: options.recordPrefix });
+  const recordNumber = prefixed ?? RECORD_NUMBER_QUERY.exec(typedNumber)?.[1];
   if (recordNumber !== undefined) return { recordNumber: Number(recordNumber) };
-  const contactNumber = CONTACT_NUMBER_QUERY.exec(q)?.[1];
+  const contactNumber = CONTACT_NUMBER_QUERY.exec(typedNumber)?.[1];
   if (contactNumber !== undefined) return { contactNumber: Number(contactNumber) };
   const digits = phoneQueryDigits(q);
   if (digits !== undefined) {
-    const bare = BARE_NUMBER_QUERY.exec(foldDigits(q))?.[1];
+    const bare = BARE_NUMBER_QUERY.exec(typedNumber)?.[1];
     const isSearchable = isSearchableNumber({ q, digits });
     if (!isSearchable && bare === undefined) throw searchTooShortError();
     return {
@@ -142,13 +147,14 @@ export function readContactLinkedSearch({
  */
 function readContactSearch(q: string | undefined): ContactSearch {
   if (q === undefined) return { kind: 'none' };
-  const contactNumber = CONTACT_NUMBER_QUERY.exec(q)?.[1];
+  const typedNumber = foldTypedNumber(q);
+  const contactNumber = CONTACT_NUMBER_QUERY.exec(typedNumber)?.[1];
   if (contactNumber !== undefined)
     return { kind: 'contact_number', contactNumber: Number(contactNumber) };
-  const recordNumber = RECORD_NUMBER_QUERY.exec(q)?.[1];
+  const recordNumber = RECORD_NUMBER_QUERY.exec(typedNumber)?.[1];
   if (recordNumber !== undefined)
     return { kind: 'record_number', recordNumber: Number(recordNumber) };
-  const patientNumber = prefixedNumberDigits({ query: q, prefix: PATIENT_NUMBER_PREFIX });
+  const patientNumber = prefixedNumberDigits({ query: typedNumber, prefix: PATIENT_NUMBER_PREFIX });
   if (patientNumber !== undefined)
     return { kind: 'patient_number', patientNumber: Number(patientNumber) };
   const digits = phoneQueryDigits(q);

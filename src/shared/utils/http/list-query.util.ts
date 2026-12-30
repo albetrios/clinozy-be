@@ -77,7 +77,7 @@ export function buildContainsLikePattern(term: string): string {
   return `%${escapeLikeTerm(term)}%`;
 }
 
-/** `ILIKE '%reading%'` for each reading of `term` across `columns`, OR-combined. */
+/** Any reading of `term` in any of `columns`: `ILIKE '%text%'`, or all the terms of a reading. */
 function containsInAnyColumn({
   columns,
   term,
@@ -85,8 +85,15 @@ function containsInAnyColumn({
   columns: readonly (AnyColumn | SQL)[];
   term: SearchTerm;
 }): SQL {
-  const patterns = term.map(buildContainsLikePattern);
-  const conditions = columns.flatMap((column) => patterns.map((pattern) => ilike(column, pattern)));
+  const texts = term.filter((reading) => typeof reading === 'string');
+  const conditions = [
+    ...columns.flatMap((column) =>
+      texts.map((text) => ilike(column, buildContainsLikePattern(text))),
+    ),
+    ...term
+      .filter((reading) => typeof reading !== 'string')
+      .map((terms) => and(...terms.map((part) => containsInAnyColumn({ columns, term: part })))),
+  ];
   return (conditions.length === 1 ? conditions[0] : or(...conditions)) as SQL;
 }
 

@@ -2058,6 +2058,11 @@ describe('Medical store — integration (routes-final §11)', () => {
         [`typed ${spaced}`, typed],
         [`+91 ${spaced} ${T}`, typed],
         [`quiet ${spaced}`, ''],
+        [`١٢٣ ${number.slice(0, 5)} typed`, typed],
+        [`typed ١٢٣ ${number}`, typed],
+        [`\u202a+91 ${spaced}\u202c`, typed],
+        [spaced.replace(' ', '\u2011'), typed],
+        [spaced.replace(' ', '\u2013'), typed],
         [`${spaced}0`, ''],
       ];
       for (const [q, ids] of searches) {
@@ -2097,7 +2102,16 @@ describe('Medical store — integration (routes-final §11)', () => {
     await flow.expect(200, 'a sale', 'GET', `/app/medical-sales?contact_id=${bela}&limit=1`);
     const sale = flow.last('.data[0].id');
     const saleNumber = flow.last('.data[0].sale_number');
-    for (const q of [saleNumber, `#${saleNumber}`, `S-${saleNumber}`]) {
+    const saleNumberInHindi = saleNumber.replace(/\d/g, (digit) =>
+      String.fromCharCode(0x0966 + Number(digit)),
+    );
+    for (const q of [
+      saleNumber,
+      `#${saleNumber}`,
+      `S-${saleNumber}`,
+      saleNumberInHindi,
+      `S-${saleNumberInHindi}`,
+    ]) {
       await flow.expect(200, `q ${q}`, 'GET', `/app/medical-sales?q=${encodeURIComponent(q)}`);
       flow.expectValue(`sales q=${q}: that sale`, `[.data[].id] | index("${sale}") != null`, true);
     }

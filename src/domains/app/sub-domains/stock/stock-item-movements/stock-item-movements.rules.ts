@@ -81,12 +81,12 @@ async function moveOf(values: Record<string, unknown>): Promise<StockMove> {
 
 /** An `adjust` is counted against the stock the person saw — its row locked, so it stays that figure. */
 async function assertCountedAsSeen(values: Record<string, unknown>): Promise<void> {
-  const expected = values.expected_quantity as number | undefined;
-  delete values.expected_quantity;
+  const expected = values.expected_quantity_version as number | undefined;
+  delete values.expected_quantity_version;
   if (expected === undefined) return;
   const stockItemId = values.stock_item_id as number;
   const balance = (await itemsRepository.findQuantities([stockItemId])).get(stockItemId);
-  if (balance) assertBalancesAsSeen([{ name: balance.name, quantity: balance.shown, expected }]);
+  if (balance) assertBalancesAsSeen([{ name: balance.name, version: balance.version, expected }]);
 }
 
 /**

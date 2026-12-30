@@ -85,8 +85,8 @@ async function prepareLines({
       const balance = balances.get(ids.get(line.stock_item_id)!);
       return {
         name: balance?.name,
-        quantity: balance?.shown,
-        expected: line.expected_quantity,
+        version: balance?.version,
+        expected: line.expected_quantity_version,
       };
     }),
   );
@@ -115,7 +115,7 @@ async function prepareLines({
  * @remarks
  * - **Algorithm:** a save checks the items and takes their balances `FOR UPDATE` (the system
  *   quantities — the server's, never sent), refuses an item whose balance is not the one the
- *   person saw (`expected_quantity`), wants at least one difference, stamps the caller as its
+ *   person saw (`expected_quantity_version`), wants at least one difference, stamps the caller as its
  *   author (K2); once written, its lines go in and each differing one moves the item to the
  *   counted quantity with an `adjust` movement noted "Stock check". Every read adds the lines and
  *   `changed_item_count`.

@@ -34,7 +34,8 @@ balance those movements leave (S5).
   worked out in the measure, so three times 10 g empties a 30 g tube.
 - **The ledger (S5):** every writer — an item's opening, a movement by hand, a count, a purchase,
   its delete and restore — goes through `stock-item-movements.ledger.ts`: one guarded `UPDATE`
-  moves the balance (never below zero — a 409 `not_enough_stock`) and the movement row keeps the
+  moves the balance (never below zero — a 409 `not_enough_stock`; a count
+  over stock that moved since it was seen — a 409 `stock_changed`) and the movement row keeps the
   balance it left. Movements are never changed or deleted; a wrong one is reverted (S8).
 - **Paying is billing's (S11):** a purchase's paid amount is kept by the supplier-bill payments
   that point at it (`app.payments.stock_purchase_id`).

@@ -6,7 +6,10 @@ import {
   recordIdSchema,
   valueListSchema,
 } from '@/shared/utils/validation/record-fields.util.js';
-import { stockQuantitySchema } from '@/domains/app/sub-domains/stock/stock-items/stock-items.dto.js';
+import {
+  quantityVersionSchema,
+  stockQuantitySchema,
+} from '@/domains/app/sub-domains/stock/stock-items/stock-items.dto.js';
 import {
   STOCK_ITEM_MOVEMENT_MANUAL_TYPE_VALUES,
   STOCK_ITEM_MOVEMENT_NOTE_MAX,
@@ -37,15 +40,15 @@ export const stockItemMovementsIdParamsDto = z
  * `received` · `damaged` · `returned` · `adjust`) and one of `quantity` (in the item's units) and
  * `measure_quantity` (in its measure — 10 g of a 30 g tube) — how much was used, received, damaged
  * or returned (more than 0), or for `adjust` the counted amount (0 or more; the server writes the
- * difference), with an optional `expected_quantity` — the stock seen while counting, always in the
- * item's units; `used_for` and `patient_treatment_id` only on `used`; optional `note`.
+ * difference), with an optional `expected_quantity_version` — the item's `quantity_version`
+ * while counting; `used_for` and `patient_treatment_id` only on `used`; optional `note`.
  */
 export const CreateStockItemMovementDto = z
   .object({
     type: z.enum(STOCK_ITEM_MOVEMENT_MANUAL_TYPE_VALUES),
     quantity: stockQuantitySchema.optional(),
     measure_quantity: stockQuantitySchema.optional(),
-    expected_quantity: stockQuantitySchema.optional(),
+    expected_quantity_version: quantityVersionSchema.optional(),
     used_for: trimmedStringMinMax({ min: 1, max: STOCK_ITEM_MOVEMENT_USED_FOR_MAX }).optional(),
     patient_treatment_id: recordIdSchema.optional(),
     note: trimmedStringMinMax({ min: 1, max: STOCK_ITEM_MOVEMENT_NOTE_MAX }).optional(),
@@ -67,10 +70,13 @@ export const CreateStockItemMovementDto = z
         message: 'errors:validation.moreThanZero',
       });
     }
-    if (value.type !== STOCK_ITEM_MOVEMENT_TYPE.ADJUST && value.expected_quantity !== undefined) {
+    if (
+      value.type !== STOCK_ITEM_MOVEMENT_TYPE.ADJUST &&
+      value.expected_quantity_version !== undefined
+    ) {
       context.addIssue({
         code: 'custom',
-        path: ['expected_quantity'],
+        path: ['expected_quantity_version'],
         message: 'errors:validation.onlyOnAdjust',
       });
     }

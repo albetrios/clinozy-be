@@ -56,12 +56,15 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     return `${quantity}: ${flow.last('[.data[] | "\\(.type) \\(.quantity_change)"] | join(", ")')}`;
   }
 
-  /** A stock check of these lines: `[item, counted, seen]`. */
+  /**
+   * A stock check of these lines: `[item, counted, seen]` — the item's `quantity_version` when it was
+   * counted: 0 for an item never moved, 1 once its opening quantity is in, one more for each movement.
+   */
   const check = (...lines: [string, number, number?][]) => ({
     lines: lines.map(([id, counted, seen]) => ({
       stock_item_id: id,
       counted_quantity: counted,
-      ...(seen === undefined ? {} : { expected_quantity: seen }),
+      ...(seen === undefined ? {} : { expected_quantity_version: seen }),
     })),
   });
 
@@ -89,7 +92,7 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
       'the count was typed against 10',
       'POST',
       COUNTS,
-      check([roller.id, 9, 10], [gauze.id, 4, 5]),
+      check([roller.id, 9, 1], [gauze.id, 4, 1]),
     );
     flow.expectValue('its reason', REASON, 'stock_changed');
     expect(flow.last(DETAIL)).toContain(roller.name);
@@ -102,7 +105,7 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
       'counted again',
       'POST',
       COUNTS,
-      check([roller.id, 6, 7], [gauze.id, 4, 5]),
+      check([roller.id, 6, 2], [gauze.id, 4, 1]),
     );
     expect(await ledger(roller.id)).toBe('6: adjust -1, used -3, opening 10');
     expect(await ledger(gauze.id)).toBe('4: adjust -1, opening 5');
@@ -116,10 +119,10 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
       'ten counted, ten seen, eight there',
       'POST',
       COUNTS,
-      check([cotton.id, 10, 10]),
+      check([cotton.id, 10, 1]),
     );
     flow.expectValue('its reason', REASON, 'stock_changed');
-    await flow.expect(200, 'against the eight', 'POST', COUNTS, check([cotton.id, 10, 8]));
+    await flow.expect(200, 'against the eight', 'POST', COUNTS, check([cotton.id, 10, 2]));
     expect(await ledger(cotton.id)).toBe('10: adjust 2, used -2, opening 10');
   });
 
@@ -130,13 +133,68 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     expect(await ledger(roller.id)).toBe('9: adjust 2, used -3, opening 10');
   });
 
-  it('compares the seen figure at the three decimals a screen can send', async () => {
-    const tube = await stocked(1, { unit: 'tube', size_per_unit: 30, measure_unit: 'g' });
-    await flow.expect(200, 'ten grams', 'POST', movements(tube.id), {
-      type: 'used',
-      measure_quantity: 10,
+  it('refuses a count when a use and a receipt since cancel out', async () => {
+    const roller = await stocked(10);
+    await use(roller.id, 3);
+    await flow.expect(200, 'a receipt', 'POST', movements(roller.id), {
+      type: 'received',
+      quantity: 3,
     });
-    await flow.expect(200, 'seen as 0.667', 'POST', COUNTS, check([tube.id, 0.5, 0.667]));
+    // Seven on the shelf when counted; ten again now, as on the screen
+    await flow.expect(409, 'the same figure', 'POST', COUNTS, check([roller.id, 7, 1]));
+    flow.expectValue('its reason', REASON, 'stock_changed');
+    await flow.expect(200, 'counted again', 'POST', COUNTS, check([roller.id, 9, 3]));
+  });
+
+  it('never locks out a purchase that receives the same items the other way round', async () => {
+    const items = [];
+    for (let index = 0; index < 30; index += 1) items.push(await stocked(10));
+    names += 1;
+    await flow.expect(200, 'a vendor', 'POST', '/app/stock-vendors', { name: `V ${names} ${S}` });
+    const vendor = flow.last('.data.id');
+    const bill = {
+      stock_vendor_id: vendor,
+      items: [...items].reverse().map(({ id }) => ({ stock_item_id: id, quantity: 1, rate: 1 })),
+    };
+    // The order that keeps them apart: received by item, though the bill lists them the other way
+    await flow.expect(200, 'the bill', 'POST', '/app/stock-purchases', bill);
+    flow.expectValue('its own first line', '.data.items[0].stock_item_id', items.at(-1)!.id);
+    await flow.expect(
+      200,
+      'newest first',
+      'GET',
+      '/app/stock-item-movements?type=received&limit=30',
+    );
+    flow.expectValue(
+      'moved in item order',
+      '[.data[].stock_item_id] | join(",")',
+      items
+        .map(({ id }) => id)
+        .reverse()
+        .join(','),
+    );
+    for (let round = 0; round < 6; round += 1) {
+      await flow.expect(200, 'the items', 'GET', `/app/stock-items/${items[0]!.id}`);
+      const version = Number(flow.last('.data.quantity_version'));
+      const [purchase, count] = await Promise.all([
+        new AppFlow(app, fixture).as('owner').call('POST', '/app/stock-purchases', bill),
+        new AppFlow(app, fixture)
+          .as('pharmacist')
+          .call(
+            'POST',
+            COUNTS,
+            check(
+              ...items.map(({ id }): [string, number, number] => [id, 500 + 100 * round, version]),
+            ),
+          ),
+      ]);
+      expect(purchase.status).toBe(200);
+      // First, or refused because the purchase was: never "busy"
+      expect(
+        count.status === 200 || read(count, REASON) === 'stock_changed',
+        JSON.stringify(count.body).slice(0, 300),
+      ).toBe(true);
+    }
   });
 
   it('lets one of two checks of an item at the same moment win (A-4)', async () => {
@@ -144,10 +202,10 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     const answers = await Promise.all([
       new AppFlow(app, fixture)
         .as('owner')
-        .call('POST', COUNTS, check([first.id, 8, 10], [second.id, 8, 10])),
+        .call('POST', COUNTS, check([first.id, 8, 1], [second.id, 8, 1])),
       new AppFlow(app, fixture)
         .as('pharmacist')
-        .call('POST', COUNTS, check([second.id, 7, 10], [first.id, 7, 10])),
+        .call('POST', COUNTS, check([second.id, 7, 1], [first.id, 7, 1])),
     ]);
     expect(answers.map(({ status }) => status).sort((a, b) => a - b)).toEqual([200, 409]);
     const refused = answers.find(({ status }) => status === 409)!;
@@ -160,7 +218,7 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
 
   it('never counts twice: a double click, and a retry after the answer was lost', async () => {
     const roller = await stocked(10);
-    const body = check([roller.id, 9, 10]);
+    const body = check([roller.id, 9, 1]);
     const idempotencyKey = `count-${S}`;
     const twice = await Promise.all(
       ['a', 'b'].map(() =>
@@ -184,15 +242,27 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
       'two deleted items counted',
       'POST',
       COUNTS,
-      check([lamp.id, 1, 0], [comb.id, 2, 0], [shield.id, 9, 10]),
+      check([lamp.id, 1, 0], [comb.id, 2, 0], [shield.id, 9, 1]),
     );
     const message = flow.last('.error.errors[0].message');
     expect(message).toContain(lamp.name);
     expect(message).toContain(comb.name);
     expect(message).not.toContain('sitm_');
     expect(await ledger(shield.id)).toBe('10: opening 10');
-    await flow.expect(200, 'the rest', 'POST', COUNTS, check([shield.id, 9, 10]));
+    await flow.expect(200, 'the rest', 'POST', COUNTS, check([shield.id, 9, 1]));
 
+    const elsewhere = await createAppFixture(app);
+    const other = new AppFlow(app, elsewhere).as('owner');
+    await other.expect(200, 'their item', 'POST', '/app/stock-items', { name: 'Their lamp' });
+    const theirs = other.last('.data.id');
+    await other.expect(
+      204,
+      'they delete it',
+      'DELETE',
+      `/app/stock-items/${theirs}?reason=mistake`,
+    );
+    await flow.expect(400, 'their item here', 'POST', COUNTS, check([theirs, 1, 0]));
+    expect(flow.last('.error.errors[0].message')).not.toContain('Their lamp');
     await flow.expect(400, 'no item of this clinic', 'POST', COUNTS, check([NOWHERE_ITEM, 1, 0]));
     expect(flow.last('.error.errors[0].message')).not.toContain('sitm_');
   });
@@ -203,13 +273,13 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     const adjust = { type: 'adjust', quantity: 18 };
     await flow.expect(409, 'typed against 20', 'POST', movements(cap.id), {
       ...adjust,
-      expected_quantity: 20,
+      expected_quantity_version: 1,
     });
     flow.expectValue('its reason', REASON, 'stock_changed');
     expect(await ledger(cap.id)).toBe('15: used -5, opening 20');
     await flow.expect(200, 'against 15', 'POST', movements(cap.id), {
       ...adjust,
-      expected_quantity: 15,
+      expected_quantity_version: 2,
     });
 
     const tube = await stocked(3, { unit: 'tube', size_per_unit: 30, measure_unit: 'g' });
@@ -217,17 +287,41 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     const inGrams = { type: 'adjust', measure_quantity: 45 };
     await flow.expect(409, 'in grams, typed against 3 tubes', 'POST', movements(tube.id), {
       ...inGrams,
-      expected_quantity: 3,
+      expected_quantity_version: 1,
     });
     await flow.expect(200, 'against 2 tubes', 'POST', movements(tube.id), {
       ...inGrams,
-      expected_quantity: 2,
+      expected_quantity_version: 2,
     });
     await flow.expect(400, 'only a count is seen', 'POST', movements(tube.id), {
       type: 'used',
       quantity: 1,
-      expected_quantity: 1.5,
+      expected_quantity_version: 3,
     });
+  });
+
+  it('takes a count and a delete, or a count and a change, of one item one after the other', async () => {
+    const lamp = await stocked(0);
+    const as = (role: 'owner' | 'pharmacist') => new AppFlow(app, fixture).as(role);
+    const [count, removal] = await Promise.all([
+      as('pharmacist').call('POST', COUNTS, check([lamp.id, 1, 0])),
+      as('owner').call('DELETE', `/app/stock-items/${lamp.id}?reason=mistake`),
+    ]);
+    expect([count.status, removal.status]).toEqual(count.status === 200 ? [200, 409] : [400, 204]);
+
+    const cap = await stocked(20);
+    const answers = await Promise.all([
+      as('pharmacist').call('POST', COUNTS, check([cap.id, 18, 1])),
+      as('owner').call('PATCH', `/app/stock-items/${cap.id}`, {
+        min_quantity: 2,
+        counted_quantity: 17,
+        expected_quantity_version: 1,
+      }),
+    ]);
+    expect(answers.map(({ status }) => status).sort((a, b) => a - b)).toEqual([200, 409]);
+    expect(await ledger(cap.id)).toBe(
+      answers[0]!.status === 200 ? '18: adjust -2, opening 20' : '17: adjust -3, opening 20',
+    );
   });
 
   it('changes an item and its count together, or neither (A-2)', async () => {
@@ -237,7 +331,7 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     await flow.expect(409, 'a new minimum, counted against 15', 'PATCH', path, {
       min_quantity: 4,
       counted_quantity: 14,
-      expected_quantity: 15,
+      expected_quantity_version: 1,
     });
     flow.expectValue('its reason', REASON, 'stock_changed');
     await flow.expect(200, 'the item', 'GET', path);
@@ -246,7 +340,7 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     await flow.expect(200, 'against 12', 'PATCH', path, {
       min_quantity: 4,
       counted_quantity: 11,
-      expected_quantity: 12,
+      expected_quantity_version: 2,
     });
     flow.expectValue(
       'both, in the answer',
@@ -255,18 +349,27 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     );
     expect(await ledger(roller.id)).toBe('11: adjust -1, used -3, opening 15');
 
+    await flow.expect(200, 'the item', 'GET', path);
+    flow.expectValue('its version', '.data.quantity_version', 3);
+    const savedAt = flow.last('.data.updated_at');
+    await flow.expect(200, 'a count alone', 'PATCH', path, {
+      counted_quantity: 11,
+      expected_quantity_version: 3,
+    });
+    flow.expectValue('is no change of the item itself (D43)', '.data.updated_at', savedAt);
+
     await flow.expect(200, 'a count that is the stock', 'PATCH', path, {
       min_quantity: 5,
       counted_quantity: 11,
-      expected_quantity: 11,
+      expected_quantity_version: 3,
     });
     expect(await ledger(roller.id)).toBe('11: adjust -1, used -3, opening 15');
     await flow.expect(400, 'a seen figure without a count', 'PATCH', path, {
-      expected_quantity: 11,
+      expected_quantity_version: 3,
     });
     await flow.expect(200, 'counted to none', 'PATCH', path, {
       counted_quantity: 0,
-      expected_quantity: 11,
+      expected_quantity_version: 3,
     });
     flow.expectValue('none left', '.data.quantity', 0);
   });
@@ -290,6 +393,7 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     });
     const NAMES = '[.stock_vendor_name, (.items[] | .stock_item_name)] | join(" / ")';
     const bill = flow.last('.data.id');
+    const number = flow.last('.data.stock_purchase_number');
     flow.expectValue(
       'in the answer',
       `.data | ${NAMES}`,
@@ -312,6 +416,11 @@ describe('Stock — counts as seen and names that stay (fix-stock-checks-and-typ
     flow.expectValue('its names', `.data | ${NAMES}`, kept);
     await flow.expect(200, 'the list', 'GET', '/app/stock-purchases');
     flow.expectValue('the same names', `.data[] | select(.id == "${bill}") | ${NAMES}`, kept);
+    // Its number, typed in Hindi digits
+    const typed = [...number].map((digit) => String.fromCodePoint(0x0966 + Number(digit))).join('');
+    const found = `/app/stock-purchases?q=${encodeURIComponent(`#${typed}`)}`;
+    await flow.expect(200, 'by its number', 'GET', found);
+    flow.expectValue('found', '[.data[].id] | join(",")', bill);
     await flow.expect(200, 'the file', 'GET', '/app/stock-purchases/exports');
     expect(flow.last('.data.content')).toContain(vendorName);
     expect(flow.last('.data.content')).toContain(pad.name);

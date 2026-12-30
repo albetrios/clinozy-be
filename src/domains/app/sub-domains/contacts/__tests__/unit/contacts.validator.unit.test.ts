@@ -70,6 +70,17 @@ describe('contacts.validator — the contact search', () => {
     expect(() => validateListContactsQuery({ q: '۱۲' })).toThrow(ValidationError);
   });
 
+  it('reads a record number in Arabic or Hindi digits, or with a typographic dash', () => {
+    expect(validateListContactsQuery({ q: 'C-३७' }).equals?.contact_number).toBe(37);
+    expect(validateListContactsQuery({ q: '#٢٢' }).derived?.record_number).toBe(22);
+    expect(validateListContactsQuery({ q: 'PT\u2013२२' }).derived?.patient_number).toBe(22);
+    expect(readContactLinkedSearch({ q: '#२२' })).toEqual({ recordNumber: 22 });
+    expect(readContactLinkedSearch({ q: 'C-३७' })).toEqual({ contactNumber: 37 });
+    expect(readContactLinkedSearch({ q: 'PT-२२', options: { recordPrefix: 'PT' } })).toEqual({
+      recordNumber: 22,
+    });
+  });
+
   it('refuses a search too short to read (400 q)', () => {
     for (const q of ['ri', '981', '#']) {
       expect(() => validateListContactsQuery({ q }), q).toThrow(ValidationError);

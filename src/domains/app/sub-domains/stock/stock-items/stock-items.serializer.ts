@@ -47,6 +47,7 @@ export function serializeStockItem({
     size_per_unit: toAmount(row.size_per_unit),
     measure_unit: (row.measure_unit as string | null) ?? null,
     quantity,
+    quantity_version: Number(row.quantity_version),
     min_quantity: minQuantity,
     max_quantity: Number(row.max_quantity),
     usage_per_week: usagePerWeek,
