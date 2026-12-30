@@ -35,11 +35,11 @@
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bug 65: one rule for what the plan holds, and what was held is answered (BC1) | feature | — | `/be-build-requirement` | A-6 | Claude | open |
-| 2 | Bug 67: `.jfif` is a JPG photo (BC3) | feature | — | `/be-build-requirement` | A-8 | Claude | open |
-| 3 | Bug 69: "no known allergies" on the patient (BC2) | table | — | `/be-build-requirement` | A-10, A-11 | Claude | open |
-| 4 | Bug 72: the totals say whether they cover every branch (BC4) | feature | — | `/be-build-requirement` | A-14 | Claude | open |
-| 5 | Limit tests, reviews, gates, acceptance on the running app | flow | 1–4 | `be-kickoff-iteration` › Close | A-1 – A-14 | Claude | open |
+| 1 | Bug 65: one rule for what the plan holds, and what was held is answered (BC1) | feature | — | `/be-build-requirement` | A-6 | Claude | done |
+| 2 | Bug 67: `.jfif` is a JPG photo (BC3) | feature | — | `/be-build-requirement` | A-8 | Claude | done |
+| 3 | Bug 69: "no known allergies" on the patient (BC2) | table | — | `/be-build-requirement` | A-10, A-11 | Claude | done |
+| 4 | Bug 72: the totals say whether they cover every branch (BC4) | feature | — | `/be-build-requirement` | A-14 | Claude | done |
+| 5 | Limit tests, reviews, gates, acceptance on the running app | flow | 1–4 | `be-kickoff-iteration` › Close | A-1 – A-14 | Claude | done |
 
 ## 6. Requirements index
 

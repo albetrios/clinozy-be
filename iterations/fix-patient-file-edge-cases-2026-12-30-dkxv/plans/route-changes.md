@@ -13,15 +13,15 @@ Intake hash `e2c55f32c3bb` · 2026-12-30.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — a treatment fully billed is planned again; the answer names what the plan already held | POST | `/api/v1/app/patients/{patient_id}/check-ins` | patient · update | bug 65 | `BRIEF.md:10` | — |
-| RC-2 | CHANGED — `.jfif` is a JPG photo | POST | `/api/v1/uploads` | as today | bug 67 | `BRIEF.md:12` | — |
-| RC-3 | CHANGED — takes `has_no_known_allergies` | POST | `/api/v1/app/patients` | patient · create | bug 69 | `BRIEF.md:14` | — |
-| RC-4 | CHANGED — takes `has_no_known_allergies`; writing an allergy clears it | PATCH | `/api/v1/app/patients/{patient_id}` | patient · update | bug 69 | `BRIEF.md:14` | — |
-| RC-5 | CHANGED — answers `has_no_known_allergies`, null to who may not see allergies (list and export alike) | GET | `/api/v1/app/patients/{patient_id}` | patient · read | bug 69 | `BRIEF.md:14` | — |
-| RC-6 | CHANGED — `meta` says whether the totals cover every branch | GET | `/api/v1/app/invoices` | payment · read | bug 72 | `BRIEF.md:17` | — |
-| RC-7 | CHANGED — `meta` says whether the list covers every branch | GET | `/api/v1/app/payments` | payment · read | bug 72 | `BRIEF.md:17` | — |
-| RC-8 | CHANGED — `meta` says whether the list covers every branch | GET | `/api/v1/app/appointments` | appointment · read | bug 72 | `BRIEF.md:17` | — |
-| RC-9 | CHANGED — `meta` says whether the store's payments cover every branch (the ledger's service) | GET | `/api/v1/app/medical-payments` | medicine · read | bug 72 | `BRIEF.md:17` | — |
+| RC-1 | CHANGED — a treatment fully billed is planned again; the answer names what the plan already held | POST | `/api/v1/app/patients/{patient_id}/check-ins` | patient · update | bug 65 | `BRIEF.md:10` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-2 | CHANGED — `.jfif` is a JPG photo | POST | `/api/v1/uploads` | as today | bug 67 | `BRIEF.md:12` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-3 | CHANGED — takes `has_no_known_allergies` | POST | `/api/v1/app/patients` | patient · create | bug 69 | `BRIEF.md:14` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-4 | CHANGED — takes `has_no_known_allergies`; writing an allergy clears it | PATCH | `/api/v1/app/patients/{patient_id}` | patient · update | bug 69 | `BRIEF.md:14` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-5 | CHANGED — answers `has_no_known_allergies`, null to who may not see allergies (list and export alike) | GET | `/api/v1/app/patients/{patient_id}` | patient · read | bug 69 | `BRIEF.md:14` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-6 | CHANGED — `meta` says whether the totals cover every branch | GET | `/api/v1/app/invoices` | payment · read | bug 72 | `BRIEF.md:17` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-7 | CHANGED — `meta` says whether the list covers every branch | GET | `/api/v1/app/payments` | payment · read | bug 72 | `BRIEF.md:17` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-8 | CHANGED — `meta` says whether the list covers every branch | GET | `/api/v1/app/appointments` | appointment · read | bug 72 | `BRIEF.md:17` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
+| RC-9 | CHANGED — `meta` says whether the store's payments cover every branch (the ledger's service) | GET | `/api/v1/app/medical-payments` | medicine · read | bug 72 | `BRIEF.md:17` | as proposed ([AS-BUILT](../AS-BUILT.md)) |
 
 ## Before → after
 
