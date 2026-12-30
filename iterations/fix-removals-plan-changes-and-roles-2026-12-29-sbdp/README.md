@@ -9,7 +9,7 @@
 | Opened | 2026-12-29 |
 | Branch | fix/removals-plan-changes-and-roles |
 | Baseline | none |
-| Status | done |
+| Status | frozen |
 | Summary | The server half of bugs 35, 37, 38 and 40: one permission changed at a time, an unpaid plan replaced or dropped but never a paid one, and the refused card named |
 | Drop placed | 2026-12-29 |
 | Drop source | /tmp/claude-0/s/372801290438/scratchpad/it7/drop |
@@ -24,3 +24,4 @@
 - 2026-12-29 · ready-for-approval → approved · — · Claude
 - 2026-12-29 · approved → implementing · — · Claude
 - 2026-12-29 · implementing → done · — · Claude
+- 2026-12-29 · done → frozen · — · Claude
