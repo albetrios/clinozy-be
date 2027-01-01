@@ -570,6 +570,7 @@ function callBackRule(): TaskRuleSource {
 function nextVisitRule(scope: TaskRuleScope): TaskRuleSource {
   const lastVisitDate = localDate(scope, sql`last_visit.completed_at`);
   const followUpDate = localDate(scope, patients.follow_up_at);
+  const followUpDayEnd = localAt(scope, sql`${followUpDate} + 1`, '00:00');
   return {
     rule: TASK_RULE.NEXT_VISIT,
     link: null,
@@ -595,7 +596,7 @@ function nextVisitRule(scope: TaskRuleScope): TaskRuleSource {
       // ends in clinic time, not at the stored instant, so a task opened later on that same day
       // still counts as before it
       anchorAt: sql`greatest(last_visit.completed_at, case when ${followUpDate} < ${today(scope)}
-        then ${localAt(scope, sql`${followUpDate} + 1`, '00:00')} end)`,
+        then ${followUpDayEnd} end)`,
     },
   };
 }
