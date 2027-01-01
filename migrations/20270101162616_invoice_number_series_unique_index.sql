@@ -17,6 +17,10 @@
 -- renamed-aside index from an earlier run is dropped first, so the rename can never collide.
 -- Last, the series CHECK added NOT VALID by the previous migration is validated (a scan that lets
 -- bills go on; every row is '' or a trigger-set series).
+--
+-- Ship this file in the same deploy as 20270101162614 (the runner applies both in one go): until
+-- the per-branch index is dropped here, a branch with its own numbers this year that is given a
+-- GSTIN new to the clinic would take 0001 again and the old index would refuse that bill.
 
 DROP INDEX CONCURRENTLY IF EXISTS app.idx_invoices_series_financial_year_number_invalid;
 --> statement-breakpoint
