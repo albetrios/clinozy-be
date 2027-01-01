@@ -9,7 +9,7 @@
 | Opened | 2026-12-30 |
 | Branch | fix/day-close-and-bill-form |
 | Baseline | none |
-| Status | implementing |
+| Status | done |
 | Summary | Fix nine bugs of day close, bill print and bill form (74-82, not 73) |
 | Drop placed | 2026-12-30 |
 | Drop source | /tmp/claude-0/s/702213181797/scratchpad/it11/drop |
@@ -23,3 +23,4 @@
 - 2026-12-30 · planning → ready-for-approval · — · Claude
 - 2026-12-30 · ready-for-approval → approved · — · Claude
 - 2026-12-30 · approved → implementing · — · Claude
+- 2027-01-01 · implementing → done · — · Claude

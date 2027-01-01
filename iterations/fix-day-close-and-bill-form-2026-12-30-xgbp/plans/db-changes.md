@@ -23,7 +23,7 @@ erDiagram
 ## Stage 1 — day-close events
 
 **Holds:** what happened to a day, now with the figures each step acted on. **Table:** `app.day_close_events`. **Sources:** `BRIEF.md` › 77, 81.
-**Added:** the figures ([DC6](decisions.md)), the kind `carried` ([DC7](decisions.md)). **Open:** none.
+**Added:** the figures ([DC6](decisions.md)), the kind `carried` ([DC7](decisions.md)); after the pre-merge review, checks that a count and an opening are never below zero and that each kind keeps only its own figures, and a temporary previous-release trigger on `app.day_closes` that carries that release's closes ([DC20](decisions.md)). **Open:** none.
 
 ```mermaid
 erDiagram

@@ -41,7 +41,7 @@
 | 5 | Invoices keep the GSTIN (stage 2) | table | — | `/be-build-requirement`, `be-db-migration-maintainer` | A-3 | Claude | done |
 | 6 | Bug 76: a paper's branch and the bill's GSTIN (RC-5 – RC-9) | feature | 5 | `/be-build-requirement` | A-3 | Claude | done |
 | 7 | Bug 79: the undo path proven (no change) | feature | — | `/be-build-requirement` | A-6 | Claude | done |
-| 8 | The cards' steps on the running app; reviews and gates | flow | 1 – 7 | `be-kickoff-iteration` › Close | A-3 – A-9 | Claude | open |
+| 8 | The cards' steps on the running app; reviews and gates | flow | 1 – 7 | `be-kickoff-iteration` › Close | A-3 – A-9 | Claude | done |
 
 ## 6. Requirements index
 
