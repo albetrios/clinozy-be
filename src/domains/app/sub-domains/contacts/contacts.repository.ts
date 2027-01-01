@@ -55,6 +55,18 @@ export interface ContactOpenableFilter {
   branchIds: readonly number[] | null;
 }
 
+/**
+ * The `has_open_lead` filter as the service hands it to the repository (#170): the flag the query
+ * sent and the caller's branches — an open lead in a branch the caller cannot see counts as none,
+ * as `open_lead_id` shows it.
+ */
+export interface ContactOpenLeadFilter {
+  /** `true` lists the contacts with an open lead the caller can see, `false` the rest. */
+  hasOpenLead: boolean;
+  /** The caller's branches, `null` for every branch (`branch:read`, D9). */
+  branchIds: readonly number[] | null;
+}
+
 /** The contact has a live patient file (`is_patient`; a removed file opens nothing). */
 const hasLivePatientFile = sql`exists (select 1 from ${patients} where ${patients.contact_id} = ${contacts.id} and ${patients.deleted_at} is null)`;
 
@@ -223,7 +235,7 @@ export function contactLinkedSearchCondition(options: {
  *   derived filters read the record numbers `q` names (`record_number` — the live patient file's or
  *   lead's number, `#2371`; `patient_number` — `PT-0412`, SHELL-M1), the numbers (`phone`), the
  *   reply state, the tags (`&&`, the GIN index) — `has_open_lead` (a live lead in an open status,
- *   L6), `is_patient` (a live patient file — opened by a check-in since #132), `is_openable` (a
+ *   L6, in the caller's branches — {@link ContactOpenLeadFilter}), `is_patient` (a live patient file — opened by a check-in since #132), `is_openable` (a
  *   live patient file or an open lead in the caller's branches, as far as the caller may read
  *   each — {@link ContactOpenableFilter}, #170) and `age` (the birth date against the
  *   organization's today, AG4).
@@ -288,8 +300,13 @@ export class ContactsRepository extends BaseRecordRepository {
             organizationId,
           }),
         has_open_lead: (value) => {
-          const open = hasOpenLead(null);
-          return value === true ? open : sql`not ${open}`;
+          if (typeof value !== 'object' || value === null) {
+            // The service puts the caller's branches in; a bare flag would tell of every branch's leads
+            throw new Error('has_open_lead needs the caller branches ContactsService.list adds');
+          }
+          const filter = value as ContactOpenLeadFilter;
+          const open = hasOpenLead(filter.branchIds);
+          return filter.hasOpenLead ? open : sql`not ${open}`;
         },
         is_openable: (value) => {
           if (typeof value !== 'object' || value === null) {
