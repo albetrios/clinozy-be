@@ -40,16 +40,27 @@ Tables `app.payments` (splits as columns) and `app.payment_edits` (what each cha
 - **A closed day locks its money (B6):** every write reads the day close `FOR SHARE`; a settled
   payment is undone only by a reversal — one live reversal at a time (a partial unique index on
   live rows; the payment locked while it is reversed): once its reversal is deleted it may be
-  reversed again, and the deleted one no longer comes back (RC12, replacing D72(7)'s "once").
+  reversed again, and the deleted one no longer comes back (RC12, replacing D72(7)'s "once"); a
+  restore that races a new Reverse is a `409 already_reversed` too (bug 155).
 - **A payment and its live reversal cancel out:** while the reversal is live the payment is neither
   changed nor deleted (`409 already_reversed`); a reversal comes back only onto its payment as it
   was, and deleting one gives a pending credit the state the payment had given it (B23).
 - **A medicine return's refund moves with its return (RC9):** it, or its reversal, is never
   deleted, reversed or restored alone (`409 refund_of_return`); "Undo return" on the sale takes it
-  back — deleted on its open day, reversed today on a closed one. Its modes still change.
+  back — deleted on its open day, reversed today on a closed one — and deletes its credit note in
+  the same transaction. Its modes still change. A return's refund and its reversal name their
+  `medical_sale_id` and `medical_sale_return_id` (one read per page).
+- **A credit note is live exactly while its money counts (bugs 147, 148):** the reversal of a
+  refund or of a credit used on another bill deletes the note it carries; deleting the reversal
+  brings it back. Restoring such a payment (or deleting its reversal) gives back at most what the
+  note's bill has paid less its live store-credit notes (`409 more_than_paid`).
+- **Lock order — the pending credit before any bill:** a settle holds the credit, then its bills;
+  every delete, restore, edit or reversal of a settlement takes the credit right after the payment
+  row, so the two never deadlock.
 - **A medical order due again takes its supplier's credits (RC18):** a delete, a lower edit or a
-  reversal of a supplier bill applies the supplier's open credits at once, oldest first, under the
-  supplier's lock; a payment coming back (restore, a deleted reversal, a raised edit) takes them back
+  reversal of a supplier bill takes back the supplier's credits and lays them again at once — the
+  oldest credit on the oldest bill still due, whichever bill fell due first — under the supplier's
+  lock; a payment coming back (restore, a deleted reversal, a raised edit) takes them back
   first and lays them again on what is still due. A new payment over the due stays a 409.
 - **Money goes back only to its payer (B17):** restoring a payment, or deleting a reversal, on a
   bill that is gone or another contact's now is a `409 record_restore_conflict`.

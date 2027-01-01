@@ -612,4 +612,187 @@ describe('App — a credit that names a bill moves that bill (bugs 147, 150)', (
       await reopenYesterday();
     });
   });
+
+  describe('review follow-ups (bugs 147, 150)', () => {
+    it('A: a typed party’s take for a patient’s bill, got back in money, pays that bill', async () => {
+      const tara = await patient('Tara');
+      const id = await bill(tara);
+      await receipt({ contact: tara, invoice: id, amount: 800 });
+      const insurer = `Insurer ${S}`;
+      await flow.expect(200, 'the insurer owes the rest', 'POST', '/app/pending-credits', {
+        direction: 'take',
+        amount: 200,
+        reason: 'Claim',
+        party_name: insurer,
+        invoice_id: id,
+      });
+      const take = flow.last('.data.id');
+      await flow.expect(
+        200,
+        'got it back',
+        'POST',
+        `/app/pending-credits/${take}/settle`,
+        money(200),
+      );
+      flow.expectValue('got back', '.data.status', 'got_back');
+      const paid = flow.last('.data.payment_ids[0]');
+      expect(await moneyOf(id), 'the bill is paid').toBe('1000,0,0');
+      await flow.expect(200, 'the payment', 'GET', `/app/payments/${paid}`);
+      flow.expectValue(
+        'a receipt on the bill, the bill’s patient, the insurer named',
+        '[.data.kind, .data.invoice_id, .data.contact.id, .data.payee_name] | map(tostring) | join(",")',
+        `receipt,${id},${tara},${insurer}`,
+      );
+
+      await flow.expect(200, 'a second claim, too big', 'POST', '/app/pending-credits', {
+        direction: 'take',
+        amount: 300,
+        reason: 'Claim',
+        party_name: insurer,
+        invoice_id: await bill(tara),
+      });
+      const big = flow.last('.data.id');
+      await flow.expect(200, 'part paid by the patient', 'GET', `/app/pending-credits/${big}`);
+      const second = flow.last('.data.invoice_id');
+      await receipt({ contact: tara, invoice: second, amount: 800 });
+      await flow.expect(
+        409,
+        'got 300 back',
+        'POST',
+        `/app/pending-credits/${big}/settle`,
+        money(300),
+      );
+      flow.expectValue('over the due', REASON, 'more_than_due');
+      await receipt({ contact: tara, invoice: second, amount: 200 });
+      await flow.expect(
+        409,
+        'bill paid meanwhile',
+        'POST',
+        `/app/pending-credits/${big}/settle`,
+        money(200),
+      );
+      flow.expectValue('already paid', REASON, 'invoice_paid');
+      expect(await creditState(big)).toBe('300,open');
+    });
+
+    it('B: settle on B2 while the settlement on B1 is deleted — never a deadlock (30 rounds)', async () => {
+      const dev = await patient('Dev');
+      /** A bill of `packs` consults (₹1,000 each): room for every round. */
+      async function bigBill(packs: number): Promise<string> {
+        await flow.expect(200, 'a big bill', 'POST', '/app/invoices', {
+          branch_id: vesu,
+          contact_id: dev,
+          items: [{ quantity: packs, offering_id: consult }],
+        });
+        return flow.last('.data.id');
+      }
+      const a = await bigBill(30);
+      await receipt({ contact: dev, invoice: a, amount: 30000 });
+      const [first, second] = [await bigBill(30), await bigBill(30)];
+      const tally: Record<string, number> = {};
+      for (let round = 0; round < 30; round += 1) {
+        const give = await credit({ direction: 'give', contact: dev, amount: 1000, invoice: a });
+        await flow.expect(
+          200,
+          'use on B1',
+          'POST',
+          `/app/pending-credits/${give}/settle`,
+          useOn(first!, 400),
+        );
+        const used = flow.last('.data.payment_ids[0]');
+        const answers = await Promise.all([
+          new AppFlow(app, fixture)
+            .as('owner')
+            .call('DELETE', `/app/payments/${used}?reason=mistake`),
+          new AppFlow(app, fixture)
+            .as('owner')
+            .call('POST', `/app/pending-credits/${give}/settle`, useOn(second!, 400)),
+        ]);
+        for (const outcome of outcomes(answers)) tally[outcome] = (tally[outcome] ?? 0) + 1;
+        expect(outcomes(answers), `round ${round}`).toEqual(['200', '204']);
+        const given = 400 * (round + 1);
+        expect(await moneyOf(a), `round ${round}: A`).toBe(`${30000 - given},${given},0`);
+        expect(await creditState(give), `round ${round}: the credit`).toBe('600,open');
+      }
+      expect(tally).toEqual({ '200': 30, '204': 30 });
+    });
+
+    it('C: a reversed use or refund takes its credit note with it; deleting the reversal brings it back', async () => {
+      const ria = await patient('Ria');
+      const a = await bill(ria);
+      await receipt({ contact: ria, invoice: a, amount: 1000 });
+      const b = await bill(ria);
+      const give = await credit({ direction: 'give', contact: ria, amount: 1000, invoice: a });
+      await flow.expect(
+        200,
+        'use on B',
+        'POST',
+        `/app/pending-credits/${give}/settle`,
+        useOn(b, 1000),
+      );
+      const used = flow.last('.data.payment_ids[0]');
+      // A plain refund on another bill: the same rule
+      const c = await bill(ria);
+      const paidC = await receipt({ contact: ria, invoice: c, amount: 1000 });
+      await flow.expect(200, 'a refund', 'POST', `/app/invoices/${c}/credit-notes`, {
+        amount: 300,
+        reason: 'Goodwill',
+        splits: [{ mode: 'cash', amount: 300 }],
+      });
+      await flow.expect(200, 'the refund', 'GET', `/app/payments?invoice_id=${c}&kind=refund`);
+      const refund = flow.last('.data[0].id');
+      for (const payment of [used, paidC, refund]) await dateYesterday(payment);
+      await closeYesterday();
+
+      await flow.expect(200, 'reverse the use', 'POST', `/app/payments/${used}/reverse`, {
+        reason: 'x',
+      });
+      const reversal = flow.last('.data.id');
+      await flow.expect(200, "A's notes", 'GET', `/app/invoices/${a}/credit-notes`);
+      flow.expectValue('reversed: no live note on A', '.data | length', 0);
+      await flow.expect(
+        204,
+        'delete the reversal',
+        'DELETE',
+        `/app/payments/${reversal}?reason=mistake`,
+      );
+      await flow.expect(200, "A's notes", 'GET', `/app/invoices/${a}/credit-notes`);
+      flow.expectValue('the use counts again: its note is back', '.data | length', 1);
+      await flow.expect(200, 'reverse it again', 'POST', `/app/payments/${used}/reverse`, {
+        reason: 'y',
+      });
+      await flow.expect(
+        200,
+        'give it back in money',
+        'POST',
+        `/app/pending-credits/${give}/settle`,
+        money(1000),
+      );
+      await flow.expect(200, "A's notes", 'GET', `/app/invoices/${a}/credit-notes`);
+      flow.expectValue(
+        'one live note, the give-back',
+        '[.data[] | .amount] | map(tostring) | join(",")',
+        '1000',
+      );
+      expect(await moneyOf(a)).toBe('0,1000,0');
+
+      await flow.expect(200, 'reverse the refund', 'POST', `/app/payments/${refund}/reverse`, {
+        reason: 'x',
+      });
+      const undo = flow.last('.data.id');
+      await flow.expect(200, "C's notes", 'GET', `/app/invoices/${c}/credit-notes`);
+      flow.expectValue('reversed refund: no live note', '.data | length', 0);
+      expect(await moneyOf(c)).toBe('1000,0,0');
+      await flow.expect(
+        204,
+        'delete that reversal',
+        'DELETE',
+        `/app/payments/${undo}?reason=mistake`,
+      );
+      await flow.expect(200, "C's notes", 'GET', `/app/invoices/${c}/credit-notes`);
+      flow.expectValue('the refund counts again: its note is back', '.data | length', 1);
+      expect(await moneyOf(c)).toBe('700,300,0');
+      await reopenYesterday();
+    });
+  });
 });

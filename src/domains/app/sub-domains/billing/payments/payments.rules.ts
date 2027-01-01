@@ -17,6 +17,7 @@ import { stock_purchases } from '@/domains/app/sub-domains/stock/stock-purchases
 import { medical_purchase_orders } from '@/domains/app/sub-domains/medical/medical-purchase-orders/medical-purchase-orders.schema.js';
 import { InvoicesRepository } from '@/domains/app/sub-domains/billing/invoices/invoices.repository.js';
 import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.repository.js';
+import { assertCreditNoteRefundable } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.rules.js';
 import { PendingCreditsRepository } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.repository.js';
 import { DAY_CLOSE_STATUS } from '@/domains/app/sub-domains/billing/day-closes/day-closes.constants.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
@@ -41,6 +42,7 @@ import {
   columnsToSplits,
   creditNoteInvoiceIdOf,
   invoiceEffect,
+  lockPendingCreditOf,
   organizationDayOf,
   type PaymentSplit,
   purchaseEffect,
@@ -262,6 +264,26 @@ async function assertRefundFollowsReturn(options: {
   if (returned && options.counts === returned.isUndone) {
     throw new ConflictError('errors:paymentRefundOfReturn').withReason('refund_of_return');
   }
+}
+
+/**
+ * Bug 147 on money coming back: a restored refund or credit used on another bill gives its note's
+ * bill money back again — at most what that bill has paid, less what its live store-credit notes
+ * hold (MD33: a store-credit return written meanwhile), as a new credit note would be; a 409
+ * `more_than_paid` otherwise.
+ */
+async function assertNoteStillRefundable({
+  repository,
+  payment,
+}: {
+  repository: PaymentsRepository;
+  payment: BaseRecordRow;
+}): Promise<void> {
+  if (typeof payment.invoice_credit_note_id !== 'number') return;
+  const invoiceId = await repository.findInvoiceIdOfCreditNote(payment.invoice_credit_note_id);
+  const invoice = invoiceId === null ? null : await invoicesRepository.findById(invoiceId);
+  if (!invoice) return;
+  await assertCreditNoteRefundable({ invoice, amount: payment.amount });
 }
 
 /** The 409 of money that can no longer go back where it was (LO5, LO6). */
@@ -496,6 +518,8 @@ async function reversePayment(input: BaseRecordActionInput): Promise<BaseRecordR
   const { existing, context } = input;
   const body = parseWithSchema({ schema: ReversePaymentDto, data: input.input });
   const repository = input.repository as PaymentsRepository;
+  // The settled credit right after the payment row, before any bill (the order a settle takes)
+  await lockPendingCreditOf(existing);
   await assertRefundFollowsReturn({ repository, payment: existing, counts: false });
   if (existing.kind === PAYMENT_KIND.REVERSAL || (await repository.hasLiveReversal(existing.id))) {
     throw new ConflictError('errors:paymentAlreadyReversed').withReason('already_reversed');
@@ -616,6 +640,52 @@ async function attachLinkNumbers({
 }
 
 /**
+ * What a page of payments reads besides the rows (D81, bug 148): `is_settled`, the live reversal,
+ * the edits, who recorded each, the medical sale and return of a return's refund (or its
+ * reversal), the numbers of what each points at and the billed contact — one read per kind.
+ */
+async function decoratePayments({
+  repository,
+  outputs,
+  context,
+}: {
+  repository: PaymentsRepository;
+  outputs: Record<string, unknown>[];
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const idsByPublicId = await resolveRecordIds({
+    table: payments,
+    organizationId: context.organizationId,
+    publicIds: outputs.map((output) => String(output.id)),
+  });
+  const ids = [...idsByPublicId.values()];
+  const settled = await repository.findSettled(ids, context.organizationId);
+  const reversals = await repository.findReversals(ids);
+  const edits = await repository.findEditSummaries(ids);
+  const recordedBy = await findRecordedByMemberships({
+    table: payments,
+    ids,
+    organizationId: context.organizationId,
+  });
+  const saleReturns = await repository.findSaleReturnsOfPayments(ids);
+  for (const output of outputs) {
+    const id = idsByPublicId.get(String(output.id));
+    if (id === undefined) continue;
+    const summary = edits.get(id);
+    const saleReturn = saleReturns.get(id);
+    output.medical_sale_id = saleReturn?.medicalSaleId ?? null;
+    output.medical_sale_return_id = saleReturn?.medicalSaleReturnId ?? null;
+    output.is_settled = settled.has(id);
+    output.reversed_by_payment_id = reversals.get(id) ?? null;
+    output.edit_count = summary?.count ?? 0;
+    output.last_edit = summary ? serializePaymentEdit(summary.last) : null;
+    output.created_by_membership_id = recordedBy.get(id) ?? null;
+  }
+  await attachLinkNumbers({ repository, outputs, organizationId: context.organizationId });
+  await attachBilledContacts({ outputs, organizationId: context.organizationId });
+}
+
+/**
  * The payment rules (launch ROUTE #136, routes-final 8.C): what each kind needs, the day lock,
  * the money a payment moves on its invoice and pending credit, the recorded changes, the
  * reversal, and what a page reads.
@@ -662,6 +732,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       });
     },
     prepareUpdate: async (values, existing, context) => {
+      await lockPendingCreditOf(existing);
       await assertMoneyBranch({ branchId: existing.branch_id as number, context });
       await assertPaymentDayOpen({
         context,
@@ -688,6 +759,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       }
     },
     prepareRemove: async (existing, context) => {
+      await lockPendingCreditOf(existing);
       await assertMoneyBranch({ branchId: existing.branch_id as number, context });
       // Before the day: a closed day's refund of a return is refused for the right reason
       await assertRefundFollowsReturn({
@@ -705,9 +777,16 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       if (existing.kind === PAYMENT_KIND.REVERSAL) {
         await assertNoteInvoiceStillPayers({ repository, payment: existing });
         await assertInvoiceStillPayers(existing);
+        // …and the note of what it undid comes back with it: held store credit counts (bug 147)
+        const undone =
+          typeof existing.reverses_payment_id === 'number'
+            ? await repository.findById(existing.reverses_payment_id)
+            : null;
+        if (undone) await assertNoteStillRefundable({ repository, payment: undone });
       }
     },
     prepareRestore: async (deleted, context) => {
+      await lockPendingCreditOf(deleted);
       await assertMoneyBranch({ branchId: deleted.branch_id as number, context });
       await assertRefundFollowsReturn({
         repository,
@@ -722,6 +801,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       await assertReversalStillFits({ repository, reversal: deleted });
       await assertNoteInvoiceStillPayers({ repository, payment: deleted });
       await assertInvoiceStillPayers(deleted);
+      await assertNoteStillRefundable({ repository, payment: deleted });
     },
     afterWrite: async (row, change, context) => {
       if (change.kind === 'transition') return;
@@ -739,33 +819,6 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       await moveRemovedPayment({ row, reversed, restored: change.kind === 'restore', context });
     },
     actions: { reverse: reversePayment },
-    decorate: async (outputs, context) => {
-      const idsByPublicId = await resolveRecordIds({
-        table: payments,
-        organizationId: context.organizationId,
-        publicIds: outputs.map((output) => String(output.id)),
-      });
-      const ids = [...idsByPublicId.values()];
-      const settled = await repository.findSettled(ids, context.organizationId);
-      const reversals = await repository.findReversals(ids);
-      const edits = await repository.findEditSummaries(ids);
-      const recordedBy = await findRecordedByMemberships({
-        table: payments,
-        ids,
-        organizationId: context.organizationId,
-      });
-      for (const output of outputs) {
-        const id = idsByPublicId.get(String(output.id));
-        if (id === undefined) continue;
-        const summary = edits.get(id);
-        output.is_settled = settled.has(id);
-        output.reversed_by_payment_id = reversals.get(id) ?? null;
-        output.edit_count = summary?.count ?? 0;
-        output.last_edit = summary ? serializePaymentEdit(summary.last) : null;
-        output.created_by_membership_id = recordedBy.get(id) ?? null;
-      }
-      await attachLinkNumbers({ repository, outputs, organizationId: context.organizationId });
-      await attachBilledContacts({ outputs, organizationId: context.organizationId });
-    },
+    decorate: (outputs, context) => decoratePayments({ repository, outputs, context }),
   };
 }

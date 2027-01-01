@@ -57,7 +57,12 @@ ROUTE #186–#187). The store's Payments tab moved to [`medical-payments/`](../m
   (`409 credit_settled`) — and the return is marked undone (`deleted_at`, who, `delete_reason`,
   `delete_note`): listed with `undone_at`, counted by no total, status or returnable quantity. Twice
   is a `409 return_undone`; the sale's and the invoice's locks run a return and an undo one after the
-  other. The refund alone is never deleted, reversed or restored (`409 refund_of_return`).
+  other. The refund alone is never deleted, reversed or restored (`409 refund_of_return`), and the
+  undone return's credit note is deleted with it.
+- **A return shows its refund as it is now (bug 148):** `refund_mode` and `refund_splits` are read
+  from the return's refund payment (the live one, else the one deleted last) in the returns read —
+  one query per page — so a mode changed on the payment shows on the sale; `refund_mode` stays the
+  written value only for store credit and packs given free.
 - **Price per unit (change-pharmacy-record-fields D2, D6):** a line is charged its batch's MRP (the
   medicine's when the batch has none) over the medicine's `units_per_pack`, rounded down to the
   paisa; the line snapshots the pack label (`pack_size`) and `hsn_code`. The sale's cost is the
