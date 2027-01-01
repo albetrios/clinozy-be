@@ -118,17 +118,22 @@ export class AppointmentsRepository extends BaseRecordRepository {
   }
 
   /**
-   * Bug 104: whether the visit still has a day-before reminder that was not stopped — queued, sent,
-   * delivered, read, or failed for a reason of its own. A reminder the app stopped (`failed`,
-   * `reminder_stopped`) does not count, so a restore knows the delete took the only one.
+   * Bug 104: whether the visit's current slot still has a day-before reminder that was not
+   * stopped — queued, sent, delivered, read, or failed for a reason of its own. A reminder the app
+   * stopped (`failed`, `reminder_stopped`) does not count, so a restore knows the delete took the
+   * only one; neither does a reminder of a slot the visit no longer has (written before its
+   * `slot_set_at` — a move or a reinstate stamps it), so an old slot's sent reminder never hides
+   * the stopped one of the current slot.
    */
   async hasUnstoppedBookingReminder(appointmentId: number): Promise<boolean> {
     const rows = await getRequestDatabase()
       .select({ id: contact_activities.id })
       .from(contact_activities)
+      .innerJoin(appointments, eq(appointments.id, contact_activities.appointment_id))
       .where(
         and(
           eq(contact_activities.appointment_id, appointmentId),
+          gte(contact_activities.created_at, appointments.slot_set_at),
           eq(contact_activities.automation_kind, CONTACT_ACTIVITY_AUTOMATION_KIND.BOOKING_REMINDER),
           or(
             ne(contact_activities.delivery_status, CONTACT_ACTIVITY_DELIVERY_STATUS.FAILED),

@@ -150,10 +150,13 @@ export class OffersRepository extends BaseRecordRepository {
    *
    * @remarks
    * - **Algorithm:** one read of `app.offerings` — by id within the organization, or
-   *   through `app.offer_offerings` for an offer's saved links — that keeps every named offering
-   *   `FOR SHARE` until the write commits: a category change of one at the same moment (it locks
-   *   the offering first) waits for the offer, or the offer waits and reads the new category. The
-   *   session categories are `OFFERING_SESSION_CATEGORY_VALUES`.
+   *   through `app.offer_offerings` for an offer's saved links — that keeps every named offering,
+   *   deleted or not, `FOR SHARE` until the write commits; the deleted ones are dropped after the
+   *   read. A category change or a restore of one at the same moment (each locks the offering
+   *   `FOR UPDATE` first, then reads the offers unlocked) waits for the offer, or the offer waits
+   *   and reads the new category or the restored row. Those two doors take no offer lock, so the
+   *   one lock order (offer, then its offerings) holds and no deadlock can form. The session
+   *   categories are `OFFERING_SESSION_CATEGORY_VALUES`.
    * - **Failure modes:** none.
    */
   async findOfferingsWithoutSessions(
@@ -174,14 +177,21 @@ export class OffersRepository extends BaseRecordRepository {
               .where(eq(offer_offerings.offer_id, options.offerId)),
           )
         : inArray(offerings.id, [...new Set(options.offeringIds)]);
+    // Deleted ones locked too (filtered after the read): a restore at the same moment waits.
     const named = await database
-      .select({ public_id: offerings.public_id, category: offerings.category })
+      .select({
+        public_id: offerings.public_id,
+        category: offerings.category,
+        deleted_at: offerings.deleted_at,
+      })
       .from(offerings)
-      .where(and(which, inOrganization, isNull(offerings.deleted_at)))
+      .where(and(which, inOrganization))
       .for('share');
     return named
       .filter(
-        (row) => !(OFFERING_SESSION_CATEGORY_VALUES as readonly string[]).includes(row.category),
+        (row) =>
+          row.deleted_at === null &&
+          !(OFFERING_SESSION_CATEGORY_VALUES as readonly string[]).includes(row.category),
       )
       .map((row) => row.public_id);
   }

@@ -721,8 +721,9 @@ function startBookingMessagesOver(values: Record<string, unknown>): void {
 /**
  * Bug 104: whether a confirmed visit's day-before reminder was taken by its delete — the visit
  * stands at `reminder_queued` (the rules run queued it; only `not_sent` and `confirm_requested` are
- * picked for a reminder) and no reminder of it is left but the one the delete stopped. A reminder
- * already sent, or failed on its own, is not sent again. `not_sent` and `confirm_requested` are
+ * picked for a reminder) and no reminder of its current slot (since `slot_set_at`) is left but the
+ * one the delete stopped. A reminder already sent, or failed on its own, is not sent again; one
+ * sent for a slot the visit had before a move or a reinstate does not count. `not_sent` and `confirm_requested` are
  * still picked, and nothing else stands between them and a reminder.
  */
 async function reminderStoppedByDelete({

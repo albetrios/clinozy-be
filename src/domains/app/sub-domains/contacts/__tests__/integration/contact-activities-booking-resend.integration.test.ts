@@ -681,6 +681,49 @@ describe('Contact activity — resend of a booking message (bug 104)', () => {
     ]);
   });
 
+  it('a moved visit whose new slot reminder its delete stopped gets a new reminder after the restore — the old slot reminder that went does not count', async () => {
+    const target = await bookWithMessage('Kavya', days[5] ?? '', '15:00');
+    await markSent(target.message);
+    await flow.expect(200, 'confirm', 'POST', `/app/appointments/${target.booking}/confirm`);
+    await makeTomorrow(target.booking);
+    await runRules();
+    let rows = await messageRows(target.booking);
+    await markSent(rows[1]?.public_id ?? '');
+    // Reminded, the person asks for another day: the move starts the messages over.
+    await flow.expect(200, 'move', 'PATCH', `/app/appointments/${target.booking}`, {
+      appointment_date: days[6],
+      start_time: '16:00',
+    });
+    await flow.expect(200, 'confirm again', 'POST', `/app/appointments/${target.booking}/confirm`);
+    await makeTomorrow(target.booking);
+    await runRules();
+    rows = await messageRows(target.booking);
+    expect(rows.map((row) => `${row.automation_kind}:${row.delivery_status}`)).toEqual([
+      'booking_confirm:sent',
+      'booking_reminder:sent',
+      'booking_reminder:queued',
+    ]);
+    expect(await visitState(target.booking)).toBe('confirmed,reminder_queued,false');
+    await flow.expect(
+      204,
+      'delete',
+      'DELETE',
+      `/app/appointments/${target.booking}?reason=mistake`,
+    );
+    await flow.expect(200, 'restore', 'POST', `/app/appointments/${target.booking}/restore`);
+    flow.expectValue('restored: still confirmed', '.data.status', 'confirmed');
+    flow.expectValue('restored: the new slot reminder owed', '.data.reminder_status', 'not_sent');
+    await runRules();
+    rows = await messageRows(target.booking);
+    expect(rows.map((row) => `${row.automation_kind}:${row.delivery_status}`)).toEqual([
+      'booking_confirm:sent',
+      'booking_reminder:sent',
+      'booking_reminder:failed',
+      'booking_reminder:queued',
+    ]);
+    expect(await visitState(target.booking)).toBe('confirmed,reminder_queued,false');
+  });
+
   it('a write that fails after the claim rolls the claim back with the run', async () => {
     flow.as('owner');
     const contact = await person('Farah');

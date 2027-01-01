@@ -269,18 +269,9 @@ describe('Offers — extra sessions only where sessions are sold (bug 182)', () 
       category: 'product',
     });
     // The category change must be waiting in Postgres on the offering row the offer holds
-    let waitingOnLock = false;
-    for (let attempt = 0; attempt < 40 && !waitingOnLock; attempt += 1) {
-      const waiters = await operatorQuery<{ count: number }[]>`
-        SELECT count(*)::int AS count FROM pg_stat_activity
-        WHERE datname = current_database() AND pid <> pg_backend_pid()
-          AND wait_event_type = 'Lock' AND query ILIKE '%"app"."offerings"%for update%'`;
-      waitingOnLock = (waiters[0]?.count ?? 0) > 0;
-      if (!waitingOnLock) await delay(50);
-    }
     flow.expectEqual(
       'the category change waits on the offering the offer holds',
-      String(waitingOnLock),
+      String(await waitsOnOfferingLock('for update')),
       'true',
     );
     const during = await operatorQuery<{ category: string }[]>`
@@ -303,6 +294,23 @@ describe('Offers — extra sessions only where sessions are sold (bug 182)', () 
       SELECT category FROM app.offerings WHERE public_id = ${treatment}`;
     flow.expectEqual('still a treatment', rows.map((row) => row.category).join(','), 'treatment');
   });
+
+  /**
+   * Whether a request is waiting in Postgres on an `app.offerings` row lock taken by a read with
+   * this locking clause (`for update`, `for share`) — polled for about two seconds.
+   */
+  async function waitsOnOfferingLock(lockingClause: string): Promise<boolean> {
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const waiters = await operatorQuery<{ count: number }[]>`
+        SELECT count(*)::int AS count FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid()
+          AND wait_event_type = 'Lock'
+          AND query ILIKE ${`%"app"."offerings"%${lockingClause}%`}`;
+      if ((waiters[0]?.count ?? 0) > 0) return true;
+      await delay(50);
+    }
+    return false;
+  }
 
   /** A new extra-sessions offer of one session on `offeringIds`; its id. */
   async function extraOffer(name: string, body: Record<string, unknown>): Promise<string> {
@@ -503,5 +511,116 @@ describe('Offers — extra sessions only where sessions are sold (bug 182)', () 
     await extraOffer('Restored peel extra', { offering_ids: [peelAgain] });
     await flow.expect(204, 'deleted', 'DELETE', `/app/offerings/${peelAgain}?reason=mistake`);
     await flow.expect(200, 'restored', 'POST', `/app/offerings/${peelAgain}/restore`);
+  });
+
+  /**
+   * A treatment under an extra offer, then the offer paused, the treatment made a product and
+   * deleted — a resume of the offer skips it, a restore of it is refused while the offer runs.
+   */
+  async function deletedProductUnderPausedOffer(
+    name: string,
+  ): Promise<{ product: string; offer: string }> {
+    const product = await offering(name, 'treatment');
+    const offer = await extraOffer(`${name} extra`, { offering_ids: [product] });
+    await flow.expect(200, 'paused', 'PATCH', `/app/offers/${offer}`, { is_active: false });
+    await flow.expect(200, 'made a product', 'PATCH', `/app/offerings/${product}`, {
+      category: 'product',
+    });
+    await flow.expect(204, 'deleted', 'DELETE', `/app/offerings/${product}?reason=mistake`);
+    return { product, offer };
+  }
+
+  /** The product's category, whether it is live, and whether the offer is switched on. */
+  async function productAndOfferState({
+    product,
+    offer,
+  }: {
+    product: string;
+    offer: string;
+  }): Promise<string> {
+    const rows = await operatorQuery<{ state: string }[]>`
+      SELECT o.category || ',' || CASE WHEN o.deleted_at IS NULL THEN 'live' ELSE 'deleted' END
+        || ',' || CASE WHEN f.is_active THEN 'running' ELSE 'paused' END AS state
+      FROM app.offerings o, app.offers f WHERE o.public_id = ${product} AND f.public_id = ${offer}`;
+    return rows[0]?.state ?? 'missing';
+  }
+
+  /** A promise and the function that settles it — the hold a spied repository read waits on. */
+  function gate(): { opened: Promise<void>; open: () => void } {
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { opened, open };
+  }
+
+  it('a product restore and an offer resume at the same moment: the restore checks first, the resume waits and is refused', async () => {
+    const { product, offer } = await deletedProductUnderPausedOffer('Restore first mask');
+    // Hold the restore right after its check read the offers, before it commits
+    const original = OffersRepository.prototype.hasRunningExtraOffer;
+    const checked = gate();
+    const released = gate();
+    vi.spyOn(OffersRepository.prototype, 'hasRunningExtraOffer').mockImplementation(async function (
+      this: OffersRepository,
+      options,
+    ) {
+      const answer = await original.call(this, options);
+      checked.open();
+      await released.opened;
+      return answer;
+    });
+    const restore = flow.call('POST', `/app/offerings/${product}/restore`);
+    await checked.opened;
+    const resume = flow.call('PATCH', `/app/offers/${offer}`, { is_active: true });
+    const waited = await waitsOnOfferingLock('for share');
+    released.open();
+    const [restored, resumed] = await Promise.all([restore, resume]);
+    flow.expectEqual('the resume waits on the offering the restore holds', String(waited), 'true');
+    flow.expectEqual('the restore passes', String(restored.status), '200');
+    flow.expectEqual('then the resume is refused', String(resumed.status), '400');
+    flow.expectEqual(
+      'a live product under a paused offer',
+      await productAndOfferState({ product, offer }),
+      'product,live,paused',
+    );
+  });
+
+  it('a product restore and an offer resume at the same moment: the resume checks first, the restore waits and is refused', async () => {
+    const { product, offer } = await deletedProductUnderPausedOffer('Resume first mask');
+    // Hold the resume right after its check read the offerings (FOR SHARE), before it commits
+    const original = OffersRepository.prototype.findOfferingsWithoutSessions;
+    const checked = gate();
+    const released = gate();
+    vi.spyOn(OffersRepository.prototype, 'findOfferingsWithoutSessions').mockImplementation(
+      async function (this: OffersRepository, options) {
+        const answer = await original.call(this, options);
+        checked.open();
+        await released.opened;
+        return answer;
+      },
+    );
+    const resume = flow.call('PATCH', `/app/offers/${offer}`, { is_active: true });
+    await checked.opened;
+    const restore = flow.call('POST', `/app/offerings/${product}/restore`);
+    const waited = await waitsOnOfferingLock('for update');
+    released.open();
+    const [resumed, restored] = await Promise.all([resume, restore]);
+    flow.expectEqual(
+      'the restore waits on the deleted offering the resume holds',
+      String(waited),
+      'true',
+    );
+    flow.expectEqual('the resume passes', String(resumed.status), '200');
+    flow.expectEqual('then the restore is refused', String(restored.status), '409');
+    flow.expectEqual(
+      'the reason',
+      String((restored.body as { error?: { reason?: string } } | null)?.error?.reason),
+      'offering_in_extra_offer',
+    );
+    flow.expectEqual(
+      'a deleted product under a running offer',
+      await productAndOfferState({ product, offer }),
+      'product,deleted,running',
+    );
   });
 });

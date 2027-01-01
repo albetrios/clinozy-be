@@ -171,9 +171,10 @@ async function attachBilledPrices({
  * @remarks
  * - **Algorithm:** only when `category` (the one the save leaves, or the restored row's) sells no
  *   sessions ({@link categorySellsSessions}); then one read (`OffersRepository.hasRunningExtraOffer`).
- *   On an update the offering row is already locked, and an offer save locks the offerings it names
- *   `FOR SHARE`, so the two cannot interleave: one waits and then sees the other. A restore covers
- *   the offer resumed while the offering was deleted (a deleted offering is skipped by that check).
+ *   On an update and on a restore the offering row is already locked `FOR UPDATE`, and an offer
+ *   save locks the offerings it names `FOR SHARE`, deleted ones too, so the two cannot interleave:
+ *   one waits and then sees the other. A restore covers the offer resumed while the offering was
+ *   deleted (the offer's own check skips a deleted offering), or saved before the rule.
  * - **Failure modes:** `ConflictError` (409, `offering_in_extra_offer`) — take the offering off
  *   that offer first (a paused or ended offer no longer counts, but it cannot be resumed,
  *   extended or restored while it names the offering).
