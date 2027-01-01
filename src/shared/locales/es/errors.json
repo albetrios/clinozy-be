@@ -484,7 +484,7 @@
   "ownMembershipRequired": "Las preferencias y las vistas guardadas pertenecen a un miembro que ha iniciado sesión como sí mismo; una clave de API no tiene",
   "savedViewExists": "Ya tienes una vista con este nombre en esta lista",
   "savedViewLimit": "Puedes guardar hasta {{max}} vistas por lista: elimina una primero",
-  "invoiceBelowPaid": "El nuevo total es menor que lo ya pagado en esta factura: primero reembolsa con una nota de crédito",
+  "invoiceBelowPaid": "El nuevo total es menor que el dinero que ha recibido esta factura, reembolsos incluidos",
   "invoiceOfferingInUse": "Ya se gastó una sesión de un servicio que vendió esta factura: esa línea no puede cambiar y la factura no puede eliminarse",
   "invoicePaid": "Esta factura tiene dinero pagado o una nota de crédito: no puede eliminarse",
   "invoiceSettled": "Esta factura tiene un pago en un día cerrado: reembólsala con una nota de crédito",
