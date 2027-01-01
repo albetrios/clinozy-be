@@ -35,7 +35,7 @@
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bugs 125, 132, 133, 134: the task rules (WC-1 – WC-4) — one row, the same two files | background | — | `/be-build-requirement`, `be-workers-events`, `be-test-generator` | A-1 – A-4 | Claude (sub-agent) | open |
+| 1 | Bugs 125, 132, 133, 134: the task rules (WC-1 – WC-4) — one row, the same two files | background | — | `/be-build-requirement`, `be-workers-events`, `be-test-generator` | A-1 – A-4 | Claude (sub-agent) | done |
 | 2 | The bugs' steps on the running app; reviews and gates | flow | 1 | `be-kickoff-iteration` › Close | A-1 – A-4 | Claude | open |
 
 ## 6. Requirements index
