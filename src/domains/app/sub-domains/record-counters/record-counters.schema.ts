@@ -5,9 +5,14 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
 
 /**
  * Drizzle table for `app.record_counters` — the last running number handed out per organization
- * and counter (`patients.patient_number`, `invoices:<branch_id>:<financial year>`).
+ * and counter (`patients.patient_number`; the GST invoice number's
+ * `invoices:gstin:<GSTIN>:<financial year>`, one per GSTIN, or `invoices:<branch_id>:<financial year>`
+ * for a branch without one — D23; a new GSTIN's count starts at 1, VC23, and the GSTIN counters
+ * were seeded once from the per-branch counts of the branches holding them).
  * Numbers only grow, so a purged record never gives its number back (schema review H7). Written
- * only by the `app.fn_assign_record_number` and `app.fn_assign_invoice_number` triggers. RLS on
+ * only by the `app.fn_assign_record_number`, `app.fn_assign_invoice_number` and
+ * `app.fn_branch_invoice_series_after_gst_removed` triggers (the last: a branch that loses its
+ * GSTIN counts on after every number it printed that year). RLS on
  * the organization GUC.
  */
 export const record_counters = appSchema

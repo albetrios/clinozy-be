@@ -51,8 +51,9 @@ import {
  *
  * @remarks
  * - **Notes:** two numbers from triggers, never reused (B11) — `invoice_sequence` ("#1042",
- *   organization-wide) and the statutory `invoice_number` per branch and financial year
- *   ("2026-27/0412", `trg_invoices_invoice_number`); the amounts are computed and stored by the
+ *   organization-wide) and the statutory `invoice_number`, one series per GSTIN (a branch without
+ *   one: per branch) and financial year ("2026-27/0412", `trg_invoices_invoice_number`, D23 — the
+ *   series in `invoice_series`, never sent out); the amounts are computed and stored by the
  *   server (B5, B9), `paid_amount` and `refunded_amount` kept by the payment writes (a refund
  *   moves its money from one to the other), `due_amount` (total − paid − refunded) and
  *   `payment_status` generated. The billed person is a contact — required but for a `medical` invoice (B3); the
@@ -73,6 +74,9 @@ export const invoices = appSchema
       // Set by `trg_invoices_invoice_number` (B11)
       invoice_number: varchar('invoice_number', { length: 30 }).notNull().default(''),
       financial_year: varchar('financial_year', { length: 9 }).notNull().default(''),
+      // The number's series, `invoices:gstin:<GSTIN>` or `invoices:<branch_id>` — set by
+      // `trg_invoices_invoice_number` (D23); '' on bills numbered before the series existed
+      invoice_series: varchar('invoice_series', { length: 40 }).notNull().default(''),
       type: varchar('type', { length: 12 }).notNull().default('clinic'),
       branch_id: bigint('branch_id', { mode: 'number' })
         .notNull()
@@ -132,12 +136,10 @@ export const invoices = appSchema
         table.organization_id,
         table.invoice_sequence,
       ),
-      uniqueIndex('idx_invoices_branch_financial_year_number').on(
-        table.organization_id,
-        table.branch_id,
-        table.financial_year,
-        table.invoice_number,
-      ),
+      // One number per series and financial year (D23); bills numbered before the series left out
+      uniqueIndex('idx_invoices_series_financial_year_number')
+        .on(table.organization_id, table.invoice_series, table.financial_year, table.invoice_number)
+        .where(sql`${table.invoice_series} <> ''`),
       // The list, newest first
       index('idx_invoices_organization_invoice_date')
         .on(table.organization_id, table.invoice_date, table.id)
