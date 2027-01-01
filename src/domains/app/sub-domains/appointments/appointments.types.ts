@@ -60,6 +60,21 @@ export interface AppointmentOutput {
   updated_at: string;
 }
 
+/**
+ * One appointment as its own read returns it (`GET /app/appointments/{appointment_id}`, RC-3):
+ * {@link AppointmentOutput} and whether the visit has a prescription to fill (VC20, bug 189).
+ *
+ * @remarks
+ * - **Notes:** `has_prescription_to_fill` is true when the visit is in progress (`checked_in`)
+ *   and a live, approved prescription of it is not yet filled by a live medical sale — only a
+ *   visit in progress says it, any other status is false — the checkout moves a paid visit to
+ *   Pharmacy, else completes it. A yes or no only, so `appointment:read` answers it without
+ *   `patient_prescription:read` (Front desk). The list, the writes and the copy do not carry it.
+ */
+export interface AppointmentDetailOutput extends AppointmentOutput {
+  has_prescription_to_fill: boolean;
+}
+
 /** An appointment as a contact's preview shows its last or next one (4.A.6). */
 export interface AppointmentSummaryOutput {
   id: string;
