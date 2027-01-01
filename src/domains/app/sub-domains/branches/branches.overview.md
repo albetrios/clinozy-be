@@ -41,6 +41,10 @@ One set of permission codes for the whole sub-domain (D12): `branch:read|create|
 | `PATCH /app/branches/{branch_id}` | `branch:update` | any field, `null` clears an optional one; `membership_ids` sets the team in the same save (LS11) and `meta.removed_members` answers as the members `PUT` does (#202); `expected_updated_at` (C12); `is_active=false` closes it |
 | `GET`/`PUT /app/branches/{branch_id}/members` | `branch:update` | PUT sets the exact list; its `meta.removed_members` lists each member it took off, as `{ membership_id, upcoming_appointments }` — their scheduled or confirmed visits here from today on, which stay as they are (#202) |
 
+Beyond the routes, `BranchesService.findPhones` answers the phones of the branches a page of bills
+names — open or closed, one read, nothing else of them — through the app's `branchPhones` rule port,
+so every invoice carries its own branch's phone (bug 76, fix-bill-print-branch-phone).
+
 ## Key invariants
 
 - **Tenant isolation:** ENABLE + FORCE RLS on the organization GUC for every table here.

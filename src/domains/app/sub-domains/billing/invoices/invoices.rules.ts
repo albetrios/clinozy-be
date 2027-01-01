@@ -175,6 +175,29 @@ export async function attachBilledContacts({
   }
 }
 
+/**
+ * Each invoice's own branch's phone on a page (bug 76, BP4): one read through the branches service
+ * (the `branchPhones` port) for every branch the page names — open or closed, whoever reads — so a
+ * print needs no second read. Null when no phone is read for the invoice's branch.
+ */
+export async function attachBranchPhones({
+  outputs,
+  context,
+}: {
+  outputs: Record<string, unknown>[];
+  context: Pick<BaseRecordWriteContext, 'scope' | 'organizationId' | 'ports'>;
+}): Promise<void> {
+  const branchPublicIds = [...new Set(outputs.map((output) => String(output.branch_id)))];
+  const phones = await context.ports.branchPhones({
+    scope: context.scope,
+    organizationId: context.organizationId,
+    branchPublicIds,
+  });
+  for (const output of outputs) {
+    output.branch_phone = phones.get(String(output.branch_id)) ?? null;
+  }
+}
+
 /** B13: the drawer's "Paid now" — a receipt against the new bill, up to its total. */
 async function recordPaidNow(options: {
   invoice: BaseRecordRow;
@@ -685,6 +708,7 @@ export function createInvoicesRules(repository: InvoicesRepository): BaseRecordR
         output.created_by_membership_id = id === undefined ? null : (recordedBy.get(id) ?? null);
       }
       await attachBilledContacts({ outputs, organizationId: context.organizationId });
+      await attachBranchPhones({ outputs, context });
     },
   };
 }
