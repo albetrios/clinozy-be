@@ -7,7 +7,11 @@ import { organizationToday } from '@/domains/app/sub-domains/patients/patients.r
 import { fieldValidationError, ForbiddenError } from '@/shared/errors/index.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { invoice_items } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
-import { PATIENT_OFFERING_STATUS } from './patient-offerings.constants.js';
+import {
+  PATIENT_OFFERING_SESSIONS_MAX,
+  PATIENT_OFFERING_STATUS,
+} from './patient-offerings.constants.js';
+
 import { PatientOfferingsRepository } from './patient-offerings.repository.js';
 
 const invoicesRepository = new InvoicesRepository();
@@ -34,6 +38,28 @@ async function assertSessionsRaiseAllowed({
     field: 'sessions_total',
     permission: APP_PERMISSIONS.OFFERING_UPDATE,
   }).withReason('field_permission_required');
+}
+
+/**
+ * B5b (bug 145): a package keeps `sessions_total + sessions_cancelled` within 999, so undoing the
+ * refund that cancelled sessions always has room to give them back — a 400 on `sessions_total`
+ * naming the most it can be. The row is read locked, so no refund slips in between.
+ */
+function assertRoomForCancelled({
+  values,
+  existing,
+}: {
+  values: Record<string, unknown>;
+  existing: Record<string, unknown>;
+}): void {
+  if (typeof values.sessions_total !== 'number') return;
+  const cancelled = Number(existing.sessions_cancelled ?? 0);
+  if (values.sessions_total + cancelled <= PATIENT_OFFERING_SESSIONS_MAX) return;
+  throw fieldValidationError({
+    field: 'sessions_total',
+    messageKey: 'errors:validation.patientOfferingSessionsOverCancelled',
+    messageParams: { count: cancelled, most: PATIENT_OFFERING_SESSIONS_MAX - cancelled },
+  });
 }
 
 /**
@@ -65,6 +91,7 @@ export const patientOfferingsRules: BaseRecordRules = {
         messageParams: { used: Number(existing.sessions_used) },
       });
     }
+    assertRoomForCancelled({ values, existing });
     if (typeof values.valid_until !== 'string' || typeof existing.invoice_item_id !== 'number') {
       return;
     }
