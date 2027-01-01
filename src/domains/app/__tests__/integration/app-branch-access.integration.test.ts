@@ -7,7 +7,7 @@ import {
   type AppFixtureRole,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import { AppFlow, workingCalendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 /**
  * Branch access in every branch-scoped section (task P2,
@@ -87,13 +87,7 @@ describe('Branch access — integration (D9)', () => {
     vesu = fixture.branches.vesu;
     adajan = fixture.branches.adajan;
     doctor = fixture.members.doctor.membershipPublicId;
-    const timeZone = fixture.organization.timezone;
-    for (let offset = 3; workDay === '' && offset < 10; offset += 1) {
-      const at = new Date(Date.now() + offset * 86_400_000);
-      if (new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(at) !== 'Sun') {
-        workDay = new Intl.DateTimeFormat('en-CA', { timeZone }).format(at);
-      }
-    }
+    workDay = workingCalendarDay(fixture, 3);
   });
 
   afterAll(async () => {

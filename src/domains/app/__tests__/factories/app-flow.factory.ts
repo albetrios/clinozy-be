@@ -8,9 +8,11 @@ import type {
 import { type JsonValue, jsonQuery } from '@/tests/helpers/json-query.helper.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { injectAuthenticated, injectRoute } from '@/tests/helpers/test-http-inject.helper.js';
+import { DEFAULT_WORKING_DAYS } from '@/shared/constants/record-fields.constants.js';
 import {
   addDaysToCalendarDate,
   calendarDateInTimeZone,
+  weekdayOfCalendarDate,
 } from '@/shared/utils/validation/record-fields.util.js';
 
 /** HTTP methods the app routes answer. */
@@ -164,4 +166,21 @@ export function calendarDay(fixture: AppFixture, offset: number): string {
     date: calendarDateInTimeZone({ timeZone: fixture.organization.timezone }),
     days: offset,
   });
+}
+
+/**
+ * The first of the fixture branches' working days (`DEFAULT_WORKING_DAYS`, Monday to Saturday)
+ * `from` or more days from now, as `YYYY-MM-DD` — a booking there never meets `closed_day`, on
+ * whichever weekday the suite runs.
+ *
+ * @remarks
+ * - **Algorithm:** walks {@link calendarDay} forward from `from` for at most a week.
+ * - **Notes:** the one copy — the suites that book ahead use it instead of their own loop.
+ */
+export function workingCalendarDay(fixture: AppFixture, from: number): string {
+  for (let offset = from; offset < from + 7; offset += 1) {
+    const day = calendarDay(fixture, offset);
+    if (DEFAULT_WORKING_DAYS.includes(weekdayOfCalendarDate(day))) return day;
+  }
+  throw new Error('no working day in a week');
 }
