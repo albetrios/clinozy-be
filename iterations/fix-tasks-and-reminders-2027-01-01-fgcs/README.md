@@ -9,7 +9,7 @@
 | Opened | 2027-01-01 |
 | Branch | fix/tasks-and-reminders |
 | Baseline | none |
-| Status | done |
+| Status | frozen |
 | Summary | Iteration 16: payment tasks show what is left and remind once per bill, old follow-up dates and forgotten bookings stop blocking, names of people who left, the closing note and the whole task text show, rule words true |
 | Drop placed | 2027-01-01 |
 | Drop source | /home/user/tracker16/drop |
@@ -24,3 +24,4 @@
 - 2027-01-01 · ready-for-approval → approved · — · Claude
 - 2027-01-01 · approved → implementing · — · Claude
 - 2027-01-01 · implementing → done · — · Claude
+- 2027-01-01 · done → frozen · — · Claude
