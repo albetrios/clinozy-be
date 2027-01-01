@@ -176,7 +176,7 @@
     "taskRecordNotContacts": "The record must exist and belong to the task's person",
     "taskSnoozeInPast": "Snooze until a time in the future",
     "taskOutcomeNeedsPatient": "This outcome needs the person to have a patient file",
-    "taskNoteBesideHiddenNote": "This task keeps an earlier note you cannot read — your note can be at most {{max}} characters beside it, or close the task without one",
+    "taskNoteBesideHiddenNote": "This task keeps an earlier note you cannot read, and there is no room for yours beside it — shorten your note or close the task without one",
     "taskOutcomeNotOffered": "This task doesn't offer that outcome — choose one of: {{outcomes}}",
     "taskRuleNotAutomatic": "This rule can't be handled automatically — only Confirm, Payment due, Feedback and Gone quiet",
     "medicalPurchaseOrderDateInFuture": "The order date can't be after today",

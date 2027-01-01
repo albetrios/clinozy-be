@@ -574,12 +574,16 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
       '.data.note',
       `${CLINICAL}\n— later attempt —\nRang twice`,
     );
-    // No room left beside the earlier words: refused with the room there is, nothing cut
+    // No room left beside the earlier words: refused with a fixed message that tells nothing of
+    // the hidden note's length (TR26), nothing cut
     flow.as('marketing');
     await flow.expect(400, 'a note too long to fit', 'POST', `/app/tasks/${retry}/resolve`, {
       outcome: 'done',
       note: 'x'.repeat(250),
     });
+    const refusal = JSON.stringify(flow.lastBody());
+    expect(refusal).toContain('"field":"note"');
+    expect(refusal).not.toMatch(/"max"|\bat most \d/);
     await owner(retry);
     flow.expectValue(
       'the words untouched',

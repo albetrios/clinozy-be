@@ -120,7 +120,7 @@ while it runs, so a write committed during a run is picked up by the next.
   stored words is a 403 `field_permission_required` (a task with no `why` takes one); a resolve with no
   note keeps the earlier note, and one with a note keeps the earlier note first, then a
   `TASK_NOTE_ATTEMPT_SEPARATOR` line, then the new note — within the 280 of `TASK_NOTE_MAX_LENGTH`, else a
-  400 `note` with the room left. The kept note may be an earlier attempt's, beside the closer's name.
+  400 `note` with a fixed message (it tells nothing of the hidden note's length; TR26). The kept note may be an earlier attempt's, beside the closer's name.
 - **An owner or a role queue (TK6):** one of the two; an owner is an active member who can see tasks,
   and a queue's role must hold `task:read` here — a queue nobody can see is a 400 `owner_role` (launch
   D83 (5); the rules' own queues are chosen by the rule).

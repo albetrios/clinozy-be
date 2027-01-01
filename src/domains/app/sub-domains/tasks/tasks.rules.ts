@@ -443,19 +443,21 @@ async function setNextTask(options: {
  * TR25: the note a resolve stores when the caller may not read the task's earlier note — the
  * earlier note whole, then {@link TASK_NOTE_ATTEMPT_SEPARATOR}, then the caller's own. Words the
  * caller never saw are never replaced or cut; a new note with no room left beside them is refused
- * with the room there is, so the caller can shorten it or close without one.
+ * with a fixed message, so the refusal tells nothing of the hidden note's length (TR26). Lengths
+ * count characters (code points), as the `varchar(280)` column does, not UTF-16 units.
  */
 function noteBesideHidden(options: { hidden: unknown; added: string | undefined }): string | null {
   const hidden = typeof options.hidden === 'string' ? options.hidden : null;
   const { added } = options;
   if (added === undefined) return hidden;
   if (hidden === null) return added;
-  const room = TASK_NOTE_MAX_LENGTH - hidden.length - TASK_NOTE_ATTEMPT_SEPARATOR.length;
-  if (added.length > room) {
+  const characters = (text: string): number => [...text].length;
+  const stored = characters(hidden) + characters(TASK_NOTE_ATTEMPT_SEPARATOR) + characters(added);
+  if (stored > TASK_NOTE_MAX_LENGTH) {
     throw fieldValidationError({
       field: 'note',
       messageKey: 'errors:validation.taskNoteBesideHiddenNote',
-      messageParams: { field: 'note', max: Math.max(room, 0) },
+      messageParams: { field: 'note' },
     });
   }
   return `${hidden}${TASK_NOTE_ATTEMPT_SEPARATOR}${added}`;
