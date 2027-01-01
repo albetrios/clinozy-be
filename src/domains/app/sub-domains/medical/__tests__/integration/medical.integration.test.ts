@@ -1496,6 +1496,109 @@ describe('Medical store — integration (routes-final §11)', () => {
     flow.expectValue('only Asha', '[.data[].contact.id] | join(",")', asha);
     await flow.expect(200, 'one row at most', 'GET', '/app/medical-sales/dues?limit=1');
     flow.expectValue('the largest only', '.data | length', 1);
+    const SUMMARY = '.meta.summary | [.customer_count, .due_total] | map(tostring) | join(",")';
+    await flow.expect(
+      200,
+      'one row of two buyers',
+      'GET',
+      `/app/medical-sales/dues?q=${T}&limit=1`,
+    );
+    flow.expectValue('one row on the page', '.data | length', 1);
+    flow.expectValue('the true totals, not the page (bug 211)', SUMMARY, '2,1845');
+    await flow.expect(200, 'Chirag, no file', 'POST', '/app/contacts', {
+      first_name: 'Chirag',
+      last_name: T,
+      phones: [{ phone: `+91${digits}33`, is_primary: true }],
+    });
+    const chirag = flow.last('.data.id');
+    await flow.expect(200, 'Chirag buys one at Adajan, unpaid', 'POST', '/app/medical-sales', {
+      branch_id: fixture.branches.adajan,
+      contact_id: chirag,
+      items: [{ medicine_id: glycolac, quantity: 1 }],
+    });
+    const chiragSale = flow.last('.data.id');
+    await flow.expect(200, 'every branch', 'GET', `/app/medical-sales/dues?q=${T}&limit=2`);
+    flow.expectValue('two rows, capped', '.data | length', 2);
+    flow.expectValue('three buyers owe, both branches', SUMMARY, '3,2214');
+    await flow.expect(
+      200,
+      'Adajan only',
+      'GET',
+      `/app/medical-sales/dues?q=${T}&branch_id=${fixture.branches.adajan}`,
+    );
+    flow.expectValue('only Chirag', '[.data[].contact.id] | join(",")', chirag);
+    flow.expectValue("only Adajan's dues counted", SUMMARY, '1,369');
+    flow.as('pharmacist');
+    await flow.expect(200, 'a Vesu member', 'GET', `/app/medical-sales/dues?q=${T}`);
+    flow.expectValue(
+      "the member's own branch only",
+      `[.data[].contact.id] | map(. == "${chirag}") | any`,
+      false,
+    );
+    flow.expectValue("Adajan's dues not counted for a Vesu member", SUMMARY, '2,1845');
+    flow.as('owner');
+    await flow.expect(
+      200,
+      'no buyer matches',
+      'GET',
+      '/app/medical-sales/dues?q=nobody-owes-here-at-all',
+    );
+    flow.expectValue('zeros, not missing', SUMMARY, '0,0');
+    // A sale saved while the dues are read: each answer's totals match its own rows (one snapshot).
+    const answers = await Promise.all(
+      ['Dev', 'Esha', 'Farid'].flatMap((name, index) => [
+        (async () => {
+          const writer = new AppFlow(app, fixture).as('owner');
+          await writer.expect(200, `contact ${name}`, 'POST', '/app/contacts', {
+            first_name: name,
+            last_name: T,
+            phones: [{ phone: `+91${digits}${34 + index}`, is_primary: true }],
+          });
+          await writer.expect(200, `${name} buys one`, 'POST', '/app/medical-sales', {
+            branch_id: vesu,
+            contact_id: writer.last('.data.id'),
+            items: [{ medicine_id: glycolac, quantity: 1 }],
+          });
+          return { saleId: writer.last('.data.id'), dues: undefined };
+        })(),
+        (async () => ({
+          saleId: undefined,
+          dues: await new AppFlow(app, fixture)
+            .as('owner')
+            .expect(200, 'dues while saving', 'GET', `/app/medical-sales/dues?q=${T}`),
+        }))(),
+      ]),
+    );
+    for (const { dues } of answers) {
+      if (dues === undefined) continue;
+      const { data, meta } = dues as {
+        data: { due_total: number }[];
+        meta: { summary: { customer_count: number; due_total: number } };
+      };
+      const rowsPaise = data.reduce((total, row) => total + Math.round(row.due_total * 100), 0);
+      flow.expectEqual(
+        'the count read with the rows is the rows',
+        String(meta.summary.customer_count),
+        String(data.length),
+      );
+      flow.expectEqual(
+        'the total read with the rows is their sum',
+        String(Math.round(meta.summary.due_total * 100)),
+        String(rowsPaise),
+      );
+    }
+    await flow.expect(200, 'after the saves', 'GET', `/app/medical-sales/dues?q=${T}`);
+    flow.expectValue('six buyers owe', SUMMARY, '6,3321');
+    // Void the sales this case added, so the buyers the rest of the file counts stay Asha and Bela.
+    for (const saleId of [chiragSale, ...answers.map((answer) => answer.saleId)]) {
+      if (saleId === undefined) continue;
+      await flow.expect(
+        204,
+        'void an added sale',
+        'DELETE',
+        `/app/medical-sales/${saleId}?reason=billed_by_mistake`,
+      );
+    }
     await flow.expect(
       200,
       'nothing created before 2000',
@@ -2007,6 +2110,17 @@ describe('Medical store — integration (routes-final §11)', () => {
       branch_id: vesu,
       splits: [{ mode: 'cash', amount: 369 }],
     });
+    await flow.expect(
+      200,
+      "the store's credits say it",
+      'GET',
+      `/app/medical-pending-credits?contact_id=${bela}&limit=100`,
+    );
+    flow.expectValue(
+      'given back today, and the owner can still undo it (DC25, DC26)',
+      `[.data[] | select(.id == "${credit}") | "\\(.given_back_amount):\\(.undoable_given_back_amount)"] | join(",")`,
+      '369:369',
+    );
     await flow.expect(
       200,
       "the store's payments",

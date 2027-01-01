@@ -33,6 +33,7 @@ import { offerings } from '@/domains/app/sub-domains/offerings/offerings.schema.
 import { patient_offering_suggestions } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.schema.js';
 import { patient_prescriptions } from '@/domains/app/sub-domains/patients/patient-prescriptions/patient-prescriptions.schema.js';
 import {
+  GST_NUMBER_PATTERN,
   HSN_CODE_PATTERN,
   RECORD_DELETE_REASON_VALUES,
 } from '@/shared/constants/record-fields.constants.js';
@@ -81,6 +82,8 @@ export const invoices = appSchema
       branch_id: bigint('branch_id', { mode: 'number' })
         .notNull()
         .references(() => branches.id, { onDelete: 'restrict' }),
+      // The branch's GSTIN when the bill was made — a reprint shows it whatever the branch says later (bug 76)
+      gst_number: varchar('gst_number', { length: 15 }),
       contact_id: bigint('contact_id', { mode: 'number' }).references(
         (): AnyPgColumn => contacts.id,
         { onDelete: 'restrict' },
@@ -171,6 +174,10 @@ export const invoices = appSchema
         sql`${table.invoice_series} = '' OR ${table.invoice_series} ~ '^invoices:(gstin:[0-9A-Z]{15}|[0-9]+)$'`,
       ),
       check('chk_invoices_type', sql`${table.type} IN (${sqlLiteralList(INVOICE_TYPE_VALUES)})`),
+      check(
+        'chk_invoices_gst_number',
+        sql`${table.gst_number} ~ ${sqlLiteral(GST_NUMBER_PATTERN)}`,
+      ),
       check(
         'chk_invoices_contact_unless_medical',
         sql`${table.contact_id} IS NOT NULL OR ${table.type} = '${sql.raw(INVOICE_TYPE.MEDICAL)}'`,

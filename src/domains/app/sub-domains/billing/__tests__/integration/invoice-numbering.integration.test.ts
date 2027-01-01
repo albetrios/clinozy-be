@@ -489,4 +489,34 @@ describe('Invoice numbering — integration (B11)', () => {
       'a series of any other shape',
     ).rejects.toThrow(/chk_invoices_invoice_series/);
   });
+
+  it('a bill made with a GSTIN read before a change prints and counts the GSTIN it is numbered under (VC25)', async () => {
+    const athwaGate = await newBranch('Athwa Gate', '24PQRSX1234L1Z6');
+    const number = await bill('a bill under the new GSTIN', { branch: athwaGate });
+    const columns = await operatorQuery<{ column_name: string }[]>`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'app' AND table_name = 'invoices'
+        AND column_name NOT IN ('id', 'public_id', 'invoice_sequence', 'invoice_series',
+          'invoice_number', 'gst_number')
+        AND is_generated = 'NEVER' AND is_identity = 'NO'
+    `;
+    const list = columns.map((column) => `"${column.column_name}"`).join(', ');
+    const copy = generatePublicId('invoice');
+    // What the app would insert had it read the branch just before its GSTIN changed: the old GSTIN.
+    await getOperatorPool().query(
+      `INSERT INTO app.invoices (public_id, invoice_number, gst_number, ${list})
+       SELECT $1, '', '24ABCDE1111F1Z2', ${list} FROM app.invoices
+       WHERE organization_id = $2 AND invoice_number = $3 AND branch_id = $4
+       ORDER BY id LIMIT 1`,
+      [copy, fixture.organization.id, number, await branchIdOf(athwaGate)],
+    );
+    const [row] = await operatorQuery<{ gst_number: string | null; invoice_series: string }[]>`
+      SELECT gst_number, invoice_series FROM app.invoices WHERE public_id = ${copy}
+    `;
+    flow.expectEqual(
+      'the GSTIN printed is the one counted under',
+      `${row?.gst_number}|${row?.invoice_series}`,
+      '24PQRSX1234L1Z6|invoices:gstin:24PQRSX1234L1Z6',
+    );
+  });
 });

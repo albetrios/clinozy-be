@@ -6,6 +6,7 @@ import {
   invoice_members,
   invoices,
 } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
+import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import { computeInvoiceAmounts } from '@/domains/app/sub-domains/billing/invoices/invoices.amounts.js';
 import type { INVOICE_TYPE_VALUES } from '@/domains/app/sub-domains/billing/invoices/invoices.constants.js';
 
@@ -75,6 +76,12 @@ export async function seedInvoice(
     updated_by_user_id: payload.created_by_user_id,
     ...createdAt,
   };
+  // Bug 76: a bill keeps its branch's GSTIN of the day it is made, as the app's own create does.
+  const [branch] = await database
+    .select({ gst_number: branches.gst_number })
+    .from(branches)
+    .where(eq(branches.id, payload.branch_id))
+    .limit(1);
   const [invoice] = await database
     .insert(invoices)
     .values({
@@ -89,6 +96,7 @@ export async function seedInvoice(
       taxable_total: amounts.taxableTotal.toFixed(2),
       gst_total: amounts.gstTotal.toFixed(2),
       total: amounts.total.toFixed(2),
+      gst_number: branch?.gst_number ?? null,
       ...audit,
     })
     .returning({ id: invoices.id });

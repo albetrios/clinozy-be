@@ -28,7 +28,9 @@
 --    numbered at that moment — milliseconds; branches are rarely edited. A branch that GAINS a GSTIN
 --    mid-year prints under the GSTIN's count, which may repeat a number the branch printed earlier
 --    on its own (non-GST) series; GST numbers run per GSTIN, so this is allowed (VC24).
--- 5. A bill that arrives with its own number (an import, a repair) still gets its series, so the
+-- 5. The bill's kept GSTIN (`invoices.gst_number`, 20261230081818) is set from the same locked read
+--    as its series, so the GSTIN printed on a bill is always the one it is counted under (VC25).
+-- 6. A bill that arrives with its own number (an import, a repair) still gets its series, so the
 --    unique index covers it; `chk_invoices_invoice_series` keeps the series to its two shapes.
 --
 -- Deploy off-peak: the file holds ACCESS EXCLUSIVE on invoices, branches and record_counters until
@@ -97,6 +99,10 @@ BEGIN
     FROM app.branches AS branch
     WHERE branch.id = NEW.branch_id AND branch.organization_id = NEW.organization_id
     FOR SHARE;
+
+    -- The GSTIN the bill prints is the one it is counted under (the bill's GSTIN, bug 76): both come
+    -- from this locked read, so a GSTIN changed after the app read it cannot split them (VC25).
+    NEW.gst_number := branch_gst_number;
 
     IF branch_gst_number IS NULL THEN
       NEW.invoice_series := 'invoices:' || NEW.branch_id::text;

@@ -6,11 +6,12 @@ import {
   findMembershipIdOfUser,
   resolveRecordIds,
 } from '@/domains/app/base-record.repository.js';
-import type {
-  BaseRecordActionInput,
-  BaseRecordCollectionInput,
-  BaseRecordRules,
-  BaseRecordWriteContext,
+import {
+  BaseRecordCollectionPage,
+  type BaseRecordActionInput,
+  type BaseRecordCollectionInput,
+  type BaseRecordRules,
+  type BaseRecordWriteContext,
 } from '@/domains/app/base-record.types.js';
 import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
 import { recordCreditNote } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.rules.js';
@@ -517,7 +518,8 @@ async function decorateSales(options: {
 
 /**
  * MD25 — "Send payment reminders": who owes on live sales, one row per buyer (their contact and
- * patient file, the total due, the sales still due oldest first), largest due first.
+ * patient file, the total due, the sales still due oldest first), largest due first; `meta.summary`
+ * counts every buyer the filters match, beyond the `limit` (bug 211).
  */
 async function listDues({
   repository,
@@ -525,9 +527,9 @@ async function listDues({
 }: {
   repository: MedicalSalesRepository;
   collection: BaseRecordCollectionInput;
-}): Promise<unknown> {
+}): Promise<BaseRecordCollectionPage> {
   const query = parseWithSchema({ schema: medicalSaleDuesQueryDto, data: collection.input });
-  const rows = await repository.findDues({
+  const page = await repository.findDues({
     organizationId: collection.context.organizationId,
     q: query.q,
     createdFrom: query.created_from === undefined ? undefined : new Date(query.created_from),
@@ -537,7 +539,7 @@ async function listDues({
     ),
     limit: query.limit,
   });
-  const outputs: Record<string, unknown>[] = rows.map((row) => ({
+  const outputs: Record<string, unknown>[] = page.rows.map((row) => ({
     contact: { id: row.contact_id },
     due_total: toAmount(row.due_total) ?? 0,
     sale_count: row.sale_count,
@@ -550,7 +552,15 @@ async function listDues({
     oldest_sold_at: new Date(row.oldest_sold_at).toISOString(),
   }));
   await attachBilledContacts({ outputs, organizationId: collection.context.organizationId });
-  return outputs;
+  return new BaseRecordCollectionPage({
+    data: outputs,
+    meta: {
+      summary: {
+        customer_count: page.customer_count,
+        due_total: toAmount(page.due_total) ?? 0,
+      },
+    },
+  });
 }
 
 /**

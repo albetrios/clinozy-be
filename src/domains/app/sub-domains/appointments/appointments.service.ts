@@ -201,7 +201,9 @@ export class AppointmentsService extends BaseRecordService<AppointmentOutput> {
    * Books again on another day (route 17, A7): the booking's contact, branch, people, places,
    * service and length at the new `appointment_date` and `start_time`, through the create path —
    * the slot rules and the clash 409s — with `copied_from_appointment_id`. Works on any live booking;
-   * a therapist who is no longer active is left out.
+   * a therapist who is no longer active is left out here, and one who no longer works at its branch
+   * by the create's rules (bug 202) — under the branch's lock; a doctor who no longer works there is
+   * refused, since a booking needs one.
    */
   async copy({
     scope,

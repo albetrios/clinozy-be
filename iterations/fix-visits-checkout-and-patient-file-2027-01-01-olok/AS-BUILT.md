@@ -11,6 +11,10 @@ Baseline: none · KICKOFF.md approved 2027-01-01
 | 1b | — (not planned) | glob override raised from `^14.0.6` to `^15.0.14` for `@fastify/static` and `@sentry/bundler-plugins` | Dependency fix | GHSA-ph72-6qx5-m2gq and GHSA-w4g8-mp59-hhc3 failed the required production audit on main; no 14.x fix exists | — (lane repair, no behaviour change) | `f9b7490` | ✓ checked: glob 15 keeps `glob`, `escape`, `Ignore`; audit clean; full suite green |
 | 2 | Limit tests, reviews, gates, acceptance on the running app | Limits proven once each ([/limits-proof](plans/acceptance.md)); two real same-time saves on the server: two bills at two branches of one GSTIN (0001, 0002), and two desks moving or completing one paid visit (one 200, one 409, moved once); Marketing's check-in notes stay null (`f1f3b23`). Gates: `pnpm ci:local` steps all green, full `pnpm test` green (fast 7,849; unit-db, e2e, integration 2,732; security and performance run separately). | — | — | — | `f1f3b23` | ✓ |
 
+## After the merge with main
+
+- Main gained bug 76 (a bill keeps its branch's GSTIN, `invoices.gst_number`) and its own glob 15 fix. The glob change of row 1b is main's now (its lockfile and policy test kept). `fn_assign_invoice_number` sets the bill's GSTIN from the same locked branch read as its series, so the two cannot differ ([VC25](plans/decisions.md)); the test failed on the old trigger and passes now (18/18, also as the application role).
+
 ## Revisions to upcoming rows
 
 - #1a added (VC20): the visit read says whether a prescription waits, so the website can move a paid visit on for a member without prescription read.

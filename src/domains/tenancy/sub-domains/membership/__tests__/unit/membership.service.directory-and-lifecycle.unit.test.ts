@@ -468,7 +468,7 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
         displayName: 'Former member',
         updatedByUserId: 10,
       });
-      expect(result).toMatchObject({
+      expect(result.membership).toMatchObject({
         id: 'mem_public',
         display_name: 'Former member',
         ended_at: '2026-03-01T00:00:00.000Z',
