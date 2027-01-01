@@ -38,8 +38,8 @@ the leads and appointments lists say the truth, and Medical › Payments holds a
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bug 192 (Row A): Medical › Payments and its export list the money settling a medicine bill's credit, both ways, and its reversal (BC1) | feature | — | `/be-build-requirement` | A-5 | Claude | open |
-| 2 | Limit tests, reviews, gates, acceptance on the running app | flow | 1 | `be-kickoff-iteration` › Close | A-1 – A-8 | Claude | open |
+| 1 | Bug 192 (Row A): Medical › Payments and its export list the money settling a medicine bill's credit, both ways, and its reversal (BC1) | feature | — | `/be-build-requirement` | A-5 | Claude | done |
+| 2 | Limit tests, reviews, gates, acceptance on the running app | flow | 1 | `be-kickoff-iteration` › Close | A-1 – A-8 | Claude | done |
 
 ## 6. Requirements index
 
