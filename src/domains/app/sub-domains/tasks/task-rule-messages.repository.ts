@@ -26,6 +26,15 @@ export interface BookingMessageCandidate {
   /** `10:30`. */
   visitTime: string;
   status: string;
+  /** The slot the text was written for, as stored — `2027-01-04`, `10:30:00`, the branch's id. */
+  slot: BookingMessageSlot;
+}
+
+/** A booking's slot as the database stores it — what a booking message's text was written for. */
+export interface BookingMessageSlot {
+  appointmentDate: string;
+  startTime: string;
+  branchId: number;
 }
 
 /** A receipt the person gets on WhatsApp (WC-9). */
@@ -58,7 +67,9 @@ function bookingSelect(): SQL {
       ${contacts.first_name} as first_name, ${branches.name} as branch_name,
       to_char(${appointments.appointment_date}, 'DD Mon') as visit_date,
       to_char(${appointments.start_time}, 'HH24:MI') as visit_time,
-      ${appointments.status} as status
+      ${appointments.status} as status,
+      ${appointments.appointment_date}::text as appointment_date,
+      ${appointments.start_time}::text as start_time, ${appointments.branch_id} as branch_id
     from ${appointments}
     join ${contacts} on ${contacts.id} = ${appointments.contact_id}
     join ${branches} on ${branches.id} = ${appointments.branch_id}`;
@@ -74,6 +85,11 @@ function toBooking(row: CandidateRow): BookingMessageCandidate {
     visitDate: String(row.visit_date),
     visitTime: String(row.visit_time),
     status: String(row.status),
+    slot: {
+      appointmentDate: String(row.appointment_date),
+      startTime: String(row.start_time),
+      branchId: Number(row.branch_id),
+    },
   };
 }
 

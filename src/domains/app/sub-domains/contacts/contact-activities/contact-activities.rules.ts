@@ -16,7 +16,10 @@ import { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repositor
 import { requestTaskRulesRun } from '@/domains/app/sub-domains/tasks/queues/task-rules.queue.js';
 import { runEnqueueAfterCommit } from '@/core/events/event-bus.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
-import { APPOINTMENT_STATUS } from '@/domains/app/sub-domains/appointments/appointments.constants.js';
+import {
+  APPOINTMENT_REMINDER_STATUS,
+  APPOINTMENT_STATUS,
+} from '@/domains/app/sub-domains/appointments/appointments.constants.js';
 import {
   CONTACT_ACTIVITY_BODY_MAX,
   CONTACT_ACTIVITY_BOOKING_AUTOMATION_KINDS,
@@ -132,19 +135,22 @@ const BOOKING_MESSAGE_LIVE_STATUSES: ReadonlySet<unknown> = new Set([
 
 /**
  * Bug 104: a message the app stopped is never queued again — `failure_reason` `reminder_stopped`
- * (WC-7, also one stopped before this check existed), or a booking message whose visit is removed,
- * no longer to come (cancelled, missed, checked in …) or moved after the message was written
- * (`slot_set_at` later than the entry — a move and a reinstate stamp it, and write a new message).
- * The visit is read with a share lock in the resend's transaction, after the entry's row lock: a
- * cancel saved at the same moment either waits and then stops the queued message, or is seen here.
- * 409 `message_stopped`.
+ * (WC-7, also one stopped before this check existed), or a booking message that no longer speaks
+ * for its visit: the visit is removed or gone, no longer to come (cancelled, missed, checked in …),
+ * its messages were started over by a move, reinstate or restore (`reminder_status` `not_sent`), or
+ * a newer booking message replaced this one (the new slot's, or the next step's). No timestamps:
+ * the visit is read with a share lock in the resend's transaction, after the entry's row lock, and
+ * every write that changes those facts updates the visit row — so a cancel saved at the same moment
+ * either waits and then stops the queued message, or is seen here. 409 `message_stopped`.
  */
 async function assertResendable({
   repository,
   existing,
+  context,
 }: {
   repository: ContactActivitiesRepository;
   existing: BaseRecordRow;
+  context: BaseRecordWriteContext;
 }): Promise<void> {
   const refuse = () =>
     new ConflictError('errors:contactActivityMessageStopped').withReason(
@@ -155,13 +161,21 @@ async function assertResendable({
     CONTACT_ACTIVITY_BOOKING_AUTOMATION_KINDS as readonly unknown[]
   ).includes(existing.automation_kind);
   if (!isBookingMessage || typeof existing.appointment_id !== 'number') return;
-  const visit = await repository.findBookingStateForResend(existing.appointment_id);
+  const visit = await repository.findBookingStateForResend({
+    organizationId: context.organizationId,
+    appointmentId: existing.appointment_id,
+  });
   const stillAsBooked =
     visit !== null &&
     visit.deleted_at === null &&
     BOOKING_MESSAGE_LIVE_STATUSES.has(visit.status) &&
-    visit.slot_set_at.getTime() <= new Date(existing.created_at as Date | string).getTime();
+    visit.reminder_status !== APPOINTMENT_REMINDER_STATUS.NOT_SENT;
   if (!stillAsBooked) throw refuse();
+  const replaced = await repository.hasNewerBookingMessage({
+    appointmentId: existing.appointment_id,
+    contactActivityId: Number(existing.id),
+  });
+  if (replaced) throw refuse();
 }
 
 /** WC-16 (D79): whoever wrote the entry worked the person — involved in their open lead. */
@@ -199,7 +213,8 @@ async function involveAuthor({
  *   in the outbox for the messaging service; a message or a call (written, batched or resent) asks
  *   for the task rules run, so a reply closes its `reply` task at once (D81 T7, WC-48).
  *   A resend never queues a message the app stopped: one stopped by its visit's cancel, no-show, move
- *   or delete, or a booking message whose visit is no longer as booked (bug 104).
+ *   or delete, or a booking message that no longer speaks for its visit — the visit gone or not to
+ *   come, its messages started over, or a newer booking message written (bug 104).
  * - **Failure modes:** `ValidationError` (400) on `contact_message_template_id`, `attachment_keys`,
  *   `reply_to_contact_activity_id`, `body` (over 1000 once filled) or `contact_ids`;
  *   `ConflictError` (409 `message_stopped`) for the resend of a stopped message.
@@ -292,8 +307,8 @@ export function createContactActivitiesRules(
       return scope;
     },
     prepareCreate: (values, context) => prepareEntry({ values, context }),
-    prepareTransition: async (action, _values, existing) => {
-      if (action === 'resend') await assertResendable({ repository, existing });
+    prepareTransition: async (action, _values, existing, context) => {
+      if (action === 'resend') await assertResendable({ repository, existing, context });
     },
     afterWrite: async (row, change, context) => {
       if (change.kind === 'create') {

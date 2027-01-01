@@ -472,7 +472,7 @@
   "slotTakenDoctor": "El médico ya tiene una cita a esta hora: elige otro horario",
   "slotTakenRoom": "La sala ya está reservada a esta hora: elige otro horario u otra sala",
   "slotTakenMachine": "La máquina ya está reservada a esta hora: elige otro horario u otra máquina",
-  "contactActivityMessageStopped": "Este mensaje se detuvo porque su cita se canceló, no se atendió, se movió o se eliminó. No se puede volver a enviar.",
+  "contactActivityMessageStopped": "Este mensaje se detuvo porque su cita cambió (cancelada, no atendida, movida, eliminada o ya realizada). No se puede volver a enviar.",
   "appointmentNotMovable": "Una cita en estado {{status}} no se puede mover",
   "appointmentNotDue": "Esta cita aún no toca: no se puede hacer {{action}}",
   "visitStarted": "La visita ya comenzó — el check-in no se puede deshacer",

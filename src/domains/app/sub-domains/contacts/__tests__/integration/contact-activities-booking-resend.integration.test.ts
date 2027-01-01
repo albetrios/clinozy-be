@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -10,6 +11,9 @@ import {
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import { runTaskRulesJob } from '@/domains/app/sub-domains/tasks/workers/task-rules.processor.js';
+import { queueBookingMessages } from '@/domains/app/sub-domains/tasks/workers/task-rules-messages.processor.js';
+import { createWorkerTaskRulesRepository } from '@/domains/app/sub-domains/tasks/task-rules.repository.js';
+import { createWorkerTaskRuleMessagesRepository } from '@/domains/app/sub-domains/tasks/task-rule-messages.repository.js';
 
 /** The reason a stopped booking message's resend is refused with. */
 const STOPPED_REASON = 'message_stopped';
@@ -160,7 +164,7 @@ describe('Contact activity — resend of a booking message (bug 104)', () => {
     organizationPublicId = fixture.organization.publicId;
     vesu = fixture.branches.vesu;
     doctor = fixture.members.doctor.membershipPublicId;
-    days = workDays(3, 3);
+    days = workDays(3, 4);
   });
 
   afterAll(async () => {
@@ -217,6 +221,11 @@ describe('Contact activity — resend of a booking message (bug 104)', () => {
     await runRules();
     const rows = await messageRows(target.booking);
     expect(rows).toHaveLength(2);
+    // The new time's message replaced it: the old one stays refused.
+    await expectStoppedRefusal(
+      target,
+      'resend the old time’s message after the new one is written',
+    );
     const fresh = { contact: target.contact, message: rows[1]?.public_id ?? '' };
     await failForReal(fresh.message);
     await resend(fresh, 200, 'resend the new time’s message that truly failed');
@@ -302,5 +311,207 @@ describe('Contact activity — resend of a booking message (bug 104)', () => {
         expect(state).toBe('failed,reminder_stopped');
       }
     }
+  });
+
+  /**
+   * Runs the organization's rules job in a transaction that begins BEFORE `write` saves, then lets
+   * it finish — its messages carry a `created_at` earlier than the write.
+   */
+  async function runRulesAround(write: () => Promise<void>): Promise<void> {
+    let started: () => void = () => {};
+    const jobStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let release: () => void = () => {};
+    const writeSaved = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const job = runOrganizationScopedWorkerJob({
+      job: { organizationPublicId },
+      processor: async (handle) => {
+        await handle.execute(sql`select now()`);
+        started();
+        await writeSaved;
+        return runTaskRulesJob({ databaseHandle: handle, organizationPublicId });
+      },
+    });
+    await jobStarted;
+    try {
+      await write();
+    } finally {
+      release();
+    }
+    await job;
+  }
+
+  it('a deleted visit restored starts its messages over — a new confirm, the old one still refused', async () => {
+    const target = await bookWithMessage('Vani', days[3] ?? '', '10:00');
+    await flow.expect(
+      204,
+      'delete',
+      'DELETE',
+      `/app/appointments/${target.booking}?reason=mistake`,
+    );
+    expect(await messageState(target.message)).toBe('failed,reminder_stopped');
+    await flow.expect(200, 'restore', 'POST', `/app/appointments/${target.booking}/restore`);
+    flow.expectValue(
+      'restored: messages start over',
+      '[.data.status, .data.reminder_status, .data.is_confirmed_by_reply] | map(tostring) | join(",")',
+      'scheduled,not_sent,false',
+    );
+    await runRules();
+    const rows = await messageRows(target.booking);
+    expect(rows.map((row) => `${row.automation_kind}:${row.delivery_status}`)).toEqual([
+      'booking_confirm:failed',
+      'booking_confirm:queued',
+    ]);
+    await expectStoppedRefusal(target, 'resend the message from before the delete');
+  });
+
+  it('a booking saved while a rules run was already open — its confirm truly fails and resends', async () => {
+    flow.as('owner');
+    const contact = await person('Wafa');
+    let booking = '';
+    await runRulesAround(async () => {
+      const desk = new AppFlow(app, fixture).as('owner');
+      await desk.expect(200, 'book', 'POST', '/app/appointments', {
+        contact_id: contact,
+        branch_id: vesu,
+        doctor_membership_id: doctor,
+        appointment_date: days[3] ?? '',
+        start_time: '13:00',
+        service_label: 'Consultation',
+      });
+      booking = desk.last('.data.id');
+    });
+    const rows = await messageRows(booking);
+    expect(rows).toHaveLength(1);
+    const target = { contact, message: rows[0]?.public_id ?? '' };
+    await failForReal(target.message);
+    await resend(target, 200, 'resend a confirm written by a run that began before the booking');
+  });
+
+  it('a move saved while a rules run was already open — the new time’s confirm truly fails and resends', async () => {
+    flow.as('owner');
+    const contact = await person('Xena');
+    await flow.expect(200, 'book', 'POST', '/app/appointments', {
+      contact_id: contact,
+      branch_id: vesu,
+      doctor_membership_id: doctor,
+      appointment_date: days[3] ?? '',
+      start_time: '10:30',
+      service_label: 'Consultation',
+    });
+    const booking = flow.last('.data.id');
+    await runRulesAround(async () => {
+      await new AppFlow(app, fixture)
+        .as('owner')
+        .expect(200, 'move', 'PATCH', `/app/appointments/${booking}`, { start_time: '12:30' });
+    });
+    const rows = await messageRows(booking);
+    expect(rows).toHaveLength(1);
+    const target = { contact, message: rows[0]?.public_id ?? '' };
+    await failForReal(target.message);
+    await resend(target, 200, 'resend the new time’s confirm that truly failed');
+  });
+
+  it('a cancel then a reinstate — the old message stays refused, the new one truly failing resends', async () => {
+    const target = await bookWithMessage('Yamini', days[3] ?? '', '11:00');
+    await flow.expect(200, 'cancel', 'POST', `/app/appointments/${target.booking}/cancel`, {
+      cancel_reason: 'patient_asked',
+    });
+    await flow.expect(200, 'reinstate', 'POST', `/app/appointments/${target.booking}/reinstate`);
+    await expectStoppedRefusal(target, 'resend the old message after a reinstate');
+    await runRules();
+    const rows = await messageRows(target.booking);
+    expect(rows).toHaveLength(2);
+    const fresh = { contact: target.contact, message: rows[1]?.public_id ?? '' };
+    await failForReal(fresh.message);
+    await resend(fresh, 200, 'resend the new message after a reinstate');
+    await expectStoppedRefusal(target, 'the old message still refused');
+  });
+
+  it('a confirmed visit — its confirm that truly failed resends', async () => {
+    const target = await bookWithMessage('Zoya', days[3] ?? '', '11:30');
+    await flow.expect(200, 'confirm', 'POST', `/app/appointments/${target.booking}/confirm`);
+    await failForReal(target.message);
+    await resend(target, 200, 'resend a confirmed visit’s real failure');
+  });
+
+  it('a move saved while a run that already read the old time is writing — no old-time message queued, the next run writes the new time', async () => {
+    flow.as('owner');
+    const contact = await person('Ananya');
+    await flow.expect(200, 'book', 'POST', '/app/appointments', {
+      contact_id: contact,
+      branch_id: vesu,
+      doctor_membership_id: doctor,
+      appointment_date: days[3] ?? '',
+      start_time: '14:00',
+      service_label: 'Consultation',
+    });
+    const booking = flow.last('.data.id');
+    const [visit] = await operatorQuery<{ id: string }[]>`
+      SELECT id::text AS id FROM app.appointments WHERE public_id = ${booking}
+    `;
+    let read: () => void = () => {};
+    const oldTimeRead = new Promise<void>((resolve) => {
+      read = resolve;
+    });
+    let release: () => void = () => {};
+    const moveSaved = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The run reads its confirm candidates (the visit at 14:00), then the desk moves it, then the
+    // run writes what it read.
+    const job = runOrganizationScopedWorkerJob({
+      job: { organizationPublicId },
+      processor: async (handle) => {
+        const candidates = await createWorkerTaskRuleMessagesRepository(
+          handle,
+        ).findConfirmRequestCandidates({
+          organizationId: fixture.organization.id,
+          timeZone: fixture.organization.timezone,
+        });
+        const plans = candidates
+          .filter((booking) => booking.appointmentId === Number(visit?.id))
+          .map((booking) => ({ booking, reminder: false }));
+        expect(plans.map((plan) => plan.booking.visitTime)).toEqual(['14:00']);
+        read();
+        await moveSaved;
+        return queueBookingMessages({
+          repository: createWorkerTaskRulesRepository(handle),
+          organizationId: fixture.organization.id,
+          plans,
+        });
+      },
+    });
+    await oldTimeRead;
+    try {
+      await new AppFlow(app, fixture)
+        .as('owner')
+        .expect(200, 'move to 14:30', 'PATCH', `/app/appointments/${booking}`, {
+          start_time: '14:30',
+        });
+    } finally {
+      release();
+    }
+    expect(await job).toBe(0);
+    const queuedOldTime = await operatorQuery<{ body: string }[]>`
+      SELECT activity.body FROM app.contact_activities activity
+      JOIN app.appointments visit ON visit.id = activity.appointment_id
+      WHERE visit.public_id = ${booking} AND activity.delivery_status = 'queued'
+    `;
+    expect(queuedOldTime).toEqual([]);
+    await flow.expect(200, 'read the visit', 'GET', `/app/appointments/${booking}`);
+    flow.expectValue('the move’s reset stands', '.data.reminder_status', 'not_sent');
+    await runRules();
+    const rows = await operatorQuery<{ body: string; delivery_status: string }[]>`
+      SELECT activity.body, activity.delivery_status FROM app.contact_activities activity
+      JOIN app.appointments visit ON visit.id = activity.appointment_id
+      WHERE visit.public_id = ${booking} AND activity.automation_kind IS NOT NULL
+      ORDER BY activity.id
+    `;
+    expect(rows.map((row) => row.delivery_status)).toEqual(['queued']);
+    expect(rows[0]?.body).toContain('at 14:30');
   });
 });

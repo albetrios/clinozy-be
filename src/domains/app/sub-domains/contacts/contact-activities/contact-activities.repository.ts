@@ -1,9 +1,10 @@
-import { eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gt, inArray, sql, type SQL } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { BaseRecordRepository, columnOf } from '@/domains/app/base-record.repository.js';
 import { appointments } from '@/domains/app/sub-domains/appointments/appointments.schema.js';
 import { contact_activities } from './contact-activities.schema.js';
 import {
+  CONTACT_ACTIVITY_BOOKING_AUTOMATION_KINDS,
   CONTACT_ACTIVITY_CLINICAL_LINKS,
   CONTACT_ACTIVITY_GROUP,
   CONTACT_ACTIVITY_MONEY_LINKS,
@@ -36,8 +37,11 @@ end)`;
 export interface ContactActivityBookingState {
   /** The visit's status today (`scheduled`, `confirmed`, `cancelled`, `no_show`, …). */
   status: string;
-  /** When the visit's slot was last set — its booking, its last move or its reinstate. */
-  slot_set_at: Date;
+  /**
+   * Where the visit's messages stand (`not_sent` once a move, reinstate or restore started them
+   * over — no message speaks for the visit until the rules run writes a new one).
+   */
+  reminder_status: string;
   /** Set when the visit was removed. */
   deleted_at: Date | null;
 }
@@ -82,24 +86,55 @@ export class ContactActivitiesRepository extends BaseRecordRepository {
   }
 
   /**
-   * The visit a booking message is about, read with a share lock (bug 104): a cancel, no-show, move
-   * or delete of the visit waits for the resend's transaction, and the resend waits for one already
-   * saving — so the stop that follows a cancel always sees the message the resend queued.
-   * `null` when no visit row is readable.
+   * The visit a booking message is about, read with a share lock (bug 104): a cancel, no-show,
+   * move, reinstate, restore or delete of the visit waits for the resend's transaction, and the
+   * resend waits for one already saving — so the stop that follows a cancel always sees the message
+   * the resend queued. `null` when the organization has no such visit row.
    */
-  async findBookingStateForResend(
-    appointmentId: number,
-  ): Promise<ContactActivityBookingState | null> {
+  async findBookingStateForResend(options: {
+    organizationId: number;
+    appointmentId: number;
+  }): Promise<ContactActivityBookingState | null> {
     const rows = await getRequestDatabase()
       .select({
         status: appointments.status,
-        slot_set_at: appointments.slot_set_at,
+        reminder_status: appointments.reminder_status,
         deleted_at: appointments.deleted_at,
       })
       .from(appointments)
-      .where(eq(appointments.id, appointmentId))
+      .where(
+        and(
+          eq(appointments.id, options.appointmentId),
+          eq(appointments.organization_id, options.organizationId),
+        ),
+      )
       .limit(1)
       .for('share');
     return rows[0] ?? null;
+  }
+
+  /**
+   * Whether the visit has a booking message written after this one (bug 104) — the old one speaks
+   * for a slot or a step the visit has left. Run after {@link findBookingStateForResend} as its own
+   * statement, so it sees what a write that held the visit's row committed.
+   */
+  async hasNewerBookingMessage(options: {
+    appointmentId: number;
+    contactActivityId: number;
+  }): Promise<boolean> {
+    const rows = await getRequestDatabase()
+      .select({ id: contact_activities.id })
+      .from(contact_activities)
+      .where(
+        and(
+          eq(contact_activities.appointment_id, options.appointmentId),
+          inArray(contact_activities.automation_kind, [
+            ...CONTACT_ACTIVITY_BOOKING_AUTOMATION_KINDS,
+          ]),
+          gt(contact_activities.id, options.contactActivityId),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
   }
 }
