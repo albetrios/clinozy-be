@@ -21,7 +21,11 @@ Files: `package-refund` = `src/domains/app/sub-domains/billing/__tests__/integra
 `ledger` = `src/domains/app/sub-domains/billing/payments/__tests__/unit/payments.ledger.unit.test.ts` ·
 `flow-refund` = `src/domains/app/__tests__/e2e/flow-refund-and-credit.e2e.test.ts` ·
 `billing-desk` = `src/domains/app/sub-domains/billing/__tests__/integration/billing-desk.integration.test.ts` ·
-`idempotency` = `src/tests/unit/middleware/idempotency.middleware.unit.test.ts`.
+`idempotency` = `src/tests/unit/middleware/idempotency.middleware.unit.test.ts` ·
+`day-close-take` = `src/domains/app/sub-domains/billing/__tests__/integration/day-close-got-back-take.integration.test.ts` ·
+`cost-bill` = `src/domains/app/sub-domains/medical/__tests__/integration/medical-sale-cost-bill.integration.test.ts` ·
+`refunded-before` = `src/domains/app/sub-domains/patients/__tests__/integration/patient-package-refunded-before.integration.test.ts` ·
+`final-lowest` = `src/domains/app/sub-domains/billing/__tests__/integration/invoice-final-lowest-price.integration.test.ts`.
 
 ## Bug 145 — a paid-back package is closed (row 5)
 
@@ -35,7 +39,7 @@ Files: `package-refund` = `src/domains/app/sub-domains/billing/__tests__/integra
 | A money-back without a cancel keeps the sessions | must-not-break | pass | `package-refund` › "a refund without cancel_sessions keeps the sessions; a wrong package is refused" |
 | Two at once, double click, retry | limit | pass | `package-refund` › "two people at once: a refund cancelling all and a session — one wins, never negative", "two refunds at once cancel at most what is left", "a double click and a retry with the same key cancel once"; `idempotency` › "returns 409 conflict_in_flight when another request wins the SETNX race" |
 | Cancelled sessions never come back through a bill edit | limit | pass | `package-refund` › "B5b: a bill edit that changes the item of a package with cancelled sessions is a 409 — they are not revived", "B5b: removing the line of a package with cancelled sessions is a 409 — the note keeps its package", "B5c: the change preview refuses the same quantity as the save — a 400 on the line, not a 200" |
-| Packages refunded before the change | limit | open | left and listed, not repaired ([RC5](decisions.md)); no test |
+| Packages refunded before the change | limit | pass | left, not repaired ([RC5](decisions.md)); a package refunded the old way (a credit note naming no package, sessions lowered by hand, `sessions_cancelled` 0): `refunded-before` › "reads as before: 1 sold left, 1 used, nothing left, used up, 0 cancelled", "edits as before: its expiry, raising and lowering its sessions", "its old refund taken back and brought back again never touches the sessions" |
 
 ## Bug 130 — a sold package keeps its sold name (row 2)
 
@@ -68,7 +72,7 @@ Files: `package-refund` = `src/domains/app/sub-domains/billing/__tests__/integra
 | A-4 a bill already paid is said, not taken twice | Done-when | pass | `credit-names-bill` › "the bill paid meanwhile (old screen): 409 invoice_paid, nothing taken, the credit open", "more than the due: 409 more_than_due" |
 | A Take with no bill stays money back; a supplier Take is not changed | must-not-break | pass | `credit-names-bill` › "a take naming no bill, and a supplier take, stay money back"; `ledger` › "bug 150: money received on the bill a take names is got back, not used" |
 | Undo (reverse) opens the note and the due again | must-not-break | pass | `credit-names-bill` › "undo: delete, restore, reverse on a closed day, delete the reversal" |
-| Money counted once in the day close | must-not-break | open | no test reads the day close for a got-back take |
+| Money counted once in the day close | must-not-break | pass | `day-close-take` › "a take for a bill got back in cash: one receipt, ₹200 once in cash in, the close balances", "a take naming no bill stays one money-back entry; closing the day balances to the rupee" |
 | Two at once, double click | limit | pass | `credit-names-bill` › "two people: Receive on the bill and Got it back at once — the money is taken once", "double click: the same key answers once" |
 
 ## Bug 151 — an advance shows and is used on the next bill (row 7)
@@ -127,7 +131,7 @@ Files: `package-refund` = `src/domains/app/sub-domains/billing/__tests__/integra
 | A-10 the print and the list agree | Done-when | open | website (clinozy-fe) |
 | GST right on the lower price | must-not-break | pass | `amounts` › "₹12,000 + 18% typed as ₹12,500 and ₹13,000 stay exact; a GST-inclusive line too" |
 | A typed Disc % still works | must-not-break | pass | `final-amount` › "a bill sent with a percent, and one saved before the change, read and edit as before"; `amounts` › "a line without a final amount is priced exactly as before (regression)" |
-| The lowest price rule stays | must-not-break | pass | `billing-desk` › "bills the best live offer at the branch, never below the lowest price (M26)" (unchanged; a final changes the discount, not the rate) — no test sends a `final_amount` below the lowest price |
+| The lowest price rule stays | must-not-break | pass | a final below is a 400 `below_lowest_price` on `items/<n>` (create, change, both previews), at or above is kept exactly: `final-lowest` › "a final below the lowest price (₹3,539 < ₹3,000 + 18%) is a 400 on the line; nothing is written", "a final at the lowest price and above is saved exactly: total = the typed final", "a change to a final below is a 400 and the bill stays; a change to one above is exact"; medicines have no lowest price: "a medicine sale has no lowest price: a final well under its MRP is kept exactly"; `billing-desk` › "bills the best live offer at the branch, never below the lowest price (M26)" |
 | An old tab still sending a percent; medicine sales (RC15) | limit | pass | `final-amount` › "an older tab that sends back the stored percent keeps the final; another percent clears it", "a medicine sale line keeps its final across the batches it draws (RC15)"; `validator` › "refuses it with a discount_percent, negative, or past the paisa" |
 
 ## Bug 207 — a past sale's profit never changes (row 4)
@@ -137,7 +141,7 @@ Files: `package-refund` = `src/domains/app/sub-domains/billing/__tests__/integra
 | A-11 bought again at another rate: the old sale keeps its margin, a new one uses the new rate | Done-when | pass | `margin` › "the batch bought again at another rate: the old sale keeps its margin, a new one uses the new rate" |
 | A-11 units per pack changed; the batch rate edited | Done-when | pass | `margin` › "the medicine's units per pack changed: the old sale keeps its margin and its units", "the batch's rate edited by hand: the old sale keeps its margin" |
 | Returns take their share out | must-not-break | pass | `margin` › "a return takes its share out; an undone return no longer does", "a written-off return: the money goes back, the cost of the packs stays" |
-| Bills and dues stay as they are | must-not-break | open | no test compares a sale's bill before and after; the change adds two cost columns and writes no money column |
+| Bills and dues stay as they are | must-not-break | pass | `cost-bill` › "two sales alike but for the batch rate bill the same: ₹336, ₹100 paid, ₹236 due", "emptied, filled by the migration, rate and units changed: the bill, lines and due never move" |
 | Old sales frozen at what they show; the previous release during the deploy | limit | pass | `margin` › "old sales are frozen by the migration at what they show today", "a line the previous release wrote (no frozen cost) reads today's rate and pack size" |
 
 ## Every bug

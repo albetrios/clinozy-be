@@ -33,9 +33,10 @@ None — no row was added, removed or reordered; every difference above stayed i
   payments; the sold name on an invoiced plan row; the bill-edit refusals that keep cancelled sessions cancelled; 409
   `conflict_in_flight` for a retry that loses the idempotency claim race ([route-changes.md](plans/route-changes.md)).
 - Follow-ups for the next iteration: the read-only SQL that lists past records already wrong (double-counted bills, settled
-  notes, deleted return refunds, packages refunded before the change) goes in the PR ([RC5](plans/decisions.md)); three
-  must-not-breaks have no server test — a got-back take counted once in the day close, a sale's bill and due unchanged by the
-  cost columns, a `final_amount` below the lowest price ([acceptance.md](plans/acceptance.md)).
+  notes, deleted return refunds, packages refunded before the change) goes in the PR ([RC5](plans/decisions.md)).
+- Proof added at Close (test files only, no code change): four must-not-breaks that had no server test — a got-back take counted
+  once in the day close, a sale's bill and due unchanged by the cost columns, a package refunded before the change, and a
+  `final_amount` below the lowest price (a 400 `below_lowest_price`) — each now proven ([acceptance.md](plans/acceptance.md)).
 
 ## Standing deviations
 
