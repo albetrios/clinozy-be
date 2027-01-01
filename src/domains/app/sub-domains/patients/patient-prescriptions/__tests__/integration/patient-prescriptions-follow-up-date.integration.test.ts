@@ -115,14 +115,34 @@ describe('Prescription follow-up date — integration (bug 190)', () => {
     // a draft saved before the rule
     await operatorQuery`
       UPDATE app.patient_prescriptions SET follow_up_date = ${yesterday}::date WHERE public_id = ${id}`;
-    await flow.expect(400, 'approve the bad draft', 'POST', `${prescriptions}/${id}/approve`);
+    // One key for both tries: a refused approval leaves the key free for the fixed one.
+    const approveKey = `approve-${id}`;
+    await flow.expect(
+      400,
+      'approve the bad draft',
+      'POST',
+      `${prescriptions}/${id}/approve`,
+      undefined,
+      {
+        idempotencyKey: approveKey,
+      },
+    );
     flow.expectValue('approve field', FIELDS, 'follow_up_date');
     await flow.expect(200, 'still a draft', 'GET', `${prescriptions}/${id}`);
     flow.expectValue('draft', '.data.status', 'draft');
     await flow.expect(200, 'the doctor fixes it', 'PATCH', `${prescriptions}/${id}`, {
       follow_up_date: tomorrow,
     });
-    await flow.expect(200, 'approve it', 'POST', `${prescriptions}/${id}/approve`);
+    await flow.expect(
+      200,
+      'approve it with the same key',
+      'POST',
+      `${prescriptions}/${id}/approve`,
+      undefined,
+      {
+        idempotencyKey: approveKey,
+      },
+    );
     flow.expectValue('approved', '.data.status', 'approved');
   });
   it('two people changing the two dates at the same time never leave a follow-up before the date', async () => {
