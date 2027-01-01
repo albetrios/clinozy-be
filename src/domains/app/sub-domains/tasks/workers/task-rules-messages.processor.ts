@@ -48,16 +48,14 @@ export function bookingConfirmBody(booking: BookingMessageCandidate): string {
 export function receiptBody(receipt: ReceiptMessageCandidate): string {
   const { firstName, amount, creditAmount, invoiceNumber, paidOn } = receipt;
   const thanks = `on ${paidOn}. Thank you!`;
+  const against = invoiceNumber === null ? '' : ` for invoice ${invoiceNumber}`;
   if (creditAmount <= 0) {
-    const against = invoiceNumber === null ? '' : ` for invoice ${invoiceNumber}`;
     return `Hi ${firstName}, we have received ${rupees(amount)}${against} ${thanks}`;
   }
   const credit = `your credit of ${rupees(creditAmount)} was used`;
   if (amount <= 0) {
-    const against = invoiceNumber === null ? '' : ` for invoice ${invoiceNumber}`;
     return `Hi ${firstName}, ${credit}${against} ${thanks}`;
   }
-  const against = invoiceNumber === null ? '' : ` for invoice ${invoiceNumber}`;
   return `Hi ${firstName}, we have received ${rupees(amount)} and ${credit}${against} ${thanks}`;
 }
 

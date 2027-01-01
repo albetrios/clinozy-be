@@ -66,7 +66,7 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
   edited or closed later changes no bill, so a reprint shows what the first print did. Bills made
   before it were filled once from their branch (`20261230081818_invoices_gst_number`).
 - **Editable until settled (B12):** a payment on a closed day freezes it (`409 invoice_settled`);
-  the total never goes under what is paid; the date stays in its financial year.
+  the total never goes under the money the bill has taken in, refunds included; the date stays in its financial year.
 - **What moves with a change:** a new date moves the end date of its packages, except one set by
   hand (one that is not the old date plus the days it was sold with — `validity_days`; one sold
   before they were kept uses its offering's); a new contact, only while no money came in, takes the
