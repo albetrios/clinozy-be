@@ -35,7 +35,7 @@ export function createBranchMembersController(service: BranchMembersService) {
         value: request.params.branch_id,
         fieldName: 'branch_id',
       });
-      const data = await service.replace({
+      const { members, removedMembers } = await service.replace({
         scope,
         branchPublicId: branchId,
         body: request.body,
@@ -49,10 +49,15 @@ export function createBranchMembersController(service: BranchMembersService) {
           resource_type: 'branch',
           organizationPublicId: scope.organizationPublicId,
           severity: 'WARNING',
-          metadata: { branch_public_id: branchId, membership_count: data.length },
+          metadata: { branch_public_id: branchId, membership_count: members.length },
         },
       });
-      return successResponse({ data, request_id: getRequestIdentifier(request) });
+      const response = successResponse({
+        data: members,
+        request_id: getRequestIdentifier(request),
+      });
+      // #202: who this save took off the branch, with the visits they still have coming there.
+      return { ...response, meta: { ...response.meta, removed_members: removedMembers } };
     },
   };
 }

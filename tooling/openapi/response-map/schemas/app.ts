@@ -67,11 +67,18 @@ export const branchExample = {
   updated_at: '2026-10-07T09:00:00.000Z',
 };
 
-// ── Branch contact (GET /app/branches/{branch_id}/contact) — what a printed paper's footer says ──
+// ── Branch contact (GET /app/branches/{branch_id}/contact) — what a printed paper's header and footer say ──
 export const branchContactSchema = {
   type: 'object',
   properties: {
     id: { type: 'string' },
+    name: { type: 'string' },
+    address_line_one: { type: 'string' },
+    address_line_two: { type: 'string', nullable: true },
+    area: { type: 'string' },
+    city: { type: 'string' },
+    state: { type: 'string' },
+    postal_code: { type: 'string' },
     phone: { type: 'string' },
     gst_number: { type: 'string', nullable: true },
   },
@@ -79,12 +86,20 @@ export const branchContactSchema = {
 
 export const branchContactExample = {
   id: 'brn_k3v9x2m7q1w8e5r4t6y0u',
+  name: 'Vesu',
+  address_line_one: '12 Ring Road',
+  address_line_two: null,
+  area: 'Vesu',
+  city: 'Surat',
+  state: 'Gujarat',
+  postal_code: '395007',
   phone: '+912613523388',
   gst_number: '24ABCDE1234F1Z5',
 };
 
 // ── Branch summary (GET /app/branches/my) — with the address, phone and GSTIN a bill prints (D81)
-// and the Google review link the payment received view sends (feat-payment-celebration BR1) ──
+// the Google review link the payment received view sends (feat-payment-celebration BR1), and the
+// default staff the booking form preselects (#199) ──
 export const branchSummarySchema = {
   type: 'object',
   properties: {
@@ -107,6 +122,26 @@ export const branchSummarySchema = {
       ...nullableString,
       description: "The branch's Google review link (`https://…`); null when the branch has none",
     },
+    default_doctor_membership_id: {
+      ...nullableString,
+      description:
+        "The branch's default doctor (a membership id) the booking form preselects; null when unset or no longer active",
+    },
+    default_front_desk_membership_id: {
+      ...nullableString,
+      description:
+        "The branch's default front desk member (a membership id); null when unset or no longer active",
+    },
+    default_therapist_membership_id: {
+      ...nullableString,
+      description:
+        "The branch's default therapist (a membership id); null when unset or no longer active",
+    },
+    default_pharmacist_membership_id: {
+      ...nullableString,
+      description:
+        "The branch's default pharmacist (a membership id); null when unset or no longer active",
+    },
   },
 };
 
@@ -127,9 +162,32 @@ export const branchSummaryExample = {
   closes_at: '20:00',
   working_days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
   review_link: 'https://g.page/r/CQdemoclinicEAE/review',
+  default_doctor_membership_id: 'mem_a1s2d3f4g5h6j7k8l9z0x',
+  default_front_desk_membership_id: null,
+  default_therapist_membership_id: null,
+  default_pharmacist_membership_id: null,
 };
 
 // ── Branch user access ──
+/** `meta.removed_members` of `PUT /app/branches/{branch_id}/members` and `PATCH /app/branches/{branch_id}` (#202). */
+export const branchRemovedMembersMetaProperty = {
+  type: 'array',
+  description:
+    'Each member this save took off the branch, with the visits they still have coming there; [] when none',
+  items: {
+    type: 'object',
+    properties: {
+      membership_id: { type: 'string' },
+      upcoming_appointments: { type: 'integer', minimum: 0 },
+    },
+    required: ['membership_id', 'upcoming_appointments'],
+  },
+};
+
+export const branchRemovedMembersMetaExample = [
+  { membership_id: 'mem_a1s2d3f4g5h6j7k8l9z0x', upcoming_appointments: 2 },
+];
+
 export const branchMemberSchema = {
   type: 'object',
   properties: {

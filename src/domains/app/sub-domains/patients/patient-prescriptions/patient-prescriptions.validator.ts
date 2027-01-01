@@ -1,6 +1,4 @@
 import type { BaseRecordListInput } from '@/domains/app/base-record.types.js';
-import { fieldValidationError } from '@/shared/errors/index.js';
-import { foldTypedNumber } from '@/shared/utils/text/typed-search.util.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import {
   addDaysToCalendarDate,
@@ -14,9 +12,6 @@ import {
   type UpdatePatientPrescriptionInput,
 } from './patient-prescriptions.dto.js';
 
-/** A prescription number as a list's `q` takes it: `RX-500`, `rx-500`, `#500`, `500`. */
-const PRESCRIPTION_NUMBER_QUERY = /^\s*(?:rx-|#)?0*\d{1,9}\s*$/i;
-
 /** Parses a prescription create body; throws `ValidationError` naming each bad field. */
 export function validateCreatePatientPrescription(data: unknown): CreatePatientPrescriptionInput {
   return parseWithSchema({ schema: CreatePatientPrescriptionDto, data });
@@ -28,17 +23,11 @@ export function validateUpdatePatientPrescription(data: unknown): UpdatePatientP
 }
 
 /**
- * Parses a prescription list query (routes-final 7.C.8 #13, #14): `q` is a prescription number only
- * (a 400 otherwise); the prescription-date range is inclusive of its last day.
+ * Parses a prescription list query (routes-final 7.C.8 #13, #14): `q` is a prescription number
+ * (`RX-500`, `#500`) or the patient's name or mobile (bug 211); the prescription-date range is inclusive of its last day.
  */
 export function validateListPatientPrescriptionsQuery(data: unknown): BaseRecordListInput {
   const query = parseWithSchema({ schema: listPatientPrescriptionsQueryDto, data });
-  if (query.q !== undefined && !PRESCRIPTION_NUMBER_QUERY.test(foldTypedNumber(query.q))) {
-    throw fieldValidationError({
-      field: 'q',
-      messageKey: 'errors:validation.prescriptionNumberQuery',
-    });
-  }
   return {
     after: query.after,
     limit: query.limit,

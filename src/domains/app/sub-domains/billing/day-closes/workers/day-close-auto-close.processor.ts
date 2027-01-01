@@ -10,8 +10,10 @@ import { createWorkerDayCloseAutoCloseRepository } from '@/domains/app/sub-domai
  * @remarks
  * - **Algorithm:** inside the organization's context (one transaction), in branch and date order:
  *   an unopened day is opened first with the branch's last counted cash, then each day is taken
- *   `FOR UPDATE`, its live payments summed and closed; a day closed or opened meanwhile is
- *   skipped. At most one job's batch of days — the next sweep picks up the rest.
+ *   `FOR UPDATE`, its live payments summed and closed; a day closed or opened meanwhile, or
+ *   reopened in the last 24 hours (read again once it is held — bug 81), is skipped. Each close
+ *   carries its count to the later open days whose opening was carried, up to the next closed day,
+ *   before the day's status changes (bug 77, DC24). At most one job's batch of days — the next sweep picks up the rest.
  * - **Failure modes:** a database error rolls the whole job back and propagates, so BullMQ
  *   retries; running it twice closes nothing twice (only open days close). Never closes today or
  *   yesterday.

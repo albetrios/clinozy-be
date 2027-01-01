@@ -196,6 +196,52 @@ export class AppointmentsRepository extends BaseRecordRepository {
     );
   }
 
+  /**
+   * How many visits each of `membershipIds` still has coming at a branch, as the doctor or the
+   * therapist — live, scheduled or confirmed, from the organization's today on (the visits
+   * {@link countComingAtBranch} counts): what taking them off the branch leaves behind, as a visit
+   * naming them is refused a move or reinstate there (fix-booking-branches-and-doctors #202). A visit
+   * that names two of them counts for each, and once for someone named in both roles. A person with
+   * none is absent from the map.
+   */
+  async countComingAtBranchByPerson(options: {
+    organizationId: number;
+    branchId: number;
+    membershipIds: readonly number[];
+  }): Promise<Map<number, number>> {
+    const byPerson = new Map<number, number>();
+    if (options.membershipIds.length === 0) return byPerson;
+    const ids = [...options.membershipIds];
+    const coming = and(
+      eq(appointments.organization_id, options.organizationId),
+      eq(appointments.branch_id, options.branchId),
+      inArray(appointments.status, UPCOMING_STATUS_VALUES),
+      gte(appointments.appointment_date, organizationTodaySql(options.organizationId)),
+      isNull(appointments.deleted_at),
+    );
+    const asDoctor = await getRequestDatabase()
+      .select({ person: appointments.doctor_membership_id, count: sql<number>`count(*)::int` })
+      .from(appointments)
+      .where(and(coming, inArray(appointments.doctor_membership_id, ids)))
+      .groupBy(appointments.doctor_membership_id);
+    const asTherapist = await getRequestDatabase()
+      .select({ person: appointments.therapist_membership_id, count: sql<number>`count(*)::int` })
+      .from(appointments)
+      .where(
+        and(
+          coming,
+          inArray(appointments.therapist_membership_id, ids),
+          ne(appointments.therapist_membership_id, appointments.doctor_membership_id),
+        ),
+      )
+      .groupBy(appointments.therapist_membership_id);
+    for (const row of [...asDoctor, ...asTherapist]) {
+      if (row.person === null) continue;
+      byPerson.set(row.person, (byPerson.get(row.person) ?? 0) + Number(row.count));
+    }
+    return byPerson;
+  }
+
   /** Whether any live appointment points at the contact (CT7 — the contact cannot be removed). */
   async hasLiveAppointmentForContact(contactId: number): Promise<boolean> {
     const rows = await getRequestDatabase()

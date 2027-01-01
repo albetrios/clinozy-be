@@ -52,17 +52,20 @@ describe('supply chain SBOM policy (#94 p3-sbom-syft)', () => {
   it('accepts an advisory only with its reason, and only when no fix exists', () => {
     const workspace = readFileSync(join(ROOT, 'pnpm-workspace.yaml'), 'utf8');
     // No advisory is accepted today: braces left once the advisory database stopped reporting the
-    // locked 3.0.3, and minimatch is fixed by an override. A new waiver must come with its path and
+    // locked 3.0.3, and minimatch is fixed by an override or its parent's own range. A new waiver must come with its path and
     // removal condition — the comment that stands where the block goes says so.
     expect(workspace).not.toMatch(/^auditConfig:/m);
     expect(workspace).toContain('None is accepted today');
     expect(workspace).toContain('one `- GHSA-…` line each, under a comment naming its path');
     expect(workspace).toContain("'@stryker-mutator/core>minimatch': '^11.0.25'");
-    // glob 15 (GHSA-ph72-6qx5-m2gq, GHSA-w4g8-mp59-hhc3) brings a minimatch past the advisory,
-    // so the glob 14 minimatch entry is gone.
-    expect(workspace).toContain("'@fastify/static>glob': '^15.0.14'");
-    expect(workspace).toContain("'@sentry/bundler-plugins>glob': '^15.0.14'");
-    expect(workspace).not.toContain('glob@14>minimatch');
+    // The production path's minimatch 11 comes from glob 15's own range (^11.0.31) — no override
+    // needed; the lockfile must hold no minimatch 11 below the 11.0.25 fix.
+    const lockfile = readFileSync(join(ROOT, 'pnpm-lock.yaml'), 'utf8');
+    const minimatchElevens = [...lockfile.matchAll(/^ {2}minimatch@11\.0\.(\d+):/gm)].map((match) =>
+      Number(match[1]),
+    );
+    expect(minimatchElevens.length).toBeGreaterThan(0);
+    expect(minimatchElevens.filter((patch) => patch < 25)).toEqual([]);
   });
 
   it('generates CycloneDX SBOM post-merge and attaches it when release-please publishes', () => {

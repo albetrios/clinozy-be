@@ -3,6 +3,14 @@ export interface DayCloseEventOutput {
   id: string;
   kind: string;
   text: string | null;
+  /** A close's count (`closed`, `auto_closed`), as it was then (bug 81). */
+  counted_cash: number | null;
+  /** A close's expected cash, as it was then (bug 81). */
+  expected_cash: number | null;
+  /** A close's reason for a difference, as it was then (bug 81). */
+  difference_reason: string | null;
+  /** An opening's cash (`opened`, `recounted`, `carried` — bug 77). */
+  opening_cash: number | null;
   membership_id: string | null;
   occurred_at: string;
 }

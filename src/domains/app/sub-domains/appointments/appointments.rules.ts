@@ -13,6 +13,7 @@ import type {
   BaseRecordWriteContext,
 } from '@/domains/app/base-record.types.js';
 import { BranchHolidaysRepository } from '@/domains/app/sub-domains/branches/branch-holidays/branch-holidays.repository.js';
+import { BranchMembersRepository } from '@/domains/app/sub-domains/branches/branch-members/branch-members.repository.js';
 import { BranchMachinesRepository } from '@/domains/app/sub-domains/branches/branch-machines/branch-machines.repository.js';
 import { BranchRoomsRepository } from '@/domains/app/sub-domains/branches/branch-rooms/branch-rooms.repository.js';
 import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
@@ -22,6 +23,10 @@ import { ContactMembersRepository } from '@/domains/app/sub-domains/contacts/con
 import { LEAD_STATUS } from '@/domains/app/sub-domains/leads/leads.constants.js';
 import { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repository.js';
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
+import {
+  findOfferingSaleRefusal,
+  type OfferingSaleRefusal,
+} from '@/domains/app/sub-domains/offerings/offerings.sale.js';
 import { PatientOfferingsRepository } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.repository.js';
 import { PatientsRepository } from '@/domains/app/sub-domains/patients/patients.repository.js';
 import { TasksRepository } from '@/domains/app/sub-domains/tasks/tasks.repository.js';
@@ -88,6 +93,7 @@ const LEAD_BOOKING_ENDED_ACTIVITY_BODY = 'Moved back to Follow-up: no appointmen
 
 const branchHolidaysRepository = new BranchHolidaysRepository();
 const branchRoomsRepository = new BranchRoomsRepository();
+const branchMembersRepository = new BranchMembersRepository();
 const branchMachinesRepository = new BranchMachinesRepository();
 const contactsRepository = new ContactsRepository();
 const contactActivitiesRepository = new ContactActivitiesRepository();
@@ -157,11 +163,28 @@ function bookingOf(options: {
   };
 }
 
-/** The 409 a closed day or time answers with (6.9). */
+/** Each closed-day reason's plain message — never the reason's code word (bug 118). */
+const SLOT_CLOSED_MESSAGES: Readonly<Record<DayClosure['reason'], string>> = {
+  branch_inactive: 'errors:slotClosedBranchInactive',
+  closed_day: 'errors:slotClosedDay',
+  holiday: 'errors:slotClosedHoliday',
+  doctor_off: 'errors:slotClosedDoctorOff',
+  doctor_inactive: 'errors:slotClosedDoctorInactive',
+};
+
+/** The 409 a closed day answers with (6.9): `slot_closed`, in words for the reason (a holiday by its label). */
 function slotClosedError(closure: DayClosure): ConflictError {
-  return new ConflictError('errors:slotClosed', { reason: closure.reason }).withReason(
-    'slot_closed',
-  );
+  return new ConflictError(SLOT_CLOSED_MESSAGES[closure.reason], {
+    label: closure.label ?? '',
+  }).withReason('slot_closed');
+}
+
+/** The 409 of a time outside the doctor's hours on a day they work: `slot_closed`, naming the hours (bug 118). */
+function outsideDoctorHoursError(window: { startsAt: number; endsAt: number }): ConflictError {
+  return new ConflictError('errors:slotOutsideDoctorHours', {
+    starts_at: clockTimeOfMinutes(window.startsAt),
+    ends_at: clockTimeOfMinutes(window.endsAt),
+  }).withReason('slot_closed');
 }
 
 /**
@@ -278,17 +301,155 @@ async function assertBookable({
       closes_at: clockTimeOfMinutes(window.closesAt),
     }).withReason('slot_outside_hours');
   }
-  const outsideDoctorHours =
-    window.doctorStartsAt !== null &&
-    window.doctorEndsAt !== null &&
-    (booking.startMinutes < window.doctorStartsAt || end > window.doctorEndsAt);
-  if (outsideDoctorHours) throw slotClosedError({ reason: 'doctor_off', label: null });
+  const { doctorStartsAt, doctorEndsAt } = window;
+  if (doctorStartsAt === null || doctorEndsAt === null) return;
+  if (booking.startMinutes < doctorStartsAt || end > doctorEndsAt) {
+    throw outsideDoctorHoursError({ startsAt: doctorStartsAt, endsAt: doctorEndsAt });
+  }
+}
+
+/** The refusal of an offering a booking cannot name, by why (O13, O5 — bug 198). */
+const OFFERING_REFUSALS: Readonly<Record<OfferingSaleRefusal, string>> = {
+  not_active: 'errors:validation.appointmentOfferingNotActive',
+  not_at_branch: 'errors:validation.appointmentOfferingNotAtBranch',
+};
+
+/** The same refusals for a copy, whose body names no offering (A7). */
+const COPY_OFFERING_REFUSALS: Readonly<Record<OfferingSaleRefusal, string>> = {
+  not_active: 'errors:validation.appointmentCopyOfferingNotActive',
+  not_at_branch: 'errors:validation.appointmentCopyOfferingNotAtBranch',
+};
+
+/**
+ * O13, O5 (bug 198): a booking names only an offering that is switched on and sold at its branch —
+ * 400 on `offering_id`. `checkActive: false` checks the branch alone: a visit moved to another
+ * branch keeps an offering switched off since. The offering is held until the booking commits.
+ */
+async function assertOfferingSold(options: {
+  offeringId: number;
+  branchId: number;
+  checkActive: boolean;
+  /** A copy (A7) names its source's offering without sending one — its message says so. */
+  isCopy?: boolean;
+}): Promise<void> {
+  const refusal = await findOfferingSaleRefusal(options);
+  if (refusal === null) return;
+  const messages = options.isCopy ? COPY_OFFERING_REFUSALS : OFFERING_REFUSALS;
+  throw fieldValidationError({ field: 'offering_id', messageKey: messages[refusal] });
+}
+
+/**
+ * How a refusal of a person who does not work at the branch is worded: a booking picks another
+ * person or branch; a move keeps the visit's own person, who left since; a copy books a new visit.
+ */
+type PeopleWording = 'booking' | 'move' | 'copy';
+
+/** The named refusals of a move and a copy, by field — a booking's are {@link NOT_AT_BRANCH_REFUSALS}. */
+const LEFT_BRANCH_REFUSALS: Readonly<
+  Record<Exclude<PeopleWording, 'booking'>, Record<keyof typeof NOT_AT_BRANCH_REFUSALS, string>>
+> = {
+  move: {
+    doctor_membership_id: 'errors:validation.appointmentMoveDoctorLeftBranch',
+    therapist_membership_id: 'errors:validation.appointmentMoveTherapistLeftBranch',
+  },
+  copy: {
+    doctor_membership_id: 'errors:validation.appointmentCopyDoctorLeftBranch',
+    therapist_membership_id: 'errors:validation.appointmentCopyTherapistLeftBranch',
+  },
+};
+
+/** The refusals of a person who does not work at the visit's branch, by field (bug 202). */
+const NOT_AT_BRANCH_REFUSALS = {
+  doctor_membership_id: {
+    named: 'errors:validation.appointmentDoctorNotAtBranch',
+    unnamed: 'errors:validation.appointmentDoctorNotAtThisBranch',
+  },
+  therapist_membership_id: {
+    named: 'errors:validation.appointmentTherapistNotAtBranch',
+    unnamed: 'errors:validation.appointmentTherapistNotAtThisBranch',
+  },
+} as const;
+
+/**
+ * Bug 202: the doctor and the therapist a visit names work at its branch — or a role of theirs
+ * reads every branch (`branch:read`: owner, admin), as staff see only their branches' visits and
+ * would never see this one. Else a 400 on the field naming the person and the branch.
+ *
+ * @remarks
+ * - **Algorithm:** holds the branch row `FOR SHARE` first, then each person's branch row
+ *   `FOR SHARE` (`TasksRepository.membershipReadsBranch`) — the order a team save locks them in
+ *   (the branch row, then its member rows), so a removal from the team and the booking take turns
+ *   and never deadlock, on every path: create, walk-in, move, reinstate, restore.
+ */
+async function assertPeopleAtBranch(options: {
+  organizationId: number;
+  branchId: number;
+  people: Readonly<Partial<Record<keyof typeof NOT_AT_BRANCH_REFUSALS, unknown>>>;
+  /** How a refusal reads (`booking` when absent). */
+  wording?: PeopleWording;
+}): Promise<void> {
+  const named = Object.entries(options.people).filter(
+    (entry): entry is [keyof typeof NOT_AT_BRANCH_REFUSALS, number] => typeof entry[1] === 'number',
+  );
+  if (named.length === 0) return;
+  await findBranchBookingHours({
+    organizationId: options.organizationId,
+    branchId: options.branchId,
+    forShare: true,
+  });
+  for (const [field, membershipId] of named) {
+    const works = await tasksRepository.membershipReadsBranch({
+      organizationId: options.organizationId,
+      branchId: options.branchId,
+      membershipId,
+      forShare: true,
+    });
+    if (works) continue;
+    const { member_name: person, branch_name: branch } =
+      await branchMembersRepository.findMemberAndBranchNames({
+        organization_id: options.organizationId,
+        branch_id: options.branchId,
+        membership_id: membershipId,
+      });
+    const refusal = NOT_AT_BRANCH_REFUSALS[field];
+    const wording = options.wording ?? 'booking';
+    const namedKey = wording === 'booking' ? refusal.named : LEFT_BRANCH_REFUSALS[wording][field];
+    throw person !== null && branch !== null
+      ? fieldValidationError({ field, messageKey: namedKey, messageParams: { person, branch } })
+      : fieldValidationError({ field, messageKey: refusal.unnamed });
+  }
+}
+
+/**
+ * A copy (A7) leaves out its source's therapist when they no longer work at the branch — optional,
+ * and nobody sent one — as it leaves out one who cannot work (bug 202). The branch row is held first,
+ * then the therapist's branch row, the order {@link assertPeopleAtBranch} and a team save lock in.
+ */
+async function leaveOutTherapistWhoLeft(options: {
+  values: Record<string, unknown>;
+  organizationId: number;
+  branchId: number;
+}): Promise<void> {
+  const membershipId = idOf(options.values.therapist_membership_id);
+  if (membershipId === null) return;
+  await findBranchBookingHours({
+    organizationId: options.organizationId,
+    branchId: options.branchId,
+    forShare: true,
+  });
+  const works = await tasksRepository.membershipReadsBranch({
+    organizationId: options.organizationId,
+    branchId: options.branchId,
+    membershipId,
+    forShare: true,
+  });
+  if (!works) options.values.therapist_membership_id = null;
 }
 
 /**
  * LS9: a booking that comes back outside {@link assertBookable} — a restore, an undone check-in — is
  * refused at a closed branch when it is still to come (`slot_closed`), as a close is refused while
- * one is. The branch is held as a booking holds it.
+ * one is. The branch is held as a booking holds it. Answers whether the visit is still to come.
  */
 async function assertComingVisitBranchOpen({
   row,
@@ -296,15 +457,16 @@ async function assertComingVisitBranchOpen({
 }: {
   row: BaseRecordRow;
   context: BaseRecordWriteContext;
-}): Promise<void> {
+}): Promise<boolean> {
   const { today } = await organizationNow(context);
-  if (String(row.appointment_date) < today) return;
+  if (String(row.appointment_date) < today) return false;
   const hours = await findBranchBookingHours({
     organizationId: context.organizationId,
     branchId: Number(row.branch_id),
     forShare: true,
   });
   if (!hours?.is_active) throw slotClosedError({ reason: 'branch_inactive', label: null });
+  return true;
 }
 
 /** A2: the room and the machine belong to the appointment's branch — 400 naming the field. */
@@ -339,6 +501,30 @@ function changed({
   if (value === undefined) return false;
   if (field === 'start_time') return value !== toHourMinute(String(existing.start_time));
   return value !== existing[field];
+}
+
+/**
+ * Bug 198 on a change: a new offering must be switched on and sold at the visit's branch; a new
+ * branch must sell the offering the visit keeps (switched off since or not — old data still moves).
+ * Nothing else re-checks the offering: a note or a new day keeps what was booked.
+ */
+async function assertOfferingFitsUpdate({
+  values,
+  existing,
+}: {
+  values: Record<string, unknown>;
+  existing: BaseRecordRow;
+}): Promise<void> {
+  const offeringChanged = changed({ field: 'offering_id', value: values.offering_id, existing });
+  const branchChanged = changed({ field: 'branch_id', value: values.branch_id, existing });
+  if (!(offeringChanged || branchChanged)) return;
+  const offeringId = idOf(offeringChanged ? values.offering_id : existing.offering_id);
+  if (offeringId === null) return;
+  await assertOfferingSold({
+    offeringId,
+    branchId: Number(values.branch_id ?? existing.branch_id),
+    checkActive: offeringChanged,
+  });
 }
 
 /** The 409 of a move the floor or the lifecycle does not allow (A5, A11). */
@@ -633,6 +819,14 @@ async function slotsOfDay({
   if (date < now.today) return closed({ reason: 'past' });
   if (isDoctorInactive) return closed({ reason: 'doctor_inactive' });
   const doctorId = idOf(references.doctor_membership_id);
+  const doctorElsewhere =
+    doctorId !== null &&
+    !(await tasksRepository.membershipReadsBranch({
+      organizationId: context.organizationId,
+      branchId,
+      membershipId: doctorId,
+    }));
+  if (doctorElsewhere) return closed({ reason: 'doctor_not_at_branch' });
   const window = await bookingWindow({
     organizationId: context.organizationId,
     branchId,
@@ -708,6 +902,14 @@ async function dailyCounts({
   return [...days].map(([appointmentDate, day]) => ({ appointment_date: appointmentDate, ...day }));
 }
 
+/** Why a visit of each status keeps its slot, in plain words (routes-final 6.9, bug 156). */
+const NOT_MOVABLE_MESSAGES: Readonly<Record<string, string>> = {
+  [APPOINTMENT_STATUS.CHECKED_IN]: 'errors:appointmentNotMovableCheckedIn',
+  [APPOINTMENT_STATUS.COMPLETED]: 'errors:appointmentNotMovableCompleted',
+  [APPOINTMENT_STATUS.CANCELLED]: 'errors:appointmentNotMovableCancelled',
+  [APPOINTMENT_STATUS.NO_SHOW]: 'errors:appointmentNotMovableNoShow',
+};
+
 /**
  * WC-7: the visit's booking messages start over — no confirm asked, no "Yes" kept, the slot set
  * now — so the rules run writes a new confirm request. A move, a reinstate and a restore of a
@@ -752,9 +954,9 @@ async function prepareMove({
   context: BaseRecordWriteContext;
 }): Promise<void> {
   if (!(APPOINTMENT_MOVABLE_STATUS_VALUES as readonly unknown[]).includes(existing.status)) {
-    throw new ConflictError('errors:appointmentNotMovable', {
-      status: String(existing.status),
-    }).withReason('appointment_not_movable');
+    const messageKey =
+      NOT_MOVABLE_MESSAGES[String(existing.status)] ?? 'errors:appointmentNotMovable';
+    throw new ConflictError(messageKey).withReason('appointment_not_movable');
   }
   await assertPeopleActive({
     people: {
@@ -924,6 +1126,11 @@ async function prepareLifecycle({
       booking: bookingOf({ organizationId: context.organizationId, values: {}, existing }),
       context,
     });
+    await assertPeopleAtBranch({
+      organizationId: context.organizationId,
+      branchId: Number(existing.branch_id),
+      people: peopleOf(existing),
+    });
   } else if (action === 'check-in' || action === 'no-show') {
     await assertDue({ action, existing, context });
     if (action === 'check-in') values.status_before_check_in = status;
@@ -961,7 +1168,13 @@ async function prepareLifecycle({
  *   exclusion constraints refuse a clash (`slot_taken`). A restore or an undone check-in of a visit
  *   still to come is refused at a closed branch only ({@link assertComingVisitBranchOpen}). A room
  *   or machine of another branch is a 400 (A2); a booking without a label takes its offering's name
- *   (A13). A walk-in is placed at now and checked in at once, outside the slot rules. A move —
+ *   (A13). An offering is booked only while switched on and offered at the visit's branch (a copy
+ *   says so in its own words), and a doctor or therapist only at a branch they work at or with
+ *   branch:read — on a create (walk-in and copy too), a new offering, branch, doctor or therapist, a
+ *   reinstate and the restore of a visit still to come. The offering row and the people's branch
+ *   rows are held `FOR SHARE` — the branch row always before the member rows, as a team save locks
+ *   them — so a switch-off or a removal from the team and the booking take turns (bugs 198, 202). A walk-in is placed at
+ *   now and checked in at once, outside the slot rules. A move —
  *   another day, start or branch ({@link MOVE_FIELDS}) — counts `move_count`, stamps `slot_set_at` and
  *   `rescheduled_from` when the slot changed, and returns a confirmed booking to `scheduled` and
  *   makes a walk-in a planned booking; its open tasks go with it to another branch. A check-in keeps the
@@ -971,8 +1184,10 @@ async function prepareLifecycle({
  *   cancelled, missed or removed — a `system` line in their stream when it moves. The stage moves forward only; pause and resume toggle `visit_paused_at`.
  * - **Failure modes:** `ConflictError` `slot_in_past`, `slot_closed`, `slot_outside_hours`,
  *   `appointment_not_movable`, `appointment_not_due`, `visit_started`, `transition_not_allowed`;
- *   `ValidationError` on `branch_room_id`, `branch_machine_id`, `service_label`, `date_to`, and on
- *   `doctor_membership_id` or `therapist_membership_id` of a member who is not active.
+ *   `ValidationError` on `branch_room_id`, `branch_machine_id`, `service_label`, `date_to`,
+ *   `offering_id` (not sold here), and on `doctor_membership_id` or `therapist_membership_id` of a
+ *   member who is not active or does not work at the branch. Every message is in plain words,
+ *   never a reason's code word (bugs 118, 156).
  */
 export function createAppointmentsRules(repository: AppointmentsRepository): BaseRecordRules {
   return {
@@ -982,6 +1197,31 @@ export function createAppointmentsRules(repository: AppointmentsRepository): Bas
       await assertPeopleActive({
         people: peopleOf(values),
         organizationId: context.organizationId,
+      });
+      const branchId = Number(values.branch_id);
+      const offeringId = idOf(values.offering_id);
+      const isCopy = values.copied_from_appointment_id != null;
+      if (offeringId !== null) {
+        await assertOfferingSold({
+          offeringId,
+          branchId,
+          checkActive: true,
+          isCopy,
+        });
+      }
+      if (isCopy) {
+        await leaveOutTherapistWhoLeft({
+          values,
+          organizationId: context.organizationId,
+          branchId,
+        });
+      }
+      // The branch row, then the people's branch rows — a walk-in too (bug 202)
+      await assertPeopleAtBranch({
+        organizationId: context.organizationId,
+        branchId,
+        people: peopleOf(values),
+        wording: isCopy ? 'copy' : 'booking',
       });
       if (values.is_walk_in === true) {
         await placeWalkIn({ values, context });
@@ -999,19 +1239,47 @@ export function createAppointmentsRules(repository: AppointmentsRepository): Bas
           organizationId: context.organizationId,
         });
       }
-      const placing = SLOT_FIELDS.some((field) =>
-        changed({ field, value: values[field], existing }),
-      );
-      if (!placing) return;
-      await assertPlaceInBranch({ ...existing, ...values });
+      // Before the early return: an offering and a therapist are not placing fields (198, 202)
+      await assertOfferingFitsUpdate({ values, existing });
+      const isNew = (field: string) => changed({ field, value: values[field], existing });
+      const merged = { ...existing, ...values };
+      const atBranch = {
+        organizationId: context.organizationId,
+        branchId: Number(merged.branch_id),
+      };
+      if (isNew('therapist_membership_id') && !isNew('branch_id')) {
+        await assertPeopleAtBranch({
+          ...atBranch,
+          people: { therapist_membership_id: merged.therapist_membership_id },
+        });
+      }
+      if (!SLOT_FIELDS.some(isNew)) return;
+      await assertPlaceInBranch(merged);
       await prepareMove({ values, existing, context });
+      // Any placing change re-checks both people, as a reinstate does: a new one (or anyone at a new
+      // branch) in a booking's words, the visit's own one who left since in a move's (bug 202)
+      const people = ['doctor_membership_id', 'therapist_membership_id'] as const;
+      const picked = (field: (typeof people)[number]) => isNew('branch_id') || isNew(field);
+      const only = (keep: boolean) =>
+        Object.fromEntries(
+          people.filter((field) => picked(field) === keep).map((field) => [field, merged[field]]),
+        );
+      await assertPeopleAtBranch({ ...atBranch, people: only(true) });
+      await assertPeopleAtBranch({ ...atBranch, people: only(false), wording: 'move' });
     },
     prepareTransition: (action, values, existing, context) =>
       prepareLifecycle({ action, values, existing, context }),
     prepareRestore: async (deleted, context) => {
       if (!(APPOINTMENT_MOVABLE_STATUS_VALUES as readonly unknown[]).includes(deleted.status))
         return;
-      await assertComingVisitBranchOpen({ row: deleted, context });
+      if (await assertComingVisitBranchOpen({ row: deleted, context })) {
+        // A visit still to come comes back only with people who work at its branch (bug 202)
+        await assertPeopleAtBranch({
+          organizationId: context.organizationId,
+          branchId: Number(deleted.branch_id),
+          people: peopleOf(deleted),
+        });
+      }
       // Bug 104: the delete stopped its messages — a scheduled visit asks again; a confirmed one
       // keeps its confirmation (the person already said yes), and a day-before reminder the delete
       // stopped is owed again.

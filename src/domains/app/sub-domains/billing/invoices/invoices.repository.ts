@@ -14,6 +14,7 @@ import { patient_offering_suggestions } from '@/domains/app/sub-domains/patients
 import { patient_treatments } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.schema.js';
 import { invoice_credit_notes } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.schema.js';
 import { medical_sales } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
+import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import { contactSearchSql } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { invoice_items, invoice_members, invoices } from './invoices.schema.js';
@@ -108,6 +109,19 @@ export class InvoicesRepository extends BaseRecordRepository {
       defaultSort: 'invoice_date',
       defaultOrder: 'desc',
     });
+  }
+
+  /**
+   * Bug 76: the branch's GSTIN now — what a new bill keeps for every reprint; null when it has none
+   * (or the branch is not the organization's, which the bill's own checks refuse first).
+   */
+  async findBranchGstNumber(branchId: number): Promise<string | null> {
+    const rows = await getRequestDatabase()
+      .select({ gst_number: branches.gst_number })
+      .from(branches)
+      .where(eq(branches.id, branchId))
+      .limit(1);
+    return rows[0]?.gst_number ?? null;
   }
 
   /** The lines of a page's invoices, in order — with the patient offering each sold (8.A.6). */
