@@ -493,6 +493,8 @@
   "paymentReversalOutdated": "This reversal cannot be restored — the payment it undid was changed or deleted meanwhile",
   "paymentInvoiceMoved": "This payment can't go back on its bill — the bill was deleted or now belongs to someone else",
   "paymentUndoneLocked": "This payment was already undone — delete its reversal first",
+  "dayCloseExpectedCashMoved": "The expected cash changed while you counted — it is now {{expected}}. Check the count and close again",
+  "dayCloseReopenTooOld": "Only today and yesterday can be reopened — {{date}} is too old",
   "paymentDayClosed": "The day of {{date}} is closed at this branch — its money can't change",
   "paymentDayOpen": "This payment's day is still open — delete it instead of reversing it",
   "paymentMoreThanDue": "That is more than the bill's due",
