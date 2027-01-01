@@ -28,7 +28,9 @@ import {
  *   reopening `payment:delete` (the routes' gates, B2).
  * - **Failure modes:** `NotFoundError('Day close')`; `ValidationError` for a bad body or query, a
  *   branch that is not yours, a date out of range or a missing difference reason; `ConflictError`
- *   `record_already_exists`, `transition_not_allowed`.
+ *   `record_already_exists`, `transition_not_allowed`, and `expected_cash_moved` when the expected
+ *   cash the close was counted against is no longer the day's (bug 80); `UnprocessableEntityError`
+ *   `reopen_too_old` for a day before yesterday (bug 81).
  */
 export class DayClosesService extends BaseRecordService<DayCloseOutput> {
   constructor(organizationService: OrganizationService, repository: DayClosesRepository) {

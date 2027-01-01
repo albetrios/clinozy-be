@@ -3254,6 +3254,27 @@
       }
     }
   },
+  "GET /api/v1/app/branches/:branch_id/contact": {
+    "responses": {
+      "200": {
+        "data": {
+          "id": "brn_example00000000000000",
+          "name": "Adajan",
+          "address_line_one": "12 Ring Road",
+          "address_line_two": null,
+          "area": "Adajan",
+          "city": "Surat",
+          "state": "Gujarat",
+          "postal_code": "395007",
+          "phone": "+919876543210",
+          "gst_number": null
+        },
+        "meta": {
+          "request_id": "15ad8e13-d301-4d6a-9d6f-6db4aa2ff1d5"
+        }
+      }
+    }
+  },
   "GET /api/v1/app/branches/:branch_id/holidays": {
     "responses": {
       "200": {
@@ -4318,14 +4339,63 @@
   "GET /api/v1/app/day-closes": {
     "responses": {
       "200": {
-        "data": [],
+        "data": [
+          {
+            "id": "dcl_example00000000000000",
+            "branch_id": "brn_example00000000000000",
+            "close_date": "2026-12-30",
+            "status": "open",
+            "opening_cash": 0,
+            "opening_source": "carried",
+            "opening_accepted_at": "2026-01-01T00:00:00.000Z",
+            "opening_accepted_by_membership_id": "mem_example00000000000000",
+            "cash_in": 5000,
+            "cash_out": 1000,
+            "expected_cash": 4000,
+            "counted_cash": null,
+            "difference": null,
+            "difference_reason": null,
+            "close_kind": null,
+            "closed_at": null,
+            "closed_by_membership_id": null,
+            "net_by_mode": {
+              "cash": 4000,
+              "upi": 0,
+              "card": 0,
+              "credit": 600
+            },
+            "by_member": [
+              {
+                "membership_id": "mem_example00000000000000",
+                "count": 7,
+                "amount": 4600
+              }
+            ],
+            "entry_count": 7,
+            "events": [
+              {
+                "id": "dce_example00000000000000",
+                "kind": "opened",
+                "text": "Opening cash ₹0.00",
+                "counted_cash": null,
+                "expected_cash": null,
+                "difference_reason": null,
+                "opening_cash": 0,
+                "membership_id": "mem_example00000000000000",
+                "occurred_at": "2026-01-01T00:00:00.000Z"
+              }
+            ],
+            "created_at": "2026-01-01T00:00:00.000Z",
+            "updated_at": "2026-01-01T00:00:00.000Z"
+          }
+        ],
         "meta": {
           "request_id": "343cf689-1781-456f-9ae5-0d62ed15ce73",
           "pagination": {
-            "per_page": 25,
+            "per_page": 100,
             "next": null,
             "has_more": false,
-            "estimated_total": 0
+            "estimated_total": 1
           }
         }
       },
@@ -4359,15 +4429,15 @@
         "data": {
           "id": "dcl_example00000000000000",
           "branch_id": "brn_example00000000000000",
-          "close_date": "2026-10-09",
+          "close_date": "2026-12-30",
           "status": "open",
           "opening_cash": 0,
           "opening_source": "carried",
           "opening_accepted_at": "2026-01-01T00:00:00.000Z",
           "opening_accepted_by_membership_id": "mem_example00000000000000",
-          "cash_in": 400,
-          "cash_out": 100,
-          "expected_cash": 300,
+          "cash_in": 5000,
+          "cash_out": 1000,
+          "expected_cash": 4000,
           "counted_cash": null,
           "difference": null,
           "difference_reason": null,
@@ -4375,24 +4445,28 @@
           "closed_at": null,
           "closed_by_membership_id": null,
           "net_by_mode": {
-            "cash": 300,
+            "cash": 4000,
             "upi": 0,
             "card": 0,
-            "credit": 0
+            "credit": 600
           },
           "by_member": [
             {
               "membership_id": "mem_example00000000000000",
-              "count": 2,
-              "amount": 300
+              "count": 7,
+              "amount": 4600
             }
           ],
-          "entry_count": 2,
+          "entry_count": 7,
           "events": [
             {
               "id": "dce_example00000000000000",
               "kind": "opened",
               "text": "Opening cash ₹0.00",
+              "counted_cash": null,
+              "expected_cash": null,
+              "difference_reason": null,
+              "opening_cash": 0,
               "membership_id": "mem_example00000000000000",
               "occurred_at": "2026-01-01T00:00:00.000Z"
             }
@@ -4499,10 +4573,11 @@
             "financial_year": "2026-27",
             "type": "clinic",
             "branch_id": "brn_example00000000000000",
+            "gst_number": null,
             "contact": {
               "id": "con_example00000000000000",
-              "name": "Meera d1791617575936",
-              "primary_phone": "+916757593632"
+              "name": "Meera d1798629109837",
+              "primary_phone": "+916910983732"
             },
             "patient_id": "pat_example00000000000000",
             "member_ids": [],
@@ -4512,8 +4587,10 @@
                 "line_number": 1,
                 "offering_id": "off_example00000000000000",
                 "medicine_id": null,
-                "name": "Desk peel 1791617575936",
+                "name": "Desk peel 1798629109837",
+                "description": null,
                 "pack_size": null,
+                "hsn_code": null,
                 "quantity": 1,
                 "rate": 1500,
                 "discount_percent": 0,
@@ -4540,7 +4617,7 @@
             "due_amount": 1500,
             "payment_status": "unpaid",
             "is_settled": false,
-            "invoice_date": "2026-10-10",
+            "invoice_date": "2026-12-30",
             "remark": null,
             "patient_prescription_id": null,
             "created_by_membership_id": "mem_example00000000000000",
@@ -4551,6 +4628,7 @@
         "meta": {
           "due_total": 1500,
           "paid_total": 0,
+          "covers_every_branch": false,
           "request_id": "0ae8d8c8-dfef-41e8-9cd5-58527b072eda",
           "pagination": {
             "per_page": 25,
@@ -4594,10 +4672,11 @@
           "financial_year": "2026-27",
           "type": "clinic",
           "branch_id": "brn_example00000000000000",
+          "gst_number": null,
           "contact": {
             "id": "con_example00000000000000",
-            "name": "Kavya d1791617575936",
-            "primary_phone": "+916757593631"
+            "name": "Kavya d1798629109837",
+            "primary_phone": "+916910983731"
           },
           "patient_id": "pat_example00000000000000",
           "member_ids": [],
@@ -4607,8 +4686,10 @@
               "line_number": 1,
               "offering_id": "off_example00000000000000",
               "medicine_id": null,
-              "name": "Desk facial 1791617575936",
+              "name": "Desk facial 1798629109837",
+              "description": null,
               "pack_size": null,
+              "hsn_code": null,
               "quantity": 1,
               "rate": 900,
               "discount_percent": 0,
@@ -4635,7 +4716,7 @@
           "due_amount": 62,
           "payment_status": "partial",
           "is_settled": false,
-          "invoice_date": "2026-10-10",
+          "invoice_date": "2026-12-30",
           "remark": null,
           "patient_prescription_id": null,
           "created_by_membership_id": "mem_example00000000000000",
@@ -8934,7 +9015,7 @@
             "direction": "take",
             "contact": null,
             "patient_id": null,
-            "party_name": "Kavya Traders 1791617575936",
+            "party_name": "Kavya Traders 1798629109837",
             "amount": 20,
             "settled_amount": 0,
             "left_amount": 20,
@@ -8945,6 +9026,8 @@
             "source_payment_id": null,
             "settle_by": null,
             "payment_ids": [],
+            "given_back_amount": 0,
+            "undoable_given_back_amount": 0,
             "created_by_membership_id": "mem_example00000000000000",
             "created_at": "2026-01-01T00:00:00.000Z",
             "updated_at": "2026-01-01T00:00:00.000Z"
@@ -8955,8 +9038,8 @@
             "direction": "give",
             "contact": {
               "id": "con_example00000000000000",
-              "name": "Kavya d1791617575936",
-              "primary_phone": "+916757593631"
+              "name": "Kavya d1798629109837",
+              "primary_phone": "+916910983731"
             },
             "patient_id": "pat_example00000000000000",
             "party_name": null,
@@ -8970,6 +9053,8 @@
             "source_payment_id": null,
             "settle_by": null,
             "payment_ids": [],
+            "given_back_amount": 0,
+            "undoable_given_back_amount": 0,
             "created_by_membership_id": "mem_example00000000000000",
             "created_at": "2026-01-01T00:00:00.000Z",
             "updated_at": "2026-01-01T00:00:00.000Z"
@@ -9014,25 +9099,27 @@
       "200": {
         "data": {
           "id": "pcr_example00000000000000",
-          "pending_credit_number": 3,
+          "pending_credit_number": 1,
           "direction": "give",
           "contact": {
             "id": "con_example00000000000000",
-            "name": "Bina v1791617769047",
-            "primary_phone": "+915776904722"
+            "name": "Uma u1798629109810",
+            "primary_phone": "+917910981079"
           },
           "patient_id": "pat_example00000000000000",
           "party_name": null,
-          "amount": 350,
-          "settled_amount": 0,
-          "left_amount": 350,
-          "status": "open",
-          "reason": "Goodwill",
+          "amount": 1000,
+          "settled_amount": 1000,
+          "left_amount": 0,
+          "status": "given_back",
+          "reason": "Treatment not done",
           "note": null,
-          "invoice_id": null,
+          "invoice_id": "invc_example00000000000000",
           "source_payment_id": null,
-          "settle_by": "2026-10-11",
-          "payment_ids": [],
+          "settle_by": "2027-01-29",
+          "payment_ids": ["pay_example00000000000000"],
+          "given_back_amount": 1000,
+          "undoable_given_back_amount": 1000,
           "created_by_membership_id": "mem_example00000000000000",
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
@@ -10161,64 +10248,6 @@
       }
     }
   },
-  "GET /api/v1/app/suppliers/:supplier_id/credits/:supplier_credit_id": {
-    "responses": {
-      "200": {
-        "data": {
-          "id": "scr_example00000000000000",
-          "supplier_id": "sup_example00000000000000",
-          "supplier_name": "Shree Agency m1791617542828",
-          "medicine_id": "med_example00000000000000",
-          "medicine_name": "Glycolac m1791617542828",
-          "medicine_batch_id": "mbt_example00000000000000",
-          "batch_number": "B1",
-          "quantity": 1,
-          "rate": 246,
-          "amount": 246,
-          "applied_amount": 246,
-          "status": "adjusted",
-          "created_by_membership_id": "mem_example00000000000000",
-          "created_at": "2026-01-01T00:00:00.000Z"
-        },
-        "meta": {
-          "request_id": "f426c4c3-035a-4395-9d2c-e5601657576e"
-        }
-      },
-      "401": {
-        "error": {
-          "type": "request_error",
-          "code": "unauthorized",
-          "detail": "Missing Authorization header",
-          "documentation_url": "https://example.com/resource"
-        },
-        "meta": {
-          "request_id": "e545e6c5-cddc-470c-94b1-025ec853e950"
-        }
-      },
-      "403": {
-        "error": {
-          "type": "request_error",
-          "code": "forbidden",
-          "detail": "Organization context required",
-          "documentation_url": "https://example.com/resource"
-        },
-        "meta": {
-          "request_id": "752e559a-2f9e-4f5e-9e49-2bebc8148e68"
-        }
-      },
-      "404": {
-        "error": {
-          "type": "request_error",
-          "code": "not_found",
-          "detail": "Supplier credit not found",
-          "documentation_url": "https://example.com/resource"
-        },
-        "meta": {
-          "request_id": "b12f1fcd-1cf4-4567-9aff-a26b81351978"
-        }
-      }
-    }
-  },
   "GET /api/v1/app/suppliers": {
     "responses": {
       "200": {
@@ -10334,6 +10363,64 @@
         },
         "meta": {
           "request_id": "482b459b-c1f4-4a25-9923-e0ce8b974e55"
+        }
+      }
+    }
+  },
+  "GET /api/v1/app/suppliers/:supplier_id/credits/:supplier_credit_id": {
+    "responses": {
+      "200": {
+        "data": {
+          "id": "scr_example00000000000000",
+          "supplier_id": "sup_example00000000000000",
+          "supplier_name": "Shree Agency m1791617542828",
+          "medicine_id": "med_example00000000000000",
+          "medicine_name": "Glycolac m1791617542828",
+          "medicine_batch_id": "mbt_example00000000000000",
+          "batch_number": "B1",
+          "quantity": 1,
+          "rate": 246,
+          "amount": 246,
+          "applied_amount": 246,
+          "status": "adjusted",
+          "created_by_membership_id": "mem_example00000000000000",
+          "created_at": "2026-01-01T00:00:00.000Z"
+        },
+        "meta": {
+          "request_id": "f426c4c3-035a-4395-9d2c-e5601657576e"
+        }
+      },
+      "401": {
+        "error": {
+          "type": "request_error",
+          "code": "unauthorized",
+          "detail": "Missing Authorization header",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "e545e6c5-cddc-470c-94b1-025ec853e950"
+        }
+      },
+      "403": {
+        "error": {
+          "type": "request_error",
+          "code": "forbidden",
+          "detail": "Organization context required",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "752e559a-2f9e-4f5e-9e49-2bebc8148e68"
+        }
+      },
+      "404": {
+        "error": {
+          "type": "request_error",
+          "code": "not_found",
+          "detail": "Supplier credit not found",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "b12f1fcd-1cf4-4567-9aff-a26b81351978"
         }
       }
     }
@@ -19941,31 +20028,30 @@
   },
   "POST /api/v1/app/day-closes/:day_close_id/close": {
     "request_body": {
-      "counted_cash": 250,
-      "difference_reason": "Short by 50"
+      "counted_cash": 0
     },
     "responses": {
       "200": {
         "data": {
           "id": "dcl_example00000000000000",
           "branch_id": "brn_example00000000000000",
-          "close_date": "2026-10-09",
+          "close_date": "2026-12-29",
           "status": "closed",
           "opening_cash": 0,
           "opening_source": "carried",
           "opening_accepted_at": "2026-01-01T00:00:00.000Z",
           "opening_accepted_by_membership_id": "mem_example00000000000000",
-          "cash_in": 400,
-          "cash_out": 100,
-          "expected_cash": 300,
-          "counted_cash": 250,
-          "difference": -50,
-          "difference_reason": "Short by 50",
+          "cash_in": 1000,
+          "cash_out": 1000,
+          "expected_cash": 0,
+          "counted_cash": 0,
+          "difference": 0,
+          "difference_reason": null,
           "close_kind": "manual",
           "closed_at": "2026-01-01T00:00:00.000Z",
           "closed_by_membership_id": "mem_example00000000000000",
           "net_by_mode": {
-            "cash": 300,
+            "cash": 0,
             "upi": 0,
             "card": 0,
             "credit": 0
@@ -19974,7 +20060,7 @@
             {
               "membership_id": "mem_example00000000000000",
               "count": 2,
-              "amount": 300
+              "amount": 0
             }
           ],
           "entry_count": 2,
@@ -19983,13 +20069,21 @@
               "id": "dce_example00000000000000",
               "kind": "opened",
               "text": "Opening cash ₹0.00",
+              "counted_cash": null,
+              "expected_cash": null,
+              "difference_reason": null,
+              "opening_cash": 0,
               "membership_id": "mem_example00000000000000",
               "occurred_at": "2026-01-01T00:00:00.000Z"
             },
             {
               "id": "dce_example00000000000000",
               "kind": "closed",
-              "text": "Counted ₹250.00, expected ₹300.00",
+              "text": "Counted ₹0.00, expected ₹0.00",
+              "counted_cash": 0,
+              "expected_cash": 0,
+              "difference_reason": null,
+              "opening_cash": null,
               "membership_id": "mem_example00000000000000",
               "occurred_at": "2026-01-01T00:00:00.000Z"
             }
@@ -20059,8 +20153,8 @@
         "error": {
           "type": "request_error",
           "code": "conflict",
-          "reason": "transition_not_allowed",
-          "detail": "Cannot close a record that is closed",
+          "reason": "expected_cash_moved",
+          "detail": "The expected cash changed while you counted — it is now ₹2,500.00. Check the count and close again",
           "documentation_url": "https://example.com/resource"
         },
         "meta": {
@@ -20071,22 +20165,22 @@
   },
   "POST /api/v1/app/day-closes/:day_close_id/reopen": {
     "request_body": {
-      "reason": "Recount the drawer"
+      "reason": "An entry is wrong"
     },
     "responses": {
       "200": {
         "data": {
           "id": "dcl_example00000000000000",
           "branch_id": "brn_example00000000000000",
-          "close_date": "2026-10-09",
+          "close_date": "2026-12-29",
           "status": "open",
-          "opening_cash": 0,
-          "opening_source": "carried",
+          "opening_cash": 1000,
+          "opening_source": "recounted",
           "opening_accepted_at": "2026-01-01T00:00:00.000Z",
           "opening_accepted_by_membership_id": "mem_example00000000000000",
-          "cash_in": 400,
-          "cash_out": 100,
-          "expected_cash": 300,
+          "cash_in": 0,
+          "cash_out": 0,
+          "expected_cash": 1000,
           "counted_cash": null,
           "difference": null,
           "difference_reason": null,
@@ -20094,31 +20188,33 @@
           "closed_at": null,
           "closed_by_membership_id": null,
           "net_by_mode": {
-            "cash": 300,
+            "cash": 0,
             "upi": 0,
             "card": 0,
             "credit": 0
           },
-          "by_member": [
-            {
-              "membership_id": "mem_example00000000000000",
-              "count": 2,
-              "amount": 300
-            }
-          ],
-          "entry_count": 2,
+          "by_member": [],
+          "entry_count": 0,
           "events": [
             {
               "id": "dce_example00000000000000",
               "kind": "opened",
-              "text": "Opening cash ₹0.00",
+              "text": "Opening cash ₹1,000.00",
+              "counted_cash": null,
+              "expected_cash": null,
+              "difference_reason": null,
+              "opening_cash": 1000,
               "membership_id": "mem_example00000000000000",
               "occurred_at": "2026-01-01T00:00:00.000Z"
             },
             {
               "id": "dce_example00000000000000",
-              "kind": "closed",
-              "text": "Counted ₹250.00, expected ₹300.00",
+              "kind": "recounted",
+              "text": "Recounted ₹1,000.00 (carried ₹300.00)",
+              "counted_cash": null,
+              "expected_cash": null,
+              "difference_reason": null,
+              "opening_cash": 1000,
               "membership_id": "mem_example00000000000000",
               "occurred_at": "2026-01-01T00:00:00.000Z"
             }
@@ -20166,6 +20262,7 @@
         "error": {
           "type": "request_error",
           "code": "forbidden",
+          "reason": "missing_permission",
           "detail": "Insufficient organization permissions",
           "documentation_url": "https://example.com/resource"
         },
@@ -20195,6 +20292,18 @@
         "meta": {
           "request_id": "d1ff2aa2-f1be-4707-92ca-2e2e260b3ec7"
         }
+      },
+      "422": {
+        "error": {
+          "type": "request_error",
+          "code": "unprocessable_entity",
+          "reason": "reopen_too_old",
+          "detail": "Only today and yesterday can be reopened — 2026-12-28 is too old",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "0a0985d0-2b96-4f65-9334-14fc839ce4b0"
+        }
       }
     }
   },
@@ -20207,8 +20316,7 @@
           "quantity": 1
         }
       ],
-      "contact_id": "con_example00000000000000",
-      "invoice_date": "2026-10-09"
+      "contact_id": "con_example00000000000000"
     },
     "responses": {
       "200": {
@@ -20219,10 +20327,11 @@
           "financial_year": "2026-27",
           "type": "clinic",
           "branch_id": "brn_example00000000000000",
+          "gst_number": null,
           "contact": {
             "id": "con_example00000000000000",
-            "name": "Mira10 r1791618248782",
-            "primary_phone": "+916824878211"
+            "name": "Kavya d1798629109837",
+            "primary_phone": "+916910983731"
           },
           "patient_id": "pat_example00000000000000",
           "member_ids": [],
@@ -20232,35 +20341,37 @@
               "line_number": 1,
               "offering_id": "off_example00000000000000",
               "medicine_id": null,
-              "name": "Rules consult r1791618248782",
+              "name": "Desk facial 1798629109837",
+              "description": null,
               "pack_size": null,
+              "hsn_code": null,
               "quantity": 1,
-              "rate": 500,
+              "rate": 900,
               "discount_percent": 0,
               "discount_amount": 0,
-              "gst_percent": 0,
+              "gst_percent": 18,
               "is_gst_inclusive": false,
-              "taxable_amount": 500,
-              "gst_amount": 0,
-              "amount": 500,
+              "taxable_amount": 900,
+              "gst_amount": 162,
+              "amount": 1062,
               "patient_offering_suggestion_id": null,
-              "patient_offering_id": null,
+              "patient_offering_id": "poff_example00000000000000",
               "patient_treatment_ids": [],
               "batch_number": null
             }
           ],
           "overall_discount": 0,
-          "subtotal": 500,
+          "subtotal": 900,
           "discount_total": 0,
-          "taxable_total": 500,
-          "gst_total": 0,
-          "total": 500,
+          "taxable_total": 900,
+          "gst_total": 162,
+          "total": 1062,
           "paid_amount": 0,
           "refunded_amount": 0,
-          "due_amount": 500,
+          "due_amount": 1062,
           "payment_status": "unpaid",
           "is_settled": false,
-          "invoice_date": "2026-10-09",
+          "invoice_date": "2026-12-30",
           "remark": null,
           "patient_prescription_id": null,
           "created_by_membership_id": "mem_example00000000000000",
@@ -20276,12 +20387,12 @@
           "type": "validation_error",
           "code": "invalid_field",
           "reason": "below_lowest_price",
-          "detail": "Desk facial 1791617575936 is below its lowest price",
+          "detail": "Desk facial 1798629109837 is below its lowest price",
           "documentation_url": "https://example.com/resource",
           "errors": [
             {
               "field": "items/1",
-              "message": "Desk facial 1791617575936 is below its lowest price"
+              "message": "Desk facial 1798629109837 is below its lowest price"
             }
           ]
         },
@@ -21856,10 +21967,9 @@
       "items": [
         {
           "medicine_id": "med_example00000000000000",
-          "quantity": 2
+          "quantity": 1
         }
-      ],
-      "member_ids": ["mem_example00000000000000"]
+      ]
     },
     "responses": {
       "200": {
@@ -21869,37 +21979,41 @@
           "status": "unpaid",
           "contact": {
             "id": "con_example00000000000000",
-            "name": "Asha m1791617542828",
-            "primary_phone": "+917754282831"
+            "name": "Gita g1798629109996",
+            "primary_phone": "+917910999676"
           },
           "patient_id": "pat_example00000000000000",
           "branch_id": "brn_example00000000000000",
           "invoice": {
             "id": "invc_example00000000000000",
-            "invoice_number": "2026-27/0001",
-            "total": 738,
+            "invoice_number": "2026-27/0002",
+            "total": 499,
             "paid_amount": 0,
-            "due_amount": 738,
+            "due_amount": 499,
             "payment_status": "unpaid"
           },
           "items": [
             {
               "invoice_item_id": "iitm_example00000000000000",
               "medicine_id": "med_example00000000000000",
-              "name": "Glycolac m1791617542828",
-              "batch_number": "B1",
-              "expiry_month": "2026-11",
-              "quantity": 2,
-              "rate": 369,
+              "name": "Sunscreen 1798629109996",
+              "description": null,
+              "pack_size": null,
+              "hsn_code": null,
+              "units_per_pack": 1,
+              "batch_number": "G1",
+              "expiry_month": "2029-01",
+              "quantity": 1,
+              "rate": 499,
               "discount_percent": 0,
-              "amount": 738,
+              "amount": 499,
               "returned_quantity": 0
             }
           ],
           "returned_amount": 0,
-          "margin_amount": 246,
-          "margin_percent": 33.33,
-          "member_ids": ["mem_example00000000000000"],
+          "margin_amount": 499,
+          "margin_percent": 100,
+          "member_ids": [],
           "patient_prescription_id": null,
           "remark": null,
           "returns": [],
@@ -26384,69 +26498,6 @@
       }
     }
   },
-  "POST /api/v1/app/suppliers/:supplier_id/credits": {
-    "request_body": {
-      "medicine_batch_id": "mbt_example00000000000000",
-      "quantity": 1
-    },
-    "responses": {
-      "200": {
-        "data": {
-          "id": "scr_example00000000000000",
-          "supplier_id": "sup_example00000000000000",
-          "supplier_name": "Shree Agency m1791617542828",
-          "medicine_id": "med_example00000000000000",
-          "medicine_name": "Glycolac m1791617542828",
-          "medicine_batch_id": "mbt_example00000000000000",
-          "batch_number": "B1",
-          "quantity": 1,
-          "rate": 246,
-          "amount": 246,
-          "applied_amount": 246,
-          "status": "adjusted",
-          "created_by_membership_id": "mem_example00000000000000",
-          "created_at": "2026-01-01T00:00:00.000Z"
-        },
-        "meta": {
-          "request_id": "2b0c44d4-26dd-4448-975a-a4e6dff26e7c"
-        }
-      },
-      "401": {
-        "error": {
-          "type": "request_error",
-          "code": "unauthorized",
-          "detail": "Missing Authorization header",
-          "documentation_url": "https://example.com/resource"
-        },
-        "meta": {
-          "request_id": "0f01b33e-6a5d-4fa3-9402-cb1eea94cb7e"
-        }
-      },
-      "403": {
-        "error": {
-          "type": "request_error",
-          "code": "forbidden",
-          "detail": "Insufficient organization permissions",
-          "documentation_url": "https://example.com/resource"
-        },
-        "meta": {
-          "request_id": "80e9820d-a239-4c62-9536-a5d1c09226dc"
-        }
-      },
-      "409": {
-        "error": {
-          "type": "request_error",
-          "code": "conflict",
-          "reason": "not_enough_stock",
-          "detail": "Only 5 of Glycolac m1791617542828 in stock",
-          "documentation_url": "https://example.com/resource"
-        },
-        "meta": {
-          "request_id": "37ab3947-2e14-4399-99fc-de27511fb39f"
-        }
-      }
-    }
-  },
   "POST /api/v1/app/suppliers": {
     "request_body": {
       "name": "Shree Agency m1791617542828",
@@ -26528,6 +26579,69 @@
         },
         "meta": {
           "request_id": "3a2b5607-a6cb-4c48-9bf7-ccd9902758ad"
+        }
+      }
+    }
+  },
+  "POST /api/v1/app/suppliers/:supplier_id/credits": {
+    "request_body": {
+      "medicine_batch_id": "mbt_example00000000000000",
+      "quantity": 1
+    },
+    "responses": {
+      "200": {
+        "data": {
+          "id": "scr_example00000000000000",
+          "supplier_id": "sup_example00000000000000",
+          "supplier_name": "Shree Agency m1791617542828",
+          "medicine_id": "med_example00000000000000",
+          "medicine_name": "Glycolac m1791617542828",
+          "medicine_batch_id": "mbt_example00000000000000",
+          "batch_number": "B1",
+          "quantity": 1,
+          "rate": 246,
+          "amount": 246,
+          "applied_amount": 246,
+          "status": "adjusted",
+          "created_by_membership_id": "mem_example00000000000000",
+          "created_at": "2026-01-01T00:00:00.000Z"
+        },
+        "meta": {
+          "request_id": "2b0c44d4-26dd-4448-975a-a4e6dff26e7c"
+        }
+      },
+      "401": {
+        "error": {
+          "type": "request_error",
+          "code": "unauthorized",
+          "detail": "Missing Authorization header",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "0f01b33e-6a5d-4fa3-9402-cb1eea94cb7e"
+        }
+      },
+      "403": {
+        "error": {
+          "type": "request_error",
+          "code": "forbidden",
+          "detail": "Insufficient organization permissions",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "80e9820d-a239-4c62-9536-a5d1c09226dc"
+        }
+      },
+      "409": {
+        "error": {
+          "type": "request_error",
+          "code": "conflict",
+          "reason": "not_enough_stock",
+          "detail": "Only 5 of Glycolac m1791617542828 in stock",
+          "documentation_url": "https://example.com/resource"
+        },
+        "meta": {
+          "request_id": "37ab3947-2e14-4399-99fc-de27511fb39f"
         }
       }
     }

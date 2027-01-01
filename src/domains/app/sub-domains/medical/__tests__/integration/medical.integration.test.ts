@@ -2112,6 +2112,17 @@ describe('Medical store — integration (routes-final §11)', () => {
     });
     await flow.expect(
       200,
+      "the store's credits say it",
+      'GET',
+      `/app/medical-pending-credits?contact_id=${bela}&limit=100`,
+    );
+    flow.expectValue(
+      'given back today, and the owner can still undo it (DC25, DC26)',
+      `[.data[] | select(.id == "${credit}") | "\\(.given_back_amount):\\(.undoable_given_back_amount)"] | join(",")`,
+      '369:369',
+    );
+    await flow.expect(
+      200,
       "the store's payments",
       'GET',
       `/app/medical-payments?contact_id=${bela}&kind=refund&limit=100`,

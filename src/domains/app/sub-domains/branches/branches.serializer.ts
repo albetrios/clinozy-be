@@ -55,11 +55,18 @@ interface BranchSummaryRecord {
 }
 
 /**
- * The fields `GET /app/branches/{branch_id}/contact` returns — what a printed paper's footer says of
- * the branch, and nothing else of it.
+ * The fields `GET /app/branches/{branch_id}/contact` returns — what a printed paper's header and
+ * footer say of the branch (bug 76: its name and address too), and nothing else of it.
  */
 interface BranchContactRecord {
   public_id: string;
+  name: string;
+  address_line_one: string;
+  address_line_two: string | null;
+  area: string;
+  city: string;
+  state: string;
+  postal_code: string;
   phone: string;
   gst_number: string | null;
 }
@@ -131,7 +138,18 @@ export const BranchesSerializer = {
     return rows.map((row) => serializeOne(row));
   },
   contact(row: BranchContactRecord) {
-    return { id: row.public_id, phone: row.phone, gst_number: row.gst_number };
+    return {
+      id: row.public_id,
+      name: row.name,
+      address_line_one: row.address_line_one,
+      address_line_two: row.address_line_two,
+      area: row.area,
+      city: row.city,
+      state: row.state,
+      postal_code: row.postal_code,
+      phone: row.phone,
+      gst_number: row.gst_number,
+    };
   },
   summaries(rows: readonly BranchSummaryRecord[]) {
     return rows.map((row) => serializeSummary(row));
