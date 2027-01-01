@@ -92,8 +92,6 @@ const ORGANIZATION_FILTER_EXCEPTIONS: Readonly<Record<string, string>> = {
     'left join resolves the editor name by the edit membership FK; the edits are reached only by payment ids the organization already scoped',
   'src/domains/app/sub-domains/branches/branch-members/branch-members.repository.ts#listForBranch#tenancy.memberships':
     'inner join names the member of a branch row; the branch rows are reached only by the branch id the organization already scoped',
-  'src/domains/app/sub-domains/branches/branch-members/branch-members.repository.ts#listLiveMembershipIds#tenancy.memberships':
-    'inner join names the member of a branch row; the branch rows are reached only by the branch id the organization already scoped',
   'src/domains/app/sub-domains/contacts/contact-members/contact-members.repository.ts#listForContact#tenancy.memberships':
     'inner join names the member of a contact row; the contact rows are reached only by the contact id the organization already scoped',
   'src/domains/app/sub-domains/medical/medical-sales/medical-sales.repository.ts#findMemberIds#tenancy.memberships':

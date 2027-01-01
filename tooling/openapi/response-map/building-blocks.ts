@@ -41,16 +41,35 @@ export const paginationMetaSchema = {
   required: ['request_id', 'pagination'],
 };
 
-export function wrapSuccess(dataSchema: object, dataExample: unknown): object {
+/**
+ * Keys a write answers in `meta` beside `request_id` (e.g. `removed_members`, #202) — their schemas
+ * and the example values.
+ */
+export interface ExtraSuccessMeta {
+  properties: Readonly<Record<string, object>>;
+  example: Readonly<Record<string, unknown>>;
+}
+
+export function wrapSuccess(
+  dataSchema: object,
+  dataExample: unknown,
+  extraMeta?: ExtraSuccessMeta,
+): object {
   return {
     type: 'object',
     properties: {
       data: dataSchema,
-      meta: metaSchema,
+      meta: extraMeta
+        ? {
+            ...metaSchema,
+            properties: { ...metaSchema.properties, ...extraMeta.properties },
+            required: [...metaSchema.required, ...Object.keys(extraMeta.properties)],
+          }
+        : metaSchema,
     },
     example: {
       data: dataExample,
-      meta: { request_id: '018f2c7a-3b4d-4e5f-9a6b-7c8d9e0f1a2b' },
+      meta: { request_id: '018f2c7a-3b4d-4e5f-9a6b-7c8d9e0f1a2b', ...extraMeta?.example },
     },
   };
 }

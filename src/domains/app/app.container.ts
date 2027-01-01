@@ -153,6 +153,7 @@ export function createAppContainer({
       membershipService,
       branchesRepository,
       branchMembersRepository,
+      appointmentsRepository,
     ),
     membershipPreferencesService: new MembershipPreferencesService(
       organizationService,

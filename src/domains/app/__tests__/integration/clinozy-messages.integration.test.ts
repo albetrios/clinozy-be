@@ -201,6 +201,11 @@ describe("The app's messages — integration (launch D78, ROUTE #140–#142)", (
     flow.as('owner');
     const booking = await book(chirag, day, '15:00');
     await runRules();
+    // The doctor works at both branches: a visit moves only where its doctor works (bug 202)
+    await operatorQuery`
+      INSERT INTO app.branch_members (branch_id, membership_id, organization_id)
+      VALUES (${fixture.branchIds.adajan}, ${fixture.members.doctor.membershipId}, ${fixture.organization.id})
+      ON CONFLICT DO NOTHING`;
     await flow.expect(200, 'to Adajan', 'PATCH', `/app/appointments/${booking}`, {
       branch_id: fixture.branches.adajan,
     });

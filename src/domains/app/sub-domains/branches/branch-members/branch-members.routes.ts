@@ -38,7 +38,7 @@ export function branchMembersRoutes(service: BranchMembersService): FastifyPlugi
         schema: {
           summary: 'Replace branch members',
           description:
-            'Makes membership_ids the exact list of who works at the branch (an empty list removes everyone). Every id must be a live member of the organization. A default-staff field naming someone no longer working here is cleared in the same save (D14). Requires branch:update.',
+            'Makes membership_ids the exact list of who works at the branch (an empty list removes everyone). Every id must be a live member of the organization. A default-staff field naming someone no longer working here is cleared in the same save (D14). No appointment changes: a member taken off keeps their visits here, still readable by the branch. `meta.removed_members` lists each member this save took off, as `{ membership_id, upcoming_appointments }` — their scheduled or confirmed visits here from the organization today on — and is empty when no one was removed. Requires branch:update.',
           tags: ['Branch'],
           params: branchMembersParamsDto,
           body: ReplaceBranchMembersDto,

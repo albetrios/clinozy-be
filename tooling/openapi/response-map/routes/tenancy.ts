@@ -1,11 +1,20 @@
 /** OpenAPI success responses — tenancy. */
-import type { ResponseDefinition } from '@tooling/openapi/response-map/building-blocks.js';
+import type {
+  ExtraSuccessMeta,
+  ResponseDefinition,
+} from '@tooling/openapi/response-map/building-blocks.js';
 import {
   wrapPaginated,
   wrapSuccess,
   wrapUncountedPaginated,
 } from '@tooling/openapi/response-map/building-blocks.js';
 import * as schemas from '@tooling/openapi/response-map/resource-schemas.js';
+
+/** A member add or edit also answers the branches it took the member off (#202). */
+const removedBranchesMeta: ExtraSuccessMeta = {
+  properties: { removed_branches: schemas.membershipRemovedBranchesMetaProperty },
+  example: { removed_branches: schemas.membershipRemovedBranchesMetaExample },
+};
 
 export const tenancyRouteResponses: Record<string, ResponseDefinition> = {
   // ── Organization ──
@@ -166,12 +175,13 @@ export const tenancyRouteResponses: Record<string, ResponseDefinition> = {
         },
       },
       schemas.membershipExample,
+      removedBranchesMeta,
     ),
     example: null,
   },
   'PATCH /api/v1/tenancy/organization/memberships/{membership_id}': {
     statusCode: 200,
-    schema: wrapSuccess(schemas.membershipSchema, schemas.membershipExample),
+    schema: wrapSuccess(schemas.membershipSchema, schemas.membershipExample, removedBranchesMeta),
     example: null,
   },
   'DELETE /api/v1/tenancy/organization/memberships/{membership_id}': {

@@ -61,7 +61,8 @@ describe('Payments and appointments — whether the list covers every branch (bu
     await owner.expect(200, 'a visit at Adajan, cancelled', 'POST', '/app/appointments', {
       contact_id: farhan,
       branch_id: adajan,
-      doctor_membership_id: fixture.members.doctor.membershipPublicId,
+      // Any doctor who works at Adajan: the admin reads every branch (bug 202)
+      doctor_membership_id: fixture.members.admin.membershipPublicId,
       appointment_date: calendarDay(fixture, 3),
       start_time: '11:00',
       service_label: 'Consultation',
