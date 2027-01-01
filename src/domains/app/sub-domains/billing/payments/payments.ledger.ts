@@ -226,6 +226,49 @@ export function invoiceEffect({
 }
 
 /**
+ * Bug 147: what a payment does to the invoice of the credit note it carries besides its own — a
+ * receipt paid by a credit that names another bill gives that bill's money back (from paid to
+ * refunded), as a refund would; its reversal undoes it; nothing else moves a second bill (a
+ * refund's note is on its own invoice, {@link invoiceEffect}).
+ *
+ * @remarks
+ * - **Algorithm:** a receipt with `invoice_credit_note_id` → `{ paid: −amount, refunded: +amount }`;
+ *   a reversal → the negated effect of the receipt it reverses (a reversal carries no note — the
+ *   partial unique index allows one payment per note).
+ * - **Failure modes:** none.
+ */
+export function creditNoteInvoiceEffect({
+  row,
+  reversed,
+}: {
+  row: Readonly<Record<string, unknown>>;
+  reversed?: BaseRecordRow | undefined;
+}): InvoiceMoneyMove {
+  if (row.kind === PAYMENT_KIND.REVERSAL && reversed) {
+    return scaleInvoiceMove({ move: creditNoteInvoiceEffect({ row: reversed }), factor: -1 });
+  }
+  if (row.kind !== PAYMENT_KIND.RECEIPT || typeof row.invoice_credit_note_id !== 'number') {
+    return NO_INVOICE_MOVE;
+  }
+  const amount = toAmount(row.amount) ?? 0;
+  return { paid: -amount, refunded: amount };
+}
+
+/**
+ * Bug 147: the invoice of the credit note a receipt (or the receipt a reversal undoes) carries —
+ * the bill a credit used elsewhere gives its money back on; null when there is none.
+ */
+export async function creditNoteInvoiceIdOf(options: {
+  row: Readonly<Record<string, unknown>>;
+  reversed?: BaseRecordRow | undefined;
+}): Promise<number | null> {
+  const carrier = options.row.kind === PAYMENT_KIND.REVERSAL ? options.reversed : options.row;
+  if (carrier?.kind !== PAYMENT_KIND.RECEIPT) return null;
+  const noteId = carrier.invoice_credit_note_id;
+  return typeof noteId === 'number' ? paymentsRepository.findInvoiceIdOfCreditNote(noteId) : null;
+}
+
+/**
  * B5, B16, B21: moves an invoice's paid and refunded amounts by `move` in one guarded statement —
  * more than it owes is a 409 `more_than_due`, under nothing paid a 409 `more_than_paid`.
  */
@@ -424,11 +467,17 @@ export function pendingCreditEffect(row: Readonly<Record<string, unknown>>): num
 /**
  * The status a settlement leaves its credit in once nothing is left (B23) — by the settling
  * payment's kind, never a reversal's: deleting a reversal settles the credit as the payment it
- * undid had.
+ * undid had. A receipt paid by the credit is `used`; one paid in money (a `take` got back on the
+ * bill it names, bug 150) is `got_back`.
  */
 export function settledStatusOf(row: Readonly<Record<string, unknown>>): string {
   if (row.kind === PAYMENT_KIND.MONEY_BACK) return PENDING_CREDIT_STATUS.GOT_BACK;
-  if (row.kind === PAYMENT_KIND.RECEIPT) return PENDING_CREDIT_STATUS.USED;
+  if (row.kind === PAYMENT_KIND.RECEIPT) {
+    // Bug 150: money received on the bill a `take` names is got back; a credit paying a bill is used
+    return (toAmount(row.credit_amount) ?? 0) > 0
+      ? PENDING_CREDIT_STATUS.USED
+      : PENDING_CREDIT_STATUS.GOT_BACK;
+  }
   return PENDING_CREDIT_STATUS.GIVEN_BACK;
 }
 
@@ -454,12 +503,15 @@ async function applyPendingCreditSettled(options: {
 }
 
 /**
- * Applies a payment's money to what it points at — the invoice's paid amount (B5, B21), the
- * pending credit's settled amount (B24) and the purchase's paid amount (S11, MD7) — `sign` 1 when
- * it is written or restored, −1 when deleted; `releaseCredits` when an existing payment's money
- * comes back onto a medical order (RC18, {@link applyPurchasePaid}).
+ * Applies a payment's money to what it points at — the invoice's paid amount (B5, B21), the bill
+ * of the credit note a credit used elsewhere carries (bug 147, {@link creditNoteInvoiceEffect}),
+ * the pending credit's settled amount (B24) and the purchase's paid amount (S11, MD7) — `sign` 1
+ * when it is written or restored, −1 when deleted; `releaseCredits` when an existing payment's
+ * money comes back onto a medical order (RC18, {@link applyPurchasePaid}).
  *
  * @remarks
+ * - **Algorithm:** a payment that moves two bills locks both first, in id order, so it never
+ *   waits in a circle with another two-bill write; then its own bill, then the note's.
  * - **Failure modes:** `ConflictError` `more_than_due`, `more_than_paid`, `credit_closed`.
  */
 export async function applyPaymentEffects(options: {
@@ -470,11 +522,23 @@ export async function applyPaymentEffects(options: {
   releaseCredits?: boolean | undefined;
 }): Promise<void> {
   const { context, row, sign } = options;
+  const noteInvoiceId = await creditNoteInvoiceIdOf({ row, reversed: options.reversed });
+  if (noteInvoiceId !== null && typeof row.invoice_id === 'number') {
+    await paymentsRepository.lockInvoices([row.invoice_id, noteInvoiceId]);
+  }
   await applyInvoicePaid({
     context,
     invoiceId: row.invoice_id,
     move: scaleInvoiceMove({
       move: invoiceEffect({ row, reversed: options.reversed }),
+      factor: sign,
+    }),
+  });
+  await applyInvoicePaid({
+    context,
+    invoiceId: noteInvoiceId,
+    move: scaleInvoiceMove({
+      move: creditNoteInvoiceEffect({ row, reversed: options.reversed }),
       factor: sign,
     }),
   });

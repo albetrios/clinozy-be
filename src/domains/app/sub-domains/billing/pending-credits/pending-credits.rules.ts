@@ -93,6 +93,48 @@ function assertNothingSettled(existing: BaseRecordRow): void {
 }
 
 /**
+ * The bill a pending credit names (B24, bugs 147, 150): a live invoice that is still the credit's
+ * contact's — one that moved to another contact since (B12) is no longer this credit's; a typed
+ * party's credit keeps the invoice it names. `forUpdate` takes it `FOR UPDATE`.
+ */
+async function namedInvoiceOf(options: {
+  credit: BaseRecordRow;
+  forUpdate?: boolean;
+}): Promise<BaseRecordRow | null> {
+  const { credit } = options;
+  if (typeof credit.invoice_id !== 'number') return null;
+  const named = await invoicesRepository.findById(
+    credit.invoice_id,
+    options.forUpdate ? { forUpdate: true } : undefined,
+  );
+  if (typeof credit.contact_id === 'number' && named?.contact_id !== credit.contact_id) return null;
+  return named;
+}
+
+/**
+ * Bug 147, B16: a credit note on the bill a credit names, for the part given back through another
+ * bill — at most what that bill has paid (a 409 `more_than_paid`, the bill locked).
+ */
+async function writeNamedCreditNote(options: {
+  credit: BaseRecordRow;
+  invoice: BaseRecordRow;
+  amount: number;
+  context: BaseRecordWriteContext;
+}): Promise<number> {
+  const { credit, invoice, amount, context } = options;
+  await assertCreditNoteRefundable({ invoice, amount });
+  const creditNote = await creditNotesRepository.insert({
+    organization_id: context.organizationId,
+    invoice_id: invoice.id,
+    amount,
+    reason: credit.reason,
+    created_by_user_id: context.userId,
+    updated_by_user_id: context.userId,
+  });
+  return creditNote.id;
+}
+
+/**
  * `give` + money: a refund — with a credit note when the credit names a live invoice (B24, B16);
  * one that moved to another contact since is no longer named.
  */
@@ -107,26 +149,10 @@ async function settleByRefund(options: {
     field: 'branch_id',
     context,
   });
-  const named =
-    typeof credit.invoice_id === 'number'
-      ? await invoicesRepository.findById(credit.invoice_id)
-      : null;
-  // A bill that moved to another contact meanwhile (B12) is not this credit's: a plain refund
-  const isAnothers =
-    typeof credit.contact_id === 'number' && named?.contact_id !== credit.contact_id;
-  const invoice = isAnothers ? null : named;
+  const invoice = await namedInvoiceOf({ credit });
   let creditNoteId: number | null = null;
   if (invoice) {
-    await assertCreditNoteRefundable({ invoice, amount: body.amount });
-    const creditNote = await creditNotesRepository.insert({
-      organization_id: context.organizationId,
-      invoice_id: invoice.id,
-      amount: body.amount,
-      reason: credit.reason,
-      created_by_user_id: context.userId,
-      updated_by_user_id: context.userId,
-    });
-    creditNoteId = creditNote.id;
+    creditNoteId = await writeNamedCreditNote({ credit, invoice, amount: body.amount, context });
   }
   await recordPayment({
     context,
@@ -156,7 +182,33 @@ function typedPartyName(credit: BaseRecordRow): string | null {
     : ((credit.party_name as string | null) ?? null);
 }
 
-/** `take` + money: money coming back to the clinic (B24). */
+/**
+ * Bug 150 (RC10): the bill a contact's `take` names, locked, when money got back lands on it — a
+ * bill already paid is a 409 `invoice_paid`, more than its due a 409 `more_than_due` (the money is
+ * never taken twice); none named (or a typed party's — a receipt needs a contact) is null.
+ */
+async function billTakenFor(options: {
+  credit: BaseRecordRow;
+  amount: number;
+}): Promise<BaseRecordRow | null> {
+  const { credit } = options;
+  if (typeof credit.contact_id !== 'number') return null;
+  const invoice = await namedInvoiceOf({ credit, forUpdate: true });
+  if (!invoice) return null;
+  const due = paiseOf(invoice.due_amount);
+  if (due <= 0) {
+    throw new ConflictError('errors:pendingCreditInvoicePaid').withReason('invoice_paid');
+  }
+  if (paiseOf(options.amount) > due) {
+    throw new ConflictError('errors:paymentMoreThanDue').withReason('more_than_due');
+  }
+  return invoice;
+}
+
+/**
+ * `take` + money: money coming back to the clinic (B24) — on the bill the credit names, a receipt
+ * on it (bug 150: the bill is paid, the credit got back); else `money_back`.
+ */
 async function settleByMoneyBack(options: {
   credit: BaseRecordRow;
   body: SettlePendingCreditInput;
@@ -168,6 +220,23 @@ async function settleByMoneyBack(options: {
     field: 'branch_id',
     context,
   });
+  const invoice = await billTakenFor({ credit, amount: body.amount });
+  if (invoice) {
+    await recordPayment({
+      context,
+      values: {
+        kind: PAYMENT_KIND.RECEIPT,
+        direction: PAYMENT_DIRECTION.RECEIVED,
+        branch_id: branchId,
+        contact_id: credit.contact_id,
+        invoice_id: invoice.id,
+        pending_credit_id: credit.id,
+        paid_at: body.paid_at === undefined ? serverDate() : new Date(body.paid_at),
+        ...splitsToColumns(body.splits ?? []),
+      },
+    });
+    return;
+  }
   await recordPayment({
     context,
     values: {
@@ -186,7 +255,17 @@ async function settleByMoneyBack(options: {
 /**
  * `give` + `use_on_bill`: a receipt on one of the party's invoices with a due, paid by the credit
  * (`credit_amount` — no cash moves, B24). Not the party's, nothing due, or at a branch the caller
- * cannot write in (the receipt lands there — B4, D9), is a 409 `nothing_due`.
+ * cannot write in (the receipt lands there — B4, D9), is a 409 `nothing_due`. Bug 147: a credit
+ * that names a bill gives that bill's money back — a credit note on it, carried by the receipt, so
+ * the one payment moves both bills (and its delete, restore or reversal moves both back); at most
+ * what that bill has paid (409 `more_than_paid`); used on that same bill, 409 `credit_own_invoice`
+ * (RC8 — its due would drop with no money in).
+ *
+ * @remarks
+ * - **Algorithm:** both bills are locked `FOR UPDATE` in id order before either is read for the
+ *   checks, as every write that moves two bills does ({@link applyPaymentEffects}) — so two such
+ *   writes never wait in a circle, and a give-back on the named bill at the same moment runs after
+ *   this one and finds nothing left. The named bill may be another branch's: nothing is paid there.
  */
 async function settleOnBill(options: {
   credit: BaseRecordRow;
@@ -201,6 +280,13 @@ async function settleOnBill(options: {
     publicIds: [publicId],
   });
   const invoiceId = ids.get(publicId);
+  const namedId = (await namedInvoiceOf({ credit }))?.id ?? null;
+  if (invoiceId !== undefined && invoiceId === namedId) {
+    throw new ConflictError('errors:pendingCreditOwnInvoice').withReason('credit_own_invoice');
+  }
+  if (invoiceId !== undefined && namedId !== null) {
+    await paymentsRepository.lockInvoices([invoiceId, namedId]);
+  }
   const invoice = invoiceId === undefined ? null : await invoicesRepository.findById(invoiceId);
   if (
     !invoice ||
@@ -211,6 +297,10 @@ async function settleOnBill(options: {
   ) {
     throw new ConflictError('errors:pendingCreditNothingDue').withReason('nothing_due');
   }
+  const named = namedId === null ? null : await namedInvoiceOf({ credit });
+  const creditNoteId = named
+    ? await writeNamedCreditNote({ credit, invoice: named, amount: body.amount, context })
+    : null;
   await recordPayment({
     context,
     values: {
@@ -219,6 +309,7 @@ async function settleOnBill(options: {
       branch_id: invoice.branch_id as number,
       contact_id: credit.contact_id,
       invoice_id: invoice.id,
+      invoice_credit_note_id: creditNoteId,
       pending_credit_id: credit.id,
       paid_at: serverDate(),
       ...splitsToColumns([{ mode: 'credit', amount: body.amount }]),
@@ -310,14 +401,15 @@ export async function recordStoreCredit(options: {
  * @remarks
  * - **Algorithm:** a contact or a typed name (B23); a change or a delete only while nothing is
  *   settled, and on a medical return's store credit only its note and settle-by change (MD33). The settle action writes one payment pointing at the credit — a refund (with a credit
- *   note on the credit's invoice), a `money_back` receipt, or a receipt paid by `credit_amount` on
- *   one of the party's invoices — and the payment's write moves the settled amount and the status
+ *   note on the credit's invoice), a receipt on the bill a `take` names or else `money_back`
+ *   (bug 150), or a receipt paid by `credit_amount` on one of the party's invoices that carries a
+ *   credit note on the bill the credit names (bug 147) — and the payment's write moves the settled amount and the status
  *   ({@link recordPayment}, B24). A page reads the contact's summary, the settlements and who
  *   recorded each credit (D81).
  * - **Failure modes:** `ValidationError` on `party_name`, `invoice_id`, `amount`, `method`,
  *   `branch_id`; `ForbiddenError` `missing_permission` (settling a `give` credit without
  *   `payment:delete`, D83 (1)); `ConflictError` `credit_settled`, `credit_of_return`, `credit_closed`, `nothing_due`,
- *   `more_than_paid`, `more_than_due`, `day_closed`.
+ *   `credit_own_invoice`, `invoice_paid`, `more_than_paid`, `more_than_due`, `day_closed`.
  */
 export function createPendingCreditsRules(): BaseRecordRules {
   return {

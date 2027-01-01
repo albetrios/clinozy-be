@@ -39,6 +39,7 @@ import {
   assertMoneyBranch,
   assertPaymentDayOpen,
   columnsToSplits,
+  creditNoteInvoiceIdOf,
   invoiceEffect,
   organizationDayOf,
   type PaymentSplit,
@@ -290,6 +291,29 @@ async function isStillPayers({
 async function assertInvoiceStillPayers(payment: BaseRecordRow): Promise<void> {
   if (typeof payment.invoice_id !== 'number') return;
   const invoice = await invoicesRepository.findById(payment.invoice_id, { forUpdate: true });
+  if (!(invoice && (await isStillPayers({ payment, invoice })))) {
+    throw paymentRestoreConflict('errors:paymentInvoiceMoved');
+  }
+}
+
+/**
+ * Bug 147 on money coming back: a credit used on another bill gives its own bill's money back too,
+ * so restoring that receipt (or deleting its reversal) needs that bill live and still the payment's
+ * contact's — a 409 `record_restore_conflict` otherwise. Both bills are locked first, in id order,
+ * as every write that moves two bills does.
+ */
+async function assertNoteInvoiceStillPayers(options: {
+  repository: PaymentsRepository;
+  payment: BaseRecordRow;
+}): Promise<void> {
+  const { repository, payment } = options;
+  const reversed = await reversedOf({ repository, row: payment });
+  const noteInvoiceId = await creditNoteInvoiceIdOf({ row: payment, reversed });
+  if (noteInvoiceId === null) return;
+  await repository.lockInvoices(
+    typeof payment.invoice_id === 'number' ? [payment.invoice_id, noteInvoiceId] : [noteInvoiceId],
+  );
+  const invoice = await invoicesRepository.findById(noteInvoiceId);
   if (!(invoice && (await isStillPayers({ payment, invoice })))) {
     throw paymentRestoreConflict('errors:paymentInvoiceMoved');
   }
@@ -678,7 +702,10 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       });
       await assertNotReversed({ repository, payment: existing });
       // Deleting a reversal puts the payment's money back on its invoice (LO6)
-      if (existing.kind === PAYMENT_KIND.REVERSAL) await assertInvoiceStillPayers(existing);
+      if (existing.kind === PAYMENT_KIND.REVERSAL) {
+        await assertNoteInvoiceStillPayers({ repository, payment: existing });
+        await assertInvoiceStillPayers(existing);
+      }
     },
     prepareRestore: async (deleted, context) => {
       await assertMoneyBranch({ branchId: deleted.branch_id as number, context });
@@ -693,6 +720,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
         paidAt: deleted.paid_at as Date,
       });
       await assertReversalStillFits({ repository, reversal: deleted });
+      await assertNoteInvoiceStillPayers({ repository, payment: deleted });
       await assertInvoiceStillPayers(deleted);
     },
     afterWrite: async (row, change, context) => {

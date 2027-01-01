@@ -551,6 +551,34 @@ export class PaymentsRepository extends BaseRecordRepository {
     return new Map(rows.map((row) => [row.creditNote as number, row.id]));
   }
 
+  /**
+   * Bug 147: the invoice a credit note lowers — a deleted note's too (a restored receipt reads it
+   * before its note comes back); null when there is none.
+   */
+  async findInvoiceIdOfCreditNote(creditNoteId: number): Promise<number | null> {
+    const rows = await getRequestDatabase()
+      .select({ invoiceId: invoice_credit_notes.invoice_id })
+      .from(invoice_credit_notes)
+      .where(eq(invoice_credit_notes.id, creditNoteId))
+      .limit(1);
+    return rows[0]?.invoiceId ?? null;
+  }
+
+  /**
+   * Bug 147: takes invoices `FOR UPDATE` in id order — a write that moves two bills (a credit used on
+   * another bill, its undo) always locks them the same way round, so two such writes never wait for
+   * each other in a circle.
+   */
+  async lockInvoices(invoiceIds: readonly number[]): Promise<void> {
+    if (invoiceIds.length === 0) return;
+    await getRequestDatabase()
+      .select({ id: invoices.id })
+      .from(invoices)
+      .where(inArray(invoices.id, [...invoiceIds]))
+      .orderBy(invoices.id)
+      .for('update');
+  }
+
   /** Whether an invoice has a live payment on a closed day — then it is settled (B12). */
   async invoiceHasSettledPayment(invoiceId: number, organizationId: number): Promise<boolean> {
     const rows = await getRequestDatabase()

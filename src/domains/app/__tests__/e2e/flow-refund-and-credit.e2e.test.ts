@@ -184,16 +184,17 @@ describe('Flow — refund and credit carried to the next bill', () => {
       'GET',
       `/app/invoices/${packageBill}/credit-notes`,
     );
+    // Bug 147: the 500 used on the consultation is given back on the package bill too
     flow.expectValue(
-      'the cash refund and the credit given back',
+      'the cash refund, the credit used elsewhere and the credit given back',
       '[.data[].amount] | sort | map(tostring) | join(",")',
-      '500,1000',
+      '500,500,1000',
     );
     await flow.expect(200, 'the package bill', 'GET', `/app/invoices/${packageBill}`);
     flow.expectValue(
-      '4,500 kept, 1,500 refunded, still nothing due',
+      '4,000 kept, 2,000 refunded, still nothing due',
       '[.data.paid_amount, .data.refunded_amount, .data.due_amount] | map(tostring) | join(",")',
-      '4500,1500,0',
+      '4000,2000,0',
     );
     await flow.expect(200, 'her payments', 'GET', `/app/payments?contact_id=${contact}`);
     flow.expectValue(

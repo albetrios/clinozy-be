@@ -32,6 +32,7 @@ src/
     │   │   │   ├── app-branch-access.integration.test.ts
     │   │   │   ├── app-branch-cover.integration.test.ts
     │   │   │   ├── app-branch-edge-cases.integration.test.ts
+    │   │   │   ├── app-credit-names-a-bill.integration.test.ts
     │   │   │   ├── app-exports.integration.test.ts
     │   │   │   ├── app-idempotency-replay.integration.test.ts
     │   │   │   ├── app-member-leaving.integration.test.ts

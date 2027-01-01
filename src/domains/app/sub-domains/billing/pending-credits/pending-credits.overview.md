@@ -40,6 +40,16 @@ routes-final 8.D, B23–B24). Table `app.pending_credits`.
   credit and moves its settled amount in the same transaction. A use on a bill lands at the
   invoice's branch, dated now, as one `credit` split — that day must be open (`409 day_closed`;
   D81 PAY-M6).
+- **A credit that names a bill moves that bill (bugs 147, 150):** a `give` credit for bill A used on
+  bill B writes a credit note on A that the receipt on B carries, so the one payment moves A from
+  paid to refunded and pays B — at most what A has paid (`409 more_than_paid`), never on A itself
+  (`409 credit_own_invoice`, RC8). Its delete, restore, reversal and the reversal's delete move both
+  bills back (`payments.ledger.ts` `creditNoteInvoiceEffect`); both bills are locked in id order
+  first, and A may be another branch's (no money moves there). A contact's `take` settled with money
+  is a receipt on the bill it names (the bill paid, the credit `got_back`) — on a bill already paid
+  `409 invoice_paid`, over its due `409 more_than_due` (RC10), the bill locked first; no bill named,
+  or a typed party (a supplier), stays `money_back`. Settlements written before the fix stay as they
+  were (RC5: listed, not repaired).
 - **A settlement names the party:** the credit's contact, or — a typed party with no contact — its
   `party_name` as the refund's or money back's `payee_name`, so the ledger's FROM / TO, Day-close
   review and `GET /app/payments?q=` show and find it (QA FIN-001).
