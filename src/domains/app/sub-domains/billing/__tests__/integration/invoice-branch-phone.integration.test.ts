@@ -121,6 +121,23 @@ describe('Invoices carry their branch phone (bug 76)', () => {
     owner.expectValue('the new bill', '.data.branch_phone', ADAJAN_PHONE);
     owner.expectValue('only the phone is added', '.data | keys | join(",")', INVOICE_KEYS);
 
+    // A retry with the same key is the stored answer: the same bill, still with its phone.
+    const replayKey = `branch-phone-replay-${S}`;
+    const replayBody = {
+      branch_id: adajan,
+      contact_id: contact,
+      items: [{ offering_id: offering, quantity: 1 }],
+    };
+    await owner.expect(200, 'a bill', 'POST', '/app/invoices', replayBody, {
+      idempotencyKey: replayKey,
+    });
+    const firstId = owner.last('.data.id');
+    await owner.expect(200, 'the retry', 'POST', '/app/invoices', replayBody, {
+      idempotencyKey: replayKey,
+    });
+    owner.expectValue('the retry is the same bill, not a second', '.data.id', firstId);
+    owner.expectValue('the retry keeps the phone', '.data.branch_phone', ADAJAN_PHONE);
+
     await owner.expect(200, 'a change', 'PATCH', `/app/invoices/${adajanBill}`, {
       remark: 'printed again',
     });
