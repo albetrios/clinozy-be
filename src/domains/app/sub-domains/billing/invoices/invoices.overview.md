@@ -61,6 +61,9 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
 - **A line's description (feat-bill-line-description BD4):** optional free text (1–280), printed
   under the line's name; on a change a kept line keeps it unless sent, `null` clears it. It never
   moves an amount. Medical sale lines show it too (taken on `POST /app/medical-sales`).
+- **A line's name is what it sold (bug 130):** the patient's package and an invoiced plan row read
+  the name of the live line that billed them (`findInvoicesOfItems`, `findInvoicedNames` — the
+  latest line when several), not today's price list.
 - **Editable until settled (B12):** a payment on a closed day freezes it (`409 invoice_settled`);
   the total never goes under what is paid; the date stays in its financial year.
 - **What moves with a change:** a new date moves the end date of its packages, except one set by

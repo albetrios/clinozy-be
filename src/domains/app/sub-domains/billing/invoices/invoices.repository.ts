@@ -388,6 +388,34 @@ export class InvoicesRepository extends BaseRecordRepository {
   }
 
   /**
+   * The name live invoices' lines billed each plan row under (bug 130) — the latest line when
+   * several did (newest invoice date, then newest line); a deleted invoice's lines do not count
+   * (B14), as in {@link findInvoicedQuantities}.
+   */
+  async findInvoicedNames(suggestionIds: readonly number[]): Promise<Map<number, string>> {
+    if (suggestionIds.length === 0) return new Map();
+    const rows = await getRequestDatabase()
+      .selectDistinctOn([invoice_items.patient_offering_suggestion_id], {
+        suggestion_id: invoice_items.patient_offering_suggestion_id,
+        name: invoice_items.name,
+      })
+      .from(invoice_items)
+      .innerJoin(invoices, eq(invoices.id, invoice_items.invoice_id))
+      .where(
+        and(
+          inArray(invoice_items.patient_offering_suggestion_id, [...suggestionIds]),
+          isNull(invoices.deleted_at),
+        ),
+      )
+      .orderBy(
+        invoice_items.patient_offering_suggestion_id,
+        desc(invoices.invoice_date),
+        desc(invoice_items.id),
+      );
+    return new Map(rows.map((row) => [row.suggestion_id as number, row.name]));
+  }
+
+  /**
    * MD20: whether a medical sale wrote this invoice — `live` while the sale stands (the invoice is
    * then the sale's to change, MDC18), `voided` once it is voided; null for any other invoice.
    */
