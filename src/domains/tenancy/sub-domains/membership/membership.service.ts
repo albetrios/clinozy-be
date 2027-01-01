@@ -2147,6 +2147,9 @@ export class MembershipService {
    *   extra roles too), the open tasks either can no longer open handed to a queue
    *   ({@link MembershipLeavePort.releaseLostAccess}, QA #171), and one `membership.updated` each. After commit, both people's cached
    *   permissions are purged.
+   * - **Lock order:** the organization's row, then the two memberships lowest id first (both are
+   *   written in id order), then their tasks — the order the rules run and a branch-team save hold
+   *   members in, so a transfer at the same time never deadlocks with them (iteration 21).
    * - **Failure modes:** `ForbiddenError('errors:onlyOwnerCanTransfer')` for a non-owner;
    *   `NotFoundError('User' | 'Membership')`; `ValidationError` on `former_owner_role_id` (no live
    *   role here, or the Owner role itself); `ConflictError` when the new owner stopped being
@@ -2236,22 +2239,38 @@ export class MembershipService {
             organization: transferred,
           });
         }
-        const newOwnerUpdated = await this.moveMainRole({
-          organizationId: organization.id,
-          membership: newOwnerMembership,
-          mainRoleId: ownerRoleId,
-          keepPreviousMainRole: true,
-          dropRoleIds: [],
-          actingUserId: currentUserId,
-        });
-        const formerOwnerUpdated = await this.moveMainRole({
-          organizationId: organization.id,
-          membership: formerOwnerMembership,
-          mainRoleId: formerOwnerRoleId,
-          keepPreviousMainRole: false,
-          dropRoleIds: [ownerRoleId],
-          actingUserId: currentUserId,
-        });
+        // Iteration 21 (S1 review, lock order): the two rows are written lowest id first — the
+        // order the rules run (`FOR SHARE`), a branch-team save and the task hand-over (`FOR UPDATE`)
+        // hold members in — so none of them waits for the other in a circle (40P01). Their first
+        // membership lock in this transaction is this write: the organization's row is the only
+        // lock taken before it, and those writers never wait for it.
+        const moves = [
+          {
+            membership: newOwnerMembership,
+            mainRoleId: ownerRoleId,
+            keepPreviousMainRole: true,
+            dropRoleIds: [] as number[],
+          },
+          {
+            membership: formerOwnerMembership,
+            mainRoleId: formerOwnerRoleId,
+            keepPreviousMainRole: false,
+            dropRoleIds: [ownerRoleId],
+          },
+        ].sort((left, right) => left.membership.id - right.membership.id);
+        const updatedById = new Map<number, MembershipRow>();
+        for (const move of moves) {
+          updatedById.set(
+            move.membership.id,
+            await this.moveMainRole({
+              organizationId: organization.id,
+              actingUserId: currentUserId,
+              ...move,
+            }),
+          );
+        }
+        const newOwnerUpdated = updatedById.get(newOwnerMembership.id)!;
+        const formerOwnerUpdated = updatedById.get(formerOwnerMembership.id)!;
         // QA #171: the former owner's new roles may not see what they owned.
         await this.leaveStep?.releaseLostAccess({
           organizationId: organization.id,

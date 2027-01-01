@@ -8,6 +8,7 @@ import {
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { organization_settings } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js';
@@ -161,17 +162,30 @@ export class TaskRulesRepository {
   }
 
   /**
-   * Iteration 21 (QA #171): holds the organization's member rows `FOR SHARE`, in id order, for the
-   * run — before it takes any task. Every owner the run picks ({@link taskMember}) is then judged on
-   * rows no access change can move until the run commits: a change already under way is waited
-   * for (and its result read), a later one waits for the run and then sweeps the tasks it opened.
-   * Taken first, so the run waits holding nothing a change could need.
+   * Iteration 21 (QA #171): holds the organization's ACTIVE, live member rows `FOR SHARE`, in id
+   * order, for the run — before it takes any task. Those are the only members the run can pick as
+   * owners ({@link taskMember} asks for an active, not soft-deleted member), so every owner it picks
+   * is judged on rows no access change can move until the run commits: a change already under way
+   * is waited for (and its result read), a later one waits for the run and then sweeps the tasks it
+   * opened. Taken first, so the run waits holding nothing a change could need.
+   *
+   * @remarks
+   * - **Why not every row:** an ended, paused or soft-deleted member is never picked, and holding
+   *   them would only hold up their restore or resume for the whole run.
+   * - **Notes:** a member who turns active while the run goes on is not held; if the run picks them
+   *   and they lose access again before it commits, the next run (about 5 minutes) hands the task on.
    */
   async holdMembers(organizationId: number): Promise<void> {
     await this.databaseHandle
       .select({ id: memberships.id })
       .from(memberships)
-      .where(eq(memberships.organization_id, organizationId))
+      .where(
+        and(
+          eq(memberships.organization_id, organizationId),
+          eq(memberships.status, MEMBERSHIP_STATUS.ACTIVE),
+          isNull(memberships.deleted_at),
+        ),
+      )
       .orderBy(asc(memberships.id))
       .for('share');
   }

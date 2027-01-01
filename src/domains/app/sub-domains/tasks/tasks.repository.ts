@@ -824,6 +824,12 @@ export class TasksRepository extends BaseRecordRepository {
    *   this commit and refuses; a holder that gives the task to someone who may own it has handed it
    *   on itself; one that leaves the owner as it was leaves the task to the next rules run, which
    *   heals it (`TaskRulesRepository.releaseUnworkable`).
+   * - **What "held" means:** ANY lock on the task row makes this sweep skip it — not only a
+   *   reassign's or a resolve's `FOR UPDATE`, but also the `FOR KEY SHARE` an insert takes on the
+   *   task it references (a note, an activity, an owner-change row written at that moment). A task
+   *   skipped so stays with the member who lost access until the next rules run of its
+   *   organization — about 5 minutes; an organization that no rules run visits keeps it so until its
+   *   next run.
    * - **Failure modes:** none beyond the queries; a second run finds nothing and writes nothing.
    * - **Side effects:** updates `app.tasks`; inserts `app.task_owner_changes`.
    */

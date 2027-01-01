@@ -1,6 +1,7 @@
 import { buildDomainEvent, eventBus } from '@/core/events/event-bus.js';
 import { withSavepoint } from '@/infrastructure/database/transaction.js';
 import { toSupportedLanguage } from '@/shared/constants/i18n.constants.js';
+import { ConflictError } from '@/shared/errors/index.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { serverNow } from '@/shared/utils/infrastructure/server-clock.util.js';
 import { TASK_EVENT, type TaskReleasedPayload } from './events/tasks.events.js';
@@ -56,6 +57,12 @@ export async function releaseLostTaskAccess(options: {
   return released;
 }
 
+/** How many times a team hold starts again before the save gives up with a 409. */
+const TEAM_HOLD_ATTEMPTS = 5;
+
+/** A team hold's signal that the team grew under it: roll its locks back and start again. */
+class TeamGrewWhileHeld extends Error {}
+
 /**
  * Holds the rows of a branch's team — the members on it now and the ones it is about to have —
  * `FOR UPDATE` before its `branch_members` rows are written (iteration 21): the order a member's
@@ -63,8 +70,13 @@ export async function releaseLostTaskAccess(options: {
  * Answers the team as it stands under the lock — the members a replace may drop.
  *
  * @remarks
- * - **Algorithm:** read the team (`readTeam`), hold it and the new members in id order, read it
- *   again; someone added meanwhile is held too, until a read finds nobody new.
+ * - **Algorithm:** in a savepoint, read the team (`readTeam`), hold it and the new members in ONE
+ *   id-ordered statement, read it again. Nobody new: done. Someone added meanwhile: the savepoint
+ *   is rolled back — its row locks go with it — and the hold starts again with them in the set, so
+ *   every attempt takes its rows in id order from nothing held, never a lower id after a higher one.
+ * - **Failure modes:** `ConflictError('errors:conflict')` (409, retryable) only when the team
+ *   changed under the hold {@link TEAM_HOLD_ATTEMPTS} times in a row; a query error propagates.
+ * - **Side effects:** the rows stay held until the caller's transaction ends.
  */
 export async function holdMembersBeforeAccessChange(options: {
   organizationId: number;
@@ -72,17 +84,26 @@ export async function holdMembersBeforeAccessChange(options: {
   readTeam: () => Promise<number[]>;
 }): Promise<number[]> {
   const repository = new TasksRepository();
-  const held = new Set<number>();
-  for (;;) {
-    const team = await options.readTeam();
-    const wanted = [...new Set([...team, ...options.membershipIds])].filter((id) => !held.has(id));
-    if (wanted.length === 0) return team;
-    await repository.lockMemberships({
-      organizationId: options.organizationId,
-      membershipIds: wanted,
-    });
-    for (const id of wanted) held.add(id);
+  const wanted = new Set(options.membershipIds);
+  for (let attempt = 0; attempt < TEAM_HOLD_ATTEMPTS; attempt += 1) {
+    try {
+      return await withSavepoint(async () => {
+        for (const id of await options.readTeam()) wanted.add(id);
+        await repository.lockMemberships({
+          organizationId: options.organizationId,
+          membershipIds: [...wanted],
+        });
+        const team = await options.readTeam();
+        const added = team.filter((id) => !wanted.has(id));
+        if (added.length === 0) return team;
+        for (const id of added) wanted.add(id);
+        throw new TeamGrewWhileHeld();
+      });
+    } catch (error) {
+      if (!(error instanceof TeamGrewWhileHeld)) throw error;
+    }
   }
+  throw new ConflictError('errors:conflict');
 }
 
 /**

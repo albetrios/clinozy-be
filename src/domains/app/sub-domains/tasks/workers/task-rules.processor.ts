@@ -172,7 +172,7 @@ async function openLapsedPatientLeads({
  *
  * @remarks
  * - **Algorithm:** inside the organization's context (one transaction), holding the organization's
- *   run lock ({@link TaskRulesRepository.lockRun} — two runs at once take turns) and its members'
+ *   run lock ({@link TaskRulesRepository.lockRun} — two runs at once take turns) and its active members'
  *   rows `FOR SHARE` ({@link TaskRulesRepository.holdMembers} — an owner it picks cannot lose access
  *   before the run commits): first the open tasks whose owner can no longer own them go back to a
  *   queue ({@link TaskRulesRepository.releaseUnworkable}); then per rule (10.A.10, in the

@@ -38,6 +38,7 @@ src/
     │   │   │   ├── app-membership-access.integration.test.ts
     │   │   │   ├── app-money-edge-cases.integration.test.ts
     │   │   │   ├── app-money-repair.integration.test.ts
+    │   │   │   ├── app-owner-lock-order.integration.test.ts
     │   │   │   ├── app-package-repair.integration.test.ts
     │   │   │   ├── app-patient-edge-cases.integration.test.ts
     │   │   │   ├── app-previous-release-writes.integration.test.ts
@@ -367,6 +368,8 @@ src/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
     │   │   │   │   │   ├── leads-claim-and-team.integration.test.ts
+    │   │   │   │   │   ├── leads-claim-lock-order.integration.test.ts
+    │   │   │   │   │   ├── leads-team-review.integration.test.ts
     │   │   │   │   │   └── leads.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── leads-claim.rules.unit.test.ts
@@ -1022,6 +1025,7 @@ src/
     │   │   │       ├── integration/
     │   │   │       │   ├── task-answer-after-record.integration.test.ts
     │   │   │       │   ├── task-answers-and-timeline.integration.test.ts
+    │   │   │       │   ├── task-claim-lead.integration.test.ts
     │   │   │       │   ├── task-rules-clock.integration.test.ts
     │   │   │       │   ├── task-rules-requested.integration.test.ts
     │   │   │       │   ├── task-rules.worker.integration.test.ts
@@ -1033,6 +1037,7 @@ src/
     │   │   │       │   ├── task-rules.queue.unit.test.ts
     │   │   │       │   ├── task-rules.worker.unit.test.ts
     │   │   │       │   ├── tasks.organization-clock.unit.test.ts
+    │   │   │       │   ├── tasks.owner-check.unit.test.ts
     │   │   │       │   ├── tasks.serializer.unit.test.ts
     │   │   │       │   ├── tasks.service.unit.test.ts
     │   │   │       │   └── tasks.validator.unit.test.ts
