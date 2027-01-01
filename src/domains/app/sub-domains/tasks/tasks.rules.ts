@@ -11,6 +11,11 @@ import type {
 } from '@/domains/app/base-record.types.js';
 import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
 import {
+  CONTACT_ACTIVITY_BODY_MAX,
+  CONTACT_ACTIVITY_TYPE,
+} from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.constants.js';
+import { ContactActivitiesRepository } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.repository.js';
+import {
   claimLeadForCaller,
   followLeadOwner,
   lockOpenLead,
@@ -34,6 +39,7 @@ import {
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import {
   TASK_CLINICAL_REASON_READERS,
+  TASK_DONE_ACTIVITY_LABEL,
   TASK_OPEN_STATUS_VALUES,
   TASK_HAND_KIND_VALUES,
   TASK_HAND_OUTCOME_VALUES,
@@ -50,6 +56,7 @@ import {
   type TaskRule,
 } from './tasks.constants.js';
 import { ReassignTaskDto, ResolveTaskDto, type ResolveTaskInput } from './tasks.dto.js';
+import { tellTaskReleases } from './tasks.access-release.js';
 import type { TasksRepository } from './tasks.repository.js';
 import { openRuleTask, organizationClock, TASK_RECORD_LINK_VALUES } from './tasks.rule-tasks.js';
 import { tasks } from './tasks.schema.js';
@@ -61,6 +68,7 @@ const contactsRepository = new ContactsRepository();
 const leadsRepository = new LeadsRepository();
 const appointmentsRepository = new AppointmentsRepository();
 const checkInsRepository = new PatientCheckInsRepository();
+const contactActivitiesRepository = new ContactActivitiesRepository();
 
 /** The score a "Doing well" check-in records — a Better day (D74). */
 const DOING_WELL_SCORE = 8;
@@ -127,17 +135,123 @@ function completesAutomaticClose(options: {
  * Whether the close leaves the rule awake: the answer's saved record ended its condition, so when
  * that record goes (the new visit is cancelled) the rule asks again, as after a close of its own —
  * whichever of the two came first. Any other close by a person keeps it quiet (TK4), and a call-back
- * a member answered is a call that was made (TR4).
+ * a member answered is a call that was made (TR4). A `next_visit` answer stays awake only when its
+ * record is a booking ahead: a follow-up date is the person's own plan, and clearing it later does
+ * not ask again (iteration 21, S3 review).
  */
-function leavesRuleAwake(options: { existing: BaseRecordRow; body: ResolveTaskInput }): boolean {
+async function leavesRuleAwake(options: {
+  existing: BaseRecordRow;
+  body: ResolveTaskInput;
+  context: BaseRecordWriteContext;
+}): Promise<boolean> {
   const { existing, body } = options;
-  return (
+  const awake =
     body.record_saved === true &&
     ANSWER_ONLY_OUTCOMES.includes(body.outcome) &&
     existing.rule_key !== TASK_RULE.CALL_BACK &&
     (existing.is_resolved_automatically === true ||
-      RULES_ENDED_BY_A_RECORD.includes(existing.rule_key))
-  );
+      RULES_ENDED_BY_A_RECORD.includes(existing.rule_key));
+  if (!awake || existing.rule_key !== TASK_RULE.NEXT_VISIT) return awake;
+  return hasVisitAhead({ contactId: existing.contact_id, context: options.context });
+}
+
+/** Whether the task's person has a scheduled or confirmed visit from the organization's today. */
+async function hasVisitAhead(options: {
+  contactId: unknown;
+  context: BaseRecordWriteContext;
+}): Promise<boolean> {
+  if (typeof options.contactId !== 'number') return false;
+  const contact = await contactsRepository.findById(options.contactId);
+  if (!contact) return false;
+  const publicId = String(contact.public_id);
+  const { next } = await appointmentsRepository.findLastAndNextVisits({
+    organizationId: options.context.organizationId,
+    contactPublicIds: [publicId],
+    today: await organizationToday(options.context),
+  });
+  return next.has(publicId);
+}
+
+/**
+ * The members a reassign or a resolve writes about, held `FOR SHARE` in id order before the task
+ * row (S1 and S3 review): the caller (who resolves, changes the owner or claims the lead), the new
+ * owner of a reassign or of "What's next", the task's owner now, and its lead's owner (the owner a
+ * claim or a move replaces stays on the lead's team). A sweep holds its members `FOR UPDATE` in id
+ * order, then the tasks, and a membership leave its member, then the leads, then the tasks: both
+ * then take them in the same order, so a change of one of these members waits for this write (or
+ * this write for it) and no cycle closes. An unknown id holds nothing; the action refuses it.
+ */
+async function holdMembersOfAction(options: {
+  repository: TasksRepository;
+  organizationId: number;
+  publicId: string;
+  action: string;
+  body: unknown;
+  userId: number | null;
+}): Promise<void> {
+  const { repository, organizationId, action } = options;
+  if (action !== 'reassign' && action !== 'resolve') return;
+  const body = (options.body ?? {}) as {
+    owner_membership_id?: unknown;
+    next?: { owner_membership_id?: unknown } | null;
+  };
+  const newOwner =
+    action === 'reassign' ? body.owner_membership_id : body.next?.owner_membership_id;
+  const ids = new Set<number>();
+  const add = (id: unknown) => {
+    if (typeof id === 'number') ids.add(id);
+  };
+  if (typeof newOwner === 'string') {
+    add(
+      (await resolveRecordIds({ table: memberships, organizationId, publicIds: [newOwner] })).get(
+        newOwner,
+      ),
+    );
+  }
+  add(await findMembershipIdOfUser({ organizationId, userId: options.userId }));
+  const taskId = (
+    await resolveRecordIds({ table: tasks, organizationId, publicIds: [options.publicId] })
+  ).get(options.publicId);
+  const task = taskId === undefined ? null : await repository.findById(taskId);
+  add(task?.owner_membership_id);
+  if (typeof task?.lead_id === 'number') {
+    add((await leadsRepository.findById(task.lead_id))?.owner_membership_id);
+  }
+  for (const membershipId of [...ids].sort((first, second) => first - second)) {
+    // Its documented side effect: the row held `FOR SHARE` until the write commits.
+    await repository.memberCanOwnTask({
+      organizationId,
+      membershipId,
+      branchId: null,
+      forShare: true,
+    });
+  }
+}
+
+/**
+ * LT25 (QA #143): a task a person closes writes one `system` line on its person's timeline, linked
+ * to the task — read only by holders of `task:read` (the entry's link gate, M10). The rules' own
+ * closes and `no_answer` write none; a task about nobody has no timeline.
+ */
+async function writeTaskDoneActivity(options: {
+  task: BaseRecordRow;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const { task, context } = options;
+  if (typeof task.contact_id !== 'number') return;
+  const words = typeof task.result_text === 'string' ? ` · ${task.result_text}` : '';
+  await contactActivitiesRepository.insert({
+    organization_id: context.organizationId,
+    contact_id: task.contact_id,
+    type: CONTACT_ACTIVITY_TYPE.SYSTEM,
+    body: `${TASK_DONE_ACTIVITY_LABEL}: ${String(task.title)}${words}`.slice(
+      0,
+      CONTACT_ACTIVITY_BODY_MAX,
+    ),
+    task_id: task.id,
+    created_by_user_id: context.userId,
+    updated_by_user_id: context.userId,
+  });
 }
 
 /** TK7, TK9: a rule task is never changed or deleted by hand (`409 rule_task`). */
@@ -219,29 +333,25 @@ async function assertOwner(options: {
     }
     return;
   }
-  const canWork = await options.repository.membershipHolds({
-    organizationId: options.context.organizationId,
-    membershipId: memberId as number,
-    code: APP_PERMISSIONS.TASK_READ,
-  });
-  if (!canWork) {
-    throw fieldValidationError({
-      field: field('owner_membership_id'),
-      messageKey: 'errors:validation.taskOwnerCannotWork',
-    });
-  }
+  // The member's row held first (S1 review): a pause or a role change landing now is read as it is.
   const canOwn = await options.repository.memberCanOwnTask({
     organizationId: options.context.organizationId,
     membershipId: memberId as number,
     branchId: options.branchId,
     forShare: true,
   });
-  if (!canOwn) {
-    throw fieldValidationError({
-      field: field('owner_membership_id'),
-      messageKey: 'errors:validation.taskOwnerCannotSeeBranch',
-    });
-  }
+  if (canOwn) return;
+  const canWork = await options.repository.membershipHolds({
+    organizationId: options.context.organizationId,
+    membershipId: memberId as number,
+    code: APP_PERMISSIONS.TASK_READ,
+  });
+  throw fieldValidationError({
+    field: field('owner_membership_id'),
+    messageKey: canWork
+      ? 'errors:validation.taskOwnerCannotSeeBranch'
+      : 'errors:validation.taskOwnerCannotWork',
+  });
 }
 
 /**
@@ -477,7 +587,7 @@ async function resolvedValues(options: {
     status: TASK_STATUS.DONE,
     outcome: body.outcome,
     resolved_at: serverDate(),
-    is_resolved_automatically: leavesRuleAwake({ existing, body }),
+    is_resolved_automatically: await leavesRuleAwake({ existing, body, context }),
     resolved_by_membership_id: await findMembershipIdOfUser({
       organizationId: context.organizationId,
       userId: context.userId,
@@ -523,6 +633,8 @@ async function resolveTask(input: BaseRecordActionInput): Promise<BaseRecordRow>
     context.userId,
   );
   if (!updated) throw new NotFoundError('Task');
+  if (body.outcome !== TASK_OUTCOME.NO_ANSWER)
+    await writeTaskDoneActivity({ task: updated, context });
   if (body.outcome === TASK_OUTCOME.DOING_WELL && patientId !== null) {
     await logDoingWell({ task: updated, patientId, context });
   }
@@ -543,16 +655,28 @@ async function reassignTask(input: BaseRecordActionInput): Promise<BaseRecordRow
   const repository = input.repository as TasksRepository;
   assertNotDone({ existing, action: 'reassign' });
   const body = parseWithSchema({ schema: ReassignTaskDto, data: input.input });
-  if (typeof existing.lead_id === 'number') {
-    await assertCanMoveLead(context);
-    // A closed lead keeps its owner: its task is not given on (LT18, bug 168).
-    await lockOpenLead({ repository: leadsRepository, leadId: existing.lead_id });
-  }
   const memberId = await memberIdOf({
     publicId: body.owner_membership_id,
     context,
     field: 'owner_membership_id',
   });
+  const changedByMembershipId = await findMembershipIdOfUser({
+    organizationId: context.organizationId,
+    userId: context.userId,
+  });
+  // A claim task given to oneself is the lead's own claim: a colleague's running hold is a 409
+  // `lead_held` (S3 review of LT17). Given to another member, it is a manager's override, as a
+  // PATCH of the lead's owner is.
+  const claimsForCaller =
+    existing.rule_key === TASK_RULE.CLAIM &&
+    memberId !== undefined &&
+    memberId === changedByMembershipId;
+  if (typeof existing.lead_id === 'number') {
+    await assertCanMoveLead(context);
+    // A closed lead keeps its owner: its task is not given on (LT18, bug 168).
+    if (!claimsForCaller)
+      await lockOpenLead({ repository: leadsRepository, leadId: existing.lead_id });
+  }
   await assertOwner({
     repository,
     context,
@@ -560,6 +684,7 @@ async function reassignTask(input: BaseRecordActionInput): Promise<BaseRecordRow
     role: body.owner_role,
     branchId: (existing.branch_id as number | null) ?? null,
   });
+  if (claimsForCaller) await claimLeadOfTask({ task: existing, context });
   const toMember = memberId ?? null;
   const toRole = toMember === null ? (body.owner_role ?? null) : null;
   const fromMember = (existing.owner_membership_id as number | null) ?? null;
@@ -579,13 +704,10 @@ async function reassignTask(input: BaseRecordActionInput): Promise<BaseRecordRow
       role: fromMember === null ? (existing.owner_role as string) : null,
     },
     to: { membershipId: toMember, role: toRole },
-    changedByMembershipId: await findMembershipIdOfUser({
-      organizationId: context.organizationId,
-      userId: context.userId,
-    }),
+    changedByMembershipId,
     userId: context.userId,
   });
-  if (typeof existing.lead_id === 'number') {
+  if (typeof existing.lead_id === 'number' && !claimsForCaller) {
     await moveLeadOwner({ leadId: existing.lead_id, membershipId: toMember, context });
   }
   return updated;
@@ -718,8 +840,12 @@ export function createTasksRules(repository: TasksRepository): BaseRecordRules {
       }
     },
     actions: { resolve: resolveTask, reassign: reassignTask },
-    // A resolve writes a follow-up that points at the visit; a move locks the visit, then its tasks.
-    holdBeforeAction: (options) => repository.holdAppointmentOf(options),
+    holdBeforeAction: async (options) => {
+      // The members before the task, as a sweep takes memberships before tasks (S1 review).
+      await holdMembersOfAction({ repository, ...options });
+      // A resolve writes a follow-up that points at the visit; a move locks the visit, then its tasks.
+      await repository.holdAppointmentOf(options);
+    },
     afterWrite: async (row, change) => {
       if (change.kind !== 'restore') return;
       // One already done stays where it was done, as in a move.
@@ -736,12 +862,14 @@ export function createTasksRules(repository: TasksRepository): BaseRecordRules {
       }
       // QA #171: an owner who left, is paused or lost the task's branch meanwhile does not get it back.
       if (row.owner_membership_id === null) return;
-      const [released] = await repository.releaseUnworkable({
+      const releases = await repository.releaseUnworkable({
         organizationId: row.organization_id,
         taskIds: [row.id],
       });
+      const [released] = releases;
       if (released)
         Object.assign(row, { owner_membership_id: null, owner_role: released.queues[0] });
+      await tellTaskReleases({ organizationId: row.organization_id, released: releases });
     },
     decorate: (outputs, context) => decorateTasks({ outputs, repository, context }),
   };

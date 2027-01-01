@@ -206,3 +206,9 @@ export const TASK_OWNER_CHANGES_SHOWN = 5;
 
 /** The label a task closed by the server carries ("Done by" and the brand name, TK4). */
 export const TASK_DONE_BY_CLINOZY = `Done by ${PROJECT_BRAND_NAME}`;
+
+/**
+ * The words that open the timeline line a task closed by a person writes (LT25, QA #143) —
+ * `Task done: <title> · <answer>`; a system entry, stored as written like every other one.
+ */
+export const TASK_DONE_ACTIVITY_LABEL = 'Task done';

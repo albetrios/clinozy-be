@@ -112,8 +112,11 @@ while it runs, so a write committed during a run is picked up by the next.
   The rules and the write-time call-backs (a worse check-in, a 1-star review, "Unhappy") give the task
   to the record's member only when it holds, else the rule's queue — urgent and due as before; the
   visit keeps its doctor. A create, a reassign and "What's next" to a member who cannot see the
-  task's branch are a 400 `owner_membership_id` (`taskOwnerCannotSeeBranch`); a restored open task,
-  or a call-back opened again, leaves an owner who no longer passes.
+  task's branch are a 400 `owner_membership_id` (`taskOwnerCannotSeeBranch`; one who cannot work
+  tasks at all is `taskOwnerCannotWork` — the check holds the member's row `FOR SHARE` before it
+  reads them, so a pause landing at that moment is read as a pause); a restored open task, or a
+  call-back opened again, leaves an owner who no longer passes, and the owner is told
+  (`tellTaskReleases`).
 - **Seeing less hands tasks on (QA #171):** a role change, a pause (by hand or the seat check after a
   downgrade), a lost branch (the member's `branch_ids`, a branch's members `PUT`, a branch edit's
   `membership_ids`), an ownership transfer or a role losing `task:read` or `branch:read` (no other
@@ -132,16 +135,34 @@ while it runs, so a write committed during a run is picked up by the next.
   (`holdMembersBeforeAccessChange`); the seat check holds its candidates in id order. A sweep takes
   the tasks `FOR UPDATE SKIP LOCKED` and reads them again under the lock: a task another writer holds
   (a reassign) is left to it — its owner check of a swept member waits for the sweep and refuses,
-  and anything left stuck is healed by the next rules run — so the two never deadlock.
-- **Not yet told:** a restore (`afterWrite` in `tasks.rules.ts`) and a call-back opened again by a
-  record's restore release silently until their callers pass the releases to `tellTaskReleases`.
+  and anything left stuck is healed by the next rules run — so the two never deadlock. A reassign
+  and a resolve hold their members `FOR SHARE` in id order before the task row (`holdBeforeAction`:
+  the caller, the new owner of the reassign or of "What's next", the task's owner and its lead's
+  owner), the order a sweep and a membership leave (membership, leads, tasks) take — so a team change
+  dropping the new owner waits for the reassign and then sweeps what it gave, and "Claim it" against
+  the caller's own removal never closes a cycle.
 - **Rule tasks are the server's (TK7, TK9):** never changed or deleted by hand (`409 rule_task`).
 - **Who had it (TK8):** every reassign, every leave and every release writes an owner-change row.
+- **A claim task given to oneself is the lead's claim (S3 review of LT17):** a reassign of a `claim`
+  task to the caller runs the lead's own claim (`claimLeadForCaller`) — a colleague's running hold
+  is a 409 `lead_held`, a closed lead a 409 `lead_closed`. Given to another member it is a manager's
+  override of the lead's owner, as a `PATCH` of `owner_membership_id` on the lead is. The claim
+  task of a removed or closed lead is closed by the next rules run (its record no longer qualifies).
+- **The person's timeline (LT25, QA #143):** a task a person closes — any outcome but `no_answer` —
+  writes one `system` entry on its person's timeline, linked to the task (`task_id`, the `tasks`
+  group): `Task done: <title> · <answer>` (`TASK_DONE_ACTIVITY_LABEL`). Only holders of `task:read`
+  read it (the entry's link gate); the rules' own closes, a snooze and a task about nobody write
+  none, and a second resolve of a done task is a 409 that writes nothing.
 - **An answer after its own record (`record_saved`):** an answer whose form was saved first ("Rebooked" and
   its booking) may find the task just closed by the rules because of that record. It then completes the
   close with its words, its note and who gave it; a person's close, or a step Clinozy took, stays. Where the
   record ends the rule's condition the close stays automatic (`is_resolved_automatically`, with a resolver),
-  whichever came first: the new visit cancelled, the rule asks again.
+  whichever came first: the new visit cancelled, the rule asks again. A `next_visit` answer stays awake
+  only when the person has a visit booked ahead; a follow-up date is the person's own plan, and
+  clearing it later does not ask again. The website sends `record_saved` for every answer whose
+  record step wrote — "Rebooked", "Retry send", "Checked in", "Confirmed on call", "No show" (QA
+  #137) — so the answer, its note and who gave it are kept, never the words of an automatic close; the record step
+  (the message sent again) runs once, and the answer writes no record of its own.
 - **Each task its own outcomes (D81 TASKS-M2):** a resolve takes only an outcome its rule offers
   (`TASK_RULE_OUTCOMES`) — a task made by hand `done` or `no_answer` — else a 400 `outcome`.
 - **A lead moves only with `lead:update` (D81 TASKS-M3):** the claim of a `claim` task and the

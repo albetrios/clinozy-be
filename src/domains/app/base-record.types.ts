@@ -353,10 +353,17 @@ export interface BaseRecordRules {
    */
   actions?: Readonly<Record<string, (input: BaseRecordActionInput) => Promise<BaseRecordRow>>>;
   /**
-   * Locks a record the row points at before an action of {@link actions} locks the row — for a row
-   * a write of that other record changes too: both then take the two in the same order.
+   * Locks a record the row points at — or one the action's body or its caller names (`action`, the
+   * unparsed `body`, the caller's `userId`) — before an action of {@link actions} locks the row: for
+   * a row a write of that other record changes too, both then take the two in the same order.
    */
-  holdBeforeAction?: (options: { organizationId: number; publicId: string }) => Promise<void>;
+  holdBeforeAction?: (options: {
+    organizationId: number;
+    publicId: string;
+    action: string;
+    body: unknown;
+    userId: number | null;
+  }) => Promise<void>;
   /** Read views of one record (`GET /app/<module>/{id}/<name>`) — a timeline, an account. */
   views?: Readonly<Record<string, (input: BaseRecordActionInput) => Promise<unknown>>>;
   /** Writes on the collection (`POST /app/<module>/<name>`) — bulk messages, discounts. */

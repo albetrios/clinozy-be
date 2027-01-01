@@ -6,6 +6,7 @@ import { ContactActivitiesRepository } from '@/domains/app/sub-domains/contacts/
 import { ContactMembersRepository } from '@/domains/app/sub-domains/contacts/contact-members/contact-members.repository.js';
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
 import { TasksRepository } from '@/domains/app/sub-domains/tasks/tasks.repository.js';
+import { tellTaskReleases } from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import { calendarDateInTimeZone } from '@/shared/utils/validation/record-fields.util.js';
 import { PatientOfferingsRepository } from './patient-offerings/patient-offerings.repository.js';
@@ -228,7 +229,12 @@ export const patientsRules: BaseRecordRules = {
         userId: context.userId,
       });
     }
-    if (change.kind === 'restore') await tasksRepository.reopenCallBacks({ patientId: row.id });
+    if (change.kind === 'restore') {
+      await tellTaskReleases({
+        organizationId: context.organizationId,
+        released: await tasksRepository.reopenCallBacks({ patientId: row.id }),
+      });
+    }
     if (change.kind === 'delete' || typeof row.doctor_membership_id !== 'number') return;
     await contactMembersRepository.addForContact({
       organizationId: context.organizationId,

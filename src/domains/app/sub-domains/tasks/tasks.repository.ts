@@ -818,9 +818,10 @@ export class TasksRepository extends BaseRecordRepository {
    *   per member and queue one update ({@link releaseQueue}) and one insert of every owner-change
    *   row. The roles are read once per sweep, whatever the number of tasks.
    * - **Concurrency:** a task another transaction holds (a reassign, a resolve) is skipped, never
-   *   waited for. A sweep holds its members' rows `FOR UPDATE` ({@link lockMemberships}) and a
-   *   reassign holds the task before it takes its new owner `FOR SHARE`, so a wait here could close
-   *   a cycle (40P01). Nothing is lost: the holder's owner check of one of these members waits for
+   *   waited for. A sweep holds its members' rows `FOR UPDATE` ({@link lockMemberships}); an
+   *   action on a task takes its members (caller, old and new owner, the lead's owner) `FOR SHARE`
+   *   before the task row, so it waits for the sweep — skipping also keeps any other row holder
+   *   from closing a cycle (40P01). Nothing is lost: the holder's owner check of one of these members waits for
    *   this commit and refuses; a holder that gives the task to someone who may own it has handed it
    *   on itself; one that leaves the owner as it was leaves the task to the next rules run, which
    *   heals it (`TaskRulesRepository.releaseUnworkable`).
