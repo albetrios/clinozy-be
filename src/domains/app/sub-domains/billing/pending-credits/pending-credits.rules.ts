@@ -104,7 +104,7 @@ async function isAdvanceUseCredit(credit: BaseRecordRow): Promise<boolean> {
   if (typeof credit.source_payment_id !== 'number') return false;
   // The use pays its bill in a `credit` split — more than 0 on every row of it
   const drawn = await paymentsRepository.sumOver({
-    organizationId: credit.organization_id as number,
+    organizationId: credit.organization_id,
     query: {
       limit: 0,
       equals: { pending_credit_id: credit.id, advance_payment_id: credit.source_payment_id },

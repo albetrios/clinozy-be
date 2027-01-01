@@ -178,12 +178,9 @@ export function computeInvoiceAmounts(options: {
         : paiseOf(line.finalAmount);
     // An inclusive price, or an agreed final, is what the line comes to: its GST is the rest, never
     // a rounded extra paisa
-    const gst =
-      agreed !== null
-        ? agreed - taxable
-        : line.isGstInclusive
-          ? net - taxable
-          : Math.round((taxable * line.gstPercent) / 100);
+    let gst = Math.round((taxable * line.gstPercent) / 100);
+    if (agreed !== null) gst = agreed - taxable;
+    else if (line.isGstInclusive) gst = net - taxable;
     return {
       gross: toRupees(gross[index] ?? 0),
       discountAmount: toRupees((lineDiscounts[index] ?? 0) + (shares[index] ?? 0)),

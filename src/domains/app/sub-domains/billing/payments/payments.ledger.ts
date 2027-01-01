@@ -423,26 +423,16 @@ export async function applyPurchasePaid(options: {
   const purchaseId = options.purchaseId;
   const movesCredits =
     field === 'medical_purchase_order_id' && (delta < 0 || options.releaseCredits === true);
-  let partyId: number | null = null;
-  if (delta < 0 || movesCredits) {
-    partyId = await paymentsRepository.findPurchasePartyId({ field, purchaseId });
-    if (partyId !== null) {
-      await PURCHASE_PARTIES[field].repository.findById(
-        partyId,
-        movesCredits ? { forUpdate: true } : { forShare: true },
-      );
-    }
-  }
+  const partyId =
+    delta < 0 || movesCredits
+      ? await lockPurchaseParty({ field, purchaseId, forUpdate: movesCredits })
+      : null;
   let moved = await adjustPurchase({ context, field, purchaseId, delta });
   if (!moved && movesCredits && delta > 0 && partyId !== null) {
     await releaseSupplierCredits({ context, supplierId: partyId });
     moved = await adjustPurchase({ context, field, purchaseId, delta });
   }
-  if (!moved) {
-    throw delta > 0
-      ? new ConflictError('errors:paymentMoreThanDue').withReason('more_than_due')
-      : new ConflictError('errors:paymentMoreThanPaid').withReason('more_than_paid');
-  }
+  if (!moved) throw purchaseMoveConflict(delta);
   if (movesCredits && partyId !== null) {
     // A bill due again is laid from the oldest: the credits a newer bill took meanwhile come back
     // first — whichever bill fell due first, or ran first of two at once (bug 153)
@@ -450,6 +440,36 @@ export async function applyPurchasePaid(options: {
     await applySupplierCredits({ context, supplierId: partyId });
   }
   if (delta < 0) await bringBackOwedParty({ context, field, purchase: moved });
+}
+
+/**
+ * Finds and locks the party a purchase is owed to, before the purchase is touched.
+ *
+ * @remarks
+ * - **Algorithm:** `FOR UPDATE` when the supplier's credits move (two such moves run one after the
+ *   other), `FOR SHARE` otherwise; null when the purchase names no party.
+ */
+async function lockPurchaseParty(options: {
+  field: SupplierBillPurchaseField;
+  purchaseId: number;
+  forUpdate: boolean;
+}): Promise<number | null> {
+  const { field, purchaseId, forUpdate } = options;
+  const partyId = await paymentsRepository.findPurchasePartyId({ field, purchaseId });
+  if (partyId !== null) {
+    await PURCHASE_PARTIES[field].repository.findById(
+      partyId,
+      forUpdate ? { forUpdate: true } : { forShare: true },
+    );
+  }
+  return partyId;
+}
+
+/** The conflict a purchase move that did not fit raises: over the amount due, or over what was paid. */
+function purchaseMoveConflict(delta: number): ConflictError {
+  return delta > 0
+    ? new ConflictError('errors:paymentMoreThanDue').withReason('more_than_due')
+    : new ConflictError('errors:paymentMoreThanPaid').withReason('more_than_paid');
 }
 
 /** B7: a billing event in the contact's activity — a `system` entry linked to the invoice or payment. */
@@ -552,10 +572,10 @@ async function moveReversedCreditNote(options: {
     return;
   }
   await moveCreditNoteSessions({ creditNoteId: noteId, sign: -1, context });
-  const note = typeof row.note === 'string' ? row.note : null;
+  const note = typeof row.note === 'string' && row.note !== '' ? `: ${row.note}` : '';
   await creditNotesRepository.softDelete(
     noteId,
-    { delete_reason: 'other', delete_note: `Reversed${note ? `: ${note}` : ''}`.slice(0, 280) },
+    { delete_reason: 'other', delete_note: `Reversed${note}`.slice(0, 280) },
     context.userId,
   );
 }
