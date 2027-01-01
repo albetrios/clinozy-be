@@ -730,7 +730,12 @@ export class TasksRepository extends BaseRecordRepository {
         : await database
             .select({ id: memberships.id, name: memberships.display_name })
             .from(memberships)
-            .where(inArray(memberships.id, [...options.membershipIds]));
+            .where(
+              and(
+                eq(memberships.organization_id, options.organizationId),
+                inArray(memberships.id, [...options.membershipIds]),
+              ),
+            );
     return {
       ownerUserId: organization.ownerUserId,
       organizationSlug: organization.slug,
