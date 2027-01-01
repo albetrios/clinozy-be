@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -124,5 +124,24 @@ describe('Prescription follow-up date — integration (bug 190)', () => {
     });
     await flow.expect(200, 'approve it', 'POST', `${prescriptions}/${id}/approve`);
     flow.expectValue('approved', '.data.status', 'approved');
+  });
+  it('two people changing the two dates at the same time never leave a follow-up before the date', async () => {
+    await flow.expect(200, 'a draft', 'POST', prescriptions, {
+      doctor_membership_id: doctor,
+      prescription_date: today,
+      follow_up_date: calendarDay(fixture, 3),
+      items: [line],
+    });
+    const draft = `${prescriptions}/${flow.last('.data.id')}`;
+    const doctorFlow = new AppFlow(app, fixture).as('doctor');
+    // Each change is right on its own; together they would put the follow-up before the date.
+    const answers = await Promise.all([
+      flow.call('PATCH', draft, { prescription_date: calendarDay(fixture, 2) }),
+      doctorFlow.call('PATCH', draft, { follow_up_date: tomorrow }),
+    ]);
+    expect(answers.map((answer) => answer.status).sort((a, b) => a - b)).toEqual([200, 400]);
+    await flow.expect(200, 'what was kept', 'GET', draft);
+    const kept = flow.lastBody() as { data: { prescription_date: string; follow_up_date: string } };
+    expect(kept.data.follow_up_date >= kept.data.prescription_date).toBe(true);
   });
 });
