@@ -108,15 +108,18 @@ function replaceAndRestorePreferences(headers) {
     channel: item.channel,
     is_enabled: item.is_enabled,
   });
-  const original = preferences.map(writable);
+  // The PUT replaces the whole saved set, so the restore sends back only what the person had
+  // saved: an item still on its default stays a default (`is_saved: false`), not a saved choice.
+  const original = preferences.filter((preference) => preference.is_saved === true).map(writable);
+  const everyItem = preferences.map(writable);
   // A locked switch keeps the organization's value whatever is sent, so the toggle picks an open one.
   const toggled = preferences.findIndex((preference) => preference.is_locked !== true);
   const updatedPreferences =
     toggled === -1
-      ? original.length
-        ? original
+      ? everyItem.length
+        ? everyItem
         : [{ notification_type: 'system.welcome', channel: 'IN_APP', is_enabled: false }]
-      : original.map((preference, index) =>
+      : everyItem.map((preference, index) =>
           index === toggled ? { ...preference, is_enabled: !preference.is_enabled } : preference,
         );
   // Compare semantic tuples, independent of JSON object property order.
@@ -124,6 +127,13 @@ function replaceAndRestorePreferences(headers) {
     JSON.stringify(
       items
         .map((item) => [item.notification_type, item.channel, item.is_enabled])
+        .sort((left, right) => `${left[0]}:${left[1]}`.localeCompare(`${right[0]}:${right[1]}`)),
+    );
+  // The restore check also compares `is_saved`, so a default turned into a saved choice fails it.
+  const normalizedWithSaved = (items) =>
+    JSON.stringify(
+      items
+        .map((item) => [item.notification_type, item.channel, item.is_enabled, item.is_saved])
         .sort((left, right) => `${left[0]}:${left[1]}`.localeCompare(`${right[0]}:${right[1]}`)),
     );
   try {
@@ -166,7 +176,7 @@ function replaceAndRestorePreferences(headers) {
       'restored-preferences',
     );
     assertCondition(
-      normalized(restored) === normalized(preferences),
+      normalizedWithSaved(restored) === normalizedWithSaved(preferences),
       'original preference set restored',
     );
   }

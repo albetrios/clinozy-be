@@ -8,7 +8,11 @@ import {
   type AppFixtureRole,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  calendarDay,
+  workingCalendarDays,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 /**
  * Closing or changing a branch never hides a booked patient, empties a list or saves half of a
@@ -169,11 +173,7 @@ describe('App — branch edge cases (fix-lane-seven-edge-cases)', () => {
     doctor = fixture.members.doctor.membershipPublicId;
     frontDesk = fixture.members.front_desk.membershipPublicId;
     accountant = fixture.members.accountant.membershipPublicId;
-    const { timezone: timeZone } = fixture.organization;
-    const weekday = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' });
-    workDays = Array.from({ length: 16 }, (_, index) => index + 2)
-      .filter((offset) => weekday.format(new Date(Date.now() + offset * 86_400_000)) !== 'Sun')
-      .map((offset) => calendarDay(fixture, offset));
+    workDays = workingCalendarDays(fixture, { from: 2, count: 13 });
     contact = await person('Asha');
     await owner.expect(200, 'a patient file', 'POST', '/app/patients', {
       contact_id: contact,

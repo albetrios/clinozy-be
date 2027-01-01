@@ -8,7 +8,11 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  calendarDay,
+  workingCalendarDay,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import { runTaskRulesJob } from '@/domains/app/sub-domains/tasks/workers/task-rules.processor.js';
 
 /**
@@ -32,18 +36,6 @@ describe('Appointments — the lead follows the bookings (L11)', () => {
   let today = '';
   let people = 0;
 
-  /** The first working date (Monday–Saturday) from today + `from`, in the fixture's time zone. */
-  function workDay(from: number): string {
-    const timeZone = fixture.organization.timezone;
-    for (let offset = from; offset < from + 7; offset += 1) {
-      const at = new Date(Date.now() + offset * 86_400_000);
-      if (new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(at) !== 'Sun') {
-        return new Intl.DateTimeFormat('en-CA', { timeZone }).format(at);
-      }
-    }
-    return calendarDay(fixture, from);
-  }
-
   /** A new person with an open lead in `follow_up`; answers the contact and the lead. */
   async function personWithLead(firstName: string): Promise<{ contact: string; lead: string }> {
     people += 1;
@@ -66,7 +58,7 @@ describe('Appointments — the lead follows the bookings (L11)', () => {
       contact_id: contact,
       branch_id: vesu,
       doctor_membership_id: doctor,
-      appointment_date: workDay(from),
+      appointment_date: workingCalendarDay(fixture, from),
       start_time: start,
       service_label: 'Consultation',
     });

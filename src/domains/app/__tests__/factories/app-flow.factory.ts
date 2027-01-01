@@ -169,18 +169,39 @@ export function calendarDay(fixture: AppFixture, offset: number): string {
 }
 
 /**
- * The first of the fixture branches' working days (`DEFAULT_WORKING_DAYS`, Monday to Saturday)
- * `from` or more days from now, as `YYYY-MM-DD` — a booking there never meets `closed_day`, on
- * whichever weekday the suite runs.
+ * `count` of the fixture branches' working days (`DEFAULT_WORKING_DAYS`, Monday to Saturday) — or,
+ * with `closed`, of the days they are closed (Sunday) — `from` or more days from now, as
+ * `YYYY-MM-DD`, in order. A booking on a working one never meets `closed_day`, on whichever weekday
+ * the suite runs.
  *
  * @remarks
- * - **Algorithm:** walks {@link calendarDay} forward from `from` for at most a week.
- * - **Notes:** the one copy — the suites that book ahead use it instead of their own loop.
+ * - **Algorithm:** walks {@link calendarDay} forward from `from` for at most `count` weeks.
+ * - **Notes:** the one copy — every suite that books ahead uses it (or {@link workingCalendarDay})
+ *   instead of its own weekday loop.
+ */
+export function workingCalendarDays(
+  fixture: AppFixture,
+  options: { from: number; count: number; closed?: boolean },
+): string[] {
+  const { from, count, closed = false } = options;
+  const found: string[] = [];
+  for (let offset = from; found.length < count && offset < from + 7 * count; offset += 1) {
+    const day = calendarDay(fixture, offset);
+    if (DEFAULT_WORKING_DAYS.includes(weekdayOfCalendarDate(day)) !== closed) found.push(day);
+  }
+  if (found.length < count) throw new Error(`fewer than ${count} matching days in ${count} weeks`);
+  return found;
+}
+
+/**
+ * The first of the fixture branches' working days `from` or more days from now, as `YYYY-MM-DD`.
+ *
+ * @remarks
+ * - **Algorithm:** the first of {@link workingCalendarDays}.
+ * - **Notes:** the one-day form of the one copy.
  */
 export function workingCalendarDay(fixture: AppFixture, from: number): string {
-  for (let offset = from; offset < from + 7; offset += 1) {
-    const day = calendarDay(fixture, offset);
-    if (DEFAULT_WORKING_DAYS.includes(weekdayOfCalendarDate(day))) return day;
-  }
-  throw new Error('no working day in a week');
+  const [day] = workingCalendarDays(fixture, { from, count: 1 });
+  if (day === undefined) throw new Error('no working day in a week');
+  return day;
 }

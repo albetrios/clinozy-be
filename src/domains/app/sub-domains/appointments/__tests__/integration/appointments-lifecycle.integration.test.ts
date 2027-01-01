@@ -7,7 +7,7 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import { AppFlow, workingCalendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 /** An appointment's statuses (A5). */
 const STATUSES = [
@@ -93,14 +93,7 @@ describe('Appointments — the status machine (A5)', () => {
       phones: [{ phone: `+91${digits}01`, is_primary: true }],
     });
     const contact = flow.last('.data.id');
-    const timeZone = fixture.organization.timezone;
-    let workDay = '';
-    for (let offset = 3; workDay === '' && offset < 10; offset += 1) {
-      const at = new Date(Date.now() + offset * 86_400_000);
-      if (new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(at) !== 'Sun') {
-        workDay = new Intl.DateTimeFormat('en-CA', { timeZone }).format(at);
-      }
-    }
+    const workDay = workingCalendarDay(fixture, 3);
     await flow.expect(200, 'a booking', 'POST', '/app/appointments', {
       contact_id: contact,
       branch_id: fixture.branches.vesu,
