@@ -371,7 +371,9 @@ function liveRowFilter(table: PgTable): SQL | undefined {
  *   `FOR SHARE` until the unit of work ends: a delete in flight is waited for and its row is then
  *   absent, and a later delete waits for this unit — for a member who is given a record, so the
  *   leave step releases it too (`FOR KEY SHARE` would not wait: a soft delete takes only
- *   `FOR NO KEY UPDATE`).
+ *   `FOR NO KEY UPDATE`). Rows come (and are locked) in ascending internal id order — the order a
+ *   team save or a role sweep holds the same member rows `FOR NO KEY UPDATE` in — so a share lock
+ *   on D9 is never held while waiting for D5 against one holding D5 and waiting for D9 (40P01).
  * - **Failure modes:** none beyond the query; an unknown id is simply absent from the map.
  * - **Side effects:** none; with `forShare`, row locks until the transaction ends.
  */
@@ -399,7 +401,8 @@ export async function resolveRecordIds(options: {
           eq(columnOf(options.table, name), value),
         ),
       ),
-    );
+    )
+    .orderBy(asc(idColumn));
   const rows = (await (options.forShare ? query.for('share') : query)) as {
     id: number;
     public_id: string;

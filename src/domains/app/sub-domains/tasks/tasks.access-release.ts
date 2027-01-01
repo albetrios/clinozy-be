@@ -24,8 +24,10 @@ export type TaskAccessChange = { membershipIds: readonly number[] } | { roleId: 
  *   {@link TASK_EVENT} `RELEASED` per member ({@link tellTaskReleases}). `FOR NO KEY UPDATE`, not
  *   `FOR UPDATE` (S1d): an insert that only references a member (its foreign key's
  *   `FOR KEY SHARE`) never waits for the hold, so it closes no circle with rows it already holds.
- * - **Lock order:** memberships, then `branch_members`, then tasks — a member's own edit writes
- *   their row first; a branch-team replace holds its members first
+ * - **Lock order:** the members (`FOR NO KEY UPDATE`, id order) → a branch-team save's team lock
+ *   and branch row (`holdAfterMembers`, `holdBranchTeamForSave`) → `branch_members` → tasks. A
+ *   member's own edit writes their row first, then every team of the organization and the branch
+ *   rows, then `branch_members`; a branch-team replace holds its members first
  *   ({@link holdMembersBeforeAccessChange}); the tasks are taken `SKIP LOCKED`, never waited for
  *   (see {@link TasksRepository.releaseUnworkable} for why nothing is lost).
  * - **Failure modes:** a query error propagates and rolls the change back; the notice never fails
