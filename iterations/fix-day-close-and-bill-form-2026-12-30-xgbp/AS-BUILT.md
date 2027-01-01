@@ -12,7 +12,7 @@ Baseline: none · KICKOFF.md approved 2026-12-30
 | 4 | Bug 77: a carried opening follows a later close | a close (person or auto-close) carries its count to the later open carried days up to the next closed day, with a `carried` event; a reopened day takes a close it missed; every day lock in date order; a one-time repair of the open days the previous release left stale (`20261230092209`) | the reopen carry, the lock order and the repair | reviewer findings (DC17); the repair is a past-money change, asked of the user (DC19) | DC7, DC13, DC17, DC19 | `95a9227f`, `08749727`, `ce9d8f08` | 2026-12-30 · independent reviewer (findings fixed in `08749727`, DC17) · Claude under the user’s standing go · `0874972` |
 | 5 | Invoices keep the GSTIN | `app.invoices.gst_number`, every bill filled once from its branch, a previous-release trigger, the check validated in a second file (`20261230081818`, `20261230081851`); the seed writes it | the seed | the reviewer: seeded bills relied on the trigger | DC10 | `6b692af2`, `c9242409` | 2026-12-30 · independent reviewer (3 minor, 2 nits, fixed in `c9242409`) · Claude under the user’s standing go · `c9242409` |
 | 6 | Bug 76: a paper's branch and the bill's GSTIN | `GET /app/branches/{branch_id}/contact` answers every member with organization:read, a closed branch too, 10 printed fields, 404 to another clinic; bills answer `gst_number` | the create test runs with the previous-release trigger off | the reviewer: the test passed with the app's line removed | DC9, DC10 | `6b692af2`, `c9242409` | 2026-12-30 · independent reviewer (3 minor, 2 nits, fixed in `c9242409`) · Claude under the user’s standing go · `c9242409` |
-| 7 | Bug 79: the undo path proven | the refund's delete undoes a give-back (tests: the bug, roles, two at once, a closed day); credit reads gain `given_back_amount` | planned as no change; `given_back_amount` added | the website cannot tell from a credit whether money was given back | DC11, DC18 | `738c5748`, `8296a474` | 2026-12-30 · independent reviewer (3 minor, 2 nits, fixed in `c9242409`) · Claude under the user’s standing go · `c9242409` |
+| 7 | Bug 79: the undo path proven | the refund's delete undoes a give-back (tests: the bug, roles, two at once, a closed day); credit reads gain `given_back_amount`, and `undoable_given_back_amount` — the part on a day still open | planned as no change; both fields added | the website cannot tell from a credit whether money was given back, nor whether its day closed (the website review) | DC11, DC18, DC25 | `738c5748`, `8296a474`, S7_COMMIT | 2026-12-30 · independent reviewer (3 minor, 2 nits, fixed in `c9242409`) · Claude under the user’s standing go · `c9242409` |
 
 ## Revisions to upcoming rows
 
@@ -21,7 +21,7 @@ None.
 ## Summary
 
 - Planned, not built (deferred — user OK): none. Bug 73 was not planned: the user asked to skip it.
-- Built, not planned: `given_back_amount` on credit reads (DC18); the one-time repair of stale carried
+- Built, not planned: `given_back_amount` and `undoable_given_back_amount` on credit reads (DC18, DC25); the one-time repair of stale carried
   openings (DC19, asked of the user); the GSTIN in the bill seed; a live auto-close test for bug 82.
 - Follow-ups for the next iteration: drop the previous-release triggers of `20261230075717` and
   `20261230081818` in a contract migration once no previous release runs; bug 73.

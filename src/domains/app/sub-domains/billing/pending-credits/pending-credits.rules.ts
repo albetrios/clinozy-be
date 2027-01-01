@@ -342,7 +342,7 @@ export function createPendingCreditsRules(): BaseRecordRules {
         publicIds: outputs.map((output) => String(output.id)),
       });
       const ids = [...idsByPublicId.values()];
-      const settlements = await paymentsRepository.findSettlements(ids);
+      const settlements = await paymentsRepository.findSettlements(ids, context.organizationId);
       const recordedBy = await findRecordedByMemberships({
         table: pending_credits,
         ids,
@@ -353,6 +353,7 @@ export function createPendingCreditsRules(): BaseRecordRules {
         const settled = id === undefined ? undefined : settlements.get(id);
         output.payment_ids = settled?.paymentIds ?? [];
         output.given_back_amount = (settled?.givenBackPaise ?? 0) / 100;
+        output.undoable_given_back_amount = (settled?.undoableGivenBackPaise ?? 0) / 100;
         output.created_by_membership_id = id === undefined ? null : (recordedBy.get(id) ?? null);
       }
       await attachBilledContacts({ outputs, organizationId: context.organizationId });

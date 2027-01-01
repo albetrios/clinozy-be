@@ -222,18 +222,21 @@ describe('Undo a give-back from Pending (bug 79)', () => {
     }
   });
 
-  it('each credit read says what was given back — after a bill took the rest, an undo, a reversal', async () => {
+  it('each credit read says what was given back, and what of it can be undone — after a bill took the rest, an undo, a closed day, a reversal', async () => {
     flow.as('owner');
     const at = (date: string) => `${date}T10:00:00+05:30`;
+    // status : given back : the part on a day still open (DC25)
     const givenBackOf = async (credit: string) => {
       await flow.expect(200, 'the credit', 'GET', `/app/pending-credits/${credit}`);
-      return flow.last('"\\(.data.status):\\(.data.given_back_amount)"');
+      return flow.last(
+        '"\\(.data.status):\\(.data.given_back_amount):\\(.data.undoable_given_back_amount)"',
+      );
     };
     // Given back in part, then the rest used on a bill: `used`, and the refund still stands.
     const part = await givenBackInPart();
     expect
-      .soft(await givenBackOf(part.credit), 'part given back, the rest on a bill')
-      .toBe('used:400');
+      .soft(await givenBackOf(part.credit), 'part given back today, the rest on a bill')
+      .toBe('used:400:400');
     await flow.expect(
       200,
       'the list says it too',
@@ -242,8 +245,8 @@ describe('Undo a give-back from Pending (bug 79)', () => {
     );
     flow.expectValue(
       'listed',
-      `[.data[] | select(.id == "${part.credit}") | .given_back_amount] | map(tostring) | join(",")`,
-      '400',
+      `[.data[] | select(.id == "${part.credit}") | "\\(.given_back_amount):\\(.undoable_given_back_amount)"] | join(",")`,
+      '400:400',
     );
     await flow.expect(
       204,
@@ -251,7 +254,7 @@ describe('Undo a give-back from Pending (bug 79)', () => {
       'DELETE',
       `/app/payments/${part.refund}?reason=mistake`,
     );
-    expect.soft(await givenBackOf(part.credit), 'undone: nothing given back').toBe('open:0');
+    expect.soft(await givenBackOf(part.credit), 'undone: nothing given back').toBe('open:0:0');
 
     // Given back on a day since closed, then reversed: the reversal undoes it.
     const adajan = fixture.branches.adajan;
@@ -294,7 +297,9 @@ describe('Undo a give-back from Pending (bug 79)', () => {
     );
     await flow.expect(200, 'its refund', 'GET', `/app/payments?invoice_id=${bill}&kind=refund`);
     const refund = flow.last('.data[0].id');
-    expect.soft(await givenBackOf(credit), 'given back').toBe('given_back:1000');
+    expect
+      .soft(await givenBackOf(credit), 'given back on a day still open')
+      .toBe('given_back:1000:1000');
     await flow.expect(200, 'open yesterday', 'POST', '/app/day-closes', {
       branch_id: adajan,
       close_date: yesterday,
@@ -303,10 +308,24 @@ describe('Undo a give-back from Pending (bug 79)', () => {
     await flow.expect(200, 'close yesterday', 'POST', `/app/day-closes/${day}/close`, {
       counted_cash: Number(flow.last('.data.expected_cash')),
     });
+    expect
+      .soft(await givenBackOf(credit), 'its day closed: still given back, nothing to undo')
+      .toBe('given_back:1000:0');
+    await flow.expect(
+      200,
+      'the list says it too',
+      'GET',
+      `/app/pending-credits?contact_id=${contact}&limit=100`,
+    );
+    flow.expectValue(
+      'listed, day closed',
+      `[.data[] | select(.id == "${credit}") | "\\(.given_back_amount):\\(.undoable_given_back_amount)"] | join(",")`,
+      '1000:0',
+    );
     await flow.expect(200, 'reverse the give-back', 'POST', `/app/payments/${refund}/reverse`, {
       reason: 'Given back by mistake',
     });
-    expect.soft(await givenBackOf(credit), 'reversed: nothing given back').toBe('open:0');
+    expect.soft(await givenBackOf(credit), 'reversed: nothing given back').toBe('open:0:0');
   });
 
   it('a closed day keeps the give-back', async () => {

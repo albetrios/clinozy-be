@@ -201,11 +201,14 @@ function medicalStorePayment(): SQL {
  * @remarks
  * - **Notes:** `paymentIds` — every live payment that points at the credit, oldest first;
  *   `givenBackPaise` — the money given back for it: its live refunds that no live reversal undid,
- *   in paise. A credit used on a bill, or got back, gives nothing back.
+ *   in paise; `undoableGivenBackPaise` — the part of it whose refunds sit on a day still open, the
+ *   only part an undo of the give-back can delete (a closed day's entry is reversed, never
+ *   deleted — B6). A credit used on a bill, or got back, gives nothing back.
  */
 export interface PendingCreditSettlements {
   paymentIds: string[];
   givenBackPaise: number;
+  undoableGivenBackPaise: number;
 }
 
 /**
@@ -491,11 +494,13 @@ export class PaymentsRepository extends BaseRecordRepository {
   }
 
   /**
-   * The live payments that point at a pending credit (its settlements, B24), oldest first, and
-   * what its standing refunds gave back (bug 79).
+   * The live payments that point at a pending credit (its settlements, B24), oldest first, what
+   * its standing refunds gave back, and the part of that on a day still open (bug 79) — the day
+   * status read the ledger's `is_settled` reads ({@link PaymentsRepository.findSettled}).
    */
   async findSettlements(
     pendingCreditIds: readonly number[],
+    organizationId: number,
   ): Promise<Map<number, PendingCreditSettlements>> {
     if (pendingCreditIds.length === 0) return new Map();
     const rows = await getRequestDatabase()
@@ -514,16 +519,23 @@ export class PaymentsRepository extends BaseRecordRepository {
         ),
       )
       .orderBy(payments.id);
-    const reversed = await this.findReversals(
-      rows.filter((row) => row.kind === PAYMENT_KIND.REFUND).map((row) => row.internalId),
-    );
+    const refunds = rows
+      .filter((row) => row.kind === PAYMENT_KIND.REFUND)
+      .map((row) => row.internalId);
+    const reversed = await this.findReversals(refunds);
+    const settled = await this.findSettled(refunds, organizationId);
     const settlements = new Map<number, PendingCreditSettlements>();
     for (const row of rows) {
       const creditId = row.credit as number;
-      const found = settlements.get(creditId) ?? { paymentIds: [], givenBackPaise: 0 };
+      const found = settlements.get(creditId) ?? {
+        paymentIds: [],
+        givenBackPaise: 0,
+        undoableGivenBackPaise: 0,
+      };
       found.paymentIds.push(row.id);
       if (row.kind === PAYMENT_KIND.REFUND && !reversed.has(row.internalId)) {
         found.givenBackPaise += paiseOf(row.amount);
+        if (!settled.has(row.internalId)) found.undoableGivenBackPaise += paiseOf(row.amount);
       }
       settlements.set(creditId, found);
     }

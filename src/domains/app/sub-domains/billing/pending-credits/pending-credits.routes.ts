@@ -34,7 +34,7 @@ export function pendingCreditsRoutes(service: PendingCreditsService): FastifyPlu
         schema: {
           summary: 'List pending credits',
           description:
-            "Returns one page of the organization's pending credits — money owed to or by someone — each with the `contact` (or `party_name`), `settled_amount`, `left_amount`, `status`, `payment_ids` (its settlements), `given_back_amount` (the money given back — its refunds no reversal undid, bug 79) and `created_by_membership_id` (who recorded it). `q` is the typed party, the contact (a name, phone or contact number) or the number (`CR-2`); filters `direction`, `status` (several, comma-separated — `open` · `given_back` · `got_back` · `used`), `contact_id`, `invoice_id`, `settle_by_from` / `settle_by_to` (inclusive), the created range; sort `created_at` (default, newest first) or `settle_by`. Requires payment:read.",
+            "Returns one page of the organization's pending credits — money owed to or by someone — each with the `contact` (or `party_name`), `settled_amount`, `left_amount`, `status`, `payment_ids` (its settlements), `given_back_amount` (the money given back — its refunds no reversal undid, bug 79), `undoable_given_back_amount` (the part of it on a day still open — what an undo can delete) and `created_by_membership_id` (who recorded it). `q` is the typed party, the contact (a name, phone or contact number) or the number (`CR-2`); filters `direction`, `status` (several, comma-separated — `open` · `given_back` · `got_back` · `used`), `contact_id`, `invoice_id`, `settle_by_from` / `settle_by_to` (inclusive), the created range; sort `created_at` (default, newest first) or `settle_by`. Requires payment:read.",
           tags: ['Payment'],
           querystring: listPendingCreditsQueryDto,
         },
@@ -66,7 +66,7 @@ export function pendingCreditsRoutes(service: PendingCreditsService): FastifyPlu
         schema: {
           summary: 'Get a pending credit',
           description:
-            'Returns one pending credit with what is settled and left, `given_back_amount` (the money given back — its refunds no reversal undid; a give-back is undone through its refund, bug 79), and its settlements. Requires payment:read.',
+            'Returns one pending credit with what is settled and left, `given_back_amount` (the money given back — its refunds no reversal undid; a give-back is undone through its refund, bug 79), `undoable_given_back_amount` (the part of it on a day still open — a refund on a closed day is reversed, never deleted), and its settlements. Requires payment:read.',
           tags: ['Payment'],
           params: pendingCreditsIdParamsDto,
         },

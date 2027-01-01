@@ -21,7 +21,7 @@ Intake hash `48b4a270e1bd` · 2026-12-30.
 | RC-7 | CHANGED — its invoice keeps the GSTIN | POST | `/api/v1/app/medical-sales` | as today | make a sale | `BRIEF.md` › 76 | `POST /api/v1/app/medical-sales` · `6b692af2` |
 | RC-8 | CHANGED — returns `gst_number` | GET | `/api/v1/app/invoices` | payment · read | list bills | `BRIEF.md` › 76 | `GET /api/v1/app/invoices` · `6b692af2` |
 | RC-9 | CHANGED — as RC-8 | GET | `/api/v1/app/invoices/{invoice_id}` | payment · read | read a bill | `BRIEF.md` › 76 | `GET /api/v1/app/invoices/{invoice_id}` · `6b692af2` |
-| RC-10 | CHANGED — returns `given_back_amount` | GET | `/api/v1/app/pending-credits` | payment · read | list credits | DC18 (review of bug 79) | `GET /api/v1/app/pending-credits` · `8296a474` |
+| RC-10 | CHANGED — returns `given_back_amount` and `undoable_given_back_amount` | GET | `/api/v1/app/pending-credits` | payment · read | list credits | DC18 (review of bug 79) | `GET /api/v1/app/pending-credits` · `8296a474` |
 | RC-11 | CHANGED — as RC-10 | GET | `/api/v1/app/pending-credits/{pending_credit_id}` | payment · read | read a credit | DC18 (review of bug 79) | `GET /api/v1/app/pending-credits/{pending_credit_id}` · `8296a474` |
 
 ## Before → after
@@ -33,4 +33,4 @@ Intake hash `48b4a270e1bd` · 2026-12-30.
 | RC-3, RC-4 | read days | output | events: kind, text, who, when | also counted, expected, reason, opening | DC6 |
 | RC-5 | branch contact | output | phone, GSTIN | also name and address | DC9 |
 | RC-6 – RC-9 | bills | output, behaviour | GSTIN read live from the branch | kept on the bill when made | DC10 |
-| RC-10, RC-11 | credit reads | output | settled amount, status, settlements | also the money given back | DC18 |
+| RC-10, RC-11 | credit reads | output | settled amount, status, settlements | also the money given back (DC18) and the part of it still undoable, on a day still open (DC25) | DC18, DC25 |

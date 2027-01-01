@@ -718,7 +718,8 @@ describe('Day close — figures, the carried opening, the reopen window (bugs 77
   it("77: a close that waits on two later days in turn waits on each in its own statement — it lands (the previous release's triggers on)", async () => {
     // Each wait stays under the 3 s lock wait, and the two together pass the 5 s statement limit:
     // waited inside the one status update, the close would time out (504) where it is a slow 200.
-    const holdMilliseconds = 2_700;
+    // 2.6 s leaves each wait about 400 ms below the lock wait on a busy runner (review).
+    const holdMilliseconds = 2_600;
     const pause = (milliseconds: number) =>
       new Promise((resolve) => setTimeout(resolve, milliseconds));
     await asThePreviousReleaseMeetsThisOne(async () => {

@@ -87,9 +87,12 @@ credit's `status` is set by the payment that settles its last rupee, so a credit
 
 | # | Method | Path | Change | Gate | Idem |
 | --- | --- | --- | --- | --- | --- |
-| 1 | GET | `/pending-credits` (+ the medical store's credits list) | each credit also returns `given_back_amount` | `payment:read` | — |
+| 1 | GET | `/pending-credits` (+ the medical store's credits list) | each credit also returns `given_back_amount` and `undoable_given_back_amount` (DC25) | `payment:read` | — |
 | 2 | GET | `/pending-credits/{pending_credit_id}` (+ every answer that returns a credit) | as 1 | `payment:read` | — |
 
 - **Field:** `given_back_amount` (money, 0 when none) — the credit's live `refund` payments that no live reversal undid. A use on a
   bill and money got back count nothing. An undo of the give-back (deleting the refund) and a reversal bring it to 0.
+- **Field:** `undoable_given_back_amount` (money, 0 when none; DC25, the website review) — the part of
+  `given_back_amount` whose refunds sit on a day still open: only those can be deleted, so the website offers Undo
+  give-back only while it is above 0.
 - **Tables:** none — read from the payments a credit's reads already load (`payment_ids`).

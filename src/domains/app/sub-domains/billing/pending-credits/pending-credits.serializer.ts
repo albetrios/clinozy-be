@@ -35,6 +35,7 @@ export function serializePendingCredit({
     settle_by: (row.settle_by as string | null) ?? null,
     payment_ids: [],
     given_back_amount: 0,
+    undoable_given_back_amount: 0,
     created_by_membership_id: null,
     created_at: row.created_at.toISOString(),
     updated_at: row.updated_at.toISOString(),
