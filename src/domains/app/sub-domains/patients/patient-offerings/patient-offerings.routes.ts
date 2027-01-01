@@ -33,7 +33,7 @@ export function patientOfferingsRoutes(service: PatientOfferingsService): Fastif
         schema: {
           summary: 'List what a patient bought',
           description:
-            "Returns one page of what a patient bought — each with `offering_name`, `sessions_left`, `is_package` (sold with more than one session, or has more than one — one cut down to 1 stays a package) and `status` (`active` — a session left, not expired · `used_up` · `expired`, past `valid_until` in the organization's time zone; PK5). The Packages tab is `is_package=true`. Filters: `status` (several, comma-separated), `offering_id`, `is_package`, the created range; sort `created_at` (default, newest first) or `valid_until` (no expiry last). Bought only by invoicing (PK4); sessions are spent only by treatments. Requires patient:read.",
+            "Returns one page of what a patient bought — each with `offering_name` (the name its invoice line sold it under — a later price-list rename does not change it), `sessions_left`, `is_package` (sold with more than one session, or has more than one — one cut down to 1 stays a package) and `status` (`active` — a session left, not expired · `used_up` · `expired`, past `valid_until` in the organization's time zone; PK5). The Packages tab is `is_package=true`. Filters: `status` (several, comma-separated), `offering_id`, `is_package`, the created range; sort `created_at` (default, newest first) or `valid_until` (no expiry last). Bought only by invoicing (PK4); sessions are spent only by treatments. Requires patient:read.",
           tags: ['Patient file'],
           params: patientOfferingsParentParamsDto,
           querystring: listPatientOfferingsQueryDto,

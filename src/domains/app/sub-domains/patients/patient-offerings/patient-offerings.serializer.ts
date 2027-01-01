@@ -5,7 +5,7 @@ import type { PatientOfferingOutput } from './patient-offerings.types.js';
 
 /**
  * Shapes an `app.patient_offerings` row as the API returns it (routes-final 7.L.6). The offering's
- * name, the invoice (through its line), `is_package` (what its line sold) and an expired `status` (the
+ * name (as its invoice line sold it), the invoice (through its line), `is_package` (what its line sold) and an expired `status` (the
  * organization's today) are the rules' `decorate` — here the status knows only whether a session is
  * left.
  */

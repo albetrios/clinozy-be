@@ -45,8 +45,9 @@ async function assertSessionsRaiseAllowed({
  *   was spent); raising it gives sessions nobody paid for, so it needs `offering:update` — the code
  *   that sets what a package gives and costs (O2) — beyond the route's `payment:update` (B1-4);
  *   `valid_until` is never before its invoice's date (through its line). `decorate`
- *   names each offering and its invoice, says whether it is a package by its sale (one read each per
- *   page) and marks one with a session left
+ *   names each offering by the invoice line that sold it (the bill's name, not today's price list
+ *   — bug 130; the price list's name only for a row with no line) and its invoice, says whether
+ *   it is a package by its sale (one read each per page) and marks one with a session left
  *   past `valid_until` (the organization's today) `expired` (PK5).
  * - **Failure modes:** `ValidationError` on `sessions_total`, `valid_until`; `ForbiddenError`
  *   `field_permission_required` for a raise without `offering:update`.
@@ -96,11 +97,13 @@ export const patientOfferingsRules: BaseRecordRules = {
     );
     const today = await organizationToday(context);
     for (const output of outputs) {
-      output.offering_name = summaries.get(String(output.offering_id))?.name ?? '';
-      output.is_package = packages.has(String(output.id));
       const itemId = itemIds.get(String(output.invoice_item_id));
-      output.invoice_id =
-        itemId === undefined ? null : (invoicesOfItems.get(itemId)?.public_id ?? null);
+      const line = itemId === undefined ? undefined : invoicesOfItems.get(itemId);
+      // Bug 130: the name the bill sold it under, never today's price list (that one only if no line)
+      output.offering_name =
+        line?.item_name ?? summaries.get(String(output.offering_id))?.name ?? '';
+      output.is_package = packages.has(String(output.id));
+      output.invoice_id = line?.public_id ?? null;
       const isExpired = typeof output.valid_until === 'string' && output.valid_until < today;
       if (output.status === PATIENT_OFFERING_STATUS.ACTIVE && isExpired) {
         output.status = PATIENT_OFFERING_STATUS.EXPIRED;
