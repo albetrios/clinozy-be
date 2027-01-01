@@ -343,16 +343,20 @@ export class InvoicesRepository extends BaseRecordRepository {
       .where(and(ofInvoice, options.deleted ? isNull(patient_offerings.deleted_at) : sql`true`));
   }
 
-  /** The invoice of each line (`patient_offerings.invoice_item_id` → the bill, PK4). */
+  /**
+   * The invoice of each line (`patient_offerings.invoice_item_id` → the bill, PK4), with the name
+   * the line sold it under (`item_name`, kept as sold — bug 130).
+   */
   async findInvoicesOfItems(
     itemIds: readonly number[],
-  ): Promise<Map<number, { public_id: string; invoice_date: string }>> {
+  ): Promise<Map<number, { public_id: string; invoice_date: string; item_name: string }>> {
     if (itemIds.length === 0) return new Map();
     const rows = await getRequestDatabase()
       .select({
         item_id: invoice_items.id,
         public_id: invoices.public_id,
         invoice_date: invoices.invoice_date,
+        item_name: invoice_items.name,
       })
       .from(invoice_items)
       .innerJoin(invoices, eq(invoices.id, invoice_items.invoice_id))
