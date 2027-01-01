@@ -517,7 +517,8 @@ async function takeBackStoreCredit(options: {
  * refund deleted on its open day, reversed today when its day is closed, or the store credit taken
  * back — a 409 `credit_settled` once any is used), and the return is marked undone, so no reader
  * counts it. Serialized with returns and other undos by the sale's and the invoice's locks; an
- * undone return is a 409 `return_undone`.
+ * undone return is a 409 `return_undone`. Lock order: the return row, then its store credit (if
+ * any) `FOR UPDATE`, then the invoice — a pending credit before any bill, as every write takes them.
  */
 async function undoReturn(input: BaseRecordActionInput): Promise<BaseRecordRow> {
   const { existing: sale, context } = input;
@@ -525,14 +526,18 @@ async function undoReturn(input: BaseRecordActionInput): Promise<BaseRecordRow> 
   const { medical_sale_return_id: returnPublicId, ...rest } = input.input;
   const body = parseWithSchema({ schema: UndoMedicalSaleReturnDto, data: rest });
   await assertMoneyBranch({ branchId: sale.branch_id as number, context });
-  // The lock a return takes: a return and an undo of one sale run one after the other
-  await invoicesRepository.lockPaidAmount(sale.invoice_id as number);
   const returned = await repository.lockReturn({
     saleId: sale.id,
     publicId: String(returnPublicId),
   });
   if (!returned) throw new NotFoundError('Medical sale return');
   if (returned.deleted_at !== null) throw returnUndoneConflict();
+  // Lock order (pending credit, then invoices): a store-credit return's credit before the bill
+  if (returned.pending_credit_id !== null) {
+    await pendingCreditsRepository.findById(returned.pending_credit_id, { forUpdate: true });
+  }
+  // The lock a return takes: a return and an undo of one sale run one after the other
+  await invoicesRepository.lockPaidAmount(sale.invoice_id as number);
   for (const line of await repository.findReturnedLines(returned.id)) {
     if (!line.is_restocked || line.medicine_batch_id === null) continue;
     await moveMedicineBatch({
