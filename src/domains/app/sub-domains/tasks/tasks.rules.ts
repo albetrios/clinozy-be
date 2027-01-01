@@ -577,7 +577,11 @@ export async function hiddenReasonLinks(
   return hidden;
 }
 
-/** Takes a rule's clinical reason out of a task the caller may read but its record's words not. */
+/**
+ * Takes a rule's clinical reason — its `why` and the note a person closed it with (iteration 16
+ * TR18) — out of a task the caller may read but its record's words not. The note goes even when
+ * the `why` is already empty: what was typed after an aftercare call is as clinical as the reason.
+ */
 function hideClinicalReason({
   output,
   hiddenLinks,
@@ -585,9 +589,11 @@ function hideClinicalReason({
   output: Record<string, unknown>;
   hiddenLinks: readonly TaskClinicalLink[];
 }): void {
-  if (output.kind !== TASK_KIND.RULE || output.why === null) return;
+  if (output.kind !== TASK_KIND.RULE) return;
+  if (output.why === null && (output.note ?? null) === null) return;
   if (hiddenLinks.every((link) => output[link] === null)) return;
   output.why = null;
+  output.note = null;
   output.is_why_hidden = true;
 }
 

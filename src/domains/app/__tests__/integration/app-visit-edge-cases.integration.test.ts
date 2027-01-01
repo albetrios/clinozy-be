@@ -270,6 +270,63 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     flow.expectValue('by hand: shown', '.data.why', 'She asked for it');
   });
 
+  it('A-1b (iteration 16 TR18, bug 138): the note a session task was closed with stays with those who may read the session', async () => {
+    const NOTE = 'Redness on the left cheek, no blisters';
+    // A clinic may let its Accountant see tasks — they still may not read a session
+    await operatorQuery`
+      INSERT INTO tenancy.role_permissions (role_id, permission_code)
+      SELECT id, 'task:read' FROM tenancy.roles WHERE public_id = ${fixture.roles.accountant}
+      ON CONFLICT DO NOTHING`;
+    flow.as('owner');
+    const meera = await patient('Meera');
+    await flow.expect(200, 'a session', 'POST', `/app/patients/${meera.file}/treatments`, {
+      name: TREATMENT,
+      aftercare_call: 'next_day',
+    });
+    await runTaskRules();
+    await openTasks('aftercare', `contact_id=${meera.contact}`);
+    flow.expectValue('one aftercare call', COUNT, 1);
+    const aftercare = flow.last('.data[0].id');
+    await flow.expect(200, 'closed with a note', 'POST', `/app/tasks/${aftercare}/resolve`, {
+      outcome: 'doing_well',
+      note: NOTE,
+    });
+    // A task with no clinical record: what was written on it is for everyone who sees tasks
+    await flow.expect(200, 'a task by hand', 'POST', '/app/tasks', {
+      title: 'Post the leaflet',
+      owner_membership_id: fixture.members.owner.membershipPublicId,
+      due_at: `${day}T05:00:00Z`,
+      contact_id: meera.contact,
+    });
+    const plain = flow.last('.data.id');
+    await flow.expect(200, 'closed with a note', 'POST', `/app/tasks/${plain}/resolve`, {
+      outcome: 'done',
+      note: 'Posted on Monday',
+    });
+    const done = `/app/tasks?scope=everyone&tab=done&contact_id=${meera.contact}&rule_key=aftercare`;
+
+    for (const role of ['owner', 'doctor'] as const) {
+      flow.as(role);
+      await flow.expect(200, `${role} opens it`, 'GET', `/app/tasks/${aftercare}`);
+      flow.expectValue(`${role} reads the note`, '.data.note', NOTE);
+      await flow.expect(200, `${role} lists it`, 'GET', done);
+      flow.expectValue(`${role}: the note in the list`, '.data[0].note', NOTE);
+    }
+    for (const role of ['accountant', 'marketing'] as const) {
+      flow.as(role);
+      await flow.expect(200, `${role} opens it`, 'GET', `/app/tasks/${aftercare}`);
+      flow.expectValue(`${role}: no note`, '.data.note', 'null');
+      flow.expectValue(`${role}: hidden, and said so`, '.data.is_why_hidden', true);
+      expect.soft(JSON.stringify(flow.lastBody())).not.toContain('cheek');
+      await flow.expect(200, `${role} lists it`, 'GET', done);
+      flow.expectValue(`${role} still sees the task`, COUNT, 1);
+      flow.expectValue(`${role}: no note in the list`, '.data[0].note', 'null');
+      expect.soft(JSON.stringify(flow.lastBody())).not.toContain('cheek');
+      await flow.expect(200, `${role} opens the plain task`, 'GET', `/app/tasks/${plain}`);
+      flow.expectValue(`${role}: its note shows`, '.data.note', 'Posted on Monday');
+    }
+  });
+
   it('A-2 (bug 28): a call-back closes with the review or check-in it is about', async () => {
     flow.as('owner');
     const kavya = await patient('Kavya');

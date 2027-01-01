@@ -112,7 +112,8 @@ while it runs, so a write committed during a run is picked up by the next.
   waits for a person.
 - **A clinical reason stays private (B1-1):** a rule's `why` taken from a check-in or a session
   (`TASK_CLINICAL_REASON_READERS`) is null, with `is_why_hidden`, in every read and the CSV for a caller
-  who may not read it on the record, and `q` does not search it for them.
+  who may not read it on the record, and `q` does not search it for them. The note a person closed such
+  a task with is null for them too, even when the `why` is empty (iteration 16 TR18).
 - **An owner or a role queue (TK6):** one of the two; an owner is an active member who can see tasks,
   and a queue's role must hold `task:read` here — a queue nobody can see is a 400 `owner_role` (launch
   D83 (5); the rules' own queues are chosen by the rule).
