@@ -17,6 +17,11 @@ import {
 } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import { weekdayOfCalendarDate } from '@/shared/utils/validation/record-fields.util.js';
 import { WEEKDAY_VALUES } from '@/shared/constants/record-fields.constants.js';
+import { randomUUID } from 'node:crypto';
+import { createMembership } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
+import { grantTestBranchMember } from '@/tests/factories/branches.factory.js';
+import { createTestUser } from '@/tests/factories/user.factory.js';
+import { generateTestToken } from '@/tests/helpers/test-auth.js';
 
 /**
  * Where a booking may be made (iteration 13 — bugs 198, 202, 118, 156): an offering is booked only
@@ -444,6 +449,96 @@ describe('Appointments — branch rules and plain refusals', () => {
             booking({ branch_id: adajan, appointment_date: day, start_time: '17:30' }),
           );
       }
+    });
+
+    it('every booked doctor sees the visit: an Adajan-only doctor finds it in their day list, a Vesu-only doctor does not', async () => {
+      const [day = ''] = days;
+      const [doctorRole] = await operatorQuery<{ id: number }[]>`
+        SELECT id FROM tenancy.roles WHERE public_id = ${fixture.roles.doctor}`;
+      /** A doctor of this test alone, working only at `branchId`, with a token. */
+      const doctorOnlyAt = async (options: { name: string; branchId: number }) => {
+        const user = await createTestUser({
+          email: `${options.name}.${randomUUID().slice(0, 8)}@fixture.example`,
+          firstName: options.name,
+          lastName: T,
+          isEmailVerified: true,
+        });
+        const membership = await createMembership({
+          userId: user.id,
+          organizationId: fixture.organization.id,
+          roleId: Number(doctorRole?.id),
+        });
+        await operatorQuery`
+          UPDATE tenancy.memberships
+          SET working_days = ${WEEKDAY_VALUES}::text[], work_starts_at = '10:00', work_ends_at = '19:00'
+          WHERE id = ${membership.id}`;
+        await grantTestBranchMember({
+          branchId: options.branchId,
+          membershipId: membership.id,
+          organizationId: fixture.organization.id,
+        });
+        return {
+          membershipPublicId: membership.public_id,
+          token: await generateTestToken({
+            userId: user.public_id,
+            organizationPublicId: fixture.organization.publicId,
+          }),
+        };
+      };
+      const adajanDoctor = await doctorOnlyAt({
+        name: 'adajan-doctor',
+        branchId: fixture.branchIds.adajan,
+      });
+      const vesuDoctor = await doctorOnlyAt({
+        name: 'vesu-doctor',
+        branchId: fixture.branchIds.vesu,
+      });
+      await flow.as('owner').expect(200, 'a contact of its own', 'POST', '/app/contacts', {
+        first_name: 'Meera',
+        last_name: T,
+        phones: [{ phone: `+91${digits}02`, is_primary: true }],
+      });
+      await flow.expect(
+        200,
+        'the owner books the Adajan-only doctor at Adajan',
+        'POST',
+        '/app/appointments',
+        booking({
+          contact_id: flow.last('.data.id'),
+          branch_id: adajan,
+          doctor_membership_id: adajanDoctor.membershipPublicId,
+          appointment_date: day,
+          start_time: '16:00',
+        }),
+      );
+      const visit = flow.last('.data.id');
+      const dayList = (branch?: string) =>
+        `/app/appointments?${branch ? `branch_id=${branch}&` : ''}appointment_date_from=${day}&appointment_date_to=${day}&limit=100`;
+      const seen = `[.data[] | select(.id == "${visit}")] | length`;
+
+      const booked = new AppFlow(app, fixture).withToken(adajanDoctor.token);
+      await booked.expect(200, 'the booked doctor: the Adajan day list', 'GET', dayList(adajan));
+      booked.expectValue('the booked doctor sees the visit', seen, 1);
+      booked.expectValue(
+        'it names them as its doctor',
+        `.data[] | select(.id == "${visit}") | .doctor_membership_id`,
+        adajanDoctor.membershipPublicId,
+      );
+
+      // D9: without `branch:read` a member sees only their own branches' visits.
+      const other = new AppFlow(app, fixture).withToken(vesuDoctor.token);
+      await other.expect(200, 'the Vesu-only doctor: the Vesu day list', 'GET', dayList(vesu));
+      other.expectValue('not in their Vesu list', seen, 0);
+      await other.expect(200, 'the Vesu-only doctor: every day list', 'GET', dayList());
+      other.expectValue('not in their whole list either', seen, 0);
+      await other.expect(200, 'the Vesu-only doctor asks for Adajan', 'GET', dayList(adajan));
+      other.expectValue('Adajan names no branch of theirs: nothing', seen, 0);
+      await other.expect(
+        404,
+        'the Vesu-only doctor: the visit',
+        'GET',
+        `/app/appointments/${visit}`,
+      );
     });
   });
 
