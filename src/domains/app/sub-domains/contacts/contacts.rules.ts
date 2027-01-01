@@ -157,8 +157,8 @@ async function isInUse({
   );
 }
 
-/** What a caller may read of the records about a contact (B1-5). */
-interface ContactRecordAccess {
+/** What a caller may read of the records about a contact (B1-5) — also what they can open (#170). */
+export interface ContactRecordAccess {
   /** `lead:read` — the open lead. */
   leads: boolean;
   /** `patient:read` — the patient file. */
@@ -173,8 +173,16 @@ interface ContactRecordAccess {
  * B1-5: a contact is every member's (CT5), the records about it are not — its open lead needs
  * `lead:read`, its patient file `patient:read`, its visits `appointment:read`, and the lead and the
  * visits must be in one of the caller's branches unless they hold `branch:read` (D9).
+ *
+ * @remarks
+ * - **Algorithm:** asks the caller's four permissions at once; without `branch:read` reads the
+ *   branches the caller's membership holds (none for an API key).
+ * - **Notes:** the decoration of a page and the `is_openable` list filter (#170) both read it, so
+ *   what a row shows and what the search lists follow one rule.
  */
-async function contactRecordAccess(context: BaseRecordWriteContext): Promise<ContactRecordAccess> {
+export async function contactRecordAccess(
+  context: Pick<BaseRecordWriteContext, 'can' | 'organizationId' | 'userId'>,
+): Promise<ContactRecordAccess> {
   const [leads, patients, visits, everyBranch] = await Promise.all([
     context.can(APP_PERMISSIONS.LEAD_READ),
     context.can(APP_PERMISSIONS.PATIENT_READ),
