@@ -181,7 +181,10 @@ export function createPatientOfferingSuggestionsRules(
         organizationId: context.organizationId,
         publicIds: outputs.map((output) => String(output.id)),
       });
-      const invoiced = await invoicesRepository.findInvoicedQuantities([...idsByPublicId.values()]);
+      const rowIds = [...idsByPublicId.values()];
+      const invoiced = await invoicesRepository.findInvoicedQuantities(rowIds);
+      // Bug 130: an invoiced row reads as its bill sold it; an open one offers today's price list
+      const invoicedNames = await invoicesRepository.findInvoicedNames(rowIds);
       const summaries = await offeringsRepository.findSummaries(
         outputs.map((output) => String(output.offering_id)),
         context.organizationId,
@@ -197,7 +200,6 @@ export function createPatientOfferingSuggestionsRules(
       });
       for (const output of outputs) {
         const offering = summaries.get(String(output.offering_id));
-        output.offering_name = offering?.name ?? '';
         output.source_label = sourceLabel({ output, sources });
         output.is_below_lowest_price =
           typeof output.price === 'number' &&
@@ -205,6 +207,11 @@ export function createPatientOfferingSuggestionsRules(
           output.price < offering.min_price * Number(output.quantity);
         const id = idsByPublicId.get(String(output.id));
         output.invoiced_quantity = id === undefined ? 0 : (invoiced.get(id) ?? 0);
+        const soldName = id === undefined ? undefined : invoicedNames.get(id);
+        output.offering_name =
+          Number(output.invoiced_quantity) > 0 && soldName !== undefined
+            ? soldName
+            : (offering?.name ?? '');
         output.is_fully_invoiced = Number(output.invoiced_quantity) >= Number(output.quantity);
       }
     },
