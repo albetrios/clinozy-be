@@ -164,9 +164,10 @@ export const TASK_HAND_OUTCOME_VALUES: readonly TaskOutcome[] = [
 ];
 
 /**
- * The clinical records whose own words a rule copies into its task's `why` — a check-in's context
- * (`call_back`), a session's treatment (`aftercare`) — and who may read them there: whoever reads
- * them on the record (B1-1). A reason a person typed is not theirs to hide.
+ * The clinical records a task can be linked to — a check-in, a session — and who may read that
+ * task's words: whoever reads the record itself (B1-1). Any task linked to one (a rule's, a
+ * follow-up, one added by hand) hides its `why`, note, outcome and outcome words from everyone else,
+ * whoever typed them (iteration 16 TR21), and refuses their change to a `why` they cannot read (TR23).
  */
 export const TASK_CLINICAL_REASON_READERS = {
   patient_check_in_id: PATIENT_MEDICAL_DETAIL_READERS,

@@ -14,7 +14,7 @@ import {
 import {
   AppFlow,
   calendarDay,
-  workingCalendarDay,
+  workingCalendarDays,
 } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 const REPAIR = '20261229102220_repair_moved_walk_ins.sql';
@@ -187,9 +187,8 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     flow = new AppFlow(app, fixture).as('owner');
     branch = fixture.branches.vesu;
     doctor = fixture.members.doctor.membershipPublicId;
-    // Two working days in a row: the one after `day` skips a closed day if `day` was moved past one
-    day = workingCalendarDay(fixture, 3);
-    laterDay = workingCalendarDay(fixture, day === calendarDay(fixture, 3) ? 4 : 5);
+    // Two working days in a row: the second skips a closed day between them
+    [day, laterDay] = workingCalendarDays(fixture, { from: 3, count: 2 }) as [string, string];
     // A clinic may give Marketing the CSV — before anyone reads the role's permissions
     await operatorQuery`
       INSERT INTO tenancy.role_permissions (role_id, permission_code)
@@ -252,7 +251,7 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     flow.expectValue('with both tasks', '.data.row_count >= 2', true);
     expect.soft(flow.last('.data.content')).not.toContain('peel');
     flow.as('owner');
-    // A task by hand on the session: what a person typed next to it is as clinical (TR21, was LS4)
+    // A task by hand on the session: what a person typed next to it is as clinical (iteration 16 TR21, supersedes lane-six LS5)
     await flow.expect(200, 'a task by hand', 'POST', '/app/tasks', {
       title: 'Send the leaflet',
       why: 'She asked for it',
@@ -391,6 +390,13 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
         'Skin settling after the chin peel',
       );
       flow.expectValue(`${role}: nothing hidden`, '.data.is_why_hidden', false);
+      await flow.expect(
+        200,
+        `${role} searches the reason`,
+        'GET',
+        `/app/tasks?scope=everyone&tab=done&q=Friday&contact_id=${tara.contact}`,
+      );
+      flow.expectValue(`${role}: the search finds the follow-up`, COUNT, 1);
     }
     for (const role of ['accountant', 'marketing'] as const) {
       flow.as(role);
@@ -417,6 +423,84 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
       flow.expectValue(`${role}: its outcome shows`, '.data.outcome', 'done');
       flow.expectValue(`${role}: nothing hidden`, '.data.is_why_hidden', false);
     }
+    // The CSV: Marketing's copy of the done list carries none of the follow-up's words
+    flow.as('marketing');
+    await flow.expect(
+      200,
+      'the CSV',
+      'GET',
+      `/app/tasks/exports?scope=everyone&tab=done&contact_id=${tara.contact}`,
+    );
+    flow.expectValue('with the follow-up', '.data.row_count >= 1', true);
+    expect.soft(flow.last('.data.content')).not.toContain('chin');
+    expect.soft(flow.last('.data.content')).not.toContain('Friday');
+  });
+
+  it("A-1d (iteration 16 TR23, bug 138): those who may not read a task's words may not change them, and nothing is said hidden when nothing was", async () => {
+    const WHY = 'She reacted to the glycolic peel';
+    const ATTEMPT = 'Left a voicemail about the peel';
+    flow.as('owner');
+    const neha = await patient('Neha');
+    await flow.expect(200, 'a session', 'POST', `/app/patients/${neha.file}/treatments`, {
+      name: TREATMENT,
+    });
+    const session = flow.last('.data.id');
+    const handTask = async (title: string, why?: string) => {
+      flow.as('owner');
+      await flow.expect(200, title, 'POST', '/app/tasks', {
+        title,
+        ...(why ? { why } : {}),
+        owner_membership_id: fixture.members.marketing.membershipPublicId,
+        due_at: `${day}T05:00:00Z`,
+        patient_treatment_id: session,
+      });
+      return flow.last('.data.id');
+    };
+    // A `why` they cannot read: refused, whether overwritten or cleared; the title stays theirs
+    const worded = await handTask('Call Neha', WHY);
+    flow.as('marketing');
+    for (const why of ['Called her', null]) {
+      await flow.expect(403, `marketing sends why ${why}`, 'PATCH', `/app/tasks/${worded}`, {
+        why,
+      });
+      flow.expectValue(
+        'refused: the field needs a permission',
+        '.error.reason',
+        'field_permission_required',
+      );
+    }
+    await flow.expect(200, 'marketing renames it', 'PATCH', `/app/tasks/${worded}`, {
+      title: 'Call Neha back',
+    });
+    flow.as('owner');
+    await flow.expect(200, 'the owner opens it', 'GET', `/app/tasks/${worded}`);
+    flow.expectValue('the reason is untouched', '.data.why', WHY);
+    flow.expectValue('the new title', '.data.title', 'Call Neha back');
+    // An earlier attempt's words stay when Marketing closes it without words of its own
+    await flow.expect(200, 'no answer, with a note', 'POST', `/app/tasks/${worded}/resolve`, {
+      outcome: 'no_answer',
+      note: ATTEMPT,
+    });
+    flow.as('marketing');
+    await flow.expect(200, 'marketing closes it', 'POST', `/app/tasks/${worded}/resolve`, {
+      outcome: 'done',
+    });
+    flow.as('owner');
+    await flow.expect(200, 'the owner opens it', 'GET', `/app/tasks/${worded}`);
+    flow.expectValue('the attempt note kept', '.data.note', ATTEMPT);
+    flow.expectValue('closed', '.data.status', 'done');
+    // No words at all: the outcome is kept from Marketing, but nothing was withheld
+    const bare = await handTask('Send Neha the map');
+    flow.as('marketing');
+    await flow.expect(200, 'marketing closes it', 'POST', `/app/tasks/${bare}/resolve`, {
+      outcome: 'done',
+    });
+    await flow.expect(200, 'marketing opens it', 'GET', `/app/tasks/${bare}`);
+    flow.expectValue('no outcome shown', '.data.outcome', 'null');
+    flow.expectValue('nothing said hidden', '.data.is_why_hidden', false);
+    flow.as('owner');
+    await flow.expect(200, 'the owner opens it', 'GET', `/app/tasks/${bare}`);
+    flow.expectValue('the owner reads the outcome', '.data.outcome', 'done');
   });
 
   it('A-2 (bug 28): a call-back closes with the review or check-in it is about', async () => {

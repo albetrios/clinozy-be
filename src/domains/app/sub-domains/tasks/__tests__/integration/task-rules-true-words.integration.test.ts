@@ -505,7 +505,7 @@ describe('Task rules — true words, one reminder per bill, the right patients (
       expect(await paidInFullAt(flow.last('.data.id')), 'nothing to pay').not.toBeNull();
     });
 
-    it('the moment is when the payment is written, not when its transaction began (a run in between still counts as before)', async () => {
+    it('the moment is when the payment is written, not when its transaction began', async () => {
       const yara = await patient('Yara');
       const bill = await unpaidBill(yara);
       const client = await getOperatorPool().connect();
