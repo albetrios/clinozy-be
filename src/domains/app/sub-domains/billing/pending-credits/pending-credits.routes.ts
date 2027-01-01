@@ -50,7 +50,7 @@ export function pendingCreditsRoutes(service: PendingCreditsService): FastifyPlu
         schema: {
           summary: 'Add a pending credit',
           description:
-            'Records money owed: `direction*` (`give` — the clinic owes it · `take` — it is owed to the clinic), `amount*` (more than 0), `reason*` (1–280), and a `contact_id` or a `party_name` (≤ 120 — a 400 `party_name` with neither); optional `invoice_id` ("For invoice" — the contact\'s, a 400 otherwise), `source_payment_id`, `settle_by` (a date — sub-domain 10\'s reminder), `note` (≤ 300). It starts `open`. Requires payment:create.',
+            "Records money owed: `direction*` (`give` — the clinic owes it · `take` — it is owed to the clinic), `amount*` (more than 0), `reason*` (1–280), and a `contact_id` or a `party_name` (≤ 120 — a 400 `party_name` with neither); optional `invoice_id` (\"For invoice\" — the contact's, a 400 otherwise), `source_payment_id` (an advance — a receipt with no bill — the credit gives back: a `give` credit only, a 400 `source_payment_id` on a `take`; not a live advance, a 409 `not_advance`; another contact's, a 409 `other_contact`; more than is left of it, a 409 `more_than_left` — bug 151), `settle_by` (a date — sub-domain 10's reminder), `note` (≤ 300). It starts `open`. Requires payment:create.",
           tags: ['Payment'],
           body: CreatePendingCreditDto,
         },
@@ -82,7 +82,7 @@ export function pendingCreditsRoutes(service: PendingCreditsService): FastifyPlu
         schema: {
           summary: 'Change a pending credit',
           description:
-            'Changes a pending credit while nothing of it is settled (a 409 `credit_settled`) — on the store credit a medical return left, only `note` and `settle_by` (a 409 `credit_of_return`): any field of the create, checked the same way (null clears an optional one). Send `expected_updated_at` and a save over a newer change is a 409 `record_changed`. Requires payment:update.',
+            'Changes a pending credit while nothing of it is settled (a 409 `credit_settled`) — on the store credit a medical return left, only `note` and `settle_by` (a 409 `credit_of_return`): any field of the create, checked the same way (null clears an optional one) — a credit from an advance again: a 400 `source_payment_id` on a `take`, a 409 `not_advance`, `other_contact` or `more_than_left` (its own hold counted back, bug 151). Send `expected_updated_at` and a save over a newer change is a 409 `record_changed`. Requires payment:update.',
           tags: ['Payment'],
           params: pendingCreditsIdParamsDto,
           body: UpdatePendingCreditDto,
@@ -116,7 +116,7 @@ export function pendingCreditsRoutes(service: PendingCreditsService): FastifyPlu
         schema: {
           summary: 'Restore a pending credit',
           description:
-            "Undoes a pending credit's delete. A live one is a 409 `record_not_deleted`. Requires payment:delete.",
+            "Undoes a pending credit's delete. A live one is a 409 `record_not_deleted`. One from an advance takes from it again — a 409 `not_advance`, `other_contact` or `more_than_left` when it no longer fits; the credit an advance's use on a bill wrote comes back only with that use — a 409 `advance_use_credit` (restore the use, bug 151). Requires payment:delete.",
           tags: ['Payment'],
           params: pendingCreditsIdParamsDto,
         },

@@ -506,7 +506,8 @@ async function assertLineChangeAllowed(options: {
  * Bug 145 follow-up (B5b): a package a refund cancelled sessions of keeps its item and its line — a
  * changed item would size it from the new offering and revive what was given back, and a removed
  * line would take the package (and the credit note's record of it) away. A 409
- * `package_sessions_cancelled`: undo the refund first, then change the bill.
+ * `package_sessions_cancelled`: undo the refund first, then change the bill — or sell the right
+ * offering as a new line.
  *
  * @remarks
  * - **Algorithm:** one read of the package; the caller holds the bill's lock, which every refund
@@ -518,7 +519,7 @@ async function assertNoCancelledSessions(patientOfferingId: number | null): Prom
   const held = await patientOfferingsRepository.findById(patientOfferingId);
   if (Number(held?.sessions_cancelled ?? 0) === 0) return;
   throw new ConflictError('errors:invoicePackageSessionsCancelled', {
-    cancelled: Number(held?.sessions_cancelled),
+    count: Number(held?.sessions_cancelled),
   }).withReason('package_sessions_cancelled');
 }
 
@@ -627,6 +628,13 @@ async function planLine(options: {
     extraSessions: billed?.extraSessions ?? 0,
   });
   assertSessionsLeft({ sessionsTotal, index: options.index, name: snapshot.name });
+  await assertRoomForCancelled({
+    kept,
+    sessionsTotal,
+    patientId: header.patientId,
+    index: options.index,
+    name: snapshot.name,
+  });
   return {
     index: options.index,
     existing: kept,
@@ -758,7 +766,8 @@ function withAmounts({
  * - **Failure modes:** `ValidationError` on `items` (a line of another invoice, the wrong kind for
  *   the type, an inactive offering or one not offered here, another patient's plan row),
  *   `patient_treatment_ids`, `overall_discount` (more than the lines come to), and
- *   `below_lowest_price` (B10) and `sessions_already_taken_off` (BF21), both on `items/<n>` — the line; `ConflictError` `offering_in_use` (a
+ *   `below_lowest_price` (B10), `sessions_already_taken_off` (BF21) and a kept package line past 999
+ *   with what refunds cancelled (B5b), all on `items/<n>` — the line; `ConflictError` `offering_in_use` (a
  *   line whose patient offering has a spent session removed, or its offering or quantity changed).
  */
 export async function planInvoiceLines(options: {
@@ -951,23 +960,31 @@ export async function writeInvoiceLines(options: {
 }
 
 /**
- * B5b (bug 145): a line's new session count leaves room for what refunds cancelled of its package
- * (`sessions_total + sessions_cancelled` within 999), so those refunds can always be undone — a 400
- * on `items/<n>` naming the most. The bill is locked, and every refund of it takes that lock too.
+ * B5b (bug 145): a kept package line's new session count leaves room for what refunds cancelled of
+ * its package (`sessions_total + sessions_cancelled` within 999), so those refunds can always be
+ * undone — a 400 on `items/<n>` naming the most. Planned for a save and a change preview alike
+ * (B5c), so the preview refuses what the save would; a save holds the bill's lock, which every
+ * refund of it takes too.
  */
 async function assertRoomForCancelled(options: {
-  id: number;
-  sessionsTotal: number;
-  line: PlannedInvoiceLine;
+  kept: InvoiceItemWriteRow | undefined;
+  sessionsTotal: number | null;
+  patientId: number | null;
+  index: number;
+  name: unknown;
 }): Promise<void> {
-  const held = await patientOfferingsRepository.findById(options.id);
+  const { kept, sessionsTotal } = options;
+  const id = kept?.patient_offering_id ?? null;
+  if (id === null || sessionsTotal === null || options.patientId === null) return;
+  if (sessionsTotal === kept?.sessions_total) return;
+  const held = await patientOfferingsRepository.findById(id);
   const cancelled = Number(held?.sessions_cancelled ?? 0);
-  if (options.sessionsTotal + cancelled <= PATIENT_OFFERING_SESSIONS_MAX) return;
+  if (sessionsTotal + cancelled <= PATIENT_OFFERING_SESSIONS_MAX) return;
   throw fieldValidationError({
-    field: `items/${options.line.index}`,
+    field: `items/${options.index}`,
     messageKey: 'errors:validation.invoiceSessionsOverCancelled',
     messageParams: {
-      name: String(options.line.values.name),
+      name: String(options.name),
       count: cancelled,
       most: PATIENT_OFFERING_SESSIONS_MAX - cancelled,
     },
@@ -993,9 +1010,6 @@ async function syncPatientOffering(options: {
     return null;
   }
   if (current !== null) {
-    if (line.sessionsTotal !== line.existing?.sessions_total) {
-      await assertRoomForCancelled({ id: current, sessionsTotal: line.sessionsTotal, line });
-    }
     await patientOfferingsRepository.update(
       current,
       {

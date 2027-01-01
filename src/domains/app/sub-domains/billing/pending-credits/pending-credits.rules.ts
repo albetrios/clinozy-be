@@ -11,7 +11,6 @@ import { invoices } from '@/domains/app/sub-domains/billing/invoices/invoices.sc
 import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.repository.js';
 import { assertCreditNoteRefundable } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.rules.js';
 import {
-  ADVANCE_USE_CREDIT_REASON,
   PAYMENT_DIRECTION,
   PAYMENT_KIND,
 } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
@@ -95,12 +94,37 @@ const ADVANCE_SOURCE_FIELDS = ['source_payment_id', 'amount', 'contact_id', 'dir
 
 /**
  * Bug 151: whether a credit is the one an advance's use on a bill wrote (use-on-bill) — its use
- * payment owns it: the credit comes back only with that payment.
+ * payment owns it: the credit comes back only with that payment. Known by its link (B5c), never by
+ * its reason text: a receipt, live or deleted, that settles this credit and draws from the advance
+ * the credit names (`payments.advance_payment_id`) — only the use writes both, so a credit made by
+ * hand with the same words is still a hand-made one.
  */
-function isAdvanceUseCredit(credit: Readonly<Record<string, unknown>>): boolean {
-  return (
-    typeof credit.source_payment_id === 'number' && credit.reason === ADVANCE_USE_CREDIT_REASON
-  );
+async function isAdvanceUseCredit(credit: BaseRecordRow): Promise<boolean> {
+  if (typeof credit.source_payment_id !== 'number') return false;
+  // The use pays its bill in a `credit` split — more than 0 on every row of it
+  const drawn = await paymentsRepository.sumOver({
+    organizationId: credit.organization_id as number,
+    query: {
+      limit: 0,
+      equals: { pending_credit_id: credit.id, advance_payment_id: credit.source_payment_id },
+      deletedRows: 'include',
+    },
+    column: 'credit_amount',
+  });
+  return drawn > 0;
+}
+
+/**
+ * B5c (bug 151): money owed to the clinic (`take`) holds nothing of an advance — what is left of
+ * one counts `give` credits only — so a `take` credit names none: a 400 on `source_payment_id`.
+ */
+function assertTakeNamesNoAdvance(credit: Readonly<Record<string, unknown>>): void {
+  if (credit.direction !== PENDING_CREDIT_DIRECTION.TAKE) return;
+  if (credit.source_payment_id === null || credit.source_payment_id === undefined) return;
+  throw fieldValidationError({
+    field: 'source_payment_id',
+    messageKey: 'errors:validation.pendingCreditTakeNoAdvance',
+  });
 }
 
 /**
@@ -118,7 +142,8 @@ function isAdvanceUseCredit(credit: Readonly<Record<string, unknown>>): boolean 
  *   write holds an advance and then waits for a credit drawn from it, so the two never wait in a
  *   circle.
  * - **Notes:** a `take` credit holds nothing of the advance (`advance_left` counts `give` credits
- *   only), so it is checked for the advance and the contact, not the amount.
+ *   only) and may not name one ({@link assertTakeNamesNoAdvance}); one written before that rule
+ *   and brought back is checked for the advance and the contact, not the amount.
  */
 async function assertAdvanceSource(options: {
   credit: Readonly<Record<string, unknown>>;
@@ -514,7 +539,7 @@ export async function recordStoreCredit(options: {
  *   ({@link recordPayment}, B24). A page reads the contact's summary, the settlements and who
  *   recorded each credit (D81).
  * - **Failure modes:** `ValidationError` on `party_name`, `invoice_id`, `amount`, `method`,
- *   `branch_id`; `ForbiddenError` `missing_permission` (settling a `give` credit without
+ *   `branch_id`, `source_payment_id` (a `take` credit naming an advance, B5c); `ForbiddenError` `missing_permission` (settling a `give` credit without
  *   `payment:delete`, D83 (1)); `ConflictError` `credit_settled`, `credit_of_return`, `credit_closed`, `nothing_due`,
  *   `credit_own_invoice`, `invoice_paid`, `more_than_paid`, `more_than_due`, `day_closed`,
  *   `sessions_in_use`, `not_advance`, `other_contact`, `more_than_left` (a credit from an advance —
@@ -527,6 +552,7 @@ export function createPendingCreditsRules(): BaseRecordRules {
     prepareCreate: async (values) => {
       values.status = PENDING_CREDIT_STATUS.OPEN;
       await assertParty(values);
+      assertTakeNamesNoAdvance(values);
       await assertAdvanceSource({ credit: values });
     },
     prepareUpdate: async (values, existing) => {
@@ -534,6 +560,7 @@ export function createPendingCreditsRules(): BaseRecordRules {
       await assertNotReturnCredit({ existing, changed: Object.keys(values) });
       await assertParty({ ...existing, ...values });
       if (ADVANCE_SOURCE_FIELDS.some((field) => field in values)) {
+        assertTakeNamesNoAdvance({ ...existing, ...values });
         await assertAdvanceSource({ credit: { ...existing, ...values }, existing });
       }
     },
@@ -544,7 +571,7 @@ export function createPendingCreditsRules(): BaseRecordRules {
     // Bug 151: an advance's use credit comes back only with its use; one from an advance by hand
     // takes from the advance again — never more than is left of it
     prepareRestore: async (deleted) => {
-      if (isAdvanceUseCredit(deleted)) {
+      if (await isAdvanceUseCredit(deleted)) {
         throw new ConflictError('errors:pendingCreditAdvanceUse').withReason('advance_use_credit');
       }
       await assertAdvanceSource({ credit: deleted });

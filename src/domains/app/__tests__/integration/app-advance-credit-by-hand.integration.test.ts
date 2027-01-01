@@ -237,6 +237,53 @@ describe('App — a credit from an advance takes only what is left of it (bug 15
     expect(await leftOf(paid)).toBe('0');
   });
 
+  it('B5c: a take credit names no advance — source_payment_id is a 400 on create and change', async () => {
+    const hari = await person('Hari');
+    const paid = await advance(hari, 2000);
+    const take = { ...(creditBody({ contact: hari, amount: 500, source: paid }) as object) };
+    await flow.expect(400, 'a take from an advance', 'POST', '/app/pending-credits', {
+      ...take,
+      direction: 'take',
+    });
+    flow.expectValue('on the field', '.error.errors[0].field', 'source_payment_id');
+    await flow.expect(200, 'a plain take', 'POST', '/app/pending-credits', {
+      direction: 'take',
+      amount: 500,
+      reason: 'Owed for a visit',
+      contact_id: hari,
+    });
+    const credit = `/app/pending-credits/${flow.last('.data.id')}`;
+    await flow.expect(400, 'name an advance on it', 'PATCH', credit, { source_payment_id: paid });
+    flow.expectValue('on the field', '.error.errors[0].field', 'source_payment_id');
+    await flow.expect(200, 'a give from the advance', 'POST', '/app/pending-credits', take);
+    const give = `/app/pending-credits/${flow.last('.data.id')}`;
+    await flow.expect(400, 'turn it into a take', 'PATCH', give, { direction: 'take' });
+    flow.expectValue('on the field', '.error.errors[0].field', 'source_payment_id');
+    await flow.expect(200, 'a take once the advance is cleared', 'PATCH', give, {
+      direction: 'take',
+      source_payment_id: null,
+    });
+    expect(await leftOf(paid), 'a take holds nothing').toBe('2000');
+  });
+
+  it("B5c: a hand-made credit with the use credit's reason text is still a hand-made one — it comes back", async () => {
+    const isha = await person('Isha');
+    const paid = await advance(isha, 3000);
+    await flow.expect(200, 'a credit that reads like a use', 'POST', '/app/pending-credits', {
+      direction: 'give',
+      amount: 1000,
+      reason: 'Advance used on a bill',
+      contact_id: isha,
+      source_payment_id: paid,
+    });
+    const credit = `/app/pending-credits/${flow.last('.data.id')}`;
+    expect(await leftOf(paid)).toBe('2000');
+    await flow.expect(204, 'delete it', 'DELETE', `${credit}?reason=mistake`);
+    expect(await leftOf(paid)).toBe('3000');
+    await flow.expect(200, 'restore it — it fits', 'POST', `${credit}/restore`);
+    expect(await leftOf(paid), 'it holds again').toBe('2000');
+  });
+
   it('two people at once: a hand-made credit and a use on a bill of one advance — never more than it holds', async () => {
     const gita = await person('Gita');
     const paid = await advance(gita, 5000);

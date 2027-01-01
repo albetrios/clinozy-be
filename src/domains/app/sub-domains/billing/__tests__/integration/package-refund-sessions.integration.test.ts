@@ -496,6 +496,11 @@ describe('Billing — a refunded package loses the sessions it gave back (bug 14
       items: [{ id: line, offering_id: six, quantity: 1 }],
     });
     flow.expectValue('the reason', REASON, 'package_sessions_cancelled');
+    flow.expectValue(
+      'names the honest way out',
+      '.error.detail',
+      'A refund cancelled 2 sessions of this package — undo that refund before changing or removing its line, or add the right offering as a new line',
+    );
     expect(await packageOf(nina.file, nina.bought), 'nothing revived').toBe('2/0/2/2/active');
     await flow.expect(204, 'undo the refund', 'DELETE', `/app/payments/${refund}?reason=mistake`);
     expect(await packageOf(nina.file, nina.bought), 'sessions back').toBe('4/0/4/0/active');
@@ -521,6 +526,11 @@ describe('Billing — a refunded package loses the sessions it gave back (bug 14
       items: [{ offering_id: six, quantity: 1 }],
     });
     flow.expectValue('the reason', REASON, 'package_sessions_cancelled');
+    flow.expectValue(
+      'one session, said once',
+      '.error.detail',
+      'A refund cancelled 1 session of this package — undo that refund before changing or removing its line, or add the right offering as a new line',
+    );
     expect(await packageOf(opal.file, opal.bought), 'the package stays').toBe('3/0/3/1/active');
     await flow.expect(200, 'the notes', 'GET', `/app/invoices/${opal.invoice}/credit-notes`);
     flow.expectValue(
@@ -590,6 +600,34 @@ describe('Billing — a refunded package loses the sessions it gave back (bug 14
     });
     flow.expectValue('on the line', '.error.errors[0].field', 'items/0');
     expect(await packageOf(sara.file, sara.bought), 'unchanged').toBe('2/0/2/2/active');
+  });
+
+  it('B5c: the change preview refuses the same quantity as the save — a 400 on the line, not a 200', async () => {
+    const usha = await soldPack('Usha');
+    await flow.expect(
+      200,
+      'give 2 back',
+      'POST',
+      `/app/invoices/${usha.invoice}/credit-notes`,
+      creditNote(2000, { bought: usha.bought, sessions: 2 }),
+    );
+    await flow.expect(200, 'the bill', 'GET', `/app/invoices/${usha.invoice}`);
+    const line = flow.last('.data.items[0].id');
+    const change = { items: [{ id: line, quantity: 250 }] };
+    await flow.expect(
+      400,
+      'preview 250 units',
+      'POST',
+      `/app/invoices/${usha.invoice}/preview`,
+      change,
+    );
+    flow.expectValue('on the line', '.error.errors[0].field', 'items/0');
+    await flow.expect(400, 'save 250 units', 'PATCH', `/app/invoices/${usha.invoice}`, change);
+    flow.expectValue('the same line', '.error.errors[0].field', 'items/0');
+    await flow.expect(200, 'preview 249 units', 'POST', `/app/invoices/${usha.invoice}/preview`, {
+      items: [{ id: line, quantity: 249 }],
+    });
+    expect(await packageOf(usha.file, usha.bought), 'unchanged').toBe('2/0/2/2/active');
   });
 
   it('B5b: a give-back past 999 (data from before) is its own 409, not "already used"', async () => {
