@@ -10,7 +10,7 @@ Each card's steps were run on the running app before any change; both server bug
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Bug 97: a removed medicine kept as an outside line (RC-1 – RC-4) | `linesWithLiveMedicines` (`patient-prescriptions.rules.ts`): a line naming a medicine of the organization deleted since saves with `medicine_id` null and its written name, on create and change of a prescription and a kit; another clinic's or an unknown id stays a 400; `resolveRecordIds` reads deleted rows on request | approving a draft as it is turns such a line outside too | the review: an approved prescription can never be fixed later | [SB4, SB5, SB11](plans/decisions.md) | `154a2c5` | 2027-01-01 · review agent · standing answer |
 | 2 | Bug 210: a used credit's message and Activity line | the receipt message and the Activity line name money received and credit used apart (credit only, money only, both); a reversed credit use reads "Credit use reversed" | the reversal line | the review: the same wrong word one step later | [SB6, SB7, SB12](plans/decisions.md) | `2d536de` | 2027-01-01 · review agent · standing answer |
-| 3 | The cards' steps on the running app; reviews and gates | reviews by agents who built nothing; gates below; three dependency advisories published that day fixed (`22d7d17`) | the dependency fix | the audit gate blocked every change | [SB13](plans/decisions.md) | `22d7d17` | 2027-01-01 · standing answer |
+| 3 | The cards' steps on the running app; reviews and gates | reviews by agents who built nothing; gates below; three dependency advisories published that day fixed (`22d7d17`; `main` then fixed the same ones, and its version was kept at the merge) | the dependency fix | the audit gate blocked every change | [SB13](plans/decisions.md) | `22d7d17` | 2027-01-01 · standing answer |
 | 4 | Bug 197 (server part): the "below what is paid" refusal | `errors:invoiceBelowPaid` (en, es) and the invoices route description now say "the money this invoice has taken in, refunds included" — the check it names was already right | words only | the website shows the server's words | [SB15](plans/decisions.md) | `71ed9fc`, `bb3c082` | 2027-01-01 · review agent · standing answer |
 | 5 | Bug 190 (server part): no follow-up before the date | `assertFollowUpNotBeforeDate` (`patient-prescriptions.rules.ts`) run from the prescriptions' `checkValues` after every create, change and approve, on the values the write leaves; 400 on `follow_up_date`, `errors:validation.prescriptionFollowUpBeforeDate` (en, es); route descriptions and OpenAPI examples | the approval of an old draft is checked too | the review: an approved paper can never be fixed | [SB14](plans/decisions.md) | `2399a18`, `bb3c082`, `86ee591` | 2027-01-01 · review agent · standing answer |
 
@@ -45,4 +45,12 @@ One reviewer per bug who built nothing. Bug 97: no critical or major; approving 
 
 ## Gates
 
-GATES_PENDING
+Run on the branch merged with `main` (`ef1f8d4` plus these notes), 2027-01-02 IST:
+
+| Gate | Result |
+| --- | --- |
+| `pnpm ci:local --selected` | pass — every quality step; fast lane 884 files / 7,865 tests; database lanes 455 files / 5,081 tests (1 skipped) |
+| `pnpm test:rls-role:changed` | pass — 1,003 tests as the application role |
+| `pnpm sonar:scan` | pass — 0 issues, 0 hotspots |
+| `pnpm docs:check`, `routes:catalog:check`, `tsdoc:check` | pass (inside `ci:local`) |
+| Earlier full run | one test (`app-visit-edge-cases` A-3) failed once near midnight IST and passed alone and on every later run — time-of-day, not this change |
