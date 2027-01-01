@@ -72,7 +72,7 @@ export function patientPrescriptionsRoutes(
         schema: {
           summary: 'Write a prescription',
           description:
-            "Writes a draft prescription for a patient: `doctor_membership_id` and `prescription_date`; optional `appointment_id` (a visit of the patient's — a 400 otherwise), `items` (up to 30 lines; a line's `days`, 1–365, stand apart from its `remarks`; its `medicine_id` must be a live medicine — a 400 on `items`, P15, P16), `advice`, `lab_report`, `procedure_today` (up to 2000 each), `follow_up_date`, `print_language`. Numbered `RX-<n>` per organization. Requires patient_prescription:create.",
+            "Writes a draft prescription for a patient: `doctor_membership_id` and `prescription_date`; optional `appointment_id` (a visit of the patient's — a 400 otherwise), `items` (up to 30 lines; a line's `days`, 1–365, stand apart from its `remarks`; its `medicine_id` a medicine of the organization — one deleted since is kept as an outside line with its written name, any other id a 400 on `items`, P15, P16), `advice`, `lab_report`, `procedure_today` (up to 2000 each), `follow_up_date`, `print_language`. Numbered `RX-<n>` per organization. Requires patient_prescription:create.",
           tags: ['Patient file'],
           params: patientPrescriptionsParentParamsDto,
           body: CreatePatientPrescriptionDto,

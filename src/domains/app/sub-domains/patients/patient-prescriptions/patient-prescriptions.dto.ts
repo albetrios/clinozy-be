@@ -46,7 +46,7 @@ const doseSchema = z.number().int().min(0).max(2);
 
 /**
  * One prescription line (routes-final 7.C.6) — a prescription's and a kit's (P16, P17):
- * `medicine_name*` (1–120), `medicine_id` (a live medicine, P15), doses, SOS, meal, timing, body
+ * `medicine_name*` (1–120), `medicine_id` (a medicine of the organization, P15 — one deleted since saves as an outside line), doses, SOS, meal, timing, body
  * part, days, quantity, remarks. The days are a number of their own; an older line has none and may
  * start its remarks with them ("7 days · with water").
  */
