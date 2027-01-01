@@ -2240,10 +2240,10 @@ export class MembershipService {
           });
         }
         // Iteration 21 (S1 review, lock order): the two rows are written lowest id first — the
-        // order the rules run (`FOR SHARE`), a branch-team save and the task hand-over (`FOR UPDATE`)
-        // hold members in — so none of them waits for the other in a circle (40P01). Their first
-        // membership lock in this transaction is this write: the organization's row is the only
-        // lock taken before it, and those writers never wait for it.
+        // order the rules run (`FOR SHARE`), a branch-team save and the task hand-over
+        // (`FOR NO KEY UPDATE`) hold members in — so none of them waits for the other in a circle
+        // (40P01). Their first membership lock in this transaction is this write: the
+        // organization's row is the only lock taken before it, and those writers never wait for it.
         const moves = [
           {
             membership: newOwnerMembership,

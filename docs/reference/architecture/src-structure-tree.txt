@@ -29,6 +29,7 @@ src/
     │   │   │   └── app-route-references.factory.ts
     │   │   ├── integration/
     │   │   │   ├── app-automation.integration.test.ts
+    │   │   │   ├── app-booking-lock-order.integration.test.ts
     │   │   │   ├── app-branch-access.integration.test.ts
     │   │   │   ├── app-branch-cover.integration.test.ts
     │   │   │   ├── app-branch-edge-cases.integration.test.ts

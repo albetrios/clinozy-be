@@ -527,10 +527,12 @@ export class MembershipRepository {
    * F2: suspends up to `suspend_count` non-owner ACTIVE members, most-recently-joined first.
    *
    * @remarks
-   * - **Algorithm:** holds every candidate (`ACTIVE`, not the owner, not soft-deleted) `FOR UPDATE`
-   *   in id order — the order the task hand-over locks members in (iteration 21), so two writers
-   *   never take them crosswise — picks the newest by `joined_at DESC` (then id) capped at
-   *   `suspend_count`, then flips them to `SUSPENDED` in one `UPDATE … WHERE id IN (…)`.
+   * - **Algorithm:** holds every candidate (`ACTIVE`, not the owner, not soft-deleted)
+   *   `FOR NO KEY UPDATE` in id order — the order the task hand-over locks members in (iteration
+   *   21), so two writers never take them crosswise; not `FOR UPDATE`, so an insert that only
+   *   references a member (its foreign key's `FOR KEY SHARE`) never waits for it (S1d) — picks
+   *   the newest by `joined_at DESC` (then id) capped at `suspend_count`, then flips them to
+   *   `SUSPENDED` in one `UPDATE … WHERE id IN (…)`.
    * - **Failure modes:** none beyond the underlying queries; runs inside the caller's organization
    *   DB context (RLS-scoped) and transaction.
    * - **Side effects:** writes `status = 'suspended'` (a suspended seat is not counted toward the
@@ -558,7 +560,7 @@ export class MembershipRepository {
         ),
       )
       .orderBy(asc(memberships.id))
-      .for('update');
+      .for('no key update');
     const candidates = held
       .sort(
         (left, right) =>

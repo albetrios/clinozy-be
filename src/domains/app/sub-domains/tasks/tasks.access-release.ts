@@ -17,11 +17,13 @@ export type TaskAccessChange = { membershipIds: readonly number[] } | { roleId: 
  *
  * @remarks
  * - **Algorithm:** in the caller's transaction, after the access change is written: hold the
- *   members' rows `FOR UPDATE` in id order ({@link TasksRepository.lockMemberships} — a task given
- *   to one of them at this moment holds the row `FOR SHARE`, so it lands first and is swept, or
- *   waits and is refused); then {@link TasksRepository.releaseUnworkable}, with each member's
- *   previous main role (`previousMainRoleIds`) as the first queue; then one {@link TASK_EVENT}
- *   `RELEASED` per member ({@link tellTaskReleases}).
+ *   members' rows `FOR NO KEY UPDATE` in id order ({@link TasksRepository.lockMemberships} — a
+ *   task given to one of them at this moment holds the row `FOR SHARE`, so it lands first and is
+ *   swept, or waits and is refused); then {@link TasksRepository.releaseUnworkable}, with each
+ *   member's previous main role (`previousMainRoleIds`) as the first queue; then one
+ *   {@link TASK_EVENT} `RELEASED` per member ({@link tellTaskReleases}). `FOR NO KEY UPDATE`, not
+ *   `FOR UPDATE` (S1d): an insert that only references a member (its foreign key's
+ *   `FOR KEY SHARE`) never waits for the hold, so it closes no circle with rows it already holds.
  * - **Lock order:** memberships, then `branch_members`, then tasks — a member's own edit writes
  *   their row first; a branch-team replace holds its members first
  *   ({@link holdMembersBeforeAccessChange}); the tasks are taken `SKIP LOCKED`, never waited for
@@ -65,8 +67,9 @@ class TeamGrewWhileHeld extends Error {}
 
 /**
  * Holds the rows of a branch's team — the members on it now and the ones it is about to have —
- * `FOR UPDATE` before its `branch_members` rows are written (iteration 21): the order a member's
- * own edit takes the two in (their row, then their branches), so the two never wait for each other.
+ * `FOR NO KEY UPDATE` before its `branch_members` rows are written (iteration 21): the order a
+ * member's own edit takes the two in (their row, then their branches), so the two never wait for
+ * each other.
  * Answers the team as it stands under the lock — the members a replace may drop.
  *
  * @remarks

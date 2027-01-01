@@ -653,10 +653,13 @@ export class TasksRepository extends BaseRecordRepository {
   }
 
   /**
-   * Holds the rows of the members whose access is about to be swept (`FOR UPDATE`, in id order):
-   * the ones named, or every member holding `roleId`. A task given to one of them at this moment
-   * holds their row `FOR SHARE` ({@link memberCanOwnTask}), so the sweep after this waits for it and
-   * sees it. Answers the members held.
+   * Holds the rows of the members whose access is about to be swept (`FOR NO KEY UPDATE`, in id
+   * order): the ones named, or every member holding `roleId`. A task given to one of them at this
+   * moment holds their row `FOR SHARE` ({@link memberCanOwnTask}), so the sweep after this waits for
+   * it and sees it. `FOR NO KEY UPDATE`, not `FOR UPDATE` (S1d): an insert that only references a
+   * member (a visit's doctor, a note's author — the foreign key's `FOR KEY SHARE`) never waits for
+   * the hold, so it closes no circle with the rows that insert already holds. Answers the members
+   * held.
    */
   async lockMemberships(options: {
     organizationId: number;
@@ -676,7 +679,7 @@ export class TasksRepository extends BaseRecordRepository {
         ),
       )
       .orderBy(asc(memberships.id))
-      .for('update');
+      .for('no key update');
     return rows.map((row) => row.id);
   }
 
@@ -982,7 +985,7 @@ export class TasksRepository extends BaseRecordRepository {
    *   per member and queue one update ({@link releaseQueue}) and one insert of every owner-change
    *   row. The roles are read once per sweep, whatever the number of tasks.
    * - **Concurrency:** a task another transaction holds (a reassign, a resolve) is skipped, never
-   *   waited for. A sweep holds its members' rows `FOR UPDATE` ({@link lockMemberships}); an
+   *   waited for. A sweep holds its members' rows `FOR NO KEY UPDATE` ({@link lockMemberships}); an
    *   action on a task takes its members (caller, old and new owner, the lead's owner) `FOR SHARE`
    *   before the task row ({@link lockMembershipsForShare}), so it waits for the sweep. Skipping
    *   keeps a sweep out of any cycle with a row holder; an action whose owners changed between its
