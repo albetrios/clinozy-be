@@ -50,6 +50,7 @@ src/
     │   │   │   ├── app-route-smoke.integration.test.ts
     │   │   │   ├── app-stock-edge-cases.integration.test.ts
     │   │   │   ├── app-stock-repair.integration.test.ts
+    │   │   │   ├── app-task-lock-order.integration.test.ts
     │   │   │   ├── app-task-restore.integration.test.ts
     │   │   │   ├── app-team-access.integration.test.ts
     │   │   │   ├── app-upload-binding.integration.test.ts
@@ -1020,6 +1021,7 @@ src/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
     │   │   │       │   ├── task-answer-after-record.integration.test.ts
+    │   │   │       │   ├── task-answers-and-timeline.integration.test.ts
     │   │   │       │   ├── task-rules-clock.integration.test.ts
     │   │   │       │   ├── task-rules-requested.integration.test.ts
     │   │   │       │   ├── task-rules.worker.integration.test.ts

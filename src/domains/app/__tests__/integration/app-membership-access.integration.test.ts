@@ -1,6 +1,11 @@
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  AppFlow,
+  type AppFlowResponse,
+  calendarDay,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import {
   type AppFixture,
   type AppFixtureRole,
@@ -8,6 +13,8 @@ import {
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { runOrganizationScopedWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { runTaskRulesJob } from '@/domains/app/sub-domains/tasks/workers/task-rules.processor.js';
+import { releaseLostTaskAccess } from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
+import { generateTestToken } from '@/tests/helpers/test-auth.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   operatorQuery,
@@ -139,11 +146,11 @@ describe('Who may own a task — integration', () => {
     return rows.map((row) => row.change);
   }
 
-  /** The owner's in-app notices of released tasks. */
-  async function releaseNotices(): Promise<number> {
+  /** The in-app notices of released tasks a member (the owner by default) has. */
+  async function releaseNotices(role: AppFixtureRole = 'owner'): Promise<number> {
     const [row] = await operatorQuery<{ count: number }[]>`
       SELECT count(*)::int AS count FROM notify.notifications
-      WHERE user_id = ${member('owner').userId} AND type = 'task.released'`;
+      WHERE user_id = ${member(role).userId} AND type = 'task.released'`;
     return row?.count ?? 0;
   }
 
@@ -516,6 +523,387 @@ describe('Who may own a task — integration', () => {
       });
       expect((await dropped!).status).toBe(200);
       expect(await taskOwner(task)).toBe('-,therapist');
+    });
+  });
+
+  describe('review of S1: writers at the same moment, queues, counts and notices', () => {
+    /** Open tasks made behind the app's back for members, `count` each — their public ids. */
+    async function tasksOwnedBy(membershipIds: readonly number[], count: number): Promise<void> {
+      for (const membershipId of membershipIds) {
+        for (let index = 0; index < count; index += 1) {
+          await operatorQuery`
+            INSERT INTO app.tasks (public_id, organization_id, kind, title, owner_membership_id, due_at)
+            VALUES (${generatePublicId('task')}, ${fixture.organization.id}, 'manual', 'Stuck',
+              ${membershipId}, now() + interval '1 day')`;
+        }
+      }
+    }
+
+    /** A role's internal id. */
+    async function roleId(role: AppFixtureRole): Promise<number> {
+      const [row] = await operatorQuery<{ id: number }[]>`
+        SELECT id::int AS id FROM tenancy.roles WHERE public_id = ${fixture.roles[role]}`;
+      return row?.id ?? 0;
+    }
+
+    it('a reassign holding a task and its new owner meets a team PUT dropping the old owner: no deadlock, nothing lost', async () => {
+      const [therapist, frontDesk] = [member('therapist'), member('front_desk')];
+      const adajan = fixture.branches.adajan;
+      await owner.expect(200, 'both at Adajan', 'PUT', `/app/branches/${adajan}/members`, {
+        membership_ids: [therapist.membershipPublicId, frontDesk.membershipPublicId],
+      });
+      const task = await taskFor('therapist', adajanLead);
+      let dropped: AppFlowResponse | undefined;
+      // The reassign to the front desk: the task first (the base action holds it) …
+      await withOperatorTransaction(async (transaction) => {
+        await transaction`SELECT id FROM app.tasks WHERE public_id = ${task} FOR UPDATE`;
+        const put = new AppFlow(app, fixture)
+          .as('owner')
+          .call('PUT', `/app/branches/${adajan}/members`, {
+            membership_ids: [frontDesk.membershipPublicId],
+          });
+        // … the team change takes its members and runs until it is done or waits on the task …
+        await Promise.race([
+          put,
+          waitForLockWait({
+            tableName: 'tasks',
+            failureMessage: 'no wait',
+            timeoutMilliseconds: 2_000,
+          }).catch(() => undefined),
+        ]);
+        // … then the new owner FOR SHARE, as the owner check does, and the write.
+        await transaction`SELECT id FROM tenancy.memberships WHERE id = ${frontDesk.membershipId} FOR SHARE`;
+        await transaction`
+          UPDATE app.tasks SET owner_membership_id = ${frontDesk.membershipId}, owner_role = NULL
+          WHERE public_id = ${task}`;
+        dropped = await put;
+      });
+      expect(dropped?.status, JSON.stringify(dropped?.body)).toBe(200);
+      // The sweep left the task it could not lock to its writer, whose owner may have it.
+      expect(await taskOwner(task)).toBe(`${frontDesk.membershipPublicId},-`);
+    });
+
+    it('two role edits at once hand each member’s tasks on once', async () => {
+      await editMember('marketing', { status: 'active' });
+      await editMember('counsellor', {
+        role_ids: [fixture.roles.counsellor, fixture.roles.marketing],
+      });
+      const [counsellorTask, marketingTask] = [
+        await taskFor('counsellor'),
+        await taskFor('marketing'),
+      ];
+      const permissions = (role: AppFixtureRole) =>
+        `/tenancy/organization/roles/${fixture.roles[role]}/permissions`;
+      const roles = ['counsellor', 'marketing'] as const;
+      const answers = await Promise.all(
+        roles.map((role) =>
+          new AppFlow(app, fixture).as('owner').call('PATCH', permissions(role), {
+            remove_permission_codes: ['task:read'],
+          }),
+        ),
+      );
+      const states = [await taskOwner(counsellorTask), await taskOwner(marketingTask)];
+      for (const role of roles) {
+        await owner.expect(200, `${role} sees tasks again`, 'PATCH', permissions(role), {
+          add_permission_codes: ['task:read'],
+        });
+      }
+      await editMember('counsellor', { role_ids: [fixture.roles.counsellor] });
+      expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      expect(states).toEqual(['-,admin', '-,admin']);
+      expect(await releases(counsellorTask)).toHaveLength(1);
+      expect(await releases(marketingTask)).toHaveLength(1);
+    });
+
+    it('a rule task whose queue role cannot see tasks goes to the member’s role, else Admin', async () => {
+      const appointment = await visit(member('doctor').membershipId, fixture.branchIds.vesu);
+      const feedback = generatePublicId('task');
+      await operatorQuery`
+        INSERT INTO app.tasks (public_id, organization_id, kind, rule_key, title,
+          owner_membership_id, contact_id, appointment_id, branch_id, due_at)
+        SELECT ${feedback}, a.organization_id, 'rule', 'feedback', 'Ask how the visit was',
+          ${member('accountant').membershipId}, a.contact_id, a.id, a.branch_id, now()
+        FROM app.appointments a WHERE a.public_id = ${appointment}`;
+      const counsellorRole = await roleId('counsellor');
+      await operatorQuery`
+        DELETE FROM tenancy.role_permissions
+        WHERE role_id = ${counsellorRole} AND permission_code = 'task:read'`;
+      try {
+        await runTaskRules();
+      } finally {
+        await operatorQuery`
+          INSERT INTO tenancy.role_permissions (role_id, permission_code)
+          VALUES (${counsellorRole}, 'task:read') ON CONFLICT DO NOTHING`;
+      }
+      // The feedback queue is the Counsellor's, who see no tasks; the accountant sees none: Admin.
+      expect(await taskOwner(feedback)).toBe('-,admin');
+    });
+
+    it('a role save sweeps only when task:read or branch:read leaves the role', async () => {
+      const task = await taskFor('pharmacist');
+      await operatorQuery`
+        UPDATE tenancy.memberships SET status = 'suspended'
+        WHERE id = ${member('pharmacist').membershipId}`;
+      const permissions = `/tenancy/organization/roles/${fixture.roles.pharmacist}/permissions`;
+      try {
+        await owner.expect(200, 'another code goes', 'PATCH', permissions, {
+          remove_permission_codes: ['contact:read'],
+        });
+        // No task code left the role: the stuck task is left to the rules run.
+        expect(await taskOwner(task)).toBe(`${member('pharmacist').membershipPublicId},-`);
+      } finally {
+        await owner.expect(200, 'it comes back', 'PATCH', permissions, {
+          add_permission_codes: ['contact:read'],
+        });
+        await operatorQuery`
+          UPDATE tenancy.memberships SET status = 'active'
+          WHERE id = ${member('pharmacist').membershipId}`;
+      }
+    });
+
+    it('one sweep’s queries do not grow with the tasks it moves; a second sweep writes nothing', async () => {
+      const roles = ['pharmacist', 'marketing', 'therapist'] as const;
+      const ids = roles.map((role) => member(role).membershipId);
+      const previousMainRoleIds = new Map<number, number>();
+      for (const role of roles)
+        previousMainRoleIds.set(member(role).membershipId, await roleId(role));
+      /** Pauses the members behind the app's back, sweeps them, and counts the sweep's queries. */
+      const sweep = async (): Promise<number> => {
+        await operatorQuery`UPDATE tenancy.memberships SET status = 'suspended' WHERE id = ANY(${ids})`;
+        try {
+          return await runOrganizationScopedWorkerJob({
+            job: { organizationPublicId: fixture.organization.publicId },
+            processor: async () => {
+              const spy = vi.spyOn(pg.Client.prototype, 'query');
+              try {
+                await releaseLostTaskAccess({
+                  organizationId: fixture.organization.id,
+                  change: { membershipIds: ids },
+                  previousMainRoleIds,
+                });
+                // The sweep's own connection only: other work of the process may query meanwhile.
+                const perClient = new Map<unknown, number>();
+                for (const client of spy.mock.contexts) {
+                  perClient.set(client, (perClient.get(client) ?? 0) + 1);
+                }
+                return Math.max(0, ...perClient.values());
+              } finally {
+                spy.mockRestore();
+              }
+            },
+          });
+        } finally {
+          await operatorQuery`UPDATE tenancy.memberships SET status = 'active' WHERE id = ANY(${ids})`;
+        }
+      };
+      // First whatever earlier tests left with them, so both counted sweeps move only their own.
+      await sweep();
+      await tasksOwnedBy(ids, 1);
+      const few = await sweep();
+      await tasksOwnedBy(ids, 5);
+      const many = await sweep();
+      expect(many, `1 task each: ${few} queries; 5 each: ${many}`).toBe(few);
+      const [written] = await operatorQuery<{ count: number }[]>`
+        SELECT count(*)::int AS count FROM app.task_owner_changes WHERE from_membership_id = ANY(${ids})`;
+      await sweep();
+      const [again] = await operatorQuery<{ count: number }[]>`
+        SELECT count(*)::int AS count FROM app.task_owner_changes WHERE from_membership_id = ANY(${ids})`;
+      expect(again?.count, 'a second sweep writes nothing new').toBe(written?.count);
+    });
+
+    it('a rules run waits for a member being paused, then opens their lead’s follow-up for the queue', async () => {
+      const counsellor = member('counsellor');
+      await owner.expect(200, 'a contact', 'POST', '/app/contacts', {
+        first_name: 'Follow',
+        phones: [{ phone: '+919812300404', is_primary: true }],
+      });
+      await owner.expect(200, 'a lead', 'POST', '/app/leads', {
+        contact_id: owner.last('.data.id'),
+        branch_id: fixture.branches.vesu,
+        source: 'walk_in',
+      });
+      const lead = owner.last('.data.id');
+      await operatorQuery`
+        UPDATE app.leads SET owner_membership_id = ${counsellor.membershipId}, status = 'follow_up',
+          follow_up_at = now() - interval '1 hour'
+        WHERE public_id = ${lead}`;
+      let run: Promise<void> | undefined;
+      try {
+        await withOperatorTransaction(async (transaction) => {
+          await transaction`UPDATE tenancy.memberships SET status = 'suspended' WHERE id = ${counsellor.membershipId}`;
+          run = runTaskRules();
+          await waitForLockWait({
+            tableName: 'memberships',
+            failureMessage: 'the rules run did not wait for the member being paused',
+          });
+        });
+        await run;
+        const [followUp] = await operatorQuery<{ state: string }[]>`
+          SELECT coalesce(t.owner_membership_id::text, '-') || ',' || coalesce(t.owner_role, '-') AS state
+          FROM app.tasks t WHERE t.rule_key = 'follow_up'
+            AND t.lead_id = (SELECT id FROM app.leads WHERE public_id = ${lead})`;
+        expect(followUp?.state).toBe('-,counsellor');
+      } finally {
+        await run?.catch(() => undefined);
+        await operatorQuery`UPDATE tenancy.memberships SET status = 'active' WHERE id = ${counsellor.membershipId}`;
+      }
+    });
+
+    it('a visit moved to a branch its task’s owner reads still leaves an owner who sees no tasks', async () => {
+      const { vesu, adajan } = fixture.branches;
+      await editMember('doctor', { branch_ids: [vesu, adajan] });
+      await editMember('therapist', { branch_ids: [vesu, adajan] });
+      const appointment = generatePublicId('appointment');
+      await operatorQuery`
+        INSERT INTO app.appointments (public_id, organization_id, contact_id, branch_id,
+          doctor_membership_id, appointment_date, start_time, duration_minutes, service_label, status)
+        SELECT ${appointment}, c.organization_id, c.id, ${fixture.branchIds.vesu},
+          ${member('doctor').membershipId}, ${calendarDay(fixture, 6)}::date, '11:00'::time, 30,
+          'Consultation', 'scheduled'
+        FROM app.contacts c WHERE c.public_id = ${contact}`;
+      await owner.expect(200, 'a task for the therapist', 'POST', '/app/tasks', {
+        title: 'Before the visit',
+        due_at: due,
+        owner_membership_id: member('therapist').membershipPublicId,
+        appointment_id: appointment,
+      });
+      const task = owner.last('.data.id');
+      const therapistRole = await roleId('therapist');
+      // The therapist's role loses task:read behind the app's back: nothing swept yet.
+      await operatorQuery`
+        UPDATE tenancy.memberships SET role_id = ${await roleId('accountant')}
+        WHERE id = ${member('therapist').membershipId}`;
+      try {
+        await owner.expect(200, 'the move', 'PATCH', `/app/appointments/${appointment}`, {
+          branch_id: adajan,
+        });
+        expect(await taskOwner(task)).toBe('-,admin');
+      } finally {
+        await operatorQuery`
+          UPDATE tenancy.memberships SET role_id = ${therapistRole}
+          WHERE id = ${member('therapist').membershipId}`;
+      }
+    });
+
+    it('the rules run tells the owner once about the tasks it heals', async () => {
+      await owner.expect(200, 'a queue task', 'POST', '/app/tasks', {
+        title: 'Stuck again',
+        due_at: due,
+        owner_role: 'front_desk',
+      });
+      const task = owner.last('.data.id');
+      await operatorQuery`
+        UPDATE app.tasks SET owner_membership_id = ${member('accountant').membershipId}, owner_role = NULL
+        WHERE public_id = ${task}`;
+      const notices = await releaseNotices();
+      await runTaskRules();
+      expect(await taskOwner(task)).toBe('-,admin');
+      expect(await releaseNotices()).toBe(notices + 1);
+      await runTaskRules();
+      expect(await releaseNotices(), 'nothing new: no second notice').toBe(notices + 1);
+    });
+
+    it('the seat check after a downgrade pauses the newest member and hands on their tasks, telling the owner', async () => {
+      const pharmacist = member('pharmacist');
+      await operatorQuery`
+        UPDATE tenancy.memberships SET joined_at = now() WHERE id = ${pharmacist.membershipId}`;
+      const task = await taskFor('pharmacist');
+      const [seats] = await operatorQuery<{ count: number }[]>`
+        SELECT count(*)::int AS count FROM tenancy.memberships
+        WHERE organization_id = ${fixture.organization.id} AND deleted_at IS NULL
+          AND status IN ('active', 'invited')`;
+      const notices = await releaseNotices();
+      try {
+        const suspended =
+          await app.tenancyDomain.membershipService.suspendExcessActiveMembersToFitCeiling({
+            organizationPublicId: fixture.organization.publicId,
+            ceiling: (seats?.count ?? 0) - 1,
+          });
+        expect(suspended).toBe(1);
+        expect(await taskOwner(task)).toBe('-,pharmacist');
+        expect(await releases(task)).toEqual([`${pharmacist.membershipPublicId}>pharmacist`]);
+        expect(await releaseNotices()).toBe(notices + 1);
+      } finally {
+        await operatorQuery`
+          UPDATE tenancy.memberships SET status = 'active' WHERE id = ${pharmacist.membershipId}`;
+      }
+    });
+
+    it('the seat check judges its candidates under the lock: one paused meanwhile is not picked', async () => {
+      const [pharmacist, marketing] = [member('pharmacist'), member('marketing')];
+      await operatorQuery`
+        UPDATE tenancy.memberships SET status = 'active', joined_at = now() + interval '2 minutes'
+        WHERE id = ${pharmacist.membershipId}`;
+      await operatorQuery`
+        UPDATE tenancy.memberships SET status = 'active', joined_at = now() + interval '1 minute'
+        WHERE id = ${marketing.membershipId}`;
+      const [seats] = await operatorQuery<{ count: number }[]>`
+        SELECT count(*)::int AS count FROM tenancy.memberships
+        WHERE organization_id = ${fixture.organization.id} AND deleted_at IS NULL
+          AND status IN ('active', 'invited')`;
+      let suspended: Promise<number> | undefined;
+      try {
+        // Someone pauses the newest member while the seat check runs.
+        await withOperatorTransaction(async (transaction) => {
+          await transaction`UPDATE tenancy.memberships SET status = 'suspended' WHERE id = ${pharmacist.membershipId}`;
+          suspended = app.tenancyDomain.membershipService.suspendExcessActiveMembersToFitCeiling({
+            organizationPublicId: fixture.organization.publicId,
+            ceiling: (seats?.count ?? 0) - 1,
+          });
+          await waitForLockWait({
+            tableName: 'memberships',
+            failureMessage: 'the seat check did not wait for the member being paused',
+          });
+        });
+        expect(await suspended).toBe(1);
+        const [state] = await operatorQuery<{ status: string }[]>`
+          SELECT status FROM tenancy.memberships WHERE id = ${marketing.membershipId}`;
+        // The seat it needed is the next newest member's, not the one already paused.
+        expect(state?.status).toBe('suspended');
+      } finally {
+        await suspended?.catch(() => undefined);
+        await operatorQuery`
+          UPDATE tenancy.memberships SET status = 'active'
+          WHERE id IN (${pharmacist.membershipId}, ${marketing.membershipId})`;
+      }
+    });
+
+    it('an ownership transfer hands on the former owner’s tasks their new role cannot open', async () => {
+      const task = await taskFor('owner');
+      const admin = member('admin');
+      const stepUpFlow = async (role: AppFixtureRole) =>
+        new AppFlow(app, fixture).withToken(
+          await generateTestToken({
+            userId: member(role).userPublicId,
+            organizationPublicId: fixture.organization.publicId,
+            stepUp: true,
+          }),
+        );
+      const notices = await releaseNotices('admin');
+      await (await stepUpFlow('owner')).expect(
+        200,
+        'the owner hands the clinic to the admin and becomes an accountant',
+        'POST',
+        '/tenancy/organization/transfer-ownership',
+        { new_owner_user_id: admin.userPublicId, former_owner_role_id: fixture.roles.accountant },
+      );
+      try {
+        expect(await taskOwner(task)).toBe('-,owner');
+        expect(await releases(task)).toEqual([`${member('owner').membershipPublicId}>owner`]);
+        // The new owner is the one told.
+        expect(await releaseNotices('admin')).toBe(notices + 1);
+      } finally {
+        await (await stepUpFlow('admin')).expect(
+          200,
+          'and back',
+          'POST',
+          '/tenancy/organization/transfer-ownership',
+          {
+            new_owner_user_id: member('owner').userPublicId,
+            former_owner_role_id: fixture.roles.admin,
+          },
+        );
+      }
     });
   });
 });

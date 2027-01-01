@@ -8,6 +8,7 @@ import {
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { organization_settings } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.schema.js';
@@ -39,7 +40,7 @@ import {
   type TaskRuleSource,
 } from './task-rule-conditions.repository.js';
 import { tasks } from './tasks.schema.js';
-import { TasksRepository } from './tasks.repository.js';
+import { type TaskRelease, TasksRepository } from './tasks.repository.js';
 import {
   TASK_RULES_SWEEP_BATCH,
   TASK_RULES_TASKS_PER_RULE,
@@ -151,6 +152,30 @@ export async function findOrganizationsForTaskRules(
 export class TaskRulesRepository {
   constructor(private readonly databaseHandle: WorkerDatabaseHandle) {}
 
+  /** The tasks this run handed back to a queue, for one notice per member at its end. */
+  private readonly releases: TaskRelease[] = [];
+
+  /** The releases this run made so far ({@link releaseUnworkable}, the call-backs opened again). */
+  takeReleases(): TaskRelease[] {
+    return this.releases.splice(0);
+  }
+
+  /**
+   * Iteration 21 (QA #171): holds the organization's member rows `FOR SHARE`, in id order, for the
+   * run — before it takes any task. Every owner the run picks ({@link taskMember}) is then judged on
+   * rows no access change can move until the run commits: a change already under way is waited
+   * for (and its result read), a later one waits for the run and then sweeps the tasks it opened.
+   * Taken first, so the run waits holding nothing a change could need.
+   */
+  async holdMembers(organizationId: number): Promise<void> {
+    await this.databaseHandle
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(eq(memberships.organization_id, organizationId))
+      .orderBy(asc(memberships.id))
+      .for('share');
+  }
+
   /** The organization's internal id, time zone, reminder hour and re-target days. */
   async findOrganization(organizationPublicId: string): Promise<TaskRulesOrganization | null> {
     const rows = await this.databaseHandle
@@ -261,10 +286,12 @@ export class TaskRulesRepository {
       .where(and(eq(tasks.organization_id, organizationId), CALL_BACK_NEEDED_AGAIN))
       .returning({ id: tasks.id });
     if (rows.length > 0) {
-      await new TasksRepository().releaseUnworkable({
-        organizationId,
-        taskIds: rows.map((row) => row.id),
-      });
+      this.releases.push(
+        ...(await new TasksRepository().releaseUnworkable({
+          organizationId,
+          taskIds: rows.map((row) => row.id),
+        })),
+      );
     }
     return rows.length;
   }
@@ -273,10 +300,12 @@ export class TaskRulesRepository {
    * Iteration 21 (QA #171): the open tasks still with an owner who cannot own them — left, paused,
    * on roles that see no tasks, or without the task's branch, from before the owner check or a
    * change that did not sweep — go back to a role queue, each with an owner-change row
-   * ({@link TasksRepository.releaseUnworkable}, on the run's pinned handle). Answers how many moved.
+   * ({@link TasksRepository.releaseUnworkable}, on the run's pinned handle). Answers how many moved;
+   * the releases are kept for the run's notice ({@link takeReleases}).
    */
   async releaseUnworkable(organizationId: number): Promise<number> {
     const released = await new TasksRepository().releaseUnworkable({ organizationId });
+    this.releases.push(...released);
     return released.reduce((total, release) => total + release.taskCount, 0);
   }
 

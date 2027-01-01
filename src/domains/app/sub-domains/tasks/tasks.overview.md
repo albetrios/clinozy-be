@@ -114,15 +114,27 @@ while it runs, so a write committed during a run is picked up by the next.
   visit keeps its doctor. A create, a reassign and "What's next" to a member who cannot see the
   task's branch are a 400 `owner_membership_id` (`taskOwnerCannotSeeBranch`); a restored open task,
   or a call-back opened again, leaves an owner who no longer passes.
-- **Seeing less hands tasks on (QA #171):** a role change, a pause, a lost branch (the member's
-  `branch_ids`, a branch's members `PUT`, a branch edit's `membership_ids`), an ownership transfer or a
-  role losing codes runs `releaseLostTaskAccess` in that change's transaction: the members' rows held
-  `FOR UPDATE` (an assignment in flight holds them `FOR SHARE`, so one waits for the other), then
-  `releaseUnworkable` — each open task they can no longer open goes to their previous main role's queue
-  when it sees tasks, else the rule's queue, else their main role's now when it sees tasks, else
-  Admin's, with an owner-change row by the server ("Was …") — and one `app.task.released` event per
-  member: the organization's owner gets an in-app `task.released` notice. The leave step uses the same
-  queue order. Every rules run first heals a task already stuck this way; a second run moves nothing.
+- **Seeing less hands tasks on (QA #171):** a role change, a pause (by hand or the seat check after a
+  downgrade), a lost branch (the member's `branch_ids`, a branch's members `PUT`, a branch edit's
+  `membership_ids`), an ownership transfer or a role losing `task:read` or `branch:read` (no other
+  code) runs `releaseLostTaskAccess` in that change's transaction: the members' rows held
+  `FOR UPDATE` in id order (an assignment in flight holds them `FOR SHARE`, so one waits for the
+  other), then `releaseUnworkable` — each open task they can no longer open goes to the first queue
+  whose role sees tasks: their previous main role's, the rule's, their main role's now, else Admin's,
+  with an owner-change row by the server ("Was …", one insert per sweep; the roles read once per
+  sweep) — and one `app.task.released` event per member (`tellTaskReleases`): the organization's
+  owner gets an in-app `task.released` notice naming the lists in their language. The leave step uses
+  the same queue order. Every rules run holds the members `FOR SHARE` first (an owner it picks
+  cannot lose access before it commits), heals a task already stuck this way and tells the owner
+  once per member at its end; a second run moves nothing and tells nobody.
+- **Lock order (iteration 21):** memberships, then `branch_members`, then tasks. A member's own edit
+  writes their row first; a branch-team replace holds its team and new members first
+  (`holdMembersBeforeAccessChange`); the seat check holds its candidates in id order. A sweep takes
+  the tasks `FOR UPDATE SKIP LOCKED` and reads them again under the lock: a task another writer holds
+  (a reassign) is left to it — its owner check of a swept member waits for the sweep and refuses,
+  and anything left stuck is healed by the next rules run — so the two never deadlock.
+- **Not yet told:** a restore (`afterWrite` in `tasks.rules.ts`) and a call-back opened again by a
+  record's restore release silently until their callers pass the releases to `tellTaskReleases`.
 - **Rule tasks are the server's (TK7, TK9):** never changed or deleted by hand (`409 rule_task`).
 - **Who had it (TK8):** every reassign, every leave and every release writes an owner-change row.
 - **An answer after its own record (`record_saved`):** an answer whose form was saved first ("Rebooked" and

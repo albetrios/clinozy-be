@@ -24,7 +24,10 @@ import { BranchesSerializer } from './branches.serializer.js';
 import type { BranchCreateData, BranchUpdateData } from './branches.types.js';
 import type { CreateBranchInput, UpdateBranchInput } from './branches.dto.js';
 import { validateCreateBranch, validateUpdateBranch } from './branches.validator.js';
-import { releaseLostTaskAccess } from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
+import {
+  holdMembersBeforeAccessChange,
+  releaseLostTaskAccess,
+} from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
 
 /** The four default-staff fields: API field (a `mem_` id) → column (the membership's id). */
 const DEFAULT_STAFF_FIELDS = [
@@ -287,7 +290,12 @@ export class BranchesService {
             organizationId: organization.id,
             membershipPublicIds,
           });
-          const before = await this.branchMembersRepository.listMembershipIdsForBranch(found.id);
+          // Iteration 21: the members first, then their branch rows — a member's own edit's order.
+          const before = await holdMembersBeforeAccessChange({
+            organizationId: organization.id,
+            readTeam: () => this.branchMembersRepository.listMembershipIdsForBranch(found.id),
+            membershipIds: [...memberIds],
+          });
           await this.branchMembersRepository.replaceForBranch({
             branch_id: found.id,
             organization_id: organization.id,

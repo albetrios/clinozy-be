@@ -527,10 +527,10 @@ export class MembershipRepository {
    * F2: suspends up to `suspend_count` non-owner ACTIVE members, most-recently-joined first.
    *
    * @remarks
-   * - **Algorithm:** selects the candidate ids (`ACTIVE`, not the owner, not soft-deleted) ordered
-   *   by `joined_at DESC` and capped at `suspend_count`, then flips them to `SUSPENDED` in one
-   *   `UPDATE … WHERE id IN (…)`. Two steps (select then update) avoid a self-referential update
-   *   subquery and let the caller log exactly how many were suspended.
+   * - **Algorithm:** holds every candidate (`ACTIVE`, not the owner, not soft-deleted) `FOR UPDATE`
+   *   in id order — the order the task hand-over locks members in (iteration 21), so two writers
+   *   never take them crosswise — picks the newest by `joined_at DESC` (then id) capped at
+   *   `suspend_count`, then flips them to `SUSPENDED` in one `UPDATE … WHERE id IN (…)`.
    * - **Failure modes:** none beyond the underlying queries; runs inside the caller's organization
    *   DB context (RLS-scoped) and transaction.
    * - **Side effects:** writes `status = 'suspended'` (a suspended seat is not counted toward the
@@ -544,8 +544,10 @@ export class MembershipRepository {
     suspend_count: number;
   }): Promise<MembershipRow[]> {
     if (options.suspend_count <= 0) return [];
-    const candidates = await getRequestDatabase()
-      .select({ id: memberships.id, user_id: memberships.user_id })
+    // Every candidate held first, in id order — the order the task hand-over locks members in —
+    // then the newest chosen among the rows as they stand under the lock.
+    const held = await getRequestDatabase()
+      .select({ id: memberships.id, joined_at: memberships.joined_at })
       .from(memberships)
       .where(
         and(
@@ -555,8 +557,15 @@ export class MembershipRepository {
           isNull(memberships.deleted_at),
         ),
       )
-      .orderBy(desc(memberships.joined_at))
-      .limit(options.suspend_count);
+      .orderBy(asc(memberships.id))
+      .for('update');
+    const candidates = held
+      .sort(
+        (left, right) =>
+          (right.joined_at?.getTime() ?? 0) - (left.joined_at?.getTime() ?? 0) ||
+          right.id - left.id,
+      )
+      .slice(0, options.suspend_count);
     if (candidates.length === 0) return [];
     return getRequestDatabase()
       .update(memberships)

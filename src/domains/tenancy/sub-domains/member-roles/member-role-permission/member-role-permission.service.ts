@@ -15,7 +15,14 @@ import {
 import type { AuthorizationService } from '@/domains/tenancy/sub-domains/permission/authorization.service.js';
 import type { PermissionRepository } from '@/domains/tenancy/sub-domains/permission/permission.repository.js';
 import { assertCallerCanGrantPermissionCodes } from '@/domains/tenancy/sub-domains/permission/assert-grantable-permissions.util.js';
+import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import type { MembershipLeavePort } from '@/domains/tenancy/sub-domains/membership/membership.service.js';
+
+/** The codes that decide who may own a task (iteration 21, QA #171): losing one may move tasks. */
+const TASK_ACCESS_CODES: readonly string[] = [
+  APP_PERMISSIONS.TASK_READ,
+  APP_PERMISSIONS.BRANCH_READ,
+];
 
 /** One save of a role's permission codes: who, on which role, with the unvalidated body. */
 interface MemberRolePermissionsSave {
@@ -45,7 +52,7 @@ interface MemberRolePermissionsSave {
  *   {@link invalidateOrganizationPermissions} so every member holding the role
  *   re-resolves their permissions on the next request (a role's permission set
  *   change can affect many users, so the whole organization namespace is bumped). A save that takes
- *   codes away also lets the app hand on its members' open tasks they can no longer open
+ *   `task:read` or `branch:read` away also lets the app hand on its members' open tasks they can no longer open
  *   ({@link MemberRolePermissionService.wireAccessRelease}, QA #171), in the same transaction.
  * - **Notes:** `listPermissionCodesForRole` is the read path consumed by
  *   {@link MembershipService.getPermissions}; it returns only `permission_code`
@@ -236,10 +243,13 @@ export class MemberRolePermissionService {
           ? await this.organizationRepository.resolveUserIdByPublicId(created_by_user_public_id)
           : null;
         const written = await write({ roleId: role.id, userId: userId ?? null, currentCodes });
-        // QA #171: a code taken away may leave members with tasks they can no longer open.
+        // QA #171: `task:read` or `branch:read` taken away may leave members with tasks they can
+        // no longer open; no other code decides who may own a task.
         if (this.accessRelease !== null) {
           const codesNow = new Set(await this.listPermissionCodesForRole(role.id));
-          if (currentCodes.some((code) => !codesNow.has(code))) {
+          if (
+            TASK_ACCESS_CODES.some((code) => currentCodes.includes(code) && !codesNow.has(code))
+          ) {
             await this.accessRelease.releaseLostAccess({
               organizationId: organization.id,
               change: { roleId: role.id },

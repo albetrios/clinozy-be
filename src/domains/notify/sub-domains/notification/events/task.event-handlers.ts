@@ -9,10 +9,22 @@ import { buildNotificationActionUrl } from '@/domains/notify/sub-domains/notific
 import { createAndDispatchNotification } from '@/domains/notify/sub-domains/notification/notification-dispatch.service.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 
-/** A queue key as people read it: `front_desk` → `Front desk`. */
-function queueLabel(queue: string): string {
-  const words = queue.replaceAll('_', ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
+/**
+ * The role lists the tasks went to, as the recipient reads them (iteration 21): each queue's name
+ * in their language (`common:notifications.taskQueues.*`), joined the way the language joins a
+ * list, inside "the … list" or "the … lists".
+ */
+function queueLists(options: { queues: readonly string[]; locale: string }): string {
+  const { queues, locale } = options;
+  const names = queues.map((queue) =>
+    i18next.t(`common:notifications.taskQueues.${queue}`, { lng: locale, defaultValue: queue }),
+  );
+  return i18next.t('common:notifications.taskReleasedLists', {
+    lng: locale,
+    interpolation: { escapeValue: false },
+    count: names.length,
+    queues: new Intl.ListFormat(locale, { type: 'conjunction' }).format(names),
+  });
 }
 
 /**
@@ -38,7 +50,7 @@ async function onTaskReleasedEvent(event: DomainEvent): Promise<void> {
           ...plainText,
           count: payload.task_count,
           memberName: payload.member_name,
-          queue: payload.queues.map(queueLabel).join(', '),
+          lists: queueLists({ queues: payload.queues, locale: payload.locale }),
         }),
         action_url: buildNotificationActionUrl({
           slug: payload.organization_slug,

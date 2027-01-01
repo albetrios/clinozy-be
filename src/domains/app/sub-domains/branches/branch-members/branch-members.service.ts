@@ -13,7 +13,10 @@ import type { BranchMembersRepository } from './branch-members.repository.js';
 import { BranchMembersSerializer } from './branch-members.serializer.js';
 import { resolveMembershipIds } from '@/domains/app/sub-domains/memberships/memberships.rules.js';
 import { validateReplaceBranchMembers } from './branch-members.validator.js';
-import { releaseLostTaskAccess } from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
+import {
+  holdMembersBeforeAccessChange,
+  releaseLostTaskAccess,
+} from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
 
 /**
  * Who works in a branch (launch ROUTE #2, D9) — read and replaced by the few who manage branches;
@@ -79,7 +82,12 @@ export class BranchMembersService implements MembershipBranchAccessPort {
         const userId =
           (await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId)) ??
           undefined;
-        const before = await this.branchMembersRepository.listMembershipIdsForBranch(ids.branch);
+        // Iteration 21: the members first, then their branch rows — a member's own edit's order.
+        const before = await holdMembersBeforeAccessChange({
+          organizationId: ids.organization,
+          readTeam: () => this.branchMembersRepository.listMembershipIdsForBranch(ids.branch),
+          membershipIds: [...resolved.values()],
+        });
         await this.branchMembersRepository.replaceForBranch({
           branch_id: ids.branch,
           organization_id: ids.organization,
