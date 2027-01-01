@@ -116,6 +116,25 @@ export class AppointmentsRepository extends BaseRecordRepository {
       );
   }
 
+  /**
+   * Bug 104: writes a removed visit's booking-message state before its restore (the restore then
+   * returns the row with it) — {@link BaseRecordRepository.update} writes live rows only.
+   */
+  async writeRemovedBookingMessagesState(options: {
+    appointmentId: number;
+    values: Record<string, unknown>;
+    userId: number | null;
+  }): Promise<void> {
+    await getRequestDatabase()
+      .update(appointments)
+      .set({
+        ...options.values,
+        updated_at: databaseUpdatedAtTimestamp(appointments.created_at),
+        updated_by_user_id: options.userId,
+      } as never)
+      .where(eq(appointments.id, options.appointmentId));
+  }
+
   /** Whether the organization has any live appointment, of any status (feat-clinic-setup: the guide's first booking). */
   async hasAnyLive(organization_id: number): Promise<boolean> {
     const rows = await getRequestDatabase()

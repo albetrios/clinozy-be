@@ -472,6 +472,8 @@
   "slotTakenDoctor": "The doctor is already booked at this time — pick another slot",
   "slotTakenRoom": "The room is already booked at this time — pick another slot or room",
   "slotTakenMachine": "The machine is already booked at this time — pick another slot or machine",
+  "contactActivityMessageStopped": "This message was stopped because its visit changed (cancelled, missed, moved, removed or already done). It cannot be sent again.",
+  "contactActivityMessageReplaced": "A newer message for this visit has already been sent, so this one cannot be sent again.",
   "appointmentNotMovable": "A {{status}} appointment cannot be moved",
   "appointmentNotDue": "This appointment is not due yet — {{action}} is not possible",
   "visitStarted": "The visit has started — the check-in cannot be undone",

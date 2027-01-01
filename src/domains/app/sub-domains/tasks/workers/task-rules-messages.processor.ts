@@ -48,6 +48,70 @@ export function receiptBody(receipt: ReceiptMessageCandidate): string {
 }
 
 /**
+ * A booking message the run is about to queue: the booking as read, and whether it is the reminder.
+ *
+ * @remarks
+ * - **Notes:** the booking is what the run read — {@link queueBookingMessages} checks it again
+ *   under the booking's row lock before writing (bug 104).
+ */
+export interface BookingMessagePlan {
+  booking: BookingMessageCandidate;
+  reminder: boolean;
+}
+
+/**
+ * Queues the booking messages of a run (WC-5, WC-6): for each booking read, the confirm request or
+ * the day-before reminder on the person's stream. Answers how many it queued.
+ *
+ * @remarks
+ * - **Algorithm:** first claims every booking ({@link TaskRulesRepository.claimBookingMessage} —
+ *   its row lock, then the booking still live, in the status the text was written for and at the
+ *   same slot, and its `reminder_status` still what the run read, moved to `reminder_queued` or
+ *   `confirm_requested`); a booking that changed since the run read it is skipped — the next run
+ *   writes the right message (bug 104). Then writes one message per claimed booking. Claiming all
+ *   first keeps the lock order of a booking write — the booking's row before the contact's and the
+ *   lead's — so a move, cancel or delete saved at the same moment cannot deadlock with the run.
+ * - **Failure modes:** a database error rolls the run back and propagates (BullMQ retries).
+ */
+export async function queueBookingMessages(options: {
+  repository: TaskRulesRepository;
+  organizationId: number;
+  plans: readonly BookingMessagePlan[];
+}): Promise<number> {
+  const { repository, organizationId } = options;
+  const claimed: BookingMessagePlan[] = [];
+  for (const plan of options.plans) {
+    const { booking, reminder } = plan;
+    const isClaimed = await repository.claimBookingMessage({
+      appointmentId: booking.appointmentId,
+      slot: booking.slot,
+      // The reminder's text depends on the status it read (confirmed or not)
+      statuses: reminder ? [booking.status] : [APPOINTMENT_STATUS.SCHEDULED],
+      from: reminder
+        ? [APPOINTMENT_REMINDER_STATUS.NOT_SENT, APPOINTMENT_REMINDER_STATUS.CONFIRM_REQUESTED]
+        : [APPOINTMENT_REMINDER_STATUS.NOT_SENT],
+      to: reminder
+        ? APPOINTMENT_REMINDER_STATUS.REMINDER_QUEUED
+        : APPOINTMENT_REMINDER_STATUS.CONFIRM_REQUESTED,
+    });
+    if (isClaimed) claimed.push(plan);
+  }
+  for (const { booking, reminder } of claimed) {
+    await repository.queueClinozyMessage({
+      organizationId,
+      contactId: booking.contactId,
+      body: reminder ? bookingReminderBody(booking) : bookingConfirmBody(booking),
+      link: { appointment_id: booking.appointmentId },
+      automationKind: reminder
+        ? CONTACT_ACTIVITY_AUTOMATION_KIND.BOOKING_REMINDER
+        : CONTACT_ACTIVITY_AUTOMATION_KIND.BOOKING_CONFIRM,
+      isNotice: true,
+    });
+  }
+  return claimed.length;
+}
+
+/**
  * The messages the app queues in an organization's rules run (launch D78): the day-before
  * reminders (WC-6), the confirm requests (WC-5) and the receipts (WC-9) — each a queued WhatsApp
  * notice on the person's stream, linked to its booking or payment, waiting in the outbox for the
@@ -56,8 +120,9 @@ export function receiptBody(receipt: ReceiptMessageCandidate): string {
  *
  * @remarks
  * - **Algorithm:** reminders go first, so a booking due both a confirm request and its reminder in one run gets the
- *   reminder alone (it asks for the "Yes" too). Each booking message moves the booking's
- *   `reminder_status` (`reminder_queued`, `confirm_requested`) in the same transaction.
+ *   reminder alone (it asks for the "Yes" too). Each booking message is claimed on its booking
+ *   first ({@link queueBookingMessages}), which moves the booking's `reminder_status`
+ *   (`reminder_queued`, `confirm_requested`) in the same transaction.
  * - **Failure modes:** a database error rolls the run back and propagates (BullMQ retries).
  * - **Side effects:** `contact_activities` inserts, `contacts.last_activity_at`,
  *   `appointments.reminder_status`.
@@ -69,44 +134,21 @@ export async function queueClinozyMessages(options: {
 }): Promise<number> {
   const { repository, messages, organization } = options;
   const scope = { organizationId: organization.id, timeZone: organization.timeZone };
-  let queuedCount = 0;
-  const queueBooking = async ({
-    booking,
-    reminder,
-  }: {
-    booking: BookingMessageCandidate;
-    reminder: boolean;
-  }) => {
-    await repository.queueClinozyMessage({
-      organizationId: organization.id,
-      contactId: booking.contactId,
-      body: reminder ? bookingReminderBody(booking) : bookingConfirmBody(booking),
-      link: { appointment_id: booking.appointmentId },
-      automationKind: reminder
-        ? CONTACT_ACTIVITY_AUTOMATION_KIND.BOOKING_REMINDER
-        : CONTACT_ACTIVITY_AUTOMATION_KIND.BOOKING_CONFIRM,
-      isNotice: true,
-    });
-    await repository.markBookingMessageQueued({
-      appointmentId: booking.appointmentId,
-      from: reminder
-        ? [APPOINTMENT_REMINDER_STATUS.NOT_SENT, APPOINTMENT_REMINDER_STATUS.CONFIRM_REQUESTED]
-        : [APPOINTMENT_REMINDER_STATUS.NOT_SENT],
-      to: reminder
-        ? APPOINTMENT_REMINDER_STATUS.REMINDER_QUEUED
-        : APPOINTMENT_REMINDER_STATUS.CONFIRM_REQUESTED,
-    });
-    queuedCount += 1;
-  };
-  for (const booking of await messages.findReminderCandidates({
+  const reminders = await messages.findReminderCandidates({
     ...scope,
     reminderHour: organization.reminderHour,
-  })) {
-    await queueBooking({ booking, reminder: true });
-  }
-  for (const booking of await messages.findConfirmRequestCandidates(scope)) {
-    await queueBooking({ booking, reminder: false });
-  }
+  });
+  let queuedCount = await queueBookingMessages({
+    repository,
+    organizationId: organization.id,
+    plans: reminders.map((booking) => ({ booking, reminder: true })),
+  });
+  const confirms = await messages.findConfirmRequestCandidates(scope);
+  queuedCount += await queueBookingMessages({
+    repository,
+    organizationId: organization.id,
+    plans: confirms.map((booking) => ({ booking, reminder: false })),
+  });
   for (const receipt of await messages.findReceiptCandidates(scope)) {
     await repository.queueClinozyMessage({
       organizationId: organization.id,

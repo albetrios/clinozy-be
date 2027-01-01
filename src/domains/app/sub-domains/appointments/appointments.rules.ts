@@ -708,6 +708,16 @@ async function dailyCounts({
 }
 
 /**
+ * WC-7: the visit's booking messages start over — no confirm asked, no "Yes" kept, the slot set
+ * now — so the rules run writes a new confirm request. A move, a reinstate and a restore (bug 104)
+ * each fill these into their write.
+ */
+function startBookingMessagesOver(values: Record<string, unknown>): void {
+  Object.assign(values, APPOINTMENT_BOOKING_MESSAGES_RESET);
+  values.slot_set_at = serverDate();
+}
+
+/**
  * Checks a move of a booking (6.9): still movable, its doctor active, bookable, and stamped as
  * rescheduled (A5). A walk-in moved to another day or start is a planned booking from then on — it
  * holds its time like any other (A3).
@@ -751,11 +761,10 @@ async function prepareMove({
     });
   }
   values.move_count = Number(existing.move_count) + 1;
-  values.slot_set_at = serverDate();
   values.is_walk_in = false;
   // A confirmed booking moved returns to scheduled (A5), and its messages start over (WC-7)
   values.status = APPOINTMENT_STATUS.SCHEDULED;
-  Object.assign(values, APPOINTMENT_BOOKING_MESSAGES_RESET);
+  startBookingMessagesOver(values);
 }
 
 /** WC-16 (D79): the member who booked the visit joins the involved members of the person's open lead. */
@@ -803,7 +812,8 @@ function changedStatus({ row, change }: { row: BaseRecordRow; change: BaseRecord
 /**
  * WC-5, WC-7 (launch D78): a move, a cancel, a no-show, a reinstate or a delete stops the booking
  * message still waiting in the queue; a booking, a move, a status change (a reinstate among them —
- * D81 T7, WC-48) and a delete ask for the rules run right after the commit — it sends the confirm
+ * D81 T7, WC-48), a delete and a restore (bug 104 — a scheduled visit restored asks for its
+ * confirm again) ask for the rules run right after the commit — it sends the confirm
  * request, and a confirm, a check-in or a cancel closes its task at once.
  */
 async function followBookingMessages({
@@ -825,7 +835,11 @@ async function followBookingMessages({
     (action !== undefined && BOOKING_MESSAGE_STOPPING_ACTIONS.has(action));
   if (stops) await repository.stopQueuedBookingMessages(Number(row.id));
   const asksForRun =
-    change.kind === 'create' || change.kind === 'delete' || moved || changedStatus({ row, change });
+    change.kind === 'create' ||
+    change.kind === 'delete' ||
+    change.kind === 'restore' ||
+    moved ||
+    changedStatus({ row, change });
   if (asksForRun) {
     const { organizationPublicId } = context.scope;
     await runEnqueueAfterCommit(() => requestTaskRulesRun(organizationPublicId));
@@ -881,6 +895,7 @@ async function prepareLifecycle({
 }): Promise<void> {
   const status = String(existing.status);
   if (action === 'reinstate') {
+    startBookingMessagesOver(values);
     await assertPeopleActive({
       people: { doctor_membership_id: existing.doctor_membership_id },
       organizationId: context.organizationId,
@@ -977,6 +992,16 @@ export function createAppointmentsRules(repository: AppointmentsRepository): Bas
       if (!(APPOINTMENT_MOVABLE_STATUS_VALUES as readonly unknown[]).includes(deleted.status))
         return;
       await assertComingVisitBranchOpen({ row: deleted, context });
+      // Bug 104: the delete stopped its messages — a scheduled visit asks again; a confirmed one
+      // keeps its confirmation and reminder status (the person already said yes).
+      if (deleted.status !== APPOINTMENT_STATUS.SCHEDULED) return;
+      const values: Record<string, unknown> = {};
+      startBookingMessagesOver(values);
+      await repository.writeRemovedBookingMessagesState({
+        appointmentId: Number(deleted.id),
+        values,
+        userId: context.userId,
+      });
     },
     afterWrite: async (row, change, context) => {
       const checkedIn =

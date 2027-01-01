@@ -166,7 +166,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Restore appointment',
           description:
-            "Undoes a booking's delete. A live booking is a 409 `record_not_deleted`; a slot booked meanwhile is a 409 `slot_taken` (A3); a scheduled or confirmed one still to come at a branch closed since is a 409 `slot_closed`. Requires appointment:delete.",
+            "Undoes a booking's delete. A live booking is a 409 `record_not_deleted`; a slot booked meanwhile is a 409 `slot_taken` (A3); a scheduled or confirmed one still to come at a branch closed since is a 409 `slot_closed`. A scheduled booking comes back with its messages started over (`reminder_status` `not_sent`, `is_confirmed_by_reply` false), so it is asked to confirm again; a confirmed one keeps its confirmation and reminder status, and its reminder follows as usual. Requires appointment:delete.",
           tags: ['Appointment'],
           params: appointmentsIdParamsDto,
         },

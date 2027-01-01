@@ -517,6 +517,11 @@ export const contactActivitySchema = {
     patient_image_id: nullableString,
     patient_report_id: nullableString,
     group: { type: 'string', enum: ['messages', 'clinical', 'money', 'tasks'] },
+    can_resend: {
+      type: 'boolean',
+      description:
+        'Whether `POST …/resend` would queue it again now: a failed message the app did not stop, whose visit (a booking message) is still to come as booked, with no newer message. Advisory — the resend checks again.',
+    },
     created_at: { type: 'string', format: 'date-time' },
     updated_at: { type: 'string', format: 'date-time' },
   },
@@ -552,6 +557,7 @@ export const contactActivityExample = {
   patient_image_id: null,
   patient_report_id: null,
   group: 'messages',
+  can_resend: false,
   created_at: '2026-10-08T10:30:00.000Z',
   updated_at: '2026-10-08T10:30:00.000Z',
 };
