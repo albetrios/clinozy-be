@@ -601,7 +601,7 @@ function respondIdempotencyStoreUnavailable({
 
 /**
  * Lost the SETNX race: another concurrent claim landed between our GET miss and SETNX. Re-read
- * so we can tell apart "still computing" (409 in_flight) from "already completed" (replay).
+ * so we can tell apart "still computing" (409 `conflict_in_flight`) from "already completed" (replay).
  */
 async function handleIdempotencyClaimRace({
   request,
@@ -635,23 +635,9 @@ async function handleIdempotencyClaimRace({
     sendCachedIdempotencyResponse({ reply, response: raceEntry });
     return reply;
   }
-  const detail = translateRequestMessage({
-    request,
-    messageKey: 'errors:idempotencyKeyConflict',
-    fallback: 'Concurrent request with same idempotency key',
-  });
-  reply.status(409);
-  reply.send(
-    buildIdempotencyErrorBody({
-      request,
-      error: {
-        type: 'request_error',
-        code: 'conflict',
-        detail,
-      },
-    }),
-  );
-  return reply;
+  // The winner is still computing: the same answer as a duplicate seen in flight, so a client
+  // that keeps its first try on `conflict_in_flight` keeps it here too (bug 145 review).
+  return sendInFlightConflict(request, reply);
 }
 
 async function idempotencyOnRequest(request: FastifyRequest, _reply: FastifyReply): Promise<void> {
