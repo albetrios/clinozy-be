@@ -153,7 +153,7 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
           },
         },
         required: ['summary'],
-        example: { summary: { customer_count: 1, due_total: 369 } },
+        example: { summary: { customer_count: 1, due_total: 1101 } },
       },
     ),
     example: null,
