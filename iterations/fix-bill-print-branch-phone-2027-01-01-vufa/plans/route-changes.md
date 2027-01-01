@@ -8,12 +8,12 @@ Iteration `fix-bill-print-branch-phone-2027-01-01-vufa` · MODE initial (Baselin
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — each invoice returns `branch_phone` | GET | `/api/v1/app/invoices` | payment · read | list bills | BP2 | — |
-| RC-2 | CHANGED — as RC-1 | GET | `/api/v1/app/invoices/{invoice_id}` | payment · read | read a bill (the print) | BP2 | — |
-| RC-3 | CHANGED — as RC-1 | POST | `/api/v1/app/invoices` | payment · create | make a bill | BP2 | — |
-| RC-4 | CHANGED — as RC-1 | PATCH | `/api/v1/app/invoices/{invoice_id}` | payment · update | change a bill | BP2 | — |
-| RC-5 | CHANGED — as RC-1 | POST | `/api/v1/app/invoices/{invoice_id}/restore` | payment · delete | restore a bill | BP2 | — |
-| RC-6 | CHANGED — the CSV gains a `branch_phone` column | GET | `/api/v1/app/invoices/exports` | payment · export | download bills | BP6 | — |
+| RC-1 | CHANGED — each invoice returns `branch_phone` | GET | `/api/v1/app/invoices` | payment · read | list bills | BP2 | `dddb51e7` |
+| RC-2 | CHANGED — as RC-1 | GET | `/api/v1/app/invoices/{invoice_id}` | payment · read | read a bill (the print) | BP2 | `dddb51e7` |
+| RC-3 | CHANGED — as RC-1 | POST | `/api/v1/app/invoices` | payment · create | make a bill | BP2 | `dddb51e7` |
+| RC-4 | CHANGED — as RC-1 | PATCH | `/api/v1/app/invoices/{invoice_id}` | payment · update | change a bill | BP2 | `dddb51e7` |
+| RC-5 | CHANGED — as RC-1 | POST | `/api/v1/app/invoices/{invoice_id}/restore` | payment · delete | restore a bill | BP2 | `dddb51e7` |
+| RC-6 | CHANGED — the CSV gains a `branch_phone` column | GET | `/api/v1/app/invoices/exports` | payment · export | download bills | BP6 | `dddb51e7` |
 
 Not changed (BP6): the two previews (no invoice), `DELETE /api/v1/app/invoices/{invoice_id}` (204), the medical sales
 (`MedicalSaleOutput`; a sale's bill prints through RC-2), payments, pending credits and credit notes.

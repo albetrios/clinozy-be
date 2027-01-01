@@ -29,8 +29,8 @@ stays as it is (a prescription's paper still reads it); no table, migration or b
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bug 76: `branch_phone` on every invoice — the test first (fails), then the port, the branches service read, `decorate`, the types, the serializer, the route schemas, the OpenAPI record and examples, `pnpm docs:all` | feature | — | `/be-build-requirement`, `be-api-contract-guard`, `be-route-schema-doc-guard`, `be-test-generator`, `be-tsdoc-export-guard` | A-1 – A-6 | Claude | planned |
-| 2 | The Close gates, the frontend map, the test report | flow | 1 | `be-kickoff-iteration` › Close | A-7 | Claude | planned |
+| 1 | Bug 76: `branch_phone` on every invoice — the test first (fails), then the port, the branches service read, `decorate`, the types, the serializer, the route schemas, the OpenAPI record and examples, `pnpm docs:all` | feature | — | `/be-build-requirement`, `be-api-contract-guard`, `be-route-schema-doc-guard`, `be-test-generator`, `be-tsdoc-export-guard` | A-1 – A-6 | Claude | done |
+| 2 | The Close gates, the frontend map, the test report | flow | 1 | `be-kickoff-iteration` › Close | A-7 | Claude | done |
 
 Route changes: [plans/route-changes.md](plans/route-changes.md). Tables and background work: none.
 
