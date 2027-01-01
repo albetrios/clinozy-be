@@ -294,6 +294,10 @@ export function appRouteBody(options: {
       reason: 'Wrong patient',
     },
     'POST /app/payments/:payment_id/reverse': { reason: 'Wrong patient' },
+    'POST /app/payments/:payment_id/use-on-bill': {
+      invoice_id: publicIdPlaceholderFor('invoice'),
+      amount: 1,
+    },
     'POST /app/pending-credits/:pending_credit_id/settle': {
       amount: 1,
       method: 'money',

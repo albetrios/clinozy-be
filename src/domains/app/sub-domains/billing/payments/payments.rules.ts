@@ -20,6 +20,10 @@ import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/
 import { assertCreditNoteRefundable } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.rules.js';
 import { moveCreditNoteSessions } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.sessions.js';
 import { PendingCreditsRepository } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.repository.js';
+import {
+  PENDING_CREDIT_DIRECTION,
+  PENDING_CREDIT_STATUS,
+} from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.constants.js';
 import { DAY_CLOSE_STATUS } from '@/domains/app/sub-domains/billing/day-closes/day-closes.constants.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
@@ -32,14 +36,16 @@ import {
   PAYMENT_PAYEE_KIND_VALUES,
   PAYMENT_RECEIVED_KIND_VALUES,
   SUPPLIER_BILL_PURCHASE_FIELDS,
+  ADVANCE_USE_CREDIT_REASON,
 } from './payments.constants.js';
-import { ReversePaymentDto } from './payments.dto.js';
+import { ReversePaymentDto, UseAdvanceOnBillDto } from './payments.dto.js';
 import {
   applyInvoicePaid,
   applyPaymentEffects,
   applyPurchasePaid,
   assertMoneyBranch,
   assertPaymentDayOpen,
+  canWriteInBranch,
   columnsToSplits,
   creditNoteInvoiceIdOf,
   invoiceEffect,
@@ -47,13 +53,14 @@ import {
   organizationDayOf,
   type PaymentSplit,
   purchaseEffect,
+  recordPayment,
   recordReversal,
   scaleInvoiceMove,
   splitsToColumns,
   writePaymentActivity,
 } from './payments.ledger.js';
 import { payments } from './payments.schema.js';
-import { findRecordedByMemberships, type PaymentsRepository } from './payments.repository.js';
+import { findRecordedByMemberships, PaymentsRepository } from './payments.repository.js';
 import { serializePaymentEdit } from './payments.serializer.js';
 import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
@@ -522,6 +529,7 @@ async function reversePayment(input: BaseRecordActionInput): Promise<BaseRecordR
   // The settled credit right after the payment row, before any bill (the order a settle takes)
   await lockPendingCreditOf(existing);
   await assertRefundFollowsReturn({ repository, payment: existing, counts: false });
+  await assertAdvanceUnused({ repository, payment: existing });
   if (existing.kind === PAYMENT_KIND.REVERSAL || (await repository.hasLiveReversal(existing.id))) {
     throw new ConflictError('errors:paymentAlreadyReversed').withReason('already_reversed');
   }
@@ -537,6 +545,108 @@ async function reversePayment(input: BaseRecordActionInput): Promise<BaseRecordR
     payment: existing,
     paidAt: body.paid_at === undefined ? serverDate() : new Date(body.paid_at),
     note: body.reason,
+  });
+}
+
+/**
+ * Bug 151: an advance that is used — a live credit holds some of it (a use on a bill, or a credit
+ * from it to give back) — keeps its contact, stays with no bill, is neither deleted nor reversed,
+ * and its amount never drops below what is used: a 409 `advance_used` (take the use back first).
+ */
+async function assertAdvanceUnused(options: {
+  repository: PaymentsRepository;
+  payment: BaseRecordRow;
+  values?: Readonly<Record<string, unknown>>;
+}): Promise<void> {
+  const { repository, payment, values } = options;
+  if (!PaymentsRepository.isAdvanceRow(payment)) return;
+  const used = await repository.advanceUsed(payment.id);
+  if (used <= 0) return;
+  const stays =
+    values !== undefined &&
+    (!('invoice_id' in values) || values.invoice_id === null) &&
+    (!('contact_id' in values) || values.contact_id === payment.contact_id) &&
+    (!('amount' in values) || paiseOf(values.amount) >= paiseOf(used));
+  if (!stays) throw new ConflictError('errors:paymentAdvanceUsed').withReason('advance_used');
+}
+
+/**
+ * Bug 151 (RC11): uses an advance on a bill in one request — a `give` credit from the advance
+ * (`source_payment_id`), used on the bill at once by a receipt paid by `credit` that names the
+ * advance (`advance_payment_id`). No money moves: the day's cash stays, and the advance's own day
+ * — closed or not — never changes; the receipt lands on today at the bill's branch.
+ *
+ * @remarks
+ * - **Algorithm:** the advance is held first (the action's row lock), then the bill `FOR UPDATE`
+ *   (a new credit no one else can hold comes between them) — so two uses of one advance at the
+ *   same moment run one after the other, and the second sees what the first used. Payment row,
+ *   then pending credit, then bills, as every money write.
+ * - **Failure modes:** `ConflictError` `not_advance` (not a live advance — a bill's receipt, a
+ *   credit's, deleted or reversed), `other_contact` (the bill is another contact's, or gone),
+ *   `nothing_due` (nothing due on it, or at a branch the caller cannot write in), `more_than_left`,
+ *   `more_than_due`, `day_closed` (today, at the bill's branch).
+ */
+async function useAdvanceOnBill(input: BaseRecordActionInput): Promise<BaseRecordRow> {
+  const { existing, context } = input;
+  const body = parseWithSchema({ schema: UseAdvanceOnBillDto, data: input.input });
+  const repository = input.repository as PaymentsRepository;
+  if (
+    !PaymentsRepository.isAdvanceRow(existing) ||
+    typeof existing.contact_id !== 'number' ||
+    (await repository.hasLiveReversal(existing.id))
+  ) {
+    throw new ConflictError('errors:paymentNotAdvance').withReason('not_advance');
+  }
+  const ids = await resolveRecordIds({
+    table: invoices,
+    organizationId: context.organizationId,
+    publicIds: [body.invoice_id],
+  });
+  const invoiceId = ids.get(body.invoice_id);
+  const invoice =
+    invoiceId === undefined
+      ? null
+      : await invoicesRepository.findById(invoiceId, { forUpdate: true });
+  if (invoice?.contact_id !== existing.contact_id) {
+    throw new ConflictError('errors:paymentAdvanceOtherContact').withReason('other_contact');
+  }
+  if (
+    paiseOf(invoice.due_amount) <= 0 ||
+    !(await canWriteInBranch({ branchId: invoice.branch_id as number, context }))
+  ) {
+    throw new ConflictError('errors:pendingCreditNothingDue').withReason('nothing_due');
+  }
+  const left = (await repository.findAdvanceLeft([existing.id])).get(existing.id) ?? 0;
+  if (paiseOf(body.amount) > paiseOf(left)) {
+    throw new ConflictError('errors:paymentAdvanceMoreThanLeft').withReason('more_than_left');
+  }
+  if (paiseOf(body.amount) > paiseOf(invoice.due_amount)) {
+    throw new ConflictError('errors:paymentMoreThanDue').withReason('more_than_due');
+  }
+  const credit = await pendingCreditsRepository.insert({
+    organization_id: context.organizationId,
+    direction: PENDING_CREDIT_DIRECTION.GIVE,
+    contact_id: existing.contact_id,
+    amount: body.amount.toFixed(2),
+    status: PENDING_CREDIT_STATUS.OPEN,
+    reason: ADVANCE_USE_CREDIT_REASON,
+    source_payment_id: existing.id,
+    created_by_user_id: context.userId,
+    updated_by_user_id: context.userId,
+  });
+  return recordPayment({
+    context,
+    values: {
+      kind: PAYMENT_KIND.RECEIPT,
+      direction: PAYMENT_DIRECTION.RECEIVED,
+      branch_id: invoice.branch_id as number,
+      contact_id: existing.contact_id,
+      invoice_id: invoice.id,
+      pending_credit_id: credit.id,
+      advance_payment_id: existing.id,
+      paid_at: serverDate(),
+      ...splitsToColumns([{ mode: 'credit', amount: body.amount }]),
+    },
   });
 }
 
@@ -647,7 +757,8 @@ async function attachLinkNumbers({
 /**
  * What a page of payments reads besides the rows (D81, bug 148): `is_settled`, the live reversal,
  * the edits, who recorded each, the medical sale and return of a return's refund (or its
- * reversal), the numbers of what each points at and the billed contact — one read per kind.
+ * reversal), what is left of an advance (bug 151), the numbers of what each points at and the
+ * billed contact — one read per kind.
  */
 async function decoratePayments({
   repository,
@@ -673,6 +784,7 @@ async function decoratePayments({
     organizationId: context.organizationId,
   });
   const saleReturns = await repository.findSaleReturnsOfPayments(ids);
+  const advancesLeft = await repository.findAdvanceLeft(ids);
   for (const output of outputs) {
     const id = idsByPublicId.get(String(output.id));
     if (id === undefined) continue;
@@ -685,6 +797,7 @@ async function decoratePayments({
     output.edit_count = summary?.count ?? 0;
     output.last_edit = summary ? serializePaymentEdit(summary.last) : null;
     output.created_by_membership_id = recordedBy.get(id) ?? null;
+    output.advance_left = advancesLeft.get(id) ?? null;
   }
   await attachLinkNumbers({ repository, outputs, organizationId: context.organizationId });
   await attachBilledContacts({ outputs, organizationId: context.organizationId });
@@ -716,7 +829,8 @@ async function decoratePayments({
  *   `expense_category`, `attachment_keys`; `ConflictError` `day_closed`, `more_than_due`,
  *   `more_than_paid`, `credit_closed`, `day_open`, `already_reversed`, `record_restore_conflict`,
  *   `refund_of_return`, `sessions_in_use` (a refund brought back whose cancelled sessions were used
- *   meanwhile, bug 145).
+ *   meanwhile, bug 145), `advance_used`, `more_than_left`, `not_advance`, `other_contact`,
+ *   `nothing_due` (bug 151 — an advance used on a bill, the use_on_bill action).
  */
 export function createPaymentsRules(repository: PaymentsRepository): BaseRecordRules {
   return {
@@ -755,6 +869,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       }
       applySplits({ values, existing });
       assertLinksKept({ values, existing });
+      await assertAdvanceUnused({ repository, payment: existing, values });
       await assertKindFields({ ...existing, ...values });
       if ('attachment_keys' in values) {
         await requireConfirmedUploads({
@@ -779,6 +894,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
         paidAt: existing.paid_at as Date,
       });
       await assertNotReversed({ repository, payment: existing });
+      await assertAdvanceUnused({ repository, payment: existing });
       // Deleting a reversal puts the payment's money back on its invoice (LO6)
       if (existing.kind === PAYMENT_KIND.REVERSAL) {
         await assertNoteInvoiceStillPayers({ repository, payment: existing });
@@ -824,7 +940,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       }
       await moveRemovedPayment({ row, reversed, restored: change.kind === 'restore', context });
     },
-    actions: { reverse: reversePayment },
+    actions: { reverse: reversePayment, use_on_bill: useAdvanceOnBill },
     decorate: (outputs, context) => decoratePayments({ repository, outputs, context }),
   };
 }

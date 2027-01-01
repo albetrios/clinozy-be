@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Clinozy Backend
-  Total routes: 457
+  Total routes: 458
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 316
+  Routes: 317
 ================================================================================
 
   — Sub Domains —
@@ -265,6 +265,7 @@ Legend:
   GET    /api/v1/app/payments/:payment_id/edits                   200  -    both  PERM: payment:read
   POST   /api/v1/app/payments/:payment_id/restore                 200  req  both  PERM: payment:delete
   POST   /api/v1/app/payments/:payment_id/reverse                 200  req  both  PERM: payment:delete
+  POST   /api/v1/app/payments/:payment_id/use-on-bill             200  req  both  PERM: payment:create
   GET    /api/v1/app/payments/exports                             200  -    both  PERM: payment:export
   GET    /api/v1/app/pending-credits                              200  -    both  PERM: payment:read
   POST   /api/v1/app/pending-credits                              200  req  both  PERM: payment:create
@@ -548,16 +549,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 457
+  Total routes    : 458
   Public          : 16
   Authenticated   : 54
   Role-guarded    : 9
-  Perm-guarded    : 373
+  Perm-guarded    : 374
   Token-guarded   : 5
   Team-only (O)   : 16
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (133) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (134) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -652,6 +653,7 @@ Legend:
     POST /api/v1/app/payments
     POST /api/v1/app/payments/:payment_id/restore
     POST /api/v1/app/payments/:payment_id/reverse
+    POST /api/v1/app/payments/:payment_id/use-on-bill
     POST /api/v1/app/pending-credits
     POST /api/v1/app/pending-credits/:pending_credit_id/restore
     POST /api/v1/app/pending-credits/:pending_credit_id/settle

@@ -980,6 +980,10 @@
     "model": "organization",
     "verifyNoMutation": true
   },
+  "POST /api/v1/app/payments/:payment_id/use-on-bill": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
   "POST /api/v1/app/pending-credits/:pending_credit_id/settle": {
     "model": "organization",
     "verifyNoMutation": true

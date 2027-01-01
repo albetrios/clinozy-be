@@ -1688,6 +1688,17 @@ export const paymentsRecordSchema = {
     },
     reverses_payment_id: { type: 'string', nullable: true },
     reversed_by_payment_id: { type: 'string', nullable: true },
+    advance_payment_id: {
+      type: 'string',
+      nullable: true,
+      description: 'The advance a use-on-bill receipt (or its reversal) draws from (bug 151)',
+    },
+    advance_left: {
+      type: 'number',
+      nullable: true,
+      description:
+        'What is left of an advance (a receipt with no bill) to use on a bill, rupees — null for any other payment (bug 151)',
+    },
     payee_name: {
       type: 'string',
       nullable: true,
@@ -1748,6 +1759,8 @@ export const paymentsRecordExample = {
   medical_sale_return_id: null,
   reverses_payment_id: null,
   reversed_by_payment_id: null,
+  advance_payment_id: null,
+  advance_left: null,
   payee_name: null,
   expense_category: null,
   reference: 'UPI 4412',

@@ -28,6 +28,7 @@ import {
   medical_sale_returns,
   medical_sales,
 } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
+import { PENDING_CREDIT_DIRECTION } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.constants.js';
 import { INVOICE_TYPE } from '@/domains/app/sub-domains/billing/invoices/invoices.constants.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
@@ -202,6 +203,28 @@ function medicalStorePayment(): SQL {
   return sql`(${payments.medical_purchase_order_id} is not null or ${payments.expense_category} = ${PAYMENT_EXPENSE_CATEGORY.MEDICINES} or exists (select 1 from ${invoices} where ${invoices.id} = ${payments.invoice_id} and ${invoices.type} = ${INVOICE_TYPE.MEDICAL}) or exists (select 1 from ${payments} as reversed where reversed.id = ${payments.reverses_payment_id} and reversed.expense_category = ${PAYMENT_EXPENSE_CATEGORY.MEDICINES}) or exists (select 1 from ${medical_sale_returns} where ${medical_sale_returns.pending_credit_id} = ${payments.pending_credit_id}))`;
 }
 
+/**
+ * Bug 151: whether the `payments` row is a live advance — a receipt that names no bill, settles no
+ * credit and is paid in money, not deleted, and not undone by a live reversal.
+ */
+function liveAdvanceSql(): SQL {
+  return sql`(${payments.kind} = ${PAYMENT_KIND.RECEIPT} and ${payments.invoice_id} is null and ${payments.pending_credit_id} is null and ${payments.credit_amount} = 0 and ${payments.deleted_at} is null and not exists (select 1 from ${payments} as undo where undo.reverses_payment_id = ${payments.id} and undo.deleted_at is null))`;
+}
+
+/**
+ * Bug 151: what the live `give` credits from the `payments` row hold of it (`source_payment_id`) —
+ * a credit used on a bill (use-on-bill) is live exactly while its use counts, so this is what is
+ * used.
+ */
+function advanceUsedSql(): SQL {
+  return sql`coalesce((select sum(${pending_credits.amount}) from ${pending_credits} where ${pending_credits.source_payment_id} = ${payments.id} and ${pending_credits.deleted_at} is null and ${pending_credits.direction} = ${PENDING_CREDIT_DIRECTION.GIVE}), 0)`;
+}
+
+/** Bug 151: what is left of the `payments` row as an advance — 0 once it is no live advance. */
+function advanceLeftSql(): SQL {
+  return sql`(case when ${liveAdvanceSql()} then greatest(${payments.amount} - ${advanceUsedSql()}, 0) else 0 end)`;
+}
+
 /** RC12 (bug 155): the partial unique index that keeps one live reversal per payment. */
 const LIVE_REVERSAL_INDEX = 'idx_payments_live_reverses_payment_id';
 
@@ -259,6 +282,8 @@ export class PaymentsRepository extends BaseRecordRepository {
         is_settled: (value, organizationId) =>
           value === true ? daySettled(organizationId) : sql`not ${daySettled(organizationId)}`,
         is_medical_store: () => medicalStorePayment(),
+        // Bug 151: the advances with something left
+        is_advance: () => sql`${advanceLeftSql()} > 0`,
       },
       defaultSort: 'paid_at',
       defaultOrder: 'desc',
@@ -500,6 +525,85 @@ export class PaymentsRepository extends BaseRecordRepository {
         and(inArray(payments.reverses_payment_id, [...paymentIds]), isNull(payments.deleted_at)),
       );
     return new Map(rows.map((row) => [row.reverses as number, row.id]));
+  }
+
+  /**
+   * Bug 151: whether a payment is an advance kind of row — a receipt naming no bill, settling no
+   * credit, paid in money (live or not, reversed or not).
+   */
+  static isAdvanceRow(row: Readonly<Record<string, unknown>>): boolean {
+    return (
+      row.kind === PAYMENT_KIND.RECEIPT &&
+      row.invoice_id === null &&
+      row.pending_credit_id === null &&
+      Number(row.credit_amount ?? 0) === 0
+    );
+  }
+
+  /**
+   * Bug 151: what is left of each advance among the payments (by id) — absent for a payment that is
+   * no advance; 0 for one deleted or reversed, or used up. One read for a page.
+   */
+  async findAdvanceLeft(paymentIds: readonly number[]): Promise<Map<number, number>> {
+    if (paymentIds.length === 0) return new Map();
+    const rows = await getRequestDatabase()
+      .select({ id: payments.id, left: sql<string>`${advanceLeftSql()}` })
+      .from(payments)
+      .where(
+        and(
+          inArray(payments.id, [...paymentIds]),
+          eq(payments.kind, PAYMENT_KIND.RECEIPT),
+          isNull(payments.invoice_id),
+          isNull(payments.pending_credit_id),
+          sql`${payments.credit_amount} = 0`,
+        ),
+      );
+    return new Map(rows.map((row) => [row.id, Number(row.left)]));
+  }
+
+  /** Bug 151: what the live `give` credits from an advance hold of it — any there are, used or open. */
+  async advanceUsed(paymentId: number): Promise<number> {
+    const rows = await getRequestDatabase()
+      .select({ used: sql<string>`${advanceUsedSql()}` })
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    return Number(rows[0]?.used ?? 0);
+  }
+
+  /**
+   * Bug 151: each contact's advances left, in total (public id → amount) — the live advances in the
+   * branches given (`null` for every branch); a contact with none is absent.
+   */
+  async sumAdvanceLeftOfContacts(options: {
+    organizationId: number;
+    contactPublicIds: readonly string[];
+    branchIds: readonly number[] | null;
+  }): Promise<Map<string, number>> {
+    if (options.contactPublicIds.length === 0) return new Map();
+    if (options.branchIds !== null && options.branchIds.length === 0) return new Map();
+    const rows = await getRequestDatabase()
+      .select({
+        contact: contacts.public_id,
+        total: sql<string>`sum(${advanceLeftSql()})`,
+      })
+      .from(payments)
+      .innerJoin(contacts, eq(contacts.id, payments.contact_id))
+      .where(
+        and(
+          eq(payments.organization_id, options.organizationId),
+          inArray(contacts.public_id, [...options.contactPublicIds]),
+          eq(payments.kind, PAYMENT_KIND.RECEIPT),
+          isNull(payments.invoice_id),
+          isNull(payments.pending_credit_id),
+          isNull(payments.deleted_at),
+          sql`${payments.credit_amount} = 0`,
+          options.branchIds === null
+            ? undefined
+            : inArray(payments.branch_id, [...options.branchIds]),
+        ),
+      )
+      .groupBy(contacts.public_id);
+    return new Map(rows.map((row) => [row.contact, Number(row.total)]));
   }
 
   /**
