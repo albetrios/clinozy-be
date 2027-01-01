@@ -46,6 +46,7 @@ src/
     │   │   │   ├── app-record-access.integration.test.ts
     │   │   │   ├── app-record-lifecycle.integration.test.ts
     │   │   │   ├── app-record-purge.integration.test.ts
+    │   │   │   ├── app-reversal-and-supplier-credits.integration.test.ts
     │   │   │   ├── app-route-smoke.integration.test.ts
     │   │   │   ├── app-stock-edge-cases.integration.test.ts
     │   │   │   ├── app-stock-repair.integration.test.ts
@@ -392,6 +393,7 @@ src/
     │   │   │   │   │   ├── medical-edge-cases.integration.test.ts
     │   │   │   │   │   ├── medical-purchase-gst.integration.test.ts
     │   │   │   │   │   ├── medical-record-fields.integration.test.ts
+    │   │   │   │   │   ├── medical-return-undo.integration.test.ts
     │   │   │   │   │   ├── medical-short-delivery.integration.test.ts
     │   │   │   │   │   ├── medical-stock-repair.integration.test.ts
     │   │   │   │   │   ├── medical-stock-returns.integration.test.ts
