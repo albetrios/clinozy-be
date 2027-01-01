@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { BaseRecordActionInput } from '@/domains/app/base-record.types.js';
 import { LEAD_OPEN_STATUS_VALUES } from '@/domains/app/sub-domains/leads/leads.constants.js';
 import type { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repository.js';
-import { createLeadsRules } from '@/domains/app/sub-domains/leads/leads.rules.js';
+import {
+  claimLeadForCaller,
+  createLeadsRules,
+} from '@/domains/app/sub-domains/leads/leads.rules.js';
 import { ConflictError } from '@/shared/errors/index.js';
 
 const CALLER_MEMBERSHIP_ID = 7;
@@ -68,7 +71,17 @@ function claimOfLeadHeldUntil(heldUntil: Date) {
       },
     },
   } as unknown as BaseRecordActionInput;
-  return { run: () => claim(input), repository };
+  return {
+    run: () => claim(input),
+    refuseOnly: () =>
+      claimLeadForCaller({
+        repository: repository as unknown as LeadsRepository,
+        leadId: existing.id,
+        context: input.context,
+        refuseOnly: true,
+      }),
+    repository,
+  };
 }
 
 /**
@@ -89,5 +102,22 @@ describe('leads claim — a hold another member owns', () => {
     const { run, repository } = claimOfLeadHeldUntil(new Date(Date.now() - 60 * 60 * 1000));
     await expect(run()).resolves.toMatchObject({ owner_membership_id: CALLER_MEMBERSHIP_ID });
     expect(repository.claim).toHaveBeenCalledOnce();
+  });
+});
+
+/**
+ * S3d review: a task's claim whose lead changed owner before its locks runs `refuseOnly` — it may
+ * refuse, never claim, since the owner it would replace was not held before the lead.
+ */
+describe('leads claim — refuse only', () => {
+  it('a hold that ran out meanwhile is the retryable record_changed, without writing', async () => {
+    const { refuseOnly, repository } = claimOfLeadHeldUntil(new Date(Date.now() - 60 * 60 * 1000));
+    await expect(refuseOnly()).rejects.toMatchObject({ reason: 'record_changed' });
+    expect(repository.claim).not.toHaveBeenCalled();
+  });
+
+  it('a running hold is still lead_held', async () => {
+    const { refuseOnly } = claimOfLeadHeldUntil(new Date(Date.now() + 60 * 60 * 1000));
+    await expect(refuseOnly()).rejects.toMatchObject({ reason: 'lead_held' });
   });
 });

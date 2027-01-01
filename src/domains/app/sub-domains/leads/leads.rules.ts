@@ -145,10 +145,35 @@ export async function lockOpenLead({
 }
 
 /**
+ * Whether the claim refuses a lead as it is (LT18, LT19) — the one rule behind
+ * {@link assertLeadClaimable}: a closed or removed lead, or another member's running hold.
+ *
+ * @remarks
+ * - **Algorithm:** pure — reads the lead row given and the server clock; `true` when a claim by
+ *   `membershipId` would be refused.
+ * - **Failure modes:** none.
+ */
+export function leadRefusesClaim({
+  lead,
+  membershipId,
+}: {
+  lead: BaseRecordRow | null;
+  membershipId: number;
+}): boolean {
+  if (!(lead && isOpen(lead.status))) return true;
+  const heldUntil = lead.held_until as Date | null;
+  return (
+    lead.owner_membership_id !== null &&
+    lead.owner_membership_id !== membershipId &&
+    heldUntil !== null &&
+    heldUntil > serverDate()
+  );
+}
+
+/**
  * The claim's refusals of a lead as it is (LT18, LT19): a closed or removed lead is a 409
  * `lead_closed`, another member's running hold a 409 `lead_held` with `details` — the one check
- * behind {@link claimLeadForCaller} and "Claim it" on a task whose lead changed owner before its
- * locks (iteration 21, bug 168).
+ * behind {@link claimLeadForCaller}, after the caller's branch is checked ({@link leadRefusesClaim}).
  *
  * @remarks
  * - **Algorithm:** reads only the lead given (the caller has it locked) and, for `lead_held`, the
@@ -166,13 +191,7 @@ export async function assertLeadClaimable({
   membershipId: number;
 }): Promise<void> {
   if (!(lead && isOpen(lead.status))) throw leadClosedError('errors:leadClosed');
-  const heldUntil = lead.held_until as Date | null;
-  const heldByOther =
-    lead.owner_membership_id !== null &&
-    lead.owner_membership_id !== membershipId &&
-    heldUntil !== null &&
-    heldUntil > serverDate();
-  if (heldByOther) throw await leadHeldError({ repository, lead });
+  if (leadRefusesClaim({ lead, membershipId })) throw await leadHeldError({ repository, lead });
 }
 
 /**
@@ -192,16 +211,20 @@ export async function assertLeadClaimable({
  *   involved while the team has room, the caller is not also involved.
  * - **Failure modes:** `ConflictError` `lead_closed` (closed or removed), `lead_held`;
  *   `NotFoundError` (a lead in a branch the caller cannot see); `ForbiddenError` `not_a_member`
- *   (an API key, or a member removed meanwhile).
+ *   (an API key, or a member removed meanwhile); with `refuseOnly` (a task's claim that could not
+ *   hold the lead's owner before the lead), a lead it may claim after all — its hold ran out
+ *   meanwhile — is a `409` `record_changed` (retry), never a claim.
  */
 export async function claimLeadForCaller({
   repository,
   leadId,
   context,
+  refuseOnly = false,
 }: {
   repository: LeadsRepository;
   leadId: number;
   context: BaseRecordWriteContext;
+  refuseOnly?: boolean;
 }): Promise<BaseRecordRow> {
   // Held until the claim commits, and before the lead — a membership leave locks the membership,
   // then the leads it owns: a member removed at this moment cannot be left owning the lead.
@@ -222,6 +245,7 @@ export async function claimLeadForCaller({
     }));
   if (!seesBranch) throw new NotFoundError('Lead');
   await assertLeadClaimable({ repository, lead: before, membershipId });
+  if (refuseOnly) throw new ConflictError('errors:resourceBusy').withReason('record_changed');
   const claimed = await repository.claim({
     leadId,
     membershipId,

@@ -82,6 +82,22 @@ export class BranchesRepository {
     });
   }
 
+  /**
+   * The internal ids of the live members named, read without a lock — for a team save that holds
+   * them itself, with the team, in one id-ordered pass (S3d review). An unknown id is left out.
+   */
+  async findMembershipIds(
+    organizationId: number,
+    membershipPublicIds: readonly string[],
+  ): Promise<number[]> {
+    const resolved = await resolveRecordIds({
+      table: memberships,
+      organizationId,
+      publicIds: membershipPublicIds,
+    });
+    return [...resolved.values()];
+  }
+
   /** Branch rows with the default staff resolved to membership public ids (joins only). */
   private selectRecords() {
     return getRequestDatabase()

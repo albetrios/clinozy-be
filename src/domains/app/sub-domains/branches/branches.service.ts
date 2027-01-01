@@ -39,6 +39,16 @@ const DEFAULT_STAFF_FIELDS = [
 
 type DefaultStaffField = (typeof DEFAULT_STAFF_FIELDS)[number];
 
+/** The default staff a body names by public id, with their fields (a `null` clears, names none). */
+function requestedDefaultStaff(
+  input: Partial<Record<DefaultStaffField, string | null | undefined>>,
+): { field: DefaultStaffField; publicId: string }[] {
+  return DEFAULT_STAFF_FIELDS.flatMap((field) => {
+    const value = input[field];
+    return typeof value === 'string' ? [{ field, publicId: value }] : [];
+  });
+}
+
 /** D10: a default-staff member who does not work at the branch. */
 const DEFAULT_STAFF_NOT_MEMBER_KEY = 'errors:validation.defaultStaffNotBranchMember';
 
@@ -273,10 +283,6 @@ export class BranchesService {
         const userId =
           (await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId)) ??
           undefined;
-        const defaultStaff = await this.resolveDefaultStaff({
-          organizationId: organization.id,
-          input: parsed,
-        });
         const {
           expected_updated_at: expectedUpdatedAt,
           membership_ids: membershipPublicIds,
@@ -291,10 +297,16 @@ export class BranchesService {
             membershipPublicIds,
           });
           // Iteration 21: the members first, then their branch rows — a member's own edit's order.
+          // The default staff named are held in the same id-ordered pass (S3d review): held
+          // `FOR SHARE` first, two saves naming the same member each waited for the other's share.
+          const defaultStaffIds = await this.branchesRepository.findMembershipIds(
+            organization.id,
+            requestedDefaultStaff(parsed).map((entry) => entry.publicId),
+          );
           const before = await holdMembersBeforeAccessChange({
             organizationId: organization.id,
             readTeam: () => this.branchMembersRepository.listMembershipIdsForBranch(found.id),
-            membershipIds: [...memberIds],
+            membershipIds: [...memberIds, ...defaultStaffIds],
           });
           await this.branchMembersRepository.replaceForBranch({
             branch_id: found.id,
@@ -308,6 +320,11 @@ export class BranchesService {
             change: { membershipIds: before },
           });
         }
+        // After the team hold: a default staff member it holds is already locked by this save.
+        const defaultStaff = await this.resolveDefaultStaff({
+          organizationId: organization.id,
+          input: parsed,
+        });
         const existing = await this.holdForSave({ organizationId: organization.id, branch: found });
         // C12 / D43: a save based on an older version is refused with who and when.
         await assertRecordNotChangedSince({
@@ -402,10 +419,7 @@ export class BranchesService {
     organizationId: number;
     input: Partial<Record<DefaultStaffField, string | null | undefined>>;
   }): Promise<Partial<Record<DefaultStaffField, number | null>>> {
-    const requested = DEFAULT_STAFF_FIELDS.flatMap((field) => {
-      const value = input[field];
-      return typeof value === 'string' ? [{ field, publicId: value }] : [];
-    });
+    const requested = requestedDefaultStaff(input);
     // Held until the write commits, so a member who is leaving at this moment is refused below or has
     // the field cleared by the leave step.
     await this.branchesRepository.lockDefaultStaff(

@@ -12,9 +12,9 @@ import type {
 import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
 import { ContactActivitiesRepository } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.repository.js';
 import {
-  assertLeadClaimable,
   claimLeadForCaller,
   followLeadOwner,
+  leadRefusesClaim,
   lockOpenLead,
 } from '@/domains/app/sub-domains/leads/leads.rules.js';
 import { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repository.js';
@@ -73,6 +73,33 @@ const DOING_WELL_SCORE = 8;
 
 /** The follow-ups set on resolve, by their write context — set by the action, read by `decorate`. */
 const nextTasks = new WeakMap<BaseRecordWriteContext, string>();
+
+/**
+ * The bodies of claims whose lead changed owner before their locks and now refuses them: the action
+ * runs its own checks and must end in a refusal, never a claim ({@link holdBeforeTaskAction}).
+ */
+const claimsToRefuse = new WeakSet<object>();
+
+/**
+ * Whether a task action is the caller's own claim of its lead (LT17, bug 168): "Claim it" (`done`
+ * on a `claim` task), or a `claim` task given to oneself — the one condition the hold, the resolve
+ * and the reassign ask.
+ */
+function isCallersClaim(options: {
+  ruleKey: unknown;
+  action: string;
+  outcome?: unknown;
+  newOwnerId?: number | null | undefined;
+  callerId: number | null | undefined;
+}): boolean {
+  if (options.ruleKey !== TASK_RULE.CLAIM) return false;
+  if (options.action === 'resolve') return options.outcome === TASK_OUTCOME.DONE;
+  return (
+    options.newOwnerId !== undefined &&
+    options.newOwnerId !== null &&
+    options.newOwnerId === options.callerId
+  );
+}
 
 /** A task that is done takes no more actions (`409 transition_not_allowed`). */
 function assertNotDone({ existing, action }: { existing: BaseRecordRow; action: string }): void {
@@ -191,12 +218,15 @@ async function leavesRuleAwake(options: {
  * After the task's lock both are read again: an owner outside the members held — the task or its
  * lead given to someone else meanwhile — is a `409` `record_changed` (retry), never a member locked
  * out of order, which could close a cycle with that member's leave (40P01). One exception (bug
- * 168): when only the lead's owner changed and the action is the caller's claim ("Claim it", or a
- * claim task given to oneself), it answers as the Leads page's claim does
- * ({@link assertLeadClaimable}) — a `409` `lead_held` naming the new holder, or `lead_closed` —
- * since the lead is locked and the holder's name is an unlocked read; a lead it may still claim is
- * `record_changed`. An unknown id holds nothing; the action refuses it. Any other action holds only
- * the task's visit.
+ * 168): when only the lead's owner changed, the action is the caller's claim ({@link
+ * isCallersClaim}) and the lead now refuses it ({@link leadRefusesClaim} — held by another member,
+ * or closed), the hold lets the action run: nothing is written to the new owner, and the action's
+ * own checks answer in their order — the task's visibility, `transition_not_allowed`, the outcome,
+ * `lead:update` (403), then the claim's own (a lead moved to a branch the caller cannot see is the
+ * Leads page's 404, else `lead_held` naming the holder, or `lead_closed`). Nothing about the holder
+ * is told before those checks pass (S3d review). The claim runs `refuseOnly`, so a hold that ran
+ * out in between is `record_changed`, never a claim. A lead it may still claim is `record_changed`.
+ * An unknown id holds nothing; the action refuses it. Any other action holds only the task's visit.
  */
 async function holdBeforeTaskAction(options: {
   repository: TasksRepository;
@@ -245,17 +275,23 @@ async function holdBeforeTaskAction(options: {
   const changed = new ConflictError('errors:resourceBusy').withReason('record_changed');
   if (now.leadId !== target.leadId || notHeld(now.ownerMembershipId)) throw changed;
   if (!notHeld(now.leadOwnerMembershipId)) return;
-  // Only the lead's owner changed (bug 168): a claim answers as the Leads page's claim does.
+  // Only the lead's owner changed (bug 168): a claim it now refuses is the action's own refusal.
   const { leadId } = now;
-  const claimsLead =
-    now.ruleKey === TASK_RULE.CLAIM &&
-    (action === 'resolve' ? body.outcome === TASK_OUTCOME.DONE : newOwnerId === callerId);
-  if (claimsLead && leadId !== null && callerId !== null) {
-    await assertLeadClaimable({
-      repository: leadsRepository,
-      lead: await leadsRepository.findById(leadId),
-      membershipId: callerId,
-    });
+  const claimsLead = isCallersClaim({
+    ruleKey: now.ruleKey,
+    action,
+    outcome: body.outcome,
+    newOwnerId,
+    callerId,
+  });
+  const { body: rawBody } = options;
+  const bodyObject = typeof rawBody === 'object' && rawBody !== null ? rawBody : null;
+  if (claimsLead && leadId !== null && typeof callerId === 'number' && bodyObject) {
+    const lead = await leadsRepository.findById(leadId);
+    if (leadRefusesClaim({ lead, membershipId: callerId })) {
+      claimsToRefuse.add(bodyObject);
+      return;
+    }
   }
   throw changed;
 }
@@ -503,17 +539,25 @@ async function openUnhappyCallBack({
  * 10.10 "Claim it": a done `claim` task is the lead's own claim (LT17, bug 168) —
  * {@link claimLeadForCaller}, the one the Leads page runs: a colleague's running hold is a 409
  * `lead_held`, a closed lead a 409 `lead_closed`, a caller who is no member a 403, and the team
- * settles the same way. It runs before the task closes, so a refusal leaves the task open.
+ * settles the same way. It runs before the task closes, so a refusal leaves the task open. A claim
+ * whose lead changed owner before its locks only refuses ({@link claimsToRefuse}).
  */
 async function claimLeadOfTask({
   task,
+  body,
   context,
 }: {
   task: BaseRecordRow;
+  body: object;
   context: BaseRecordWriteContext;
 }) {
   if (typeof task.lead_id !== 'number') return;
-  await claimLeadForCaller({ repository: leadsRepository, leadId: task.lead_id, context });
+  await claimLeadForCaller({
+    repository: leadsRepository,
+    leadId: task.lead_id,
+    context,
+    refuseOnly: claimsToRefuse.has(body),
+  });
 }
 
 /**
@@ -638,11 +682,15 @@ async function resolveTask(input: BaseRecordActionInput): Promise<BaseRecordRow>
     assertNotDone({ existing, action: 'resolve' });
   assertOutcomeOffered({ existing, outcome: body.outcome });
   const claimsLead =
-    body.outcome === TASK_OUTCOME.DONE &&
-    existing.rule_key === TASK_RULE.CLAIM &&
-    typeof existing.lead_id === 'number';
+    typeof existing.lead_id === 'number' &&
+    isCallersClaim({
+      ruleKey: existing.rule_key,
+      action: 'resolve',
+      outcome: body.outcome,
+      callerId: undefined,
+    });
   if (claimsLead) await assertCanMoveLead(context);
-  if (claimsLead) await claimLeadOfTask({ task: existing, context });
+  if (claimsLead) await claimLeadOfTask({ task: existing, body: input.input, context });
   const patientId =
     typeof existing.contact_id === 'number'
       ? await repository.findPatientIdOfContact(existing.contact_id)
@@ -696,10 +744,12 @@ async function reassignTask(input: BaseRecordActionInput): Promise<BaseRecordRow
   // A claim task given to oneself is the lead's own claim: a colleague's running hold is a 409
   // `lead_held` (S3 review of LT17). Given to another member, it is a manager's override, as a
   // PATCH of the lead's owner is.
-  const claimsForCaller =
-    existing.rule_key === TASK_RULE.CLAIM &&
-    memberId !== undefined &&
-    memberId === changedByMembershipId;
+  const claimsForCaller = isCallersClaim({
+    ruleKey: existing.rule_key,
+    action: 'reassign',
+    newOwnerId: memberId,
+    callerId: changedByMembershipId,
+  });
   if (typeof existing.lead_id === 'number') {
     await assertCanMoveLead(context);
     // A closed lead keeps its owner: its task is not given on (LT18, bug 168).
@@ -713,7 +763,7 @@ async function reassignTask(input: BaseRecordActionInput): Promise<BaseRecordRow
     role: body.owner_role,
     branchId: (existing.branch_id as number | null) ?? null,
   });
-  if (claimsForCaller) await claimLeadOfTask({ task: existing, context });
+  if (claimsForCaller) await claimLeadOfTask({ task: existing, body: input.input, context });
   const toMember = memberId ?? null;
   const toRole = toMember === null ? (body.owner_role ?? null) : null;
   const fromMember = (existing.owner_membership_id as number | null) ?? null;

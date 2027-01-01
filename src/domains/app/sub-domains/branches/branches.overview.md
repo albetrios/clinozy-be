@@ -60,7 +60,9 @@ One set of permission codes for the whole sub-domain (D12): `branch:read|create|
   `memberships (organization_id, id)` (K8), `ON DELETE SET NULL` on the staff column only.
 - **A branch and its team save together (LS11):** `PATCH` with `membership_ids` writes both in one
   transaction; a taken name, a stale save, a default who is not on the new team or a close with
-  coming visits leaves the team, the defaults and every field as they were.
+  coming visits leaves the team, the defaults and every field as they were. The default staff it names
+  are held with the team, `FOR NO KEY UPDATE` in one id-ordered pass (S3d review): held `FOR SHARE`
+  first, two saves naming the same member each waited for the other's share (40P01).
 - **A branch with coming visits does not close (LS5, LS6):** `is_active: false` on an open branch
   with live scheduled or confirmed visits from the organization's today on is a 409
   `branch_has_coming_visits` naming the branch and the number. The save holds the branch row while

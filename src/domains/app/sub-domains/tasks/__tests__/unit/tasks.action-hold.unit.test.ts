@@ -121,30 +121,25 @@ describe('tasks rules — the hold before an action', () => {
       vi.restoreAllMocks();
     });
 
-    it('"Claim it" on a lead a colleague now holds: 409 lead_held naming them, with details', async () => {
-      leadNow({});
-      await expect(hold(claimTaskMovedTo({}), CLAIM_IT)).rejects.toMatchObject({
-        reason: 'lead_held',
-        details: { owner_membership_id: 'mem_holder', owner_name: 'Dev Shah' },
-      });
-    });
-
-    it('a claim task given to oneself, the lead now held by a colleague: 409 lead_held', async () => {
-      leadNow({});
-      const toSelf = { action: 'reassign', body: { owner_membership_id: 'mem_caller' } };
-      const { resolveRecordIds } = await import('@/domains/app/base-record.repository.js');
-      vi.mocked(resolveRecordIds).mockResolvedValueOnce(new Map([['mem_caller', 5]]));
-      await expect(hold(claimTaskMovedTo({}), toSelf)).rejects.toMatchObject({
-        reason: 'lead_held',
-      });
-    });
-
-    it('"Claim it" on a lead closed meanwhile: 409 lead_closed', async () => {
-      leadNow({ status: 'lost' });
-      await expect(hold(claimTaskMovedTo({}), CLAIM_IT)).rejects.toMatchObject({
-        reason: 'lead_closed',
-      });
-    });
+    it.each([
+      ['"Claim it" on a lead a colleague now holds', {}, CLAIM_IT],
+      ['"Claim it" on a lead closed meanwhile', { status: 'lost' }, CLAIM_IT],
+      [
+        'a claim task given to oneself, the lead now held by a colleague',
+        {},
+        { action: 'reassign', body: { owner_membership_id: 'mem_caller' } },
+      ],
+    ])(
+      '%s: the hold tells nothing and lets the action refuse after its own checks (S3d review)',
+      async (_name, lead, action) => {
+        leadNow(lead);
+        const { resolveRecordIds } = await import('@/domains/app/base-record.repository.js');
+        vi.mocked(resolveRecordIds).mockResolvedValueOnce(new Map([['mem_caller', 5]]));
+        await expect(hold(claimTaskMovedTo({}), action)).resolves.toBeUndefined();
+        // The holder's name is never read before the action's visibility and permission checks.
+        expect(LeadsRepository.prototype.findMemberSummary).not.toHaveBeenCalled();
+      },
+    );
 
     it.each([
       ["the new owner's hold ran out", { held_until: new Date(Date.now() - 60_000) }, {}],

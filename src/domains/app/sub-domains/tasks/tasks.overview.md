@@ -148,10 +148,15 @@ while it runs, so a write committed during a run is picked up by the next.
   then the task (`lockActionTarget`) — a leave's order — and reads both owners again under the task's
   lock. An owner it does not hold (the task or its lead given to someone else meanwhile) is a `409`
   `record_changed` the client retries, never a member locked out of order, which could deadlock with
-  that member's leave (40P01). One exception (bug 168): when only the lead's owner changed and the
-  action is the caller's own claim ("Claim it", or a `claim` task given to oneself), it answers as
-  the Leads page's claim does (`assertLeadClaimable`) — `409` `lead_held` naming the new holder, or
-  `lead_closed` — with no lock on the new holder (the name is an unlocked read).
+  that member's leave (40P01). One exception (bug 168): when only the lead's owner changed, the
+  action is the caller's own claim (`isCallersClaim` — "Claim it", or a `claim` task given to
+  oneself) and the lead now refuses it (`leadRefusesClaim` — another member's running hold, or
+  closed), the hold lets the action run its own checks in their order — the task's visibility,
+  `transition_not_allowed`, the outcome, `lead:update` (403) — and the claim then answers as the
+  Leads page's does: a lead moved to a branch the caller cannot see is its `404`, else `409`
+  `lead_held` naming the new holder, or `lead_closed`. Nothing about the holder is told before
+  those checks pass (S3d review), and the claim runs `refuseOnly`: a hold that ran out in between is
+  `record_changed`, never a claim with the new holder unlocked.
 - **Rule tasks are the server's (TK7, TK9):** never changed or deleted by hand (`409 rule_task`).
 - **Who had it (TK8):** every reassign, every leave and every release writes an owner-change row.
 - **A claim task given to oneself is the lead's claim (S3 review of LT17):** a reassign of a `claim`

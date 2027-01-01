@@ -292,6 +292,79 @@ describe('Leads — the claim, refusal details and the team one at a time (itera
       flow.expectValue('the task stays open', '.data.status', 'open');
     });
 
+    /**
+     * "Claim it" while a colleague's change lands between the task's reads and its locks: the
+     * member's row is held, so the claim has read the lead's owner and waits; `change` then commits.
+     */
+    async function claimItRacing(options: {
+      role: AppFixtureRole;
+      task: string;
+      change: () => Promise<unknown>;
+    }): Promise<AppFlowResponse | undefined> {
+      let fromTask: Promise<AppFlowResponse> | undefined;
+      await withOperatorTransaction(async (memberHolder) => {
+        await memberHolder`
+          SELECT id FROM tenancy.memberships
+          WHERE id = ${fixture.members[options.role].membershipId} FOR NO KEY UPDATE`;
+        fromTask = flowOf(options.role).call('POST', `/app/tasks/${options.task}/resolve`, {
+          outcome: 'done',
+        });
+        await waitForLockWait({
+          tableName: 'memberships',
+          failureMessage: `"Claim it" never waited for the ${options.role}`,
+        });
+        await options.change();
+      });
+      return fromTask;
+    }
+
+    it('a lead moved meanwhile to a branch the caller cannot see and claimed there: no holder, no details — the 404 the Leads page gives', async () => {
+      const lead = await leadFor('Garima', { owner_membership_id: frontDesk });
+      await endHold(lead);
+      const task = await ruleTaskOf('claim', lead);
+      // The admin (who reads every branch) moves the lead to Adajan and holds it there.
+      const answer = await claimItRacing({
+        role: 'counsellor',
+        task,
+        change: () => operatorQuery`
+          UPDATE app.leads SET branch_id = ${fixture.branchIds.adajan},
+            owner_membership_id = ${fixture.members.admin.membershipId},
+            held_until = now() + interval '3 days' WHERE public_id = ${lead}`,
+      });
+      const body = JSON.stringify(answer?.body);
+      const name = await displayNameOf(admin);
+      expect(body).not.toContain(name);
+      expect(body).not.toContain(admin);
+      const error = (answer?.body as { error?: Record<string, unknown> } | undefined)?.error ?? {};
+      expect(error.details, body).toBeUndefined();
+      expect(error.reason, body).not.toBe('lead_held');
+      flow.as('counsellor');
+      const fromLeads = await flow.call('POST', `/app/leads/${lead}/claim`);
+      expect(answer?.status, body).toBe(fromLeads.status);
+      expect(fromLeads.status).toBe(404);
+      flow.as('owner');
+      await flow.expect(200, 'the task', 'GET', `/app/tasks/${task}`);
+      flow.expectValue('the task stays open', '.data.status', 'open');
+    });
+
+    it('a caller without lead:update whose "Claim it" a colleague beat: 403 missing_permission, never lead_held', async () => {
+      const lead = await leadFor('Gulab', { owner_membership_id: frontDesk });
+      await endHold(lead);
+      const task = await ruleTaskOf('claim', lead);
+      const answer = await claimItRacing({
+        role: 'therapist',
+        task,
+        change: () => operatorQuery`
+          UPDATE app.leads SET owner_membership_id = ${fixture.members.admin.membershipId},
+            held_until = now() + interval '3 days' WHERE public_id = ${lead}`,
+      });
+      const body = JSON.stringify(answer?.body);
+      expect(answer?.status, body).toBe(403);
+      const error = (answer?.body as { error?: Record<string, unknown> } | undefined)?.error ?? {};
+      expect(error.reason, body).toBe('missing_permission');
+      expect(body).not.toContain(await displayNameOf(admin));
+    });
+
     it('two Leads-page claims at once — one 200, one 409 lead_held', async () => {
       const lead = await leadFor('Hema');
       const answers = await Promise.all([

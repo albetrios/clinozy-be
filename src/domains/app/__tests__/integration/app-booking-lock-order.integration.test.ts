@@ -118,7 +118,7 @@ describe('A booking against a branch-team save — lock order', () => {
   });
 
   it.each(['create', 'copy'] as const)(
-    'a %s while a team save holds the doctor, then takes the branch: no deadlock, both finish',
+    'a %s while a team save holds the doctor finishes without waiting for the doctor; the save then takes the branch',
     async (way) => {
       const branch = await openBranch(`Lock ${way}`);
       let send: () => Promise<AppFlowResponse>;
@@ -140,18 +140,23 @@ describe('A booking against a branch-team save — lock order', () => {
         await save`SELECT id FROM tenancy.memberships WHERE id = ${fixture.members.doctor.membershipId} FOR NO KEY UPDATE`;
         const sent = send();
         booked = sent;
-        // The booking either finishes — nothing of it waits for the held doctor — or queues.
-        await Promise.race([
-          sent,
-          waitForLockWait({ tableName: 'membership', failureMessage: 'never settles' }).catch(
-            () => undefined,
-          ),
+        // Nothing of the booking waits for the held doctor: it finishes while the doctor is held.
+        // Held `FOR UPDATE`, the visit's foreign key queued on the doctor instead (S3d review: the
+        // race alone passed either way).
+        const first = await Promise.race([
+          sent.then(() => 'finished' as const),
+          waitForLockWait({
+            tableName: 'membership',
+            failureMessage: 'no wait on the doctor',
+            timeoutMilliseconds: 30_000,
+          }).then(() => 'waited for the held doctor' as const),
         ]);
+        expect(first).toBe('finished');
         // The save's next step: the branch.
         await save`SELECT id FROM app.branches WHERE id = ${branch.id} FOR NO KEY UPDATE`;
       });
       const answer = await booked;
-      // Held `FOR UPDATE`, the doctor closed a circle here: the booking's write failed with 40P01.
+      // The save's branch lock queues behind nothing: the booking has committed.
       expect(answer?.status, JSON.stringify(answer?.body)).toBe(200);
     },
   );
