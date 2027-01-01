@@ -43,7 +43,7 @@ import {
   organizationDayOf,
   type PaymentSplit,
   purchaseEffect,
-  recordPayment,
+  recordReversal,
   scaleInvoiceMove,
   splitsToColumns,
   writePaymentActivity,
@@ -238,6 +238,31 @@ async function assertNotReversed({
   }
 }
 
+/**
+ * RC9 (bug 148): a medicine return's refund counts exactly while its return is live — so the refund
+ * alone is never deleted, reversed or restored, nor its reversal deleted or restored, against its
+ * return: a 409 `refund_of_return` ("Undo return" on the sale moves both). `counts` is whether the
+ * refund's money counts once this write is done. A plain refund (no return) is not touched.
+ */
+async function assertRefundFollowsReturn(options: {
+  repository: PaymentsRepository;
+  payment: BaseRecordRow;
+  counts: boolean;
+}): Promise<void> {
+  const { repository, payment } = options;
+  const refund =
+    payment.kind === PAYMENT_KIND.REVERSAL && typeof payment.reverses_payment_id === 'number'
+      ? await repository.findById(payment.reverses_payment_id, { includeDeleted: true })
+      : payment;
+  if (refund?.kind !== PAYMENT_KIND.REFUND || typeof refund.invoice_credit_note_id !== 'number') {
+    return;
+  }
+  const returned = await repository.findReturnOfCreditNote(refund.invoice_credit_note_id);
+  if (returned && options.counts === returned.isUndone) {
+    throw new ConflictError('errors:paymentRefundOfReturn').withReason('refund_of_return');
+  }
+}
+
 /** The 409 of money that can no longer go back where it was (LO5, LO6). */
 function paymentRestoreConflict(messageKey: string): ConflictError {
   return new ConflictError(messageKey).withReason('record_restore_conflict');
@@ -278,7 +303,10 @@ const REVERSED_FIELDS = [
   ...SUPPLIER_BILL_PURCHASE_FIELDS,
 ] as const;
 
-/** LO5: a reversal comes back only onto the payment it undid — live, with the same money and links. */
+/**
+ * LO5: a reversal comes back only onto the payment it undid — live, with the same money and links,
+ * and not reversed again since (RC12: one live reversal — a 409 `already_reversed`).
+ */
 async function assertReversalStillFits({
   repository,
   reversal,
@@ -294,6 +322,9 @@ async function assertReversalStillFits({
     REVERSED_FIELDS.some((field) => payment[field] !== reversal[field])
   ) {
     throw paymentRestoreConflict('errors:paymentReversalOutdated');
+  }
+  if (await repository.hasLiveReversal(payment.id)) {
+    throw new ConflictError('errors:paymentReversedAgain').withReason('already_reversed');
   }
 }
 
@@ -414,8 +445,9 @@ async function moveLinkedPaid(options: {
         row: Readonly<Record<string, unknown>>;
         reversed?: BaseRecordRow | undefined;
       }) => purchaseEffect({ row, field, reversed: reversedRow }),
+      // An edit moves an existing payment's money: the credits that took its room go back (RC18)
       apply: (id: unknown, delta: number) =>
-        applyPurchasePaid({ context, field, purchaseId: id, delta }),
+        applyPurchasePaid({ context, field, purchaseId: id, delta, releaseCredits: true }),
     })),
   ];
   for (const link of links) {
@@ -432,13 +464,16 @@ async function moveLinkedPaid(options: {
 
 /**
  * B21: undoes a settled payment — a `reversal` entry on an open day, opposite to it, pointing at
- * it (once), with the same splits and links; the reason is its note.
+ * it, with the same splits and links; the reason is its note. One live reversal at a time: once it
+ * is deleted the payment may be reversed again (RC12). The payment is locked (the action's row
+ * lock), so two reverses at once run one after the other — the second a 409 `already_reversed`.
  */
 async function reversePayment(input: BaseRecordActionInput): Promise<BaseRecordRow> {
   const { existing, context } = input;
   const body = parseWithSchema({ schema: ReversePaymentDto, data: input.input });
   const repository = input.repository as PaymentsRepository;
-  if (existing.kind === PAYMENT_KIND.REVERSAL || (await repository.hasReversal(existing.id))) {
+  await assertRefundFollowsReturn({ repository, payment: existing, counts: false });
+  if (existing.kind === PAYMENT_KIND.REVERSAL || (await repository.hasLiveReversal(existing.id))) {
     throw new ConflictError('errors:paymentAlreadyReversed').withReason('already_reversed');
   }
   const day = await repository.lockDay({
@@ -448,31 +483,45 @@ async function reversePayment(input: BaseRecordActionInput): Promise<BaseRecordR
   if (day?.status !== DAY_CLOSE_STATUS.CLOSED) {
     throw new ConflictError('errors:paymentDayOpen').withReason('day_open');
   }
-  return recordPayment({
+  return recordReversal({
     context,
-    values: {
-      kind: PAYMENT_KIND.REVERSAL,
-      direction:
-        existing.direction === PAYMENT_DIRECTION.RECEIVED
-          ? PAYMENT_DIRECTION.PAID
-          : PAYMENT_DIRECTION.RECEIVED,
-      branch_id: existing.branch_id as number,
-      paid_at: body.paid_at === undefined ? serverDate() : new Date(body.paid_at),
-      amount: existing.amount,
-      cash_amount: existing.cash_amount,
-      upi_amount: existing.upi_amount,
-      card_amount: existing.card_amount,
-      credit_amount: existing.credit_amount,
-      contact_id: existing.contact_id,
-      invoice_id: existing.invoice_id,
-      pending_credit_id: existing.pending_credit_id,
-      stock_purchase_id: existing.stock_purchase_id,
-      medical_purchase_order_id: existing.medical_purchase_order_id,
-      reverses_payment_id: existing.id,
-      note: body.reason,
-    },
-    reversed: existing,
+    payment: existing,
+    paidAt: body.paid_at === undefined ? serverDate() : new Date(body.paid_at),
+    note: body.reason,
   });
+}
+
+/**
+ * A payment deleted or restored: its money leaves or comes back (an existing payment's money coming
+ * back takes back the supplier credits laid meanwhile, RC18), and a refund's credit note goes with it.
+ */
+async function moveRemovedPayment(options: {
+  row: BaseRecordRow;
+  reversed: BaseRecordRow | undefined;
+  restored: boolean;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const { row, reversed, restored, context } = options;
+  await applyPaymentEffects({
+    context,
+    row,
+    reversed,
+    sign: restored ? 1 : -1,
+    releaseCredits: true,
+  });
+  if (typeof row.invoice_credit_note_id !== 'number') return;
+  if (restored) {
+    await creditNotesRepository.restore(row.invoice_credit_note_id, context.userId);
+    return;
+  }
+  await creditNotesRepository.softDelete(
+    row.invoice_credit_note_id,
+    {
+      delete_reason: String(row.delete_reason),
+      delete_note: row.delete_note ?? null,
+    },
+    context.userId,
+  );
 }
 
 /** The public ids a page's ledger rows name in `field` (none for a row that names none). */
@@ -558,12 +607,16 @@ async function attachLinkNumbers({
  *   (B20). A delete or restore (open day) takes the money out or
  *   puts it back — a refund's credit note goes and comes back with it (B16) — onto an invoice that
  *   is still its contact's. The reverse action undoes a settled payment (B21); while its reversal
- *   is live the payment is neither changed nor deleted. A page reads who recorded each row and the numbers of what it
+ *   is live the payment is neither changed nor deleted, and once it is deleted the payment may be
+ *   reversed again (RC12). A medicine return's refund moves only with its return (RC9 — "Undo return"
+ *   on the sale); its modes still change. A medical order due again takes its supplier's open credits
+ *   at once, and a payment coming back takes them back first (RC18). A page reads who recorded each row and the numbers of what it
  *   points at (D81).
  * - **Failure modes:** `ValidationError` on `branch_id` (a closed branch's payment, without
  *   `branch:read` — LS20), `splits`, `contact_id`, `invoice_id`, `payee_name`,
  *   `expense_category`, `attachment_keys`; `ConflictError` `day_closed`, `more_than_due`,
- *   `more_than_paid`, `credit_closed`, `day_open`, `already_reversed`, `record_restore_conflict`.
+ *   `more_than_paid`, `credit_closed`, `day_open`, `already_reversed`, `record_restore_conflict`,
+ *   `refund_of_return`.
  */
 export function createPaymentsRules(repository: PaymentsRepository): BaseRecordRules {
   return {
@@ -612,6 +665,12 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
     },
     prepareRemove: async (existing, context) => {
       await assertMoneyBranch({ branchId: existing.branch_id as number, context });
+      // Before the day: a closed day's refund of a return is refused for the right reason
+      await assertRefundFollowsReturn({
+        repository,
+        payment: existing,
+        counts: existing.kind === PAYMENT_KIND.REVERSAL,
+      });
       await assertPaymentDayOpen({
         context,
         branchId: existing.branch_id as number,
@@ -623,6 +682,11 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
     },
     prepareRestore: async (deleted, context) => {
       await assertMoneyBranch({ branchId: deleted.branch_id as number, context });
+      await assertRefundFollowsReturn({
+        repository,
+        payment: deleted,
+        counts: deleted.kind !== PAYMENT_KIND.REVERSAL,
+      });
       await assertPaymentDayOpen({
         context,
         branchId: deleted.branch_id as number,
@@ -644,21 +708,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
         await recordEdit({ repository, before: change.before, after: row, context });
         return;
       }
-      const restored = change.kind === 'restore';
-      await applyPaymentEffects({ context, row, reversed, sign: restored ? 1 : -1 });
-      if (typeof row.invoice_credit_note_id !== 'number') return;
-      if (restored) {
-        await creditNotesRepository.restore(row.invoice_credit_note_id, context.userId);
-        return;
-      }
-      await creditNotesRepository.softDelete(
-        row.invoice_credit_note_id,
-        {
-          delete_reason: String(row.delete_reason),
-          delete_note: row.delete_note ?? null,
-        },
-        context.userId,
-      );
+      await moveRemovedPayment({ row, reversed, restored: change.kind === 'restore', context });
     },
     actions: { reverse: reversePayment },
     decorate: async (outputs, context) => {

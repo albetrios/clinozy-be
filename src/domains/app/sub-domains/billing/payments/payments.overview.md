@@ -38,10 +38,19 @@ Tables `app.payments` (splits as columns) and `app.payment_edits` (what each cha
 
 - **Kind fixes direction (B17); splits add up (B18)** — both held by `CHECK`s.
 - **A closed day locks its money (B6):** every write reads the day close `FOR SHARE`; a settled
-  payment is undone only by a reversal (once).
+  payment is undone only by a reversal — one live reversal at a time (a partial unique index on
+  live rows; the payment locked while it is reversed): once its reversal is deleted it may be
+  reversed again, and the deleted one no longer comes back (RC12, replacing D72(7)'s "once").
 - **A payment and its live reversal cancel out:** while the reversal is live the payment is neither
   changed nor deleted (`409 already_reversed`); a reversal comes back only onto its payment as it
   was, and deleting one gives a pending credit the state the payment had given it (B23).
+- **A medicine return's refund moves with its return (RC9):** it, or its reversal, is never
+  deleted, reversed or restored alone (`409 refund_of_return`); "Undo return" on the sale takes it
+  back — deleted on its open day, reversed today on a closed one. Its modes still change.
+- **A medical order due again takes its supplier's credits (RC18):** a delete, a lower edit or a
+  reversal of a supplier bill applies the supplier's open credits at once, oldest first, under the
+  supplier's lock; a payment coming back (restore, a deleted reversal, a raised edit) takes them back
+  first and lays them again on what is still due. A new payment over the due stays a 409.
 - **Money goes back only to its payer (B17):** restoring a payment, or deleting a reversal, on a
   bill that is gone or another contact's now is a `409 record_restore_conflict`.
 - **The invoice's money moves in the same transaction (B21):** receipts add to `paid_amount`,

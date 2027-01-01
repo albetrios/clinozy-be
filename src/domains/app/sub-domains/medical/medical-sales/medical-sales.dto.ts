@@ -22,6 +22,7 @@ import {
   MEDICAL_SALE_MEMBERS_MAX,
   MEDICAL_SALE_REFUND_MODE_VALUES,
   MEDICAL_SALE_RETURN_REASON_VALUES,
+  MEDICAL_SALE_RETURN_UNDO_REASON_VALUES,
   MEDICAL_SALE_STATUS_VALUES,
   MEDICAL_SALE_VOID_REASON_VALUES,
 } from './medical-sales.constants.js';
@@ -107,6 +108,22 @@ export const ReturnMedicalSaleDto = z
   })
   .strict();
 
+/** Path params of "Undo return" (RC9): the sale and one of its returns. */
+export const medicalSaleReturnParamsDto = z
+  .object({
+    medical_sale_id: recordIdSchema,
+    medical_sale_return_id: recordIdSchema,
+  })
+  .strict();
+
+/**
+ * Body of `POST /app/medical-sales/{medical_sale_id}/returns/{medical_sale_return_id}/undo` (RC9):
+ * `reason*` (mistake, wrong_mode, wrong_items, other) and a `note`, required for other.
+ */
+export const UndoMedicalSaleReturnDto = recordDeleteQuerySchemaOf(
+  MEDICAL_SALE_RETURN_UNDO_REASON_VALUES,
+);
+
 /** The void's query — why (MD20): billed_by_mistake, wrong_items, customer_changed_mind, other. */
 export const voidMedicalSaleQueryDto = recordDeleteQuerySchemaOf(MEDICAL_SALE_VOID_REASON_VALUES);
 
@@ -151,5 +168,7 @@ export const medicalSaleDuesQueryDto = listLimitQuerySchema
 export type MedicalSaleDuesQuery = z.infer<typeof medicalSaleDuesQueryDto>;
 /** Parsed {@link CreateMedicalSaleDto}. */
 export type CreateMedicalSaleInput = z.infer<typeof CreateMedicalSaleDto>;
+/** Parsed {@link UndoMedicalSaleReturnDto}. */
+export type UndoMedicalSaleReturnInput = z.infer<typeof UndoMedicalSaleReturnDto>;
 /** Parsed {@link ReturnMedicalSaleDto}. */
 export type ReturnMedicalSaleInput = z.infer<typeof ReturnMedicalSaleDto>;

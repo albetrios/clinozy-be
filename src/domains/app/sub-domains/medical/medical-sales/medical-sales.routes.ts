@@ -11,14 +11,20 @@ import { createMedicalSalesController } from './medical-sales.controller.js';
 import {
   CreateMedicalSaleDto,
   ReturnMedicalSaleDto,
+  UndoMedicalSaleReturnDto,
   listMedicalSalesQueryDto,
   medicalSaleDuesQueryDto,
+  medicalSaleReturnParamsDto,
   medicalSalesIdParamsDto,
   voidMedicalSaleQueryDto,
 } from './medical-sales.dto.js';
 
 /** The by-id routes' path params. */
 type MedicalSaleParams = { Params: { medical_sale_id: string } };
+/** The "Undo return" route's path params (RC9). */
+type MedicalSaleReturnParams = {
+  Params: { medical_sale_id: string; medical_sale_return_id: string };
+};
 
 /** What the list and its CSV say about the query. */
 const LIST_QUERY_TEXT =
@@ -157,6 +163,23 @@ export function medicalSalesRoutes(service: MedicalSalesService): FastifyPluginA
         },
       },
       controller.transition('returns'),
+    );
+    zodApplication.post<MedicalSaleReturnParams>(
+      '/medical-sales/:medical_sale_id/returns/:medical_sale_return_id/undo',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.PAYMENT_DELETE)],
+        config: { ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config, idempotencyRequired: true },
+        schema: {
+          summary: 'Undo a return from patient',
+          description:
+            "Takes a return back whole, in one step (RC9): `reason*` (mistake, wrong_mode, wrong_items, other) and a `note`, required for other. Its restocked packs leave their batches again (sold since is a 409 `not_enough_stock`); its refund is deleted on its day while that day is open, or reversed today when it is closed — a closed day never changes (today closed is a 409 `day_closed`); a store-credit return's pending credit goes with it while none of it is used (else a 409 `credit_settled`). The sale is paid again and its lines can be returned again; the return stays on the sale, marked with `undone_at` and `undo_reason`, and no total counts it. A return already undone is a 409 `return_undone`; another sale's return a 404. A refund of a return is never deleted, reversed or restored on its own — a 409 `refund_of_return` sends here. Answers with the sale. Requires payment:delete — money taken back, as every refund (D83).",
+          tags: ['Medical store'],
+          params: medicalSaleReturnParamsDto,
+          body: UndoMedicalSaleReturnDto,
+        },
+      },
+      controller.undoReturn,
     );
   };
 }
