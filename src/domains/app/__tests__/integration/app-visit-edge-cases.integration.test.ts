@@ -11,7 +11,11 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  calendarDay,
+  workingCalendarDay,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 const REPAIR = '20261229102220_repair_moved_walk_ins.sql';
 const TREATMENT = 'Chemical peel for acne scars';
@@ -35,16 +39,6 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
   let people = 0;
   let day = '';
   let laterDay = '';
-
-  /** The next `count` Monday-to-Saturday dates from `from` days ahead — the branch is open. */
-  function workingDays(from: number, count: number): string[] {
-    const found: string[] = [];
-    for (let offset = from; found.length < count; offset += 1) {
-      const date = calendarDay(fixture, offset);
-      if (new Date(`${date}T00:00:00Z`).getUTCDay() !== 0) found.push(date);
-    }
-    return found;
-  }
 
   async function contact(firstName: string): Promise<string> {
     people += 1;
@@ -193,7 +187,9 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     flow = new AppFlow(app, fixture).as('owner');
     branch = fixture.branches.vesu;
     doctor = fixture.members.doctor.membershipPublicId;
-    [day = '', laterDay = ''] = workingDays(3, 2);
+    // Two working days in a row: the one after `day` skips a closed day if `day` was moved past one
+    day = workingCalendarDay(fixture, 3);
+    laterDay = workingCalendarDay(fixture, day === calendarDay(fixture, 3) ? 4 : 5);
     // A clinic may give Marketing the CSV — before anyone reads the role's permissions
     await operatorQuery`
       INSERT INTO tenancy.role_permissions (role_id, permission_code)
@@ -256,7 +252,7 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     flow.expectValue('with both tasks', '.data.row_count >= 2', true);
     expect.soft(flow.last('.data.content')).not.toContain('peel');
     flow.as('owner');
-    // What a person wrote for the team is not the check-in's text
+    // A task by hand on the session: what a person typed next to it is as clinical (TR21, was LS4)
     await flow.expect(200, 'a task by hand', 'POST', '/app/tasks', {
       title: 'Send the leaflet',
       why: 'She asked for it',
@@ -267,7 +263,8 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     const byHand = flow.last('.data.id');
     flow.as('marketing');
     await flow.expect(200, 'marketing reads its own task', 'GET', `/app/tasks/${byHand}`);
-    flow.expectValue('by hand: shown', '.data.why', 'She asked for it');
+    flow.expectValue('by hand on a session: hidden too', '.data.why', 'null');
+    flow.expectValue('by hand: said so', '.data.is_why_hidden', true);
   });
 
   it('A-1b (iteration 16 TR18, bug 138): the note a session task was closed with stays with those who may read the session', async () => {
@@ -324,6 +321,101 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
       expect.soft(JSON.stringify(flow.lastBody())).not.toContain('cheek');
       await flow.expect(200, `${role} opens the plain task`, 'GET', `/app/tasks/${plain}`);
       flow.expectValue(`${role}: its note shows`, '.data.note', 'Posted on Monday');
+    }
+  });
+
+  it('A-1c (iteration 16 TR21, bug 138): a follow-up or a task by hand on a session keeps its words, outcome and note from those who may not read the session', async () => {
+    const NOTE = 'Peeling on the chin, asked her to skip retinol';
+    const NEXT = 'Call again on Friday about the peeling chin';
+    // A clinic may let its Accountant see tasks — they still may not read a session
+    await operatorQuery`
+      INSERT INTO tenancy.role_permissions (role_id, permission_code)
+      SELECT id, 'task:read' FROM tenancy.roles WHERE public_id = ${fixture.roles.accountant}
+      ON CONFLICT DO NOTHING`;
+    flow.as('owner');
+    const tara = await patient('Tara');
+    await flow.expect(200, 'a session', 'POST', `/app/patients/${tara.file}/treatments`, {
+      name: TREATMENT,
+      aftercare_call: 'next_day',
+    });
+    await runTaskRules();
+    await openTasks('aftercare', `contact_id=${tara.contact}`);
+    const aftercare = flow.last('.data[0].id');
+    // "What's next": the follow-up takes the session link, and the closer's words as its reason
+    await flow.expect(200, 'closed with a follow-up', 'POST', `/app/tasks/${aftercare}/resolve`, {
+      outcome: 'doing_well',
+      next: {
+        title: 'Check on Tara',
+        note: NEXT,
+        owner_membership_id: fixture.members.owner.membershipPublicId,
+        due_at: `${laterDay}T05:00:00Z`,
+      },
+    });
+    const followUps = `/app/tasks?scope=everyone&tab=done&contact_id=${tara.contact}&kind=follow_up`;
+    await flow.expect(
+      200,
+      'the follow-up',
+      'GET',
+      `/app/tasks?scope=everyone&contact_id=${tara.contact}&kind=follow_up`,
+    );
+    flow.expectValue('one follow-up', COUNT, 1);
+    const followUp = flow.last('.data[0].id');
+    await flow.expect(200, 'the follow-up closed', 'POST', `/app/tasks/${followUp}/resolve`, {
+      outcome: 'done',
+      result_text: 'Skin settling after the chin peel',
+      note: NOTE,
+    });
+    // By hand, with no clinical record: what was written on it is for everyone who sees tasks
+    await flow.expect(200, 'a plain task by hand', 'POST', '/app/tasks', {
+      title: 'Print the price list',
+      why: 'For the front desk',
+      owner_membership_id: fixture.members.owner.membershipPublicId,
+      due_at: `${day}T05:00:00Z`,
+      contact_id: tara.contact,
+    });
+    const plain = flow.last('.data.id');
+    await flow.expect(200, 'closed with a note', 'POST', `/app/tasks/${plain}/resolve`, {
+      outcome: 'done',
+      note: 'Printed ten copies',
+    });
+
+    for (const role of ['owner', 'doctor'] as const) {
+      flow.as(role);
+      await flow.expect(200, `${role} opens the follow-up`, 'GET', `/app/tasks/${followUp}`);
+      flow.expectValue(`${role} reads its reason`, '.data.why', NEXT);
+      flow.expectValue(`${role} reads its note`, '.data.note', NOTE);
+      flow.expectValue(`${role} reads its outcome`, '.data.outcome', 'done');
+      flow.expectValue(
+        `${role} reads its words`,
+        '.data.result_text',
+        'Skin settling after the chin peel',
+      );
+      flow.expectValue(`${role}: nothing hidden`, '.data.is_why_hidden', false);
+    }
+    for (const role of ['accountant', 'marketing'] as const) {
+      flow.as(role);
+      await flow.expect(200, `${role} opens the follow-up`, 'GET', `/app/tasks/${followUp}`);
+      flow.expectValue(`${role}: no reason`, '.data.why', 'null');
+      flow.expectValue(`${role}: no note`, '.data.note', 'null');
+      flow.expectValue(`${role}: no outcome`, '.data.outcome', 'null');
+      flow.expectValue(`${role}: no outcome words`, '.data.result_text', 'null');
+      flow.expectValue(`${role}: hidden, and said so`, '.data.is_why_hidden', true);
+      expect.soft(JSON.stringify(flow.lastBody())).not.toContain('chin');
+      await flow.expect(200, `${role} lists it`, 'GET', followUps);
+      flow.expectValue(`${role} still sees the task`, COUNT, 1);
+      expect.soft(JSON.stringify(flow.lastBody())).not.toContain('chin');
+      await flow.expect(
+        200,
+        `${role} searches the reason`,
+        'GET',
+        `/app/tasks?scope=everyone&tab=done&q=Friday&contact_id=${tara.contact}`,
+      );
+      flow.expectValue(`${role}: the search does not tell`, COUNT, 0);
+      await flow.expect(200, `${role} opens the plain task`, 'GET', `/app/tasks/${plain}`);
+      flow.expectValue(`${role}: its reason shows`, '.data.why', 'For the front desk');
+      flow.expectValue(`${role}: its note shows`, '.data.note', 'Printed ten copies');
+      flow.expectValue(`${role}: its outcome shows`, '.data.outcome', 'done');
+      flow.expectValue(`${role}: nothing hidden`, '.data.is_why_hidden', false);
     }
   });
 

@@ -578,9 +578,13 @@ export async function hiddenReasonLinks(
 }
 
 /**
- * Takes a rule's clinical reason — its `why` and the note a person closed it with (iteration 16
- * TR18) — out of a task the caller may read but its record's words not. The note goes even when
- * the `why` is already empty: what was typed after an aftercare call is as clinical as the reason.
+ * Takes what a task says about a clinical record out of a task the caller may read but that
+ * record's words not (iteration 16 TR18, TR21): its `why`, the note it was closed with, the
+ * outcome picked and the outcome's words (`result_text`). Any kind of task — a rule's, a follow-up
+ * set from one ("What's next" copies the record link and takes the closer's words as its `why`), or
+ * one added by hand on the record — since what a person typed next to a session or check-in is as
+ * clinical as the record. A task with no such record keeps everything. The title stays: it is how
+ * the task is worked, and the website's own rules never put the record's words in it.
  */
 function hideClinicalReason({
   output,
@@ -589,11 +593,10 @@ function hideClinicalReason({
   output: Record<string, unknown>;
   hiddenLinks: readonly TaskClinicalLink[];
 }): void {
-  if (output.kind !== TASK_KIND.RULE) return;
-  if (output.why === null && (output.note ?? null) === null) return;
   if (hiddenLinks.every((link) => output[link] === null)) return;
-  output.why = null;
-  output.note = null;
+  const words = ['why', 'note', 'outcome', 'result_text'] as const;
+  if (words.every((field) => (output[field] ?? null) === null)) return;
+  for (const field of words) output[field] = null;
   output.is_why_hidden = true;
 }
 

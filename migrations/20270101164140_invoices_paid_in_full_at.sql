@@ -19,8 +19,9 @@
 --   fill runs before the trigger exists, so it sets the new column and nothing else.
 --
 -- - The moment is the wall clock when the row is written (`clock_timestamp()`), not the start of
---   the paying transaction (`now()`): a rules run that opened a task while the payment was still in
---   flight then sits before the moment, so a bill due again later still counts as a new debt.
+--   the paying transaction (`now()`). That narrows the race, it does not close it: a rules run that
+--   opens a task after this write but before the paying transaction commits still sits after the
+--   moment, so the window is the rest of that transaction — short, since the write comes last.
 --
 -- A re-run changes nothing.
 
