@@ -11,7 +11,8 @@
 -- - Nullable, no default: no rewrite. Empty means "never paid in full since this column exists" and
 --   the rule falls back to the bill's creation, as before.
 -- - The database keeps it, so no writer can forget to: every payment, refund and edit path, the
---   previous release still serving during the deploy (or after a rollback), and a repair in SQL.
+--   previous release still serving during the deploy (or after a rollback), and a repair in SQL
+--   that changes an amount. A write that sets this column itself is trusted, not checked.
 --   The trigger reads the same sum as the generated `due_amount` (total − paid − refunded), since a
 --   BEFORE trigger runs before generated columns are computed.
 -- - Bills already paid in full take their last update as that moment — the best this data knows —

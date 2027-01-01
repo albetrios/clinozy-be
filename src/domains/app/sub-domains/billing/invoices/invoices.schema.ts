@@ -101,6 +101,7 @@ export const invoices = appSchema
       refunded_amount: numeric('refunded_amount', { precision: 12, scale: 2 })
         .notNull()
         .default('0.00'),
+      // `app.fn_invoices_paid_in_full_at` repeats this sum (a BEFORE trigger cannot read it): change both
       due_amount: numeric('due_amount', { precision: 12, scale: 2 }).generatedAlwaysAs(
         (): SQL => sql`total - paid_amount - refunded_amount`,
       ),

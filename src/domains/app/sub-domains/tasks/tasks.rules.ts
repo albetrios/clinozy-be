@@ -443,7 +443,8 @@ async function setNextTask(options: {
  * TR25: the note a resolve stores when the caller may not read the task's earlier note — the
  * earlier note whole, then {@link TASK_NOTE_ATTEMPT_SEPARATOR}, then the caller's own. Words the
  * caller never saw are never replaced or cut; a new note with no room left beside them is refused
- * with a fixed message, so the refusal tells nothing of the hidden note's length (TR26). Lengths
+ * with a fixed message that names no length (TR26); a caller who tries shorter notes can still work
+ * out the room left — accepted, the words themselves stay hidden (TR27). Lengths
  * count characters (code points), as the `varchar(280)` column does, not UTF-16 units.
  */
 function noteBesideHidden(options: { hidden: unknown; added: string | undefined }): string | null {
