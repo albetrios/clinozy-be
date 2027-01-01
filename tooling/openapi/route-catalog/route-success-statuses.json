@@ -448,6 +448,7 @@
   "DELETE /api/v1/app/medical-reps/:medical_rep_id/visits/:medical_rep_visit_id": 204,
   "POST /api/v1/app/medical-reps/:medical_rep_id/visits/:medical_rep_visit_id/restore": 200,
   "POST /api/v1/app/medical-sales/:medical_sale_id/returns": 200,
+  "POST /api/v1/app/medical-sales/:medical_sale_id/returns/:medical_sale_return_id/undo": 200,
   "POST /api/v1/app/medicines/near-expiry-discount": 200,
   "POST /api/v1/app/suppliers/:supplier_id/payments": 200,
   "POST /api/v1/tenancy/membership-invitations/:membership_invitation_id/decline": 200,

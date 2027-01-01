@@ -21,16 +21,24 @@ import {
 import { PENDING_CREDIT_STATUS } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.constants.js';
 import { PendingCreditsRepository } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.repository.js';
 import {
+  PAYMENT_DIRECTION,
   PAYMENT_KIND,
   PAYMENT_MODE_VALUES,
   SUPPLIER_BILL_PURCHASE_FIELDS,
   type SupplierBillPurchaseField,
 } from './payments.constants.js';
 import { SuppliersRepository } from '@/domains/app/sub-domains/medical/suppliers/suppliers.repository.js';
+import {
+  applySupplierCredits,
+  releaseSupplierCredits,
+} from '@/domains/app/sub-domains/medical/suppliers/supplier-credits/supplier-credits.ledger.js';
+import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.repository.js';
+import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 import { StockVendorsRepository } from '@/domains/app/sub-domains/stock/stock-vendors/stock-vendors.repository.js';
 import { PAYMENT_MODE_COLUMNS, PaymentsRepository } from './payments.repository.js';
 
 const contactActivitiesRepository = new ContactActivitiesRepository();
+const creditNotesRepository = new InvoiceCreditNotesRepository();
 const paymentsRepository = new PaymentsRepository();
 const pendingCreditsRepository = new PendingCreditsRepository();
 
@@ -304,50 +312,74 @@ export async function bringBackOwedParty(options: {
   if (party) options.context.onBroughtBack({ resource, publicId: party.public_id });
 }
 
+/** The purchase's paid amount moved by `delta` in one guarded statement — null when refused. */
+function adjustPurchase(options: {
+  context: BaseRecordWriteContext;
+  field: SupplierBillPurchaseField;
+  purchaseId: number;
+  delta: number;
+}): Promise<BaseRecordRow | null> {
+  return paymentsRepository.adjustPurchasePaid({
+    field: options.field,
+    purchaseId: options.purchaseId,
+    delta: options.delta,
+    userId: options.context.userId,
+  });
+}
+
 /**
  * S11, MD7: moves the paid amount of the purchase `field` names by `delta` in one guarded
  * statement — over what is due is a 409 `more_than_due`, under nothing a 409 `more_than_paid`; money
- * taken off is owed again ({@link bringBackOwedParty}).
+ * taken off is owed again ({@link bringBackOwedParty}). RC18 (bug 153): a medical order due again
+ * takes its supplier's open credits at once, oldest first; with `releaseCredits` (an existing
+ * payment coming back — an Undo, a deleted reversal, a raised edit, never a new payment) the credits
+ * that took its room meanwhile are taken back first, then laid again on what is still due.
  *
  * @remarks
  * - **Algorithm:** money taken off holds the purchase's party before the purchase — the order paying
- *   a supplier locks them in, so the two never wait for each other.
- * - **Failure modes:** `ConflictError` `more_than_due`, `more_than_paid`, `record_restore_conflict`.
+ *   a supplier locks them in, so the two never wait for each other; a move of a supplier's credits
+ *   holds the supplier `FOR UPDATE`, so two of them run one after the other, and the credits are
+ *   locked before the orders ({@link applySupplierCredits}). A credit is never applied over its
+ *   amount, nor an order paid and credited over its total (the guarded statements).
+ * - **Failure modes:** `ConflictError` `more_than_due`, `more_than_paid`, `record_restore_conflict`,
+ *   `record_changed`.
  */
 export async function applyPurchasePaid(options: {
   context: BaseRecordWriteContext;
   field: SupplierBillPurchaseField;
   purchaseId: unknown;
   delta: number;
+  releaseCredits?: boolean | undefined;
 }): Promise<void> {
-  if (typeof options.purchaseId !== 'number' || options.delta === 0) return;
-  if (options.delta < 0) {
-    const { repository } = PURCHASE_PARTIES[options.field];
-    const partyId = await paymentsRepository.findPurchasePartyId({
-      field: options.field,
-      purchaseId: options.purchaseId,
-    });
-    if (partyId !== null) await repository.findById(partyId, { forShare: true });
-  }
-  const moved = await paymentsRepository.adjustPurchasePaid({
-    field: options.field,
-    purchaseId: options.purchaseId,
-    delta: options.delta,
-    userId: options.context.userId,
-  });
-  if (moved) {
-    if (options.delta < 0) {
-      await bringBackOwedParty({
-        context: options.context,
-        field: options.field,
-        purchase: moved,
-      });
+  const { context, field, delta } = options;
+  if (typeof options.purchaseId !== 'number' || delta === 0) return;
+  const purchaseId = options.purchaseId;
+  const movesCredits =
+    field === 'medical_purchase_order_id' && (delta < 0 || options.releaseCredits === true);
+  let partyId: number | null = null;
+  if (delta < 0 || movesCredits) {
+    partyId = await paymentsRepository.findPurchasePartyId({ field, purchaseId });
+    if (partyId !== null) {
+      await PURCHASE_PARTIES[field].repository.findById(
+        partyId,
+        movesCredits ? { forUpdate: true } : { forShare: true },
+      );
     }
-    return;
   }
-  throw options.delta > 0
-    ? new ConflictError('errors:paymentMoreThanDue').withReason('more_than_due')
-    : new ConflictError('errors:paymentMoreThanPaid').withReason('more_than_paid');
+  let moved = await adjustPurchase({ context, field, purchaseId, delta });
+  if (!moved && movesCredits && delta > 0 && partyId !== null) {
+    await releaseSupplierCredits({ context, supplierId: partyId });
+    moved = await adjustPurchase({ context, field, purchaseId, delta });
+  }
+  if (!moved) {
+    throw delta > 0
+      ? new ConflictError('errors:paymentMoreThanDue').withReason('more_than_due')
+      : new ConflictError('errors:paymentMoreThanPaid').withReason('more_than_paid');
+  }
+  if (movesCredits && partyId !== null) {
+    await applySupplierCredits({ context, supplierId: partyId });
+  }
+  if (delta < 0) await bringBackOwedParty({ context, field, purchase: moved });
 }
 
 /** B7: a billing event in the contact's activity — a `system` entry linked to the invoice or payment. */
@@ -424,7 +456,8 @@ async function applyPendingCreditSettled(options: {
 /**
  * Applies a payment's money to what it points at — the invoice's paid amount (B5, B21), the
  * pending credit's settled amount (B24) and the purchase's paid amount (S11, MD7) — `sign` 1 when
- * it is written or restored, −1 when deleted.
+ * it is written or restored, −1 when deleted; `releaseCredits` when an existing payment's money
+ * comes back onto a medical order (RC18, {@link applyPurchasePaid}).
  *
  * @remarks
  * - **Failure modes:** `ConflictError` `more_than_due`, `more_than_paid`, `credit_closed`.
@@ -434,6 +467,7 @@ export async function applyPaymentEffects(options: {
   row: Readonly<Record<string, unknown>>;
   reversed?: BaseRecordRow | undefined;
   sign: 1 | -1;
+  releaseCredits?: boolean | undefined;
 }): Promise<void> {
   const { context, row, sign } = options;
   await applyInvoicePaid({
@@ -456,6 +490,7 @@ export async function applyPaymentEffects(options: {
       field,
       purchaseId: row[field],
       delta: sign * purchaseEffect({ row, field, reversed: options.reversed }),
+      releaseCredits: options.releaseCredits,
     });
   }
 }
@@ -500,4 +535,99 @@ export async function recordPayment(options: {
   await applyPaymentEffects({ context, row, reversed: options.reversed, sign: 1 });
   await writePaymentActivity({ context, row });
   return row;
+}
+
+/**
+ * B21: the values of the reversal of a settled payment — opposite to it, pointing at it, with the
+ * same splits and links, on `paidAt`; `note` is why.
+ */
+export function reversalValues(options: {
+  payment: BaseRecordRow;
+  paidAt: Date;
+  note: string;
+}): Record<string, unknown> & { branch_id: number; paid_at: Date; kind: string } {
+  const { payment } = options;
+  return {
+    kind: PAYMENT_KIND.REVERSAL,
+    direction:
+      payment.direction === PAYMENT_DIRECTION.RECEIVED
+        ? PAYMENT_DIRECTION.PAID
+        : PAYMENT_DIRECTION.RECEIVED,
+    branch_id: payment.branch_id as number,
+    paid_at: options.paidAt,
+    amount: payment.amount,
+    cash_amount: payment.cash_amount,
+    upi_amount: payment.upi_amount,
+    card_amount: payment.card_amount,
+    credit_amount: payment.credit_amount,
+    contact_id: payment.contact_id,
+    invoice_id: payment.invoice_id,
+    pending_credit_id: payment.pending_credit_id,
+    stock_purchase_id: payment.stock_purchase_id,
+    medical_purchase_order_id: payment.medical_purchase_order_id,
+    reverses_payment_id: payment.id,
+    note: options.note,
+  };
+}
+
+/**
+ * B21: writes the reversal of a settled payment; a second live one at the same moment (the partial
+ * unique index, RC12) is a 409 `already_reversed`.
+ *
+ * @remarks
+ * - **Failure modes:** as {@link recordPayment}; `ConflictError` `already_reversed`.
+ */
+export async function recordReversal(options: {
+  context: BaseRecordWriteContext;
+  payment: BaseRecordRow;
+  paidAt: Date;
+  note: string;
+}): Promise<BaseRecordRow> {
+  try {
+    return await recordPayment({
+      context: options.context,
+      values: reversalValues(options),
+      reversed: options.payment,
+    });
+  } catch (error) {
+    if (!isPostgresUniqueViolation(error)) throw error;
+    throw new ConflictError('errors:paymentAlreadyReversed').withReason('already_reversed');
+  }
+}
+
+/**
+ * RC9 (bug 148): takes back the refund of a medicine return being undone — on its open day the
+ * refund is deleted (its money back on the invoice, its credit note with it); on a closed day a
+ * reversal dated today puts the money back and the closed day never changes (the credit note stays,
+ * as with any reversed refund). A refund already deleted or reversed (before RC9) moved its money
+ * back already: nothing is written.
+ *
+ * @remarks
+ * - **Algorithm:** the refund is read locked; the day lock as any payment write (B6).
+ * - **Failure modes:** `ValidationError` on `branch_id`; `ConflictError` `day_closed` (today closed,
+ *   for the reversal), `more_than_due`, `more_than_paid`.
+ */
+export async function takeBackReturnRefund(options: {
+  context: BaseRecordWriteContext;
+  creditNoteId: number;
+  note: string;
+}): Promise<void> {
+  const { context, creditNoteId, note } = options;
+  const refund = await paymentsRepository.lockRefundOfCreditNote(creditNoteId);
+  if (!refund || refund.deleted_at !== null) return;
+  if (await paymentsRepository.hasLiveReversal(refund.id)) return;
+  const branchId = refund.branch_id as number;
+  await assertMoneyBranch({ branchId, context });
+  const day = await paymentsRepository.lockDay({
+    branchId,
+    date: await organizationDayOf({ context, at: refund.paid_at as Date }),
+  });
+  if (day?.status === DAY_CLOSE_STATUS.CLOSED) {
+    await recordReversal({ context, payment: refund, paidAt: serverDate(), note });
+    return;
+  }
+  const removal = { delete_reason: 'other', delete_note: note };
+  await paymentsRepository.softDelete(refund.id, removal, context.userId);
+  await applyPaymentEffects({ context, row: refund, sign: -1 });
+  await creditNotesRepository.softDelete(creditNoteId, removal, context.userId);
 }

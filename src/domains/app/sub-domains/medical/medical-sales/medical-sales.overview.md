@@ -33,6 +33,7 @@ ROUTE #186–#187). The store's Payments tab moved to [`medical-payments/`](../m
 | `DELETE /app/medical-sales/{medical_sale_id}` | `medicine:delete` |
 | `POST /app/medical-sales/{medical_sale_id}/restore` | `medicine:delete` |
 | `POST /app/medical-sales/{medical_sale_id}/returns` | `payment:delete` (money given back, as every refund — D83, MD23) |
+| `POST /app/medical-sales/{medical_sale_id}/returns/{medical_sale_return_id}/undo` | `payment:delete` (money taken back — RC9) |
 | `GET /app/medical-sales/dues` | `medicine:read` |
 
 ## Key invariants
@@ -50,6 +51,13 @@ ROUTE #186–#187). The store's Payments tab moved to [`medical-payments/`](../m
   with its packs, less what the line gave back before. Packs given free alone give nothing back — a
   return of 0, with no credit note;
   `unused`, `doctor_changed` and `wrong_item` packs go back into their batch.
+- **Undo return (RC9):** a return is taken back whole in one transaction — its restocked packs leave
+  their batches (`409 not_enough_stock`), its refund is deleted on its open day or reversed today
+  when the day is closed (a closed day never changes), a store credit goes while none of it is used
+  (`409 credit_settled`) — and the return is marked undone (`deleted_at`, who, `delete_reason`,
+  `delete_note`): listed with `undone_at`, counted by no total, status or returnable quantity. Twice
+  is a `409 return_undone`; the sale's and the invoice's locks run a return and an undo one after the
+  other. The refund alone is never deleted, reversed or restored (`409 refund_of_return`).
 - **Price per unit (change-pharmacy-record-fields D2, D6):** a line is charged its batch's MRP (the
   medicine's when the batch has none) over the medicine's `units_per_pack`, rounded down to the
   paisa; the line snapshots the pack label (`pack_size`) and `hsn_code`. The sale's cost is the

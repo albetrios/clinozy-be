@@ -45,7 +45,11 @@ sit under `/suppliers/{supplier_id}/credits`, with the flat list for the Credits
   before has no `pack_rate` and stays quantity × rate.
 - **Applied at once:** the oldest open credit to the oldest received order still due, moving the
   order's `credited_amount` and the credit's `applied_amount` together; what is left waits for an
-  order received later (receiving applies it).
+  order received later (receiving applies it) — or for an order due again when a supplier bill is
+  deleted, lowered or reversed (RC18, the payments ledger applies them at once). A payment that comes
+  back (restore, a deleted reversal, a raised edit) first takes back every applied amount of the
+  supplier (`releaseSupplierCredits`), then the live credits are applied again; a credit is never
+  applied over its amount.
 - **Void and undo (MD32):** a void (`mistake`, `wrong_quantity`, `supplier_refused`, `other` —
   with a note) puts the packs back into their batch; its undo takes them out again (`409
   not_enough_stock`). After either, every applied amount of the supplier is taken back and its

@@ -29,6 +29,7 @@ import { INVOICE_TYPE } from '@/domains/app/sub-domains/billing/invoices/invoice
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   PAYMENT_EXPENSE_CATEGORY,
+  PAYMENT_KIND,
   PAYMENT_MODE,
   type SupplierBillPurchaseField,
 } from './payments.constants.js';
@@ -465,14 +466,53 @@ export class PaymentsRepository extends BaseRecordRepository {
     return new Map(rows.map((row) => [row.reverses as number, row.id]));
   }
 
-  /** Whether a payment was reversed (live or not — a reversal is once, B21). */
-  async hasReversal(paymentId: number): Promise<boolean> {
+  /**
+   * Whether a payment has a live reversal (B21) — a deleted one no longer undoes it, so the payment
+   * may be reversed again (RC12); the partial unique index keeps one live reversal at most.
+   */
+  async hasLiveReversal(paymentId: number): Promise<boolean> {
     const rows = await getRequestDatabase()
       .select({ id: payments.id })
       .from(payments)
-      .where(eq(payments.reverses_payment_id, paymentId))
+      .where(and(eq(payments.reverses_payment_id, paymentId), isNull(payments.deleted_at)))
       .limit(1);
     return rows.length > 0;
+  }
+
+  /**
+   * RC9: the medicine return a credit note refunds, and whether it was undone — null when the credit
+   * note is no return's (a plain refund).
+   */
+  async findReturnOfCreditNote(
+    creditNoteId: number,
+  ): Promise<{ id: number; isUndone: boolean } | null> {
+    const rows = await getRequestDatabase()
+      .select({ id: medical_sale_returns.id, deleted_at: medical_sale_returns.deleted_at })
+      .from(medical_sale_returns)
+      .where(eq(medical_sale_returns.invoice_credit_note_id, creditNoteId))
+      .limit(1);
+    const row = rows[0];
+    return row ? { id: row.id, isUndone: row.deleted_at !== null } : null;
+  }
+
+  /**
+   * RC9: the refund payment of a credit note, locked — the live one, else the one deleted last;
+   * null when there is none (store credit).
+   */
+  async lockRefundOfCreditNote(creditNoteId: number): Promise<BaseRecordRow | null> {
+    const rows = (await getRequestDatabase()
+      .select()
+      .from(payments)
+      .where(
+        and(
+          eq(payments.invoice_credit_note_id, creditNoteId),
+          eq(payments.kind, PAYMENT_KIND.REFUND),
+        ),
+      )
+      .orderBy(sql`${payments.deleted_at} desc nulls first`)
+      .limit(1)
+      .for('update')) as BaseRecordRow[];
+    return rows[0] ?? null;
   }
 
   /** The live payments that point at a pending credit (its settlements, B24). */
@@ -496,13 +536,18 @@ export class PaymentsRepository extends BaseRecordRepository {
     return settlements;
   }
 
-  /** The live refund payment of each credit note (B16). */
+  /** The live refund payment of each credit note (B16) — a deleted one is no longer its refund. */
   async findRefundsOfCreditNotes(creditNoteIds: readonly number[]): Promise<Map<number, string>> {
     if (creditNoteIds.length === 0) return new Map();
     const rows = await getRequestDatabase()
       .select({ creditNote: payments.invoice_credit_note_id, id: payments.public_id })
       .from(payments)
-      .where(inArray(payments.invoice_credit_note_id, [...creditNoteIds]));
+      .where(
+        and(
+          inArray(payments.invoice_credit_note_id, [...creditNoteIds]),
+          isNull(payments.deleted_at),
+        ),
+      );
     return new Map(rows.map((row) => [row.creditNote as number, row.id]));
   }
 

@@ -37,6 +37,12 @@ export interface MedicalSaleReturnOutput {
   items: { invoice_item_id: string; quantity: number; amount: number; is_restocked: boolean }[];
   returned_by_membership_id: string | null;
   created_at: string;
+  /** When it was undone (RC9) — null while it is live; an undone return counts in no total. */
+  undone_at: string | null;
+  /** Why it was undone (mistake, wrong_mode, wrong_items, other) — null while it is live. */
+  undo_reason: string | null;
+  /** The undo's note. */
+  undo_note: string | null;
 }
 
 /**

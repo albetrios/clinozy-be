@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Clinozy Backend
-  Total routes: 456
+  Total routes: 457
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 315
+  Routes: 316
 ================================================================================
 
   — Sub Domains —
@@ -148,6 +148,7 @@ Legend:
   DELETE /api/v1/app/medical-sales/:medical_sale_id               204  -    both  PERM: medicine:delete
   POST   /api/v1/app/medical-sales/:medical_sale_id/restore       200  req  both  PERM: medicine:delete
   POST   /api/v1/app/medical-sales/:medical_sale_id/returns       200  req  both  PERM: payment:delete
+  POST   /api/v1/app/medical-sales/:medical_sale_id/returns/:medical_sale_return_id/undo  ???  req  ???   PERM: payment:delete
   GET    /api/v1/app/medical-sales/dues                           200  -    both  PERM: medicine:read
   GET    /api/v1/app/medical-sales/exports                        200  -    both  PERM: medicine:export
   GET    /api/v1/app/medicines                                    200  -    both  PERM: medicine:read
@@ -547,16 +548,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 456
+  Total routes    : 457
   Public          : 16
   Authenticated   : 54
   Role-guarded    : 9
-  Perm-guarded    : 372
+  Perm-guarded    : 373
   Token-guarded   : 5
   Team-only (O)   : 16
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (132) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (133) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -613,6 +614,7 @@ Legend:
     POST /api/v1/app/medical-sales
     POST /api/v1/app/medical-sales/:medical_sale_id/restore
     POST /api/v1/app/medical-sales/:medical_sale_id/returns
+    POST /api/v1/app/medical-sales/:medical_sale_id/returns/:medical_sale_return_id/undo
     POST /api/v1/app/medicines
     POST /api/v1/app/medicines/:medicine_id/restore
     POST /api/v1/app/medicines/near-expiry-discount
