@@ -165,6 +165,11 @@ export const invoices = appSchema
         .where(sql`${table.updated_by_user_id} IS NOT NULL`),
       check('chk_invoices_invoice_sequence', sql`${table.invoice_sequence} > 0`),
       check('chk_invoices_financial_year', sql`${table.financial_year} ~ '^\\d{4}-\\d{2}$'`),
+      // The series a number was taken from: a GSTIN, a branch, or '' (numbered before the series)
+      check(
+        'chk_invoices_invoice_series',
+        sql`${table.invoice_series} = '' OR ${table.invoice_series} ~ '^invoices:(gstin:[0-9A-Z]{15}|[0-9]+)$'`,
+      ),
       check('chk_invoices_type', sql`${table.type} IN (${sqlLiteralList(INVOICE_TYPE_VALUES)})`),
       check(
         'chk_invoices_contact_unless_medical',

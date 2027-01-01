@@ -24,6 +24,16 @@
 --    the change's count sees every bill printed under the old GSTIN. Done when the GSTIN changes,
 --    not on every bill: the bill path stays one counter upsert. A GSTIN given (back) to a branch
 --    needs nothing — its counter only grows, so it goes on after every number printed under it.
+--    The FOR SHARE lock also makes any edit of that branch (name, hours) wait for the bills being
+--    numbered at that moment — milliseconds; branches are rarely edited. A branch that GAINS a GSTIN
+--    mid-year prints under the GSTIN's count, which may repeat a number the branch printed earlier
+--    on its own (non-GST) series; GST numbers run per GSTIN, so this is allowed (VC24).
+-- 5. A bill that arrives with its own number (an import, a repair) still gets its series, so the
+--    unique index covers it; `chk_invoices_invoice_series` keeps the series to its two shapes.
+--
+-- Deploy off-peak: the file holds ACCESS EXCLUSIVE on invoices, branches and record_counters until
+-- it commits (the column and the seed scan); the series CHECK is added NOT VALID and validated by the
+-- next migration.
 --
 -- A re-run changes nothing: the column is IF NOT EXISTS, the function is replaced, the seed keeps the
 -- higher count. The tables are FORCE RLS and the migrator is RLS-subject: the data statements run
@@ -31,6 +41,11 @@
 -- (the invoice, its branch, the counter).
 
 ALTER TABLE app.invoices ADD COLUMN IF NOT EXISTS invoice_series varchar(40) DEFAULT '' NOT NULL;
+--> statement-breakpoint
+ALTER TABLE app.invoices DROP CONSTRAINT IF EXISTS chk_invoices_invoice_series;
+--> statement-breakpoint
+ALTER TABLE app.invoices ADD CONSTRAINT chk_invoices_invoice_series
+  CHECK (invoice_series = '' OR invoice_series ~ '^invoices:(gstin:[0-9A-Z]{15}|[0-9]+)$') NOT VALID;
 --> statement-breakpoint
 ALTER TABLE app.invoices NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
@@ -76,11 +91,7 @@ DECLARE
   branch_gst_number varchar(15);
   series_counter_key text;
 BEGIN
-  IF NEW.invoice_number IS NULL OR NEW.invoice_number = '' THEN
-    year_start := extract(year FROM NEW.invoice_date)::integer
-      - CASE WHEN extract(month FROM NEW.invoice_date) >= 4 THEN 0 ELSE 1 END;
-    NEW.financial_year := year_start::text || '-' || lpad(((year_start + 1) % 100)::text, 2, '0');
-
+  IF NEW.invoice_series = '' THEN
     -- FOR SHARE: a GSTIN change waits for this bill, and this bill for the change (step 4)
     SELECT branch.gst_number INTO branch_gst_number
     FROM app.branches AS branch
@@ -92,6 +103,12 @@ BEGIN
     ELSE
       NEW.invoice_series := 'invoices:gstin:' || branch_gst_number;
     END IF;
+  END IF;
+
+  IF NEW.invoice_number IS NULL OR NEW.invoice_number = '' THEN
+    year_start := extract(year FROM NEW.invoice_date)::integer
+      - CASE WHEN extract(month FROM NEW.invoice_date) >= 4 THEN 0 ELSE 1 END;
+    NEW.financial_year := year_start::text || '-' || lpad(((year_start + 1) % 100)::text, 2, '0');
     series_counter_key := NEW.invoice_series || ':' || NEW.financial_year;
 
     INSERT INTO app.record_counters AS c (organization_id, counter_key, last_value)

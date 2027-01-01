@@ -5,6 +5,7 @@ import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { getOperatorPool, operatorQuery } from '@/tests/helpers/operator-database.js';
 import { jsonQuery } from '@/tests/helpers/json-query.helper.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   type AppFixture,
   createAppFixture,
@@ -437,5 +438,55 @@ describe('Invoice numbering — integration (B11)', () => {
       await bill('the next bill of the year', { branch: north, invoiceDate: '2023-06-01' }),
       '2023-24/0010',
     );
+  });
+  it('a branch that gains a GSTIN mid-year counts on the GSTIN from 0001 (VC24: numbers run per GSTIN)', async () => {
+    const adajan = await newBranch('Adajan');
+    const own = await bill('on its own series', { branch: adajan });
+    const financialYear = own.split('/')[0] ?? '';
+    flow.expectEqual('its own series starts', own, `${financialYear}/0001`);
+    await bill('and goes on', { branch: adajan });
+    await setGstNumber(adajan, '24ABCDE9876F1Z5');
+    flow.expectEqual(
+      'a GSTIN first met starts at 0001 (VC23), apart from the non-GST numbers before it',
+      await bill('under its new GSTIN', { branch: adajan }),
+      `${financialYear}/0001`,
+    );
+    const [row] = await operatorQuery<{ invoice_series: string }[]>`
+      SELECT invoice_series FROM app.invoices
+      WHERE organization_id = ${fixture.organization.id} ORDER BY id DESC LIMIT 1
+    `;
+    flow.expectEqual(
+      'the series tells the two apart',
+      row?.invoice_series ?? '',
+      'invoices:gstin:24ABCDE9876F1Z5',
+    );
+  });
+
+  it('a bill that arrives with its own number still gets its series, so a duplicate is refused (review)', async () => {
+    const number = await bill('a numbered bill');
+    const columns = await operatorQuery<{ column_name: string }[]>`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'app' AND table_name = 'invoices'
+        AND column_name NOT IN ('id', 'public_id', 'invoice_sequence', 'invoice_series')
+        AND is_generated = 'NEVER' AND is_identity = 'NO'
+    `;
+    const list = columns.map((column) => `"${column.column_name}"`).join(', ');
+    const copy = (publicId: string) =>
+      getOperatorPool().query(
+        `INSERT INTO app.invoices (public_id, ${list})
+         SELECT $1, ${list} FROM app.invoices WHERE organization_id = $2 AND invoice_number = $3
+         ORDER BY id LIMIT 1`,
+        [publicId, fixture.organization.id, number],
+      );
+    await expect(copy(generatePublicId('invoice')), 'the same number again').rejects.toThrow(
+      /idx_invoices_series_financial_year_number/,
+    );
+    await expect(
+      getOperatorPool().query(
+        `UPDATE app.invoices SET invoice_series = 'made up' WHERE organization_id = $1 AND invoice_number = $2`,
+        [fixture.organization.id, number],
+      ),
+      'a series of any other shape',
+    ).rejects.toThrow(/chk_invoices_invoice_series/);
   });
 });

@@ -15,6 +15,8 @@
 -- is kept as it is. The old index is dropped only once the new one is valid: the guard stops the file
 -- before the drop otherwise, so a bill's number is never left without a unique index. A leftover
 -- renamed-aside index from an earlier run is dropped first, so the rename can never collide.
+-- Last, the series CHECK added NOT VALID by the previous migration is validated (a scan that lets
+-- bills go on; every row is '' or a trigger-set series).
 
 DROP INDEX CONCURRENTLY IF EXISTS app.idx_invoices_series_financial_year_number_invalid;
 --> statement-breakpoint
@@ -59,3 +61,5 @@ END;
 $$;
 --> statement-breakpoint
 DROP INDEX CONCURRENTLY IF EXISTS app.idx_invoices_branch_financial_year_number;
+--> statement-breakpoint
+ALTER TABLE app.invoices VALIDATE CONSTRAINT chk_invoices_invoice_series;
