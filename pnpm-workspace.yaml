@@ -95,8 +95,8 @@ overrides:
   '@fastify/static>glob': '^15.0.14'
   '@sentry/bundler-plugins>glob': '^15.0.14'
   # minimatch >=11.0.0 <11.0.25 — GHSA-p9q2-3w37-w9wr (moderate, CPU use while a pattern compiles).
-  # Production tree, through the glob 14 above; a patch inside the range glob declares.
-  'glob@14>minimatch': '^11.0.25'
+  # Production tree, through the glob 15 above; a patch inside the range glob declares.
+  'glob@15>minimatch': '^11.0.25'
   # minimatch >=7.0.0 <11.0.1 — GHSA-g3hv-75wg-m249 (moderate, globparts amplification DoS). Dev
   # tree only: @stryker-mutator/core pins ~10.2.4 and no 10.x fix exists, so the jump is confined to
   # it; it imports only `minimatch` and `Minimatch`, both kept in 11. (@stoplight/spectral-core's

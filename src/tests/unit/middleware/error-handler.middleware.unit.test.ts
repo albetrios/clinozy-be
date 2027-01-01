@@ -64,6 +64,11 @@ async function createErrorHandlerApp() {
       },
     );
   });
+  application.get('/service-unavailable-with-details', async () => {
+    throw new AppError('SERVICE_UNAVAILABLE', 503, 'errors:internal', undefined, 'Unavailable')
+      .withReason('provider_down')
+      .withDetails({ secret: 'should_not_leak' });
+  });
   application.get('/server-error-with-reason', async () => {
     throw new AppError('INTERNAL_ERROR', 500, 'errors:internal', undefined, 'Internal').withReason(
       'should_not_leak',
@@ -213,6 +218,13 @@ describe('error-handler.middleware', () => {
     const masked = await application.inject({ method: 'GET', url: '/server-error-with-details' });
     expect(masked.statusCode).toBe(500);
     expect(masked.json().error).not.toHaveProperty('details');
+    const unavailable = await application.inject({
+      method: 'GET',
+      url: '/service-unavailable-with-details',
+    });
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.json().error.reason).toBe('provider_down');
+    expect(unavailable.json().error).not.toHaveProperty('details');
   });
 
   it('translates validation error item messages when messageKey is present', async () => {

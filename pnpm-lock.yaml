@@ -200,7 +200,7 @@ overrides:
   '@esbuild-kit/core-utils>esbuild': ^0.25.12
   '@fastify/static>glob': ^15.0.14
   '@sentry/bundler-plugins>glob': ^15.0.14
-  glob@14>minimatch: ^11.0.25
+  glob@15>minimatch: ^11.0.25
   '@stryker-mutator/core>minimatch': ^11.0.25
   '@quobix/vacuum>tar': ^8.0.2
   vite@>=8.3.0 <8.3.7: ^8.4.2

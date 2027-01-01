@@ -377,7 +377,8 @@ function handleAppErrorResponse({
       detail,
       errors,
       reason: isServerError ? undefined : error.reason,
-      details: isServerError ? undefined : error.details,
+      // `details` is a 4xx's only (AppError's contract): never on any 5xx, a 503 included.
+      details: error.statusCode >= 500 ? undefined : error.details,
     }),
     meta: { request_id: requestId },
   };
