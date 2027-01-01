@@ -129,3 +129,9 @@ export const SUPPLIER_BILL_PURCHASE_FIELDS = [
 
 /** A supplier bill's purchase link field. */
 export type SupplierBillPurchaseField = (typeof SUPPLIER_BILL_PURCHASE_FIELDS)[number];
+
+/**
+ * Bug 151: the reason of the `give` credit an advance used on a bill writes (the credit is the
+ * advance's, `source_payment_id`, used on the bill in the same request — RC11).
+ */
+export const ADVANCE_USE_CREDIT_REASON = 'Advance used on a bill';

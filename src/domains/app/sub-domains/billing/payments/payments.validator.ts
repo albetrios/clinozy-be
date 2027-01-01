@@ -57,6 +57,7 @@ export function validateListPaymentsQuery(data: unknown): BaseRecordListInput {
       paid_date_from: query.paid_date_from,
       paid_date_to: query.paid_date_to,
       is_settled: query.is_settled === undefined ? undefined : query.is_settled === 'true',
+      is_advance: query.is_advance === undefined ? undefined : true,
     },
     ranges: {
       created_at: queryInstantRange({ from: query.created_from, to: query.created_to }),

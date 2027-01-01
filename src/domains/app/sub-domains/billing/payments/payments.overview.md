@@ -16,7 +16,7 @@ Tables `app.payments` (splits as columns) and `app.payment_edits` (what each cha
 | `payments.schema.ts` | the two tables: kind ↔ direction, the split columns summing to `amount`, the links, RLS |
 | `payments.constants.ts` | kinds, directions, modes, expense categories, the fields an edit records (`PAYMENT_EDIT_RECORDED_FIELDS` — the OpenAPI response map types each one's `from` / `to` from it) |
 | `payments.ledger.ts` | the money helpers every billing write shares: splits ↔ columns, the day lock, the invoice's paid amount, the pending credit's settled amount, the activity entry, `recordPayment` |
-| `payments.rules.ts` | what each kind needs, the day lock, the money a write moves, the recorded edits, the reverse action, a page's link numbers and who recorded each row |
+| `payments.rules.ts` | what each kind needs, the day lock, the money a write moves, the recorded edits, the reverse and use-on-bill actions, a page's link numbers and who recorded each row |
 | `payments.{dto,validator,serializer,types}.ts` | request shapes, the ledger query, the response with `splits`, `edit_count`, `last_edit`, `created_by_membership_id` and the link numbers (`invoice`, `invoice_credit_note_number`, `pending_credit_number`, `stock_purchase`, `medical_purchase_order`) |
 | `payments.repository.ts` / `.service.ts` / `.controller.ts` / `.routes.ts` | routes 12–20 (the edits page is the controller's own handler); `q` by the payee, the billed contact (a mobile typed any way, a handle with or without `@`) or the number; the billing helpers the sub-domains share — the member who recorded a row (`findRecordedByMemberships`, `membershipOfUserSql`) and `q` on the billed contact (`contactSearchSql`) |
 
@@ -31,6 +31,7 @@ Tables `app.payments` (splits as columns) and `app.payment_edits` (what each cha
 | `PATCH /app/payments/{payment_id}` | `payment:update` |
 | `GET /app/payments/{payment_id}/edits` | `payment:read` |
 | `POST /app/payments/{payment_id}/reverse` | `payment:delete` |
+| `POST /app/payments/{payment_id}/use-on-bill` | `payment:create` |
 | `DELETE /app/payments/{payment_id}` | `payment:delete` |
 | `POST /app/payments/{payment_id}/restore` | `payment:delete` |
 
@@ -54,9 +55,20 @@ Tables `app.payments` (splits as columns) and `app.payment_edits` (what each cha
   refund or of a credit used on another bill deletes the note it carries; deleting the reversal
   brings it back. Restoring such a payment (or deleting its reversal) gives back at most what the
   note's bill has paid less its live store-credit notes (`409 more_than_paid`).
+- **An advance is read and used on a bill (bug 151, RC11):** an advance is a live receipt with no
+  bill, no pending credit and no `credit` split; `advance_left` is its amount less the live `give`
+  credits from it (`source_payment_id`), 0 once deleted or reversed. `use-on-bill` holds the advance
+  (the action's row lock), then the bill, writes a `give` credit from it and uses it on the bill at
+  once — a receipt paid by `credit`, today at the bill's branch, naming the advance
+  (`advance_payment_id`, its reversal too): no cash moves and the advance's own day never changes.
+  Two uses at once run one after the other (`409 more_than_left`). That credit is live exactly while
+  its use counts — the use deleted or reversed deletes it (the advance comes back), restored or its
+  reversal deleted brings it back, at most what is left (`409 more_than_left`). An advance already
+  used keeps its contact, gets no bill, is neither deleted nor reversed, and never drops below what
+  is used (`409 advance_used`). The contact read sums `advance_total`.
 - **Lock order — the pending credit before any bill:** a settle holds the credit, then its bills;
   every delete, restore, edit or reversal of a settlement takes the credit right after the payment
-  row, so the two never deadlock.
+  row (a use of an advance takes the advance first), so the two never deadlock.
 - **A medical order due again takes its supplier's credits (RC18):** a delete, a lower edit or a
   reversal of a supplier bill takes back the supplier's credits and lays them again at once — the
   oldest credit on the oldest bill still due, whichever bill fell due first — under the supplier's

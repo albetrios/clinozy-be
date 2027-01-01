@@ -780,6 +780,11 @@ export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapSuccess(schemas.paymentsRecordSchema, schemas.paymentsRecordExample),
     example: null,
   },
+  'POST /api/v1/app/payments/{payment_id}/use-on-bill': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.paymentsRecordSchema, schemas.paymentsRecordExample),
+    example: null,
+  },
   'DELETE /api/v1/app/payments/{payment_id}': { statusCode: 204, schema: null, example: null },
   'POST /api/v1/app/payments/{payment_id}/restore': {
     statusCode: 200,

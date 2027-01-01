@@ -548,16 +548,79 @@ async function moveReversedCreditNote(options: {
  * invoice. Settling a credit holds it first and then its bills, so every other write that moves a
  * settlement (its delete, restore, edit or reversal, and {@link applyPaymentEffects}) takes the
  * credit right after the payment row, before a bill: the two never wait for each other in a circle.
- * A payment that settles none takes nothing.
+ * A payment that settles none takes nothing. Bug 151: a use of an advance takes the advance (a
+ * payment row) before its credit, as the use itself does.
  */
 export async function lockPendingCreditOf(
   payment: Readonly<Record<string, unknown>>,
 ): Promise<void> {
+  // Bug 151: the advance a use draws from is a payment row — taken before its credit
+  if (typeof payment.advance_payment_id === 'number') {
+    await paymentsRepository.findById(payment.advance_payment_id, {
+      forUpdate: true,
+      includeDeleted: true,
+    });
+  }
   if (typeof payment.pending_credit_id !== 'number') return;
   await pendingCreditsRepository.findById(payment.pending_credit_id, {
     forUpdate: true,
     includeDeleted: true,
   });
+}
+
+/**
+ * Bug 151 (RC11): the credit an advance used on a bill writes is live exactly while its use counts —
+ * the use receipt written or restored, or its reversal deleted, brings it back (`revive`, before its
+ * settled amount moves); the use deleted, or reversed, takes it away (`retire`, after) — so what is
+ * left of the advance ({@link PaymentsRepository.findAdvanceLeft}) comes back and goes again with
+ * the use, and no open credit is left to count the same money twice.
+ */
+function advanceCreditMoveOf(options: {
+  row: Readonly<Record<string, unknown>>;
+  sign: 1 | -1;
+}): 'revive' | 'retire' | null {
+  const { row, sign } = options;
+  if (typeof row.advance_payment_id !== 'number' || typeof row.pending_credit_id !== 'number') {
+    return null;
+  }
+  const counts = row.kind === PAYMENT_KIND.REVERSAL ? -sign : sign;
+  return counts === 1 ? 'revive' : 'retire';
+}
+
+/**
+ * Bug 151: brings an advance's use credit back before its use counts again — at most what is left
+ * of the advance (the advance locked first, {@link lockPendingCreditOf}); a 409 `more_than_left`
+ * when the advance was used elsewhere meanwhile, deleted or reversed.
+ */
+async function reviveAdvanceCredit(options: {
+  context: BaseRecordWriteContext;
+  row: Readonly<Record<string, unknown>>;
+}): Promise<void> {
+  const { context, row } = options;
+  const credit = await pendingCreditsRepository.findById(row.pending_credit_id as number, {
+    includeDeleted: true,
+  });
+  if (!credit || credit.deleted_at === null) return;
+  const left =
+    (await paymentsRepository.findAdvanceLeft([row.advance_payment_id as number])).get(
+      row.advance_payment_id as number,
+    ) ?? 0;
+  if (paiseOf(credit.amount) > paiseOf(left)) {
+    throw new ConflictError('errors:paymentAdvanceMoreThanLeft').withReason('more_than_left');
+  }
+  await pendingCreditsRepository.restore(credit.id, context.userId);
+}
+
+/** Bug 151: takes an advance's use credit away once its use no longer counts (nothing settled on it). */
+async function retireAdvanceCredit(options: {
+  context: BaseRecordWriteContext;
+  row: Readonly<Record<string, unknown>>;
+}): Promise<void> {
+  await pendingCreditsRepository.softDelete(
+    options.row.pending_credit_id as number,
+    { delete_reason: 'other', delete_note: 'The use of the advance was taken back' },
+    options.context.userId,
+  );
 }
 
 /**
@@ -572,8 +635,9 @@ export async function lockPendingCreditOf(
  * - **Algorithm:** the pending credit it settles first ({@link lockPendingCreditOf} — the order a
  *   settle takes); then a payment that moves two bills locks both, in id order, so it never waits
  *   in a circle with another two-bill write; then its own bill, then the note's, then the credit's
- *   settled amount.
- * - **Failure modes:** `ConflictError` `more_than_due`, `more_than_paid`, `credit_closed`.
+ *   settled amount — an advance's use credit comes back before it and goes after it (bug 151).
+ * - **Failure modes:** `ConflictError` `more_than_due`, `more_than_paid`, `credit_closed`,
+ *   `more_than_left` (an advance's use brought back when the advance is used elsewhere).
  */
 export async function applyPaymentEffects(options: {
   context: BaseRecordWriteContext;
@@ -604,12 +668,15 @@ export async function applyPaymentEffects(options: {
       factor: sign,
     }),
   });
+  const advanceMove = advanceCreditMoveOf({ row, sign });
+  if (advanceMove === 'revive') await reviveAdvanceCredit({ context, row });
   await applyPendingCreditSettled({
     context,
     row,
     reversed: options.reversed,
     delta: sign * pendingCreditEffect(row),
   });
+  if (advanceMove === 'retire') await retireAdvanceCredit({ context, row });
   await moveReversedCreditNote({ context, row, reversed: options.reversed, sign });
   for (const field of SUPPLIER_BILL_PURCHASE_FIELDS) {
     await applyPurchasePaid({
@@ -692,6 +759,7 @@ export function reversalValues(options: {
     pending_credit_id: payment.pending_credit_id,
     stock_purchase_id: payment.stock_purchase_id,
     medical_purchase_order_id: payment.medical_purchase_order_id,
+    advance_payment_id: payment.advance_payment_id ?? null,
     reverses_payment_id: payment.id,
     note: options.note,
   };

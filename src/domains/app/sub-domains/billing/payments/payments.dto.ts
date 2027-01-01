@@ -137,13 +137,27 @@ export const ReversePaymentDto = z
   })
   .strict();
 
+/**
+ * Body of `POST /app/payments/{payment_id}/use-on-bill` (bug 151, RC11): the bill the advance is
+ * used on (`invoice_id*`) and how much of it (`amount*`, more than 0).
+ */
+export const UseAdvanceOnBillDto = z
+  .object({
+    invoice_id: recordIdSchema,
+    amount: moneySchema.refine((amount) => amount > 0, {
+      message: 'errors:validation.moreThanZero',
+    }),
+  })
+  .strict();
+
 /** Query of `GET /app/payments/{payment_id}/edits` (8.C.8 #17): the page. */
 export const listPaymentEditsQueryDto = cursorPaginationSchema.strict();
 
 /**
  * Query of the ledger and its export (8.C.8 #12, #13): `q` (payee, `PAY-12`), the direction, kind,
  * mode, branch and category (several), the contact, patient, invoice, pending credit, stock
- * purchase and medical order, the paid days (inclusive), `is_settled`, the created range; sort `paid_at` (default,
+ * purchase and medical order, the paid days (inclusive), `is_settled`, `is_advance` (bug 151 — the
+ * advances with something left), the created range; sort `paid_at` (default,
  * newest first) | `created_at` | `amount`.
  */
 export const listPaymentsQueryDto = listSearchSortSchema([
@@ -166,6 +180,7 @@ export const listPaymentsQueryDto = listSearchSortSchema([
     paid_date_from: calendarDateSchema.optional(),
     paid_date_to: calendarDateSchema.optional(),
     is_settled: z.enum(['true', 'false']).optional(),
+    is_advance: z.enum(['true']).optional(),
     created_from: instantSchema.optional(),
     created_to: instantSchema.optional(),
   })
@@ -177,3 +192,5 @@ export type CreatePaymentInput = z.infer<typeof CreatePaymentDto>;
 export type UpdatePaymentInput = z.infer<typeof UpdatePaymentDto>;
 /** Parsed {@link ReversePaymentDto}. */
 export type ReversePaymentInput = z.infer<typeof ReversePaymentDto>;
+/** Parsed {@link UseAdvanceOnBillDto}. */
+export type UseAdvanceOnBillInput = z.infer<typeof UseAdvanceOnBillDto>;

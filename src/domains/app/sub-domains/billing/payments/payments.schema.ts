@@ -77,6 +77,11 @@ const paymentColumns = {
     (): AnyPgColumn => payments.id,
     { onDelete: 'restrict' },
   ),
+  // Bug 151: the advance a use-on-bill receipt (and its reversal) draws from
+  advance_payment_id: bigint('advance_payment_id', { mode: 'number' }).references(
+    (): AnyPgColumn => payments.id,
+    { onDelete: 'restrict' },
+  ),
   // The stock purchase a supplier bill pays (launch #137, S11)
   stock_purchase_id: bigint('stock_purchase_id', { mode: 'number' }).references(
     (): AnyPgColumn => stock_purchases.id,
@@ -145,6 +150,9 @@ function paymentIndexes(table: PaymentTable) {
     index('idx_payments_reverses_payment_id')
       .on(table.reverses_payment_id)
       .where(sql`${table.reverses_payment_id} IS NOT NULL`),
+    index('idx_payments_advance_payment_id')
+      .on(table.advance_payment_id)
+      .where(sql`${table.advance_payment_id} IS NOT NULL`),
     uniqueIndex('idx_payments_invoice_credit_note_id')
       .on(table.invoice_credit_note_id)
       .where(sql`${table.invoice_credit_note_id} IS NOT NULL`),

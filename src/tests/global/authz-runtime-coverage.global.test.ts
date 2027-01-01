@@ -409,6 +409,7 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
   'POST /api/v1/app/invoices/:invoice_id/preview': 'app-cross-organization: invoices',
   'GET /api/v1/app/payments/:payment_id/edits': 'app-cross-organization: payments',
   'POST /api/v1/app/payments/:payment_id/reverse': 'app-cross-organization: payments',
+  'POST /api/v1/app/payments/:payment_id/use-on-bill': 'app-cross-organization: payments',
   'POST /api/v1/app/pending-credits/:pending_credit_id/settle':
     'app-cross-organization: pending-credits',
   'GET /api/v1/app/stock-items/:stock_item_id/movements': 'app-cross-organization: stock-items',

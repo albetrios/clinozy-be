@@ -97,6 +97,7 @@ import {
   CreatePaymentDto as appCreatePaymentDto,
   ReversePaymentDto as appReversePaymentDto,
   UpdatePaymentDto as appUpdatePaymentDto,
+  UseAdvanceOnBillDto as appUseAdvanceOnBillDto,
 } from '@/domains/app/sub-domains/billing/payments/payments.dto.js';
 import {
   CreatePendingCreditDto as appCreatePendingCreditDto,
@@ -433,6 +434,7 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'PATCH /api/v1/app/pending-credits/{pending_credit_id}': appUpdatePendingCreditDto,
   'POST /api/v1/app/pending-credits': appCreatePendingCreditDto,
   'POST /api/v1/app/payments/{payment_id}/reverse': appReversePaymentDto,
+  'POST /api/v1/app/payments/{payment_id}/use-on-bill': appUseAdvanceOnBillDto,
   'PATCH /api/v1/app/payments/{payment_id}': appUpdatePaymentDto,
   'POST /api/v1/app/payments': appCreatePaymentDto,
   'POST /api/v1/app/invoices/{invoice_id}/credit-notes': appCreateInvoiceCreditNoteDto,
