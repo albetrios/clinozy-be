@@ -105,7 +105,7 @@ export function patientPrescriptionsRoutes(
         schema: {
           summary: 'Change a draft prescription',
           description:
-            'Changes any field of a draft (at least one; null clears an optional one; `items` replaces the lines, each with its `days` apart from its `remarks`). The follow-up date is never before the prescription date — the sent one of each, else the stored one, so moving either alone past the other is a 400 on `follow_up_date`. An approved prescription is final — a 409 `prescription_approved` (P15). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires patient_prescription:update.',
+            'Changes any field of a draft (at least one; null clears an optional one; `items` replaces the lines, each with its `days` apart from its `remarks`). The follow-up date is never before the prescription date — the sent one of each, else the stored one, so moving either alone past the other is a 400 on `follow_up_date`, and a draft that already holds such a pair is fixed in the same change. An approved prescription is final — a 409 `prescription_approved` (P15). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires patient_prescription:update.',
           tags: ['Patient file'],
           params: patientPrescriptionsIdParamsDto,
           body: UpdatePatientPrescriptionDto,

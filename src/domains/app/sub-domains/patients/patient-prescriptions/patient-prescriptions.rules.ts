@@ -116,9 +116,10 @@ export function keepUnnamedDays(options: { items: unknown; kept: unknown }): unk
  *
  * @remarks
  * - **Algorithm:** both dates are `YYYY-MM-DD` calendar days, so their text order is their day
- *   order; only a follow-up strictly before the date is refused. The caller passes the effective
- *   pair — the sent value, else the stored one — so a change of either date alone is checked
- *   against the other.
+ *   order; only a follow-up strictly before the date is refused. It is the prescriptions'
+ *   `checkValues`, so the base service passes the values a write would leave — the create values,
+ *   or the stored row with the change (or the approval) laid over it — and a change of either date
+ *   alone, any change to an old draft holding a bad pair, and its approval are all checked.
  * - **Failure modes:** `ValidationError` on `follow_up_date` (`prescriptionFollowUpBeforeDate`).
  */
 export function assertFollowUpNotBeforeDate(options: {
@@ -159,8 +160,8 @@ async function attachPatients({
  * @remarks
  * - **Algorithm:** a create or change checks each line's medicine (P15 — a deleted one of the
  *   organization turns the line outside, see {@link linesWithLiveMedicines}), the visit (TR3) and
- *   that the follow-up is not before the prescription date — the sent value of each, else the
- *   stored one; an approval checks the stored pair too (bug 190, {@link assertFollowUpNotBeforeDate}); a
+ *   that the follow-up is not before the prescription date, on every save and approval (bug 190,
+ *   {@link assertFollowUpNotBeforeDate}, wired as the service's `checkValues`); a
  *   `PATCH` or `DELETE` of an approved prescription is refused (P15). `approve` needs at least one
  *   line and records the caller's membership as the approver (a caller who is not a member is a
  *   403); after it a `system` entry linked to the prescription joins the contact's activity —
@@ -177,18 +178,9 @@ export const patientPrescriptionsRules: BaseRecordRules = {
       appointmentId: values.appointment_id,
       patientId: values.patient_id as number,
     });
-    assertFollowUpNotBeforeDate({
-      prescriptionDate: values.prescription_date,
-      followUpDate: values.follow_up_date,
-    });
   },
   prepareUpdate: async (values, existing, context) => {
     if (existing.status === PATIENT_PRESCRIPTION_STATUS.APPROVED) throw prescriptionApprovedError();
-    // Every save leaves a valid pair: the sent date, else the stored one (bug 190).
-    assertFollowUpNotBeforeDate({
-      prescriptionDate: values.prescription_date ?? existing.prescription_date,
-      followUpDate: 'follow_up_date' in values ? values.follow_up_date : existing.follow_up_date,
-    });
     if ('items' in values) {
       const items = await linesWithLiveMedicines({
         items: values.items,
@@ -215,11 +207,6 @@ export const patientPrescriptionsRules: BaseRecordRules = {
         messageKey: 'errors:validation.prescriptionApproveNeedsLines',
       });
     }
-    // A draft saved before the rule with its follow-up before its date: the doctor fixes it first.
-    assertFollowUpNotBeforeDate({
-      prescriptionDate: existing.prescription_date,
-      followUpDate: existing.follow_up_date,
-    });
     const membershipId = await findMembershipIdOfUser({
       organizationId: context.organizationId,
       userId: context.userId,
