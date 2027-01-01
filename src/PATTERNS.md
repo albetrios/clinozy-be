@@ -93,7 +93,7 @@ flowchart TD
     B -- No, optional --> X[Pass through]
     B -- Yes --> C[GET idempotency:user:organization:method:path:key]
     C -- hit completed --> D[Return cached status, body, headers]
-    C -- hit in_flight --> E[409 conflict / wait]
+    C -- hit in_flight --> E[409 conflict_in_flight / wait; 422 on another body]
     C -- miss --> F[SETNX placeholder TTL=60s]
     F -- claimed --> G[Run handler]
     G --> H[onSend: stash response]
