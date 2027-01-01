@@ -41,16 +41,28 @@ export const paginationMetaSchema = {
   required: ['request_id', 'pagination'],
 };
 
-export function wrapSuccess(dataSchema: object, dataExample: unknown): object {
+export function wrapSuccess(
+  dataSchema: object,
+  dataExample: unknown,
+  extraMeta: Readonly<{
+    properties: Readonly<Record<string, object>>;
+    required?: readonly string[];
+    example?: Readonly<Record<string, unknown>>;
+  }> = { properties: {} },
+): object {
   return {
     type: 'object',
     properties: {
       data: dataSchema,
-      meta: metaSchema,
+      meta: {
+        ...metaSchema,
+        properties: { ...extraMeta.properties, ...metaSchema.properties },
+        required: [...metaSchema.required, ...(extraMeta.required ?? [])],
+      },
     },
     example: {
       data: dataExample,
-      meta: { request_id: '018f2c7a-3b4d-4e5f-9a6b-7c8d9e0f1a2b' },
+      meta: { ...extraMeta.example, request_id: '018f2c7a-3b4d-4e5f-9a6b-7c8d9e0f1a2b' },
     },
   };
 }

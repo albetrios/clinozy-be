@@ -36,7 +36,7 @@ One set of permission codes for the whole sub-domain (D12): `branch:read|create|
 | `GET /app/branches/my` | `organization:read` (every member) | my active branches; a `branch:read` holder gets all (D1) — each with its hours, the address, phone and GSTIN a printed bill carries (D81), and its Google `review_link` (or `null`) for the payment received view's review ask (feat-payment-celebration BR1) |
 | `GET /app/branches` | `branch:read` | all active, `include_inactive=true` for retired ones too |
 | `GET /app/branches/{branch_id}` | `branch:read` | |
-| `GET /app/branches/{branch_id}/contact` | `organization:read` (every member) | the `phone` and `gst_number` a printed paper carries, of any branch — not worked at, closed — and nothing else |
+| `GET /app/branches/{branch_id}/contact` | `organization:read` (every member) | the `name`, address, `phone` and `gst_number` a printed paper's header and footer carry (bug 76), of any branch — not worked at, closed — and nothing else |
 | `POST /app/branches` | `branch:create` | `membership_ids` = who works there (D13); without it the creator does |
 | `PATCH /app/branches/{branch_id}` | `branch:update` | any field, `null` clears an optional one; `membership_ids` sets the team in the same save (LS11); `expected_updated_at` (C12); `is_active=false` closes it |
 | `GET`/`PUT /app/branches/{branch_id}/members` | `branch:update` | PUT sets the exact list |

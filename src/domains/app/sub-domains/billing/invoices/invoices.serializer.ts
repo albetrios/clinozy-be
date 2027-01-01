@@ -73,6 +73,7 @@ export function serializeInvoice({
     financial_year: row.financial_year as string,
     type: row.type as string,
     branch_id: references.publicIdOf({ field: 'branch_id', row }) ?? '',
+    gst_number: (row.gst_number as string | null) ?? null,
     contact: billedContactRef(references.publicIdOf({ field: 'contact_id', row })),
     patient_id: null,
     member_ids: references.listOf({ field: 'member_ids', row }),
