@@ -37,14 +37,28 @@ export function bookingConfirmBody(booking: BookingMessageCandidate): string {
 }
 
 /**
- * WC-9: the receipt — the amount, its invoice when it has one, the day it was paid.
+ * WC-9: the receipt — what was received, its invoice when it has one, the day it was paid; a
+ * pending credit used on the bill is named as a credit used, never as money received (#210).
  *
  * @remarks
- * - **Notes:** the amount as the stream shows money (`₹1,500.00`).
+ * - **Algorithm:** no credit — "we have received ₹X"; all credit — "your credit of ₹Y was used
+ *   for invoice …"; both — "we have received ₹X and your credit of ₹Y was used for invoice …".
+ * - **Notes:** the amounts as the stream shows money (`₹1,500.00`).
  */
 export function receiptBody(receipt: ReceiptMessageCandidate): string {
-  const against = receipt.invoiceNumber === null ? '' : ` for invoice ${receipt.invoiceNumber}`;
-  return `Hi ${receipt.firstName}, we have received ${rupees(receipt.amount)}${against} on ${receipt.paidOn}. Thank you!`;
+  const { firstName, amount, creditAmount, invoiceNumber, paidOn } = receipt;
+  const thanks = `on ${paidOn}. Thank you!`;
+  if (creditAmount <= 0) {
+    const against = invoiceNumber === null ? '' : ` for invoice ${invoiceNumber}`;
+    return `Hi ${firstName}, we have received ${rupees(amount)}${against} ${thanks}`;
+  }
+  const credit = `your credit of ${rupees(creditAmount)} was used`;
+  if (amount <= 0) {
+    const against = invoiceNumber === null ? '' : ` for invoice ${invoiceNumber}`;
+    return `Hi ${firstName}, ${credit}${against} ${thanks}`;
+  }
+  const against = invoiceNumber === null ? '' : ` for invoice ${invoiceNumber}`;
+  return `Hi ${firstName}, we have received ${rupees(amount)} and ${credit}${against} ${thanks}`;
 }
 
 /**

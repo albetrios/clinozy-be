@@ -183,6 +183,48 @@ describe('paymentActivityBody (B7)', () => {
     );
   });
 
+  it('a reversed credit use gave no money back — it says the credit use was reversed', () => {
+    expect(
+      paymentActivityBody(
+        payment({
+          kind: 'reversal',
+          amount: '500.00',
+          credit_amount: '500.00',
+          pending_credit_id: 7,
+        }),
+      ),
+    ).toBe('Credit use reversed: ₹500.00');
+    expect(
+      paymentActivityBody(payment({ kind: 'reversal', amount: '800.00', credit_amount: '300.00' })),
+    ).toBe('Payment reversed: ₹500.00 · Credit use reversed: ₹300.00');
+  });
+
+  it('a credit used on a bill is no payment received — it says the credit was used', () => {
+    expect(
+      paymentActivityBody(
+        payment({
+          kind: 'receipt',
+          amount: '500.00',
+          credit_amount: '500.00',
+          pending_credit_id: 7,
+        }),
+      ),
+    ).toBe('Credit used: ₹500.00');
+    expect(
+      paymentActivityBody(
+        payment({
+          kind: 'receipt',
+          amount: '800.00',
+          credit_amount: '300.00',
+          pending_credit_id: 7,
+        }),
+      ),
+    ).toBe('Payment received: ₹500.00 · Credit used: ₹300.00');
+    expect(
+      paymentActivityBody(payment({ kind: 'receipt', amount: '500.00', credit_amount: '0.00' })),
+    ).toBe('Payment received: ₹500.00');
+  });
+
   it('writes nothing for the clinic’s own money (an expense, a supplier bill)', () => {
     expect(paymentActivityBody(payment({ kind: 'expense', amount: '10.00' }))).toBeNull();
     expect(paymentActivityBody(payment({ kind: 'supplier_bill', amount: '10.00' }))).toBeNull();
