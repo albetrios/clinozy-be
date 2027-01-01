@@ -9,10 +9,10 @@ Intake hash `e8187bee01ea` · 2027-01-01.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — a line whose medicine of this organization was removed is kept as an outside line | POST | `/api/v1/app/patient-prescriptions` | as today | write a prescription | `BRIEF.md:7` | pending |
-| RC-2 | CHANGED — the same on a change of a draft | PATCH | `/api/v1/app/patient-prescriptions/{patient_prescription_id}` | as today | change a draft | `BRIEF.md:7` | pending |
-| RC-3 | CHANGED — the same for a kit | POST | the kits create route (`docs/routes.txt`) | as today | save a kit | `BRIEF.md:7` | pending |
-| RC-4 | CHANGED — the same for a kit | PATCH | the kits change route (`docs/routes.txt`) | as today | change a kit | `BRIEF.md:7` | pending |
+| RC-1 | CHANGED — a line whose medicine of this organization was removed is kept as an outside line | POST | `/api/v1/app/patients/{patient_id}/prescriptions` | as today | write a prescription | `BRIEF.md:7` | `154a2c5` |
+| RC-2 | CHANGED — the same on a change of a draft | PATCH | `/api/v1/app/patients/{patient_id}/prescriptions/{patient_prescription_id}` | as today | change a draft | `BRIEF.md:7` | `154a2c5` |
+| RC-3 | CHANGED — the same for a kit | POST | `/api/v1/app/prescription-kits` | as today | save a kit | `BRIEF.md:7` | `154a2c5` |
+| RC-4 | CHANGED — the same for a kit | PATCH | `/api/v1/app/prescription-kits/{prescription_kit_id}` | as today | change a kit | `BRIEF.md:7` | `154a2c5` |
 
 ## Before → after
 

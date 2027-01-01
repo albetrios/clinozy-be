@@ -35,8 +35,8 @@
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bug 97: a removed medicine kept as an outside line (RC-1 – RC-4) | feature | — | `/be-build-requirement`, `be-api-contract-guard` | A-1 | Claude | implementing |
-| 2 | Bug 210: a used credit's message and Activity line | feature | — | `be-workers-events`, `be-i18n-message-guard` | A-7 | Claude | implementing |
+| 1 | Bug 97: a removed medicine kept as an outside line (RC-1 – RC-4) | feature | — | `/be-build-requirement`, `be-api-contract-guard` | A-1 | Claude | done |
+| 2 | Bug 210: a used credit's message and Activity line | feature | — | `be-workers-events`, `be-i18n-message-guard` | A-7 | Claude | done |
 | 3 | The cards' steps on the running app; reviews and gates | flow | 1, 2 | `be-kickoff-iteration` › Close | all | Claude | pending |
 
 Rows 1 and 2 touch separate files and run at the same time.
