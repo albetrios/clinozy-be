@@ -187,10 +187,12 @@ export type PaymentEditPageRow = Omit<PaymentEditRow, 'id'> & {
  * their reversals), a supplier bill of a medical order, or a `medicines` expense — and the reversal
  * of a `medicines` expense, which carries the expense's links but not its category; and, MD33, the
  * money settling the store credit a return left (given back, or a reversal of that — a reversal
- * keeps the credit's link).
+ * keeps the credit's link); and the money settling any pending credit of a `medical` invoice (got
+ * back from the customer, or given back — `invoice_id` stays null on a credit's money, so it is read
+ * through the credit's invoice, as the pending credits list does).
  */
 function medicalStorePayment(): SQL {
-  return sql`(${payments.medical_purchase_order_id} is not null or ${payments.expense_category} = ${PAYMENT_EXPENSE_CATEGORY.MEDICINES} or exists (select 1 from ${invoices} where ${invoices.id} = ${payments.invoice_id} and ${invoices.type} = ${INVOICE_TYPE.MEDICAL}) or exists (select 1 from ${payments} as reversed where reversed.id = ${payments.reverses_payment_id} and reversed.expense_category = ${PAYMENT_EXPENSE_CATEGORY.MEDICINES}) or exists (select 1 from ${medical_sale_returns} where ${medical_sale_returns.pending_credit_id} = ${payments.pending_credit_id}))`;
+  return sql`(${payments.medical_purchase_order_id} is not null or ${payments.expense_category} = ${PAYMENT_EXPENSE_CATEGORY.MEDICINES} or exists (select 1 from ${invoices} where ${invoices.id} = ${payments.invoice_id} and ${invoices.type} = ${INVOICE_TYPE.MEDICAL}) or exists (select 1 from ${payments} as reversed where reversed.id = ${payments.reverses_payment_id} and reversed.expense_category = ${PAYMENT_EXPENSE_CATEGORY.MEDICINES}) or exists (select 1 from ${medical_sale_returns} where ${medical_sale_returns.pending_credit_id} = ${payments.pending_credit_id}) or exists (select 1 from ${pending_credits} join ${invoices} on ${invoices.id} = ${pending_credits.invoice_id} where ${pending_credits.id} = ${payments.pending_credit_id} and ${invoices.type} = ${INVOICE_TYPE.MEDICAL}))`;
 }
 
 /**

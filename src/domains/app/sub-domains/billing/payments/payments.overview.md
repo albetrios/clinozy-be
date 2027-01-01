@@ -50,6 +50,12 @@ Tables `app.payments` (splits as columns) and `app.payment_edits` (what each cha
 - **Money owed again needs its party (S11, MD7):** taking a supplier-bill payment off a purchase
   brings its deleted supplier or vendor back; a `409 record_restore_conflict` when a live one took
   the name.
+- **The store's money is read from its links (MD22, MD31, MD33):** the `is_medical_store` filter
+  (`GET /app/medical-payments`) takes money on a `medical` invoice, a medical order's supplier
+  bill, a `medicines` expense and its reversal, and the money settling a pending credit of a
+  `medical` invoice or of a sale's return — a credit's money carries `pending_credit_id`, not
+  `invoice_id`, so it is read through the credit (bug 192). A store credit used on a clinic bill lists too: it
+  is the store's credit being paid out, as a return's credit already was (TL3).
 - **Changes are recorded (B20):** each `PATCH` writes the changed fields to `app.payment_edits` —
   `changes` is `{ field: { from, to } }`, each value shaped as its field (`splits` a list of
   `{ mode, amount }`, `paid_at` an instant, the links public ids, the texts strings; D81 PAY-M5).
