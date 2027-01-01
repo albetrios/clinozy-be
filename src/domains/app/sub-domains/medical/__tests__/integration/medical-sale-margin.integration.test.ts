@@ -10,9 +10,9 @@ import {
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
-/** The migration's fill of old medicine lines, as the deploy runs it (RC16). */
-const BACKFILL = /UPDATE app\.invoice_items AS item[\s\S]*?;/.exec(
-  readFileSync('migrations/20270101171738_invoice_items_cost_snapshot.sql', 'utf8'),
+/** The migration's batched fill of old medicine lines, as the deploy runs it (RC16). */
+const BACKFILL = /^DO \$\$[\s\S]*?^\$\$;/m.exec(
+  readFileSync('migrations/20270101171741_invoice_items_cost_snapshot_fill.sql', 'utf8'),
 )?.[0];
 
 /** `YYYY-MM`, `offset` months from this one. */

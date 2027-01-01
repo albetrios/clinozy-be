@@ -3,6 +3,7 @@ import {
   takeBackReturnRefund,
 } from '@/domains/app/sub-domains/billing/payments/payments.ledger.js';
 import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.repository.js';
+import { PaymentsRepository } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
 import { PendingCreditsRepository } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.repository.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
@@ -64,6 +65,7 @@ import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const contactsRepository = new ContactsRepository();
 const creditNotesRepository = new InvoiceCreditNotesRepository();
+const paymentsRepository = new PaymentsRepository();
 const pendingCreditsRepository = new PendingCreditsRepository();
 const invoicesRepository = new InvoicesRepository();
 const medicinesRepository = new MedicinesRepository();
@@ -518,8 +520,9 @@ async function takeBackStoreCredit(options: {
  * refund deleted on its open day, reversed today when its day is closed, or the store credit taken
  * back — a 409 `credit_settled` once any is used), and the return is marked undone, so no reader
  * counts it. Serialized with returns and other undos by the sale's and the invoice's locks; an
- * undone return is a 409 `return_undone`. Lock order: the return row, then its store credit (if
- * any) `FOR UPDATE`, then the invoice — a pending credit before any bill, as every write takes them.
+ * undone return is a 409 `return_undone`. Lock order: the return row, then its refund payment or
+ * its store credit `FOR UPDATE`, then the invoice — payment row, then pending credit, then bills, as
+ * every money write takes them.
  */
 async function undoReturn(input: BaseRecordActionInput): Promise<BaseRecordRow> {
   const { existing: sale, context } = input;
@@ -533,7 +536,12 @@ async function undoReturn(input: BaseRecordActionInput): Promise<BaseRecordRow> 
   });
   if (!returned) throw new NotFoundError('Medical sale return');
   if (returned.deleted_at !== null) throw returnUndoneConflict();
-  // Lock order (pending credit, then invoices): a store-credit return's credit before the bill
+  // Lock order (payment row, then pending credit, then invoices): a refund return's payment, or a
+  // store-credit return's credit, before the bill
+  const refund =
+    returned.pending_credit_id === null && returned.invoice_credit_note_id !== null
+      ? await paymentsRepository.lockRefundOfCreditNote(returned.invoice_credit_note_id)
+      : null;
   if (returned.pending_credit_id !== null) {
     await pendingCreditsRepository.findById(returned.pending_credit_id, { forUpdate: true });
   }
@@ -559,7 +567,12 @@ async function undoReturn(input: BaseRecordActionInput): Promise<BaseRecordRow> 
       context,
     });
   } else if (returned.invoice_credit_note_id !== null) {
-    await takeBackReturnRefund({ context, creditNoteId: returned.invoice_credit_note_id, note });
+    await takeBackReturnRefund({
+      context,
+      creditNoteId: returned.invoice_credit_note_id,
+      refund,
+      note,
+    });
   }
   const marked = await repository.markReturnUndone({
     id: returned.id,

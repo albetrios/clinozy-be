@@ -4,15 +4,20 @@ import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  PREVIOUS_RELEASE_TRIGGER,
+  withPreviousReleaseTriggers,
+} from '@/domains/app/__tests__/factories/app-repair.factory.js';
 
-/** The migration's fill of old medicine lines, as the deploy runs it (RC16). */
-const BACKFILL = /UPDATE app\.invoice_items AS item[\s\S]*?;/.exec(
-  readFileSync('migrations/20270101171738_invoice_items_cost_snapshot.sql', 'utf8'),
+/** The migration's batched fill of old medicine lines, as the deploy runs it (RC16). */
+const BACKFILL = /^DO \$\$[\s\S]*?^\$\$;/m.exec(
+  readFileSync('migrations/20270101171741_invoice_items_cost_snapshot_fill.sql', 'utf8'),
 )?.[0];
 
 /** `YYYY-MM`, `offset` months from this one. */
@@ -29,7 +34,9 @@ function monthFromNow(offset: number): string {
  * (`purchase_rate`, `units_per_pack`) feeds the margin only. Two sales alike but for the batch's
  * rate bill the same; a sale's bill, its stored lines and the dues list are the same with the cost
  * set, emptied (a line of the previous release), filled by the migration, and after the batch's rate
- * and the medicine's units per pack change.
+ * and the medicine's units per pack change. A medicine line the previous release writes without its
+ * cost takes it from the trigger (`trg_invoice_items_cost_for_previous_release`); a line written with
+ * its cost keeps it as written.
  */
 describe('Medical store — a sale’s bill and due never move with its cost (bug 207)', () => {
   const S = String(Date.now());
@@ -117,9 +124,56 @@ describe('Medical store — a sale’s bill and due never move with its cost (bu
     await app.close();
   });
 
+  /**
+   * Runs `work` with the previous release's cost trigger off: it fills a medicine line written
+   * without its cost, so while it is on a sale passes even when this release's own freeze is gone.
+   */
+  const withoutPreviousReleaseTrigger = (work: () => Promise<void>) =>
+    withPreviousReleaseTriggers({
+      triggers: [PREVIOUS_RELEASE_TRIGGER.invoiceItemsCost],
+      enabled: false,
+      work,
+    });
+
+  /**
+   * Writes a copy of the sale's line as a new line of its bill, as the previous release inserts one —
+   * without `purchase_rate` and `units_per_pack` unless `cost` is given; the new line's cost.
+   */
+  async function insertedLine(options: {
+    invoice: string;
+    lineNumber: number;
+    cost?: { rate: string; units: number };
+  }): Promise<string> {
+    const publicId = generatePublicId('invoiceItem');
+    await operatorQuery`
+      INSERT INTO app.invoice_items (
+        public_id, organization_id, invoice_id, line_number, medicine_id, medicine_batch_id, name,
+        quantity, rate, gst_percent, is_gst_inclusive, taxable_amount, gst_amount, amount,
+        purchase_rate, units_per_pack
+      )
+      SELECT ${publicId}, item.organization_id, item.invoice_id, ${options.lineNumber},
+        item.medicine_id, item.medicine_batch_id, item.name, item.quantity, item.rate,
+        item.gst_percent, item.is_gst_inclusive, item.taxable_amount, item.gst_amount, item.amount,
+        ${options.cost?.rate ?? null}::numeric, ${options.cost?.units ?? null}::smallint
+      FROM app.invoice_items AS item
+      JOIN app.invoices AS invoice ON invoice.id = item.invoice_id
+      WHERE invoice.public_id = ${options.invoice}
+      ORDER BY item.line_number
+      LIMIT 1`;
+    const [row] = await operatorQuery<{ row: string }[]>`
+      SELECT concat_ws(',', coalesce(purchase_rate::text, 'null'), coalesce(units_per_pack::text, 'null')) AS row
+      FROM app.invoice_items WHERE public_id = ${publicId}`;
+    return row?.row ?? '';
+  }
+
   it('two sales alike but for the batch rate bill the same: ₹336, ₹100 paid, ₹236 due', async () => {
-    const cheap = await partPaidSale(await medicine(60));
-    const dear = await partPaidSale(await medicine(95));
+    let cheap = { sale: '', invoice: '' };
+    let dear = { sale: '', invoice: '' };
+    // This release's sale keeps the cost itself — the previous release's trigger is off.
+    await withoutPreviousReleaseTrigger(async () => {
+      cheap = await partPaidSale(await medicine(60));
+      dear = await partPaidSale(await medicine(95));
+    });
     expect(await costOf(cheap.invoice), 'the cost is kept').toBe('60.00,1');
     expect(await costOf(dear.invoice)).toBe('95.00,1');
     const cheapBill = await billOf(cheap);
@@ -164,5 +218,21 @@ describe('Medical store — a sale’s bill and due never move with its cost (bu
     expect(await billOf(sale), 'after the rate and the units changed').toBe(sold);
     await flow.expect(200, 'the sale', 'GET', `/app/medical-sales/${sale.sale}`);
     flow.expectValue('the sale reads the same total', '.data.invoice.total', 336);
+  });
+
+  it('a medicine line the previous release writes takes its cost from the trigger; a written cost stays', async () => {
+    const sale = await partPaidSale(await medicine(70));
+    expect(
+      await insertedLine({ invoice: sale.invoice, lineNumber: 2 }),
+      'filled from the batch and the medicine',
+    ).toBe('70.00,1');
+    expect(
+      await insertedLine({
+        invoice: sale.invoice,
+        lineNumber: 3,
+        cost: { rate: '12.50', units: 4 },
+      }),
+      'a line written with its cost: the trigger never fires',
+    ).toBe('12.50,4');
   });
 });

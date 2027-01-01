@@ -835,19 +835,21 @@ export async function recordReversal(options: {
  * (before RC9) moved its money back already: only the note goes.
  *
  * @remarks
- * - **Algorithm:** the refund is read locked; the day lock as any payment write (B6); the credit
- *   note deleted last, in the same transaction.
+ * - **Algorithm:** `refund` is the credit note's refund, locked by the caller
+ *   (`PaymentsRepository.lockRefundOfCreditNote`) before the bill — payment row, then pending
+ *   credit, then bills; the day lock as any payment write (B6); the credit note deleted last, in
+ *   the same transaction.
  * - **Failure modes:** `ValidationError` on `branch_id`; `ConflictError` `day_closed` (today closed,
  *   for the reversal), `more_than_due`, `more_than_paid`, `already_reversed`.
  */
 export async function takeBackReturnRefund(options: {
   context: BaseRecordWriteContext;
   creditNoteId: number;
+  refund: BaseRecordRow | null;
   note: string;
 }): Promise<void> {
-  const { context, creditNoteId, note } = options;
+  const { context, creditNoteId, refund, note } = options;
   const removal = { delete_reason: 'other', delete_note: note };
-  const refund = await paymentsRepository.lockRefundOfCreditNote(creditNoteId);
   if (
     refund &&
     refund.deleted_at === null &&

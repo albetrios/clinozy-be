@@ -10,14 +10,16 @@
 --
 -- - Nullable columns, no default: an offering line keeps them null, and the previous release (which
 --   never writes them) keeps working during the deploy; readers fall back to today's values for a
---   medicine line without them (`units_per_pack` null).
--- - Old medicine lines are filled with today's values (RC16): nothing shown moves at deploy, and no
---   money column is touched (RC5). The cost at the real sale time cannot be recovered.
+--   medicine line without them (`units_per_pack` null). No NOT NULL-style check: it would refuse the
+--   previous release's writes during the deploy and after a rollback.
 -- - The check is added NOT VALID; 20270101171739_validate_invoice_items_cost_snapshot.sql validates it.
--- - The tables are FORCE RLS and the migrator is RLS-subject: the fill runs between NO FORCE and
---   FORCE, one transaction, ACCESS EXCLUSIVE on them until commit — deploy off-peak.
+-- - A medicine line the previous release inserts from here on takes its cost from a trigger
+--   (20270101171740_invoice_items_cost_for_previous_release.sql).
+-- - Old medicine lines are filled by 20270101171741_invoice_items_cost_snapshot_fill.sql, in batches
+--   outside this file's transaction — so this file holds its lock on app.invoice_items (ACCESS
+--   EXCLUSIVE, for the ADD COLUMN and the check) for a catalog change only, and reads no row.
 --
--- A re-run changes nothing: only medicine lines still without `units_per_pack` are filled.
+-- Metadata-only and idempotent: a re-run changes nothing.
 
 ALTER TABLE app.invoice_items
   ADD COLUMN IF NOT EXISTS purchase_rate NUMERIC(12, 2) NULL,
@@ -40,29 +42,3 @@ BEGIN
   END IF;
 END;
 $$;
---> statement-breakpoint
-
-ALTER TABLE app.invoice_items NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.medicine_batches NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.medicines NO FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-
-UPDATE app.invoice_items AS item
-SET
-  purchase_rate = (
-    SELECT batch.purchase_rate FROM app.medicine_batches AS batch
-    WHERE batch.id = item.medicine_batch_id
-  ),
-  units_per_pack = medicine.units_per_pack
-FROM app.medicines AS medicine
-WHERE medicine.id = item.medicine_id
-  AND item.units_per_pack IS NULL;
---> statement-breakpoint
-
-ALTER TABLE app.invoice_items FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.medicine_batches FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE app.medicines FORCE ROW LEVEL SECURITY;

@@ -378,6 +378,38 @@ describe('Medical store — undo a return (bug 148)', () => {
     expect(statuses[0]).toBe(200);
   });
 
+  it('an undo and a mode change of its refund at once, many rounds: never a deadlock', async () => {
+    // Lock order (payment row, then pending credit, then bills): the undo holds the refund before
+    // the bill, as the mode change does — else the two wait in a circle and Postgres kills one
+    // (a 409 `resource_busy`).
+    const rounds = 8;
+    const seen: string[] = [];
+    const id = await medicine(rounds * 2);
+    for (let round = 0; round < rounds; round += 1) {
+      const { sale, line } = await paidSale(id, 2);
+      const { returned, refund } = await giveBack({ sale, line, quantity: 1 });
+      const [undo, change] = await Promise.all([
+        new AppFlow(app, fixture)
+          .as('owner')
+          .call('POST', undoPath(sale, returned), { reason: 'mistake' }),
+        new AppFlow(app, fixture)
+          .as('owner')
+          .call('PATCH', `/app/payments/${refund}`, { splits: [{ mode: 'upi', amount: 100 }] }),
+      ]);
+      const label = `round ${round}: undo ${undo.status} ${JSON.stringify(undo.body)}; change ${change.status} ${JSON.stringify(change.body)}`;
+      expect(undo.status, label).toBe(200);
+      expect([200, 404, 409], label).toContain(change.status);
+      if (change.status === 409) {
+        expect(jsonQuery(change.body as never, REASON), label).not.toBe('resource_busy');
+      }
+      await flow.expect(200, 'the sale', 'GET', `/app/medical-sales/${sale}`);
+      flow.expectValue(`${label}: undone, paid in full`, SALE, 'paid,0,0,200,0');
+      seen.push(change.status === 200 ? 'change first' : 'undo first');
+    }
+    expect(seen).toHaveLength(rounds);
+    expect(await stock(id), 'every undo took its pack back off the shelf').toBe('0');
+  }, 120_000);
+
   it('a refund on a closed day: undo writes a reversal today; the closed day never changes', async () => {
     const id = await medicine(20);
     const { sale, line, invoice } = await paidSale(id, 5);

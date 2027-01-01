@@ -20,6 +20,7 @@ import { users } from '@/domains/user/user.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { invoices } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
 import { patient_offerings } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.schema.js';
+import { PATIENT_OFFERING_SESSIONS_MAX } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.constants.js';
 import { RECORD_DELETE_REASON_VALUES } from '@/shared/constants/record-fields.constants.js';
 
 /**
@@ -97,7 +98,7 @@ export const invoice_credit_notes = appSchema
       check('chk_invoice_credit_notes_amount', sql`${table.amount} > 0`),
       check(
         'chk_invoice_credit_notes_sessions_cancelled',
-        sql`${table.sessions_cancelled} BETWEEN 0 AND 999`,
+        sql`${table.sessions_cancelled} BETWEEN 0 AND ${sql.raw(String(PATIENT_OFFERING_SESSIONS_MAX))}`,
       ),
       check(
         'chk_invoice_credit_notes_patient_offering_sessions',

@@ -112,6 +112,7 @@ Rules and guardrails (enforced by `pnpm db:migrate:lint`):
 - **Separate every statement with `--> statement-breakpoint`.** The runner sends each breakpoint segment as one command; two statements in a segment form an implicit transaction, and `CREATE INDEX CONCURRENTLY` cannot run inside one. The linter flags a segment that holds more than one statement (`non_transactional_statements_need_breakpoints`, **non-overridable**).
 - **Every statement must be idempotent** (`IF NOT EXISTS`). There is no enclosing transaction, so a statement that fails mid-file is not rolled back; re-running `pnpm db:migrate` re-executes the file from the top.
 - **One concern per file.** Keep non-transactional migrations to index DDL only; put DML and constraint changes in separate (transactional) migrations.
+- **The one exception: a batched fill.** A fill too large to hold a table's locks for its whole run goes in a non-transactional file of its own, as one `DO` block that fills a few thousand rows per batch, keyed on `id`, and `COMMIT`s after each (the runner sends the block alone, so the `COMMIT` is allowed). Each batch holds row locks on its own rows only; it lifts FORCE row-level security around each batch only when the migrator is RLS-subject (locally — hosted migrators hold BYPASSRLS), so production takes no ACCESS EXCLUSIVE lock. It must be idempotent (fill only rows still unfilled), and readers must fall back while a row is unfilled. Model: [`20270101171741_invoice_items_cost_snapshot_fill.sql`](../../../migrations/20270101171741_invoice_items_cost_snapshot_fill.sql). The lint does not see inside the `DO` body, so the NO FORCE / FORCE bracket there is the author's to keep.
 - After a non-transactional migration, the runner **checks for `INVALID` / unready indexes** (the signature of a concurrent build that aborted) and refuses to record the migration as applied. If this fires, drop the broken index (`DROP INDEX CONCURRENTLY IF EXISTS <schema>.<name>`) and re-run `pnpm db:migrate`.
 
 ### Append-heavy tables (`audit.logs`, `notify.notifications`)
@@ -191,13 +192,20 @@ this release's own writes and turns them on where it replays that release, and
 | `trg_invoices_gst_number_for_previous_release` | a new bill's `gst_number` from its branch — that release writes none (bug 76; `invoice-gst-number.integration.test.ts`) | `20261230081818_invoices_gst_number` |
 | `trg_day_closes_carry_for_previous_release` | carries a close's count to the later open days whose opening was carried, and re-carries a carried day that reopens — that release does neither (bug 77, DC20, DC23). It runs with the update, so that release's auto-close reads the next day already carried when it closes a branch's days in one run; its text function is granted to the app and maintenance roles, which fire it. For this release it finds nothing to do: this release carries a close before the status changes (DC24), so the trigger takes the later days at once — they are the close's own — and finds each at the count. The day-close suite keeps it off to prove this release's carry and replays the previous release as `clinozy_be_app` | `20261230110429_day_closes_carry_for_previous_release` |
 
+One more completes what the release before fix-refunds-credits-and-package-changes leaves out (test:
+`medical-sale-cost-bill.integration.test.ts`, which keeps it off to prove this release's own freeze):
+
+| Trigger (`app.`) | Fills | Migration |
+| ---------------- | ----- | --------- |
+| `trg_invoice_items_cost_for_previous_release` | a new medicine line's `purchase_rate` (its batch's) and `units_per_pack` (its medicine's) — that release writes neither, so its line would read today's values for good (bug 207, RC16). It fires only on an insert with `units_per_pack` null, never on a line written with its cost; this release's sale inserts its lines and freezes them in the same transaction, so the trigger fills the same values first | `20270101171740_invoice_items_cost_for_previous_release` |
+
 Tests: `src/domains/app/__tests__/integration/app-previous-release-writes.integration.test.ts` (each
 v9.4.1 write, replayed) and `app-upload-binding.integration.test.ts` (binding on the old write, and the
 backfill). **Contract (follow-up):** once the new release is live and a rollback to v9.4.1 is ruled out,
 one migration drops the nine triggers and the five `app.fn_*_for_previous_release()` functions above, and the
 previous-release suite goes with it. The two v9.7.2 triggers go, with
 `MedicinesRepository.markCostsWithGst`, only once a rollback to v9.7.2 is ruled out; the package
-guard, the allergy trigger, the day-close event trigger, the invoice GSTIN trigger and the day-close carry trigger go, each with its
+guard, the allergy trigger, the day-close event trigger, the invoice GSTIN trigger, the day-close carry trigger and the invoice-line cost trigger go, each with its
 function (the carry trigger with `fn_day_close_carried_text_for_previous_release` too), once a rollback
 to the release before it is.
 
