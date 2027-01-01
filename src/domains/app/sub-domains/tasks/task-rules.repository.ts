@@ -253,8 +253,9 @@ export class TaskRulesRepository {
    * record's words as they are now — "₹300 due", not the ₹1000 it opened with.
    *
    * @remarks
-   * - **Algorithm:** one `UPDATE … FROM` over the rule's qualifying records of the organization,
-   *   matched on the task's link column; only rows whose `title` or `why` differ (cut to 120 / 280,
+   * - **Algorithm:** one `UPDATE … FROM` over the rule's qualifying records of the organization
+   *   that have an open or snoozed task of the rule (so a run reads no other record), matched on
+   *   the task's link column; only rows whose `title` or `why` differ (cut to 120 / 280,
    *   as {@link TaskRulesRepository.openTasks} cuts them) are written, so a second run writes none.
    * - **Side effects:** sets `title`, `why` and `updated_at` only — id, owner, queue, snooze, due and
    *   status stay; a finished task keeps its words (its history). A rule without
@@ -274,7 +275,14 @@ export class TaskRulesRepository {
           ${source.columns.title} as title,
           ${source.columns.why} as why
         from ${source.from}
-        where ${source.organizationColumn} = ${organizationId} and ${source.qualifies}) as record
+        where ${source.organizationColumn} = ${organizationId} and ${source.qualifies}
+          -- Only records with a task to reword: a clinic's other unpaid bills are never read
+          and ${source.recordId} in (select ${taskLinkColumn(source)} from ${tasks}
+            where ${tasks.organization_id} = ${organizationId}
+              and ${tasks.kind} = ${TASK_KIND.RULE}
+              and ${tasks.rule_key} = ${source.rule}
+              and ${tasks.status} in (${TASK_STATUS.OPEN}, ${TASK_STATUS.SNOOZED})
+              and ${tasks.deleted_at} is null)) as record
       where ${tasks.organization_id} = ${organizationId}
         and ${tasks.kind} = ${TASK_KIND.RULE}
         and ${tasks.rule_key} = ${source.rule}
