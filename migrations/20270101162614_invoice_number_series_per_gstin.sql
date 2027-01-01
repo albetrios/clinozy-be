@@ -8,7 +8,8 @@
 -- its own series, as before. A clinic bill and a pharmacy sale take the same count.
 --
 -- 1. `app.invoices.invoice_series` — the series a bill's number was taken from
---    (`invoices:gstin:<GSTIN>` or `invoices:<branch_id>`), set by the trigger. Old bills keep '' and
+--    (`invoices:gstin:<GSTIN>` or `invoices:<branch_id>`), set by the trigger when a bill arrives
+--    without one (one it brings is kept, and checked — point 6). Old bills keep '' and
 --    their numbers: nothing is renumbered. The next migration makes the number unique per series.
 -- 2. `app.fn_assign_invoice_number()` counts on `<series>:<financial year>`. Under one GSTIN the
 --    numbers run 0001, 0002, … with no gap (VC23, the GST rule: consecutive per GSTIN and year): a
@@ -165,3 +166,24 @@ AFTER UPDATE OF gst_number ON app.branches
 FOR EACH ROW
 WHEN (OLD.gst_number IS NOT NULL AND NEW.gst_number IS NULL)
 EXECUTE FUNCTION app.fn_branch_invoice_series_after_gst_removed();
+--> statement-breakpoint
+
+-- 7. app.fn_invoices_gst_number_for_previous_release() (20261230081818, bug 76) — a bill that arrives
+-- with its series already set keeps the GSTIN it brought (null included): filling one from the branch
+-- as it is now could print a GSTIN the bill was not counted under, which `chk_invoices_invoice_series`
+-- refuses (VC25). A bill with no series yet is left to the numbering trigger, which sets both.
+CREATE OR REPLACE FUNCTION app.fn_invoices_gst_number_for_previous_release() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = app, pg_catalog
+AS $$
+BEGIN
+  IF NEW.gst_number IS NULL AND NEW.invoice_series = '' THEN
+    SELECT branch.gst_number INTO NEW.gst_number
+    FROM app.branches AS branch
+    WHERE branch.id = NEW.branch_id;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+ALTER FUNCTION app.fn_invoices_gst_number_for_previous_release() OWNER TO clinozy_be_owner;

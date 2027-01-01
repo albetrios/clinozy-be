@@ -15,6 +15,7 @@ Baseline: none · KICKOFF.md approved 2027-01-01
 
 - Main gained bug 76 (a bill keeps its branch's GSTIN, `invoices.gst_number`) and its own glob 15 fix. The glob change of row 1b is main's now (its lockfile and policy test kept). `fn_assign_invoice_number` sets the bill's GSTIN from the same locked branch read as its series, so the two cannot differ ([VC25](plans/decisions.md)); the test failed on the old trigger and passes now (18/18, also as the application role).
 - An independent review of that change found no critical or major issue; its five smaller points are fixed: the app's and the seed's own GSTIN reads are gone (the trigger sets it), `chk_invoices_invoice_series` now ties the series to the bill's own GSTIN (or its branch without one), so no later write can print one GSTIN and count under another, and the migrations table, the invoices overview and bug 76's test say so.
+- A second independent review of that check found no critical or major issue. Its edge case is fixed: a bill that brings its own series keeps the GSTIN it brought. Bug 76's previous-release trigger now fills one only for a bill with no series yet; without this, the new check refused the bill (the test showed that refusal first).
 
 ## Revisions to upcoming rows
 

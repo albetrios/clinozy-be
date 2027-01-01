@@ -526,4 +526,39 @@ describe('Invoice numbering — integration (B11)', () => {
       'a GSTIN other than the one it is counted under',
     ).rejects.toThrow(/chk_invoices_invoice_series/);
   });
+
+  it('a bill that brings its own series keeps the GSTIN it brought, none included (VC25, review)', async () => {
+    const number = await bill('a bill at Vesu, which has no GSTIN yet');
+    const [source] = await operatorQuery<{ invoice_series: string }[]>`
+      SELECT invoice_series FROM app.invoices
+      WHERE organization_id = ${fixture.organization.id} AND invoice_number = ${number}
+      ORDER BY id DESC LIMIT 1
+    `;
+    await setGstNumber(vesu, '24KLMNO5678P1Z3');
+    const columns = await operatorQuery<{ column_name: string }[]>`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'app' AND table_name = 'invoices'
+        AND column_name NOT IN ('id', 'public_id', 'invoice_sequence', 'invoice_number', 'gst_number')
+        AND is_generated = 'NEVER' AND is_identity = 'NO'
+    `;
+    const list = columns.map((column) => `"${column.column_name}"`).join(', ');
+    const copy = generatePublicId('invoice');
+    // A repair brings the bill's number, its branch series and no GSTIN — as it was printed.
+    await getOperatorPool().query(
+      `INSERT INTO app.invoices (public_id, invoice_number, gst_number, ${list})
+       SELECT $1, '2026-27/9001', NULL, ${list} FROM app.invoices
+       WHERE organization_id = $2 AND invoice_number = $3 AND invoice_series = $4
+       ORDER BY id LIMIT 1`,
+      [copy, fixture.organization.id, number, source?.invoice_series ?? ''],
+    );
+    const [row] = await operatorQuery<{ gst_number: string | null; invoice_series: string }[]>`
+      SELECT gst_number, invoice_series FROM app.invoices WHERE public_id = ${copy}
+    `;
+    flow.expectEqual(
+      'no GSTIN filled in from the branch as it is now',
+      `${row?.gst_number}|${row?.invoice_series}`,
+      `null|${source?.invoice_series}`,
+    );
+    await setGstNumber(vesu, null);
+  });
 });
