@@ -124,6 +124,9 @@ describe('tasks rules — the hold before an action', () => {
     it.each([
       ['"Claim it" on a lead a colleague now holds', {}, CLAIM_IT],
       ['"Claim it" on a lead closed meanwhile', { status: 'lost' }, CLAIM_IT],
+      // The claim, after the action's own checks, answers record_changed (refuseOnly): the hold
+      // reads nothing, so its first answer says nothing about the lead (S3d review, finding 1).
+      ['"Claim it" after the new owner\'s hold ran out', { held_until: new Date(0) }, CLAIM_IT],
       [
         'a claim task given to oneself, the lead now held by a colleague',
         {},
@@ -138,11 +141,11 @@ describe('tasks rules — the hold before an action', () => {
         await expect(hold(claimTaskMovedTo({}), action)).resolves.toBeUndefined();
         // The holder's name is never read before the action's visibility and permission checks.
         expect(LeadsRepository.prototype.findMemberSummary).not.toHaveBeenCalled();
+        expect(LeadsRepository.prototype.findById).not.toHaveBeenCalled();
       },
     );
 
     it.each([
-      ["the new owner's hold ran out", { held_until: new Date(Date.now() - 60_000) }, {}],
       ['the task changed owner too', {}, { ownerMembershipId: 8 }],
       ['a task of another rule', {}, { ruleKey: 'call_back' }],
     ])('%s: still the retryable 409 record_changed', async (_name, lead, afterLock) => {

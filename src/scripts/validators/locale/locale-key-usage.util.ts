@@ -29,8 +29,8 @@ const EXCLUDED_PATH_PATTERNS = [/\/__tests__\//, /\/tests\//, /\/scripts\//, /\.
  */
 const KEY_REFERENCE_PATTERN = /(?<![A-Za-z0-9_])(errors|success|common|mail):[A-Za-z0-9_.]+/g;
 
-/** The i18next plural-form suffixes a counted key is stored under (CLDR categories). */
-const PLURAL_SUFFIXES = ['_zero', '_one', '_two', '_few', '_many', '_other'] as const;
+/** The i18next plural form every language has, which a counted key falls back to. */
+const PLURAL_FALLBACK_SUFFIX = '_other';
 
 /** One runtime `<namespace>:<key>` reference that has no matching key in the base locale. */
 export type UndefinedKeyReference = { file: string; line: number; key: string };
@@ -94,10 +94,11 @@ export function findUndefinedKeyReferences(): UndefinedKeyReference[] {
         const key = match[0];
         // A key ending in `.` is a dynamic prefix (`errors:resources.${noun}`): it is defined when
         // keys exist under it.
-        // A counted key (`count` option) is stored only in its plural forms (`_one`, `_other`, …).
+        // A counted key (`count` option) may be stored only in its plural forms; `_other` is the one
+        // form every language has and the one any count falls back to, so it must exist.
         const isDefined = key.endsWith('.')
           ? [...defined].some((definedKey) => definedKey.startsWith(key))
-          : defined.has(key) || PLURAL_SUFFIXES.some((suffix) => defined.has(`${key}${suffix}`));
+          : defined.has(key) || defined.has(`${key}${PLURAL_FALLBACK_SUFFIX}`);
         if (!isDefined) {
           violations.push({ file: relativePath, line: index + 1, key });
         }

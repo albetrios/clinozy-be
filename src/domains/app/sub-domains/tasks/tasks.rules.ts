@@ -14,7 +14,6 @@ import { ContactActivitiesRepository } from '@/domains/app/sub-domains/contacts/
 import {
   claimLeadForCaller,
   followLeadOwner,
-  leadRefusesClaim,
   lockOpenLead,
 } from '@/domains/app/sub-domains/leads/leads.rules.js';
 import { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repository.js';
@@ -75,10 +74,17 @@ const DOING_WELL_SCORE = 8;
 const nextTasks = new WeakMap<BaseRecordWriteContext, string>();
 
 /**
- * The bodies of claims whose lead changed owner before their locks and now refuses them: the action
- * runs its own checks and must end in a refusal, never a claim ({@link holdBeforeTaskAction}).
+ * The bodies of claims whose lead changed owner before their locks: the action runs its own checks
+ * and must end in a refusal, never a claim ({@link holdBeforeTaskAction}).
  */
 const claimsToRefuse = new WeakSet<object>();
+
+/** Reads and clears a body's refusal mark, so a later attempt with the same body starts clean. */
+function takeClaimToRefuse(body: object): boolean {
+  const marked = claimsToRefuse.has(body);
+  claimsToRefuse.delete(body);
+  return marked;
+}
 
 /**
  * Whether a task action is the caller's own claim of its lead (LT17, bug 168): "Claim it" (`done`
@@ -219,13 +225,13 @@ async function leavesRuleAwake(options: {
  * lead given to someone else meanwhile — is a `409` `record_changed` (retry), never a member locked
  * out of order, which could close a cycle with that member's leave (40P01). One exception (bug
  * 168): when only the lead's owner changed, the action is the caller's claim ({@link
- * isCallersClaim}) and the lead now refuses it ({@link leadRefusesClaim} — held by another member,
- * or closed), the hold lets the action run: nothing is written to the new owner, and the action's
+ * isCallersClaim}), the hold lets the action run without reading the lead: nothing is written to
+ * the new owner, and the action's
  * own checks answer in their order — the task's visibility, `transition_not_allowed`, the outcome,
  * `lead:update` (403), then the claim's own (a lead moved to a branch the caller cannot see is the
  * Leads page's 404, else `lead_held` naming the holder, or `lead_closed`). Nothing about the holder
  * is told before those checks pass (S3d review). The claim runs `refuseOnly`, so a hold that ran
- * out in between is `record_changed`, never a claim. A lead it may still claim is `record_changed`.
+ * out in between (or a lead it may still claim) is `record_changed` after those checks, never a claim.
  * An unknown id holds nothing; the action refuses it. Any other action holds only the task's visit.
  */
 async function holdBeforeTaskAction(options: {
@@ -287,11 +293,11 @@ async function holdBeforeTaskAction(options: {
   const { body: rawBody } = options;
   const bodyObject = typeof rawBody === 'object' && rawBody !== null ? rawBody : null;
   if (claimsLead && leadId !== null && typeof callerId === 'number' && bodyObject) {
-    const lead = await leadsRepository.findById(leadId);
-    if (leadRefusesClaim({ lead, membershipId: callerId })) {
-      claimsToRefuse.add(bodyObject);
-      return;
-    }
+    // No read of the lead here: the action's own checks run first (visibility, permission, state),
+    // then the claim refuses — 404, lead_closed, lead_held or record_changed — so the first answer
+    // tells a caller who cannot see the lead's branch nothing about its holder.
+    claimsToRefuse.add(bodyObject);
+    return;
   }
   throw changed;
 }
@@ -556,7 +562,7 @@ async function claimLeadOfTask({
     repository: leadsRepository,
     leadId: task.lead_id,
     context,
-    refuseOnly: claimsToRefuse.has(body),
+    refuseOnly: takeClaimToRefuse(body),
   });
 }
 
