@@ -10,6 +10,7 @@ import {
 } from '@/shared/utils/validation/record-fields.util.js';
 import { invoicePaymentSplitDto } from '@/domains/app/sub-domains/billing/invoices/invoices.dto.js';
 import { PAYMENT_MONEY_MODE_VALUES } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
+import { cancelSessionsDto } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.dto.js';
 import { INVOICE_CREDIT_NOTE_REASON_MAX } from './invoice-credit-notes.constants.js';
 
 /** True when every entry of a list is different. */
@@ -33,7 +34,8 @@ export const invoiceCreditNotesIdParamsDto = z
 /**
  * Body of `POST /app/invoices/{invoice_id}/credit-notes` (routes-final 8.B.8 #10): `amount*` (up to
  * what is paid), `reason*` (1–280), `splits*` (how the money goes back — cash, UPI, card — adding
- * up to `amount`); optional `paid_at` (an open day), `reference`, `note` — the refund payment's.
+ * up to `amount`); optional `paid_at` (an open day), `reference`, `note` — the refund payment's —
+ * and `cancel_sessions` (bug 145: a package this bill sold and how many of its sessions go).
  */
 export const CreateInvoiceCreditNoteDto = z
   .object({
@@ -51,6 +53,7 @@ export const CreateInvoiceCreditNoteDto = z
     paid_at: instantSchema.optional(),
     reference: trimmedStringMinMax({ min: 1, max: 60 }).nullable().optional(),
     note: trimmedStringMinMax({ min: 1, max: 280 }).nullable().optional(),
+    cancel_sessions: cancelSessionsDto.optional(),
   })
   .strict()
   .refine(

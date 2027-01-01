@@ -34,6 +34,7 @@ import {
 } from '@/domains/app/sub-domains/medical/suppliers/supplier-credits/supplier-credits.ledger.js';
 import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.repository.js';
 import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
+import { moveCreditNoteSessions } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.sessions.js';
 import { StockVendorsRepository } from '@/domains/app/sub-domains/stock/stock-vendors/stock-vendors.repository.js';
 import {
   liveReversalConflictOf,
@@ -515,7 +516,8 @@ async function applyPendingCreditSettled(options: {
  * One rule for every credit note a payment carries (a refund's, a credit used on another bill —
  * bug 147, RC9): it is live exactly while its money counts. A reversal that undoes the payment
  * deletes the note with it (`sign` 1 — written or restored), and deleting the reversal brings it
- * back (`sign` −1), so the credit-notes list and the void guards never count money taken back.
+ * back (`sign` −1), so the credit-notes list and the void guards never count money taken back — and
+ * the package sessions the note cancelled come back with the money, or go again (bug 145).
  */
 async function moveReversedCreditNote(options: {
   context: BaseRecordWriteContext;
@@ -528,8 +530,11 @@ async function moveReversedCreditNote(options: {
   if (row.kind !== PAYMENT_KIND.REVERSAL || typeof noteId !== 'number') return;
   if (options.sign === -1) {
     await creditNotesRepository.restore(noteId, context.userId);
+    // Bug 145: the package sessions it cancelled go again
+    await moveCreditNoteSessions({ creditNoteId: noteId, sign: 1, context });
     return;
   }
+  await moveCreditNoteSessions({ creditNoteId: noteId, sign: -1, context });
   const note = typeof row.note === 'string' ? row.note : null;
   await creditNotesRepository.softDelete(
     noteId,

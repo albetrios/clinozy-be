@@ -12,6 +12,11 @@ import {
   type PaymentSplit,
 } from '@/domains/app/sub-domains/billing/payments/payments.ledger.js';
 import { PaymentsRepository } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
+import {
+  type CancelSessionsInput,
+  creditNoteSessionsOf,
+  moveCreditNoteSessions,
+} from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.sessions.js';
 import { ConflictError } from '@/shared/errors/index.js';
 import { paiseOf, toText } from '@/shared/utils/validation/record-fields.util.js';
 import { InvoiceCreditNotesRepository } from './invoice-credit-notes.repository.js';
@@ -118,9 +123,12 @@ export async function recordCreditNote(options: {
  * - **Algorithm:** the create reads the invoice, refuses more than it has paid, keeps the refund's
  *   splits and day aside and, once the credit note's row is written, records the `refund` payment
  *   on the invoice's branch and contact ({@link recordPayment} — the day lock, the invoice's paid
- *   amount, the activity entry) in the same transaction. A page reads each note's refund payment.
+ *   amount, the activity entry) in the same transaction. `cancel_sessions` (bug 145) names a
+ *   package this bill sold: the note keeps it and the count, and the package loses those sessions
+ *   in the same transaction ({@link moveCreditNoteSessions}). A page reads each note's refund payment.
  * - **Failure modes:** `ConflictError` `more_than_paid` (here, or the paid amount's guard when a
- *   refund raced it), `day_closed`.
+ *   refund raced it), `day_closed`, `sessions_in_use`; `ValidationError` on
+ *   `cancel_sessions.patient_offering_id` (a package another bill sold).
  */
 export function createInvoiceCreditNotesRules(): BaseRecordRules {
   return {
@@ -130,6 +138,14 @@ export function createInvoiceCreditNotesRules(): BaseRecordRules {
         throw new ConflictError('errors:paymentMoreThanPaid').withReason('more_than_paid');
       }
       await assertCreditNoteRefundable({ invoice, amount: values.amount });
+      // Bug 145: the package sessions this refund cancels — kept on the note, moved once it is written
+      const sessions = await creditNoteSessionsOf({
+        cancel: values.cancel_sessions as CancelSessionsInput | undefined,
+        invoiceId: invoice.id,
+        context,
+      });
+      delete values.cancel_sessions;
+      if (sessions) Object.assign(values, sessions);
       pendingRefunds.set(context, {
         splits: values.splits as PaymentSplit[],
         paidAt: values.paid_at === undefined ? serverDate() : new Date(toText(values.paid_at)),
@@ -163,6 +179,7 @@ export function createInvoiceCreditNotesRules(): BaseRecordRules {
           ...splitsToColumns(refund.splits),
         },
       });
+      await moveCreditNoteSessions({ creditNoteId: row.id, sign: 1, context });
     },
     decorate: async (outputs, context) => {
       const idsByPublicId = await resolveRecordIds({

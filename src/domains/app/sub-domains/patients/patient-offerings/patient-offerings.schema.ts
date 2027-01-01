@@ -30,7 +30,8 @@ import { PATIENT_OFFERING_SESSIONS_MAX } from '@/domains/app/sub-domains/patient
  * @remarks
  * - **Notes:** bought only by invoicing it (PK4) — written by the invoice service, its soft-delete
  *   columns only with its invoice; sessions move only with treatments (PK5) through one guarded
- *   update, `0 ≤ sessions_used ≤ sessions_total ≤ 999`; `sessions_per_unit` is what one unit of
+ *   update, `0 ≤ sessions_used ≤ sessions_total ≤ 999`; a refund that cancels sessions lowers
+ *   `sessions_total` and counts them in `sessions_cancelled` (bug 145, RC6); `sessions_per_unit` is what one unit of
  *   its line was sold with — a trigger writes it on an insert and when the row takes another
  *   offering, never when staff change the sessions — null when a sale before the column does not
  *   prove it; `valid_until` none = no expiry; one per
@@ -54,6 +55,9 @@ export const patient_offerings = appSchema
       invoice_item_id: bigint('invoice_item_id', { mode: 'number' }).notNull(),
       sessions_total: smallint('sessions_total').notNull(),
       sessions_used: smallint('sessions_used').notNull().default(0),
+      // Bug 145 (RC6): sessions given back with a refund — already taken off sessions_total; the
+      // credit note that cancelled them gives them back when its money is taken back
+      sessions_cancelled: smallint('sessions_cancelled').notNull().default(0),
       // What one unit of its line was sold with — written by trg_patient_offerings_sessions_per_unit;
       // null = not known (sold before the column, its records do not prove it)
       sessions_per_unit: smallint('sessions_per_unit'),
@@ -127,7 +131,11 @@ export const patient_offerings = appSchema
         .where(sql`${table.updated_by_user_id} IS NOT NULL`),
       check(
         'chk_patient_offerings_sessions_total',
-        sql`${table.sessions_total} BETWEEN 1 AND ${sql.raw(String(PATIENT_OFFERING_SESSIONS_MAX))}`,
+        sql`${table.sessions_total} BETWEEN 0 AND ${sql.raw(String(PATIENT_OFFERING_SESSIONS_MAX))}`,
+      ),
+      check(
+        'chk_patient_offerings_sessions_cancelled',
+        sql`${table.sessions_cancelled} BETWEEN 0 AND ${sql.raw(String(PATIENT_OFFERING_SESSIONS_MAX))}`,
       ),
       check(
         'chk_patient_offerings_sessions_used',

@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
+  type BaseRecordRow,
   BaseRecordRepository,
   nullsLastSortKeys,
   organizationTodaySql,
@@ -8,13 +9,17 @@ import {
 import { invoice_items } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
 import { patients } from '@/domains/app/sub-domains/patients/patients.schema.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
-import { PATIENT_OFFERING_STATUS } from './patient-offerings.constants.js';
+import {
+  PATIENT_OFFERING_SESSIONS_MAX,
+  PATIENT_OFFERING_STATUS,
+} from './patient-offerings.constants.js';
 import { patient_offerings } from './patient-offerings.schema.js';
 
 /**
  * Whether a bought offering is a package — the one rule every reader shares (the list and its
  * filter, a read, a change's answer, the renewal idea): sold with more than one session
- * (`sessions_per_unit` × its line's quantity), or holding more than one now.
+ * (`sessions_per_unit` × its line's quantity), or holding more than one now — counting the ones a
+ * refund cancelled (bug 145), so a package given back stays one.
  *
  * @remarks
  * - **Algorithm:** both factors are at least 1, so their product passes 1 when either does — no
@@ -22,7 +27,7 @@ import { patient_offerings } from './patient-offerings.schema.js';
  *   row has and its line's units decide; never null: `not (…)` is its exact complement.
  */
 export function isPackageCondition(): SQL {
-  return sql`(${patient_offerings.sessions_total} > 1 or coalesce(${patient_offerings.sessions_per_unit}, 1) > 1 or exists (select 1 from ${invoice_items} where ${invoice_items.id} = ${patient_offerings.invoice_item_id} and ${invoice_items.quantity} > 1))`;
+  return sql`(${patient_offerings.sessions_total} + ${patient_offerings.sessions_cancelled} > 1 or coalesce(${patient_offerings.sessions_per_unit}, 1) > 1 or exists (select 1 from ${invoice_items} where ${invoice_items.id} = ${patient_offerings.invoice_item_id} and ${invoice_items.quantity} > 1))`;
 }
 
 /** Each derived status as a condition (PK5) — used up first, then expired, else active. */
@@ -144,6 +149,64 @@ export class PatientOfferingsRepository extends BaseRecordRepository {
       )
       .limit(1);
     return rows.length > 0;
+  }
+
+  /**
+   * Bug 145: the live package `publicId` when an invoice line of `invoiceId` sold it — the only
+   * package a refund on that bill may cancel sessions of; null otherwise.
+   */
+  async findIdOnInvoice(options: {
+    publicId: string;
+    invoiceId: number;
+    organizationId: number;
+  }): Promise<number | null> {
+    const rows = await getRequestDatabase()
+      .select({ id: patient_offerings.id })
+      .from(patient_offerings)
+      .innerJoin(invoice_items, eq(invoice_items.id, patient_offerings.invoice_item_id))
+      .where(
+        and(
+          this.liveInOrganization(options.organizationId),
+          eq(patient_offerings.public_id, options.publicId),
+          eq(invoice_items.invoice_id, options.invoiceId),
+        ),
+      )
+      .limit(1);
+    return rows[0]?.id ?? null;
+  }
+
+  /**
+   * Bug 145 (RC6, RC7): cancels `sessions` of a package (a refund written or brought back) — or,
+   * negative, gives them back (the refund taken back) — in one guarded update: `sessions_total`
+   * down and `sessions_cancelled` up by the same number, never below what was used, never past 999.
+   * Null when the guard refuses (the sessions are in use); the update holds the row, so a session
+   * spent at the same moment runs before or after it, never in between.
+   */
+  async moveCancelledSessions(options: {
+    id: number;
+    sessions: number;
+    userId: number | null;
+  }): Promise<BaseRecordRow | null> {
+    const total = sql`${patient_offerings.sessions_total} - ${options.sessions}`;
+    const cancelled = sql`${patient_offerings.sessions_cancelled} + ${options.sessions}`;
+    const rows = (await getRequestDatabase()
+      .update(patient_offerings)
+      .set({
+        sessions_total: total,
+        sessions_cancelled: cancelled,
+        updated_at: databaseUpdatedAtTimestamp(patient_offerings.created_at),
+        updated_by_user_id: options.userId,
+      } as never)
+      .where(
+        and(
+          eq(patient_offerings.id, options.id),
+          sql`${total} >= ${patient_offerings.sessions_used}`,
+          sql`${total} <= ${PATIENT_OFFERING_SESSIONS_MAX}`,
+          sql`${cancelled} between 0 and ${PATIENT_OFFERING_SESSIONS_MAX}`,
+        ),
+      )
+      .returning()) as BaseRecordRow[];
+    return rows[0] ?? null;
   }
 
   /** Removes a patient offering whose line no longer sells sessions (nothing spent — PK4, B12). */
