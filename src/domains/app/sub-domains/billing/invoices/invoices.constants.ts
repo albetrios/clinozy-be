@@ -45,6 +45,3 @@ export const INVOICE_ITEM_DESCRIPTION_MAX = 280;
 
 /** The longest printed remark. */
 export const INVOICE_REMARK_MAX = 500;
-
-/** The offering categories whose line creates a patient offering (PK4). */
-export const INVOICE_SESSION_CATEGORY_VALUES = ['treatment', 'package', 'lhr'] as const;

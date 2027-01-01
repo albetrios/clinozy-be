@@ -95,6 +95,15 @@ export class OfferingsRepository extends BaseRecordRepository {
     );
   }
 
+  /** The organization's active branches (a branch is never deleted, D3) — internal and public ids. */
+  async findActiveBranches(organizationId: number): Promise<{ id: number; public_id: string }[]> {
+    return getRequestDatabase()
+      .select({ id: branches.id, public_id: branches.public_id })
+      .from(branches)
+      .where(and(eq(branches.organization_id, organizationId), eq(branches.is_active, true)))
+      .orderBy(branches.id);
+  }
+
   /** The branches each offering is offered at — none listed = every branch (O5). */
   async findOfferedBranches(offeringIds: readonly number[]): Promise<Map<number, number[]>> {
     const unique = [...new Set(offeringIds)];

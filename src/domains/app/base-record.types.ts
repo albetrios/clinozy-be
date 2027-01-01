@@ -308,10 +308,14 @@ export interface BaseRecordRules {
   readScope?: (
     can: (code: string) => Promise<boolean>,
   ) => Promise<Readonly<Record<string, readonly unknown[]>> | undefined>;
-  /** Fills or checks a create's values before the insert (defaults by rule, cross-table checks). */
+  /**
+   * Fills or checks a create's values before the insert (defaults by rule, cross-table checks).
+   * `sentLists` holds the reference lists the body sent, by field, as ids — taken out of `values`.
+   */
   prepareCreate?: (
     values: Record<string, unknown>,
     context: BaseRecordWriteContext,
+    sentLists: Readonly<Record<string, readonly number[]>>,
   ) => Promise<void> | void;
   /** Checks a delete before it is written (a group that still holds live offerings — O7). */
   prepareRemove?: (
@@ -326,11 +330,15 @@ export interface BaseRecordRules {
     deleted: BaseRecordRow,
     context: BaseRecordWriteContext,
   ) => Promise<void> | void;
-  /** Fills or checks an update's values before the write; `existing` is the row as it was. */
+  /**
+   * Fills or checks an update's values before the write; `existing` is the row as it was.
+   * `sentLists` holds the reference lists the body sent, by field, as ids (absent = not sent).
+   */
   prepareUpdate?: (
     values: Record<string, unknown>,
     existing: BaseRecordRow,
     context: BaseRecordWriteContext,
+    sentLists: Readonly<Record<string, readonly number[]>>,
   ) => Promise<void> | void;
   /** Fills or checks a lifecycle action's values before the write. */
   prepareTransition?: (

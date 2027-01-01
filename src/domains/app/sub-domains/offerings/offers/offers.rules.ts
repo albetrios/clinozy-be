@@ -1,3 +1,4 @@
+import type { BaseRecordRow } from '@/domains/app/base-record.repository.js';
 import type { BaseRecordRules } from '@/domains/app/base-record.types.js';
 import { fieldValidationError, type ValidationError } from '@/shared/errors/index.js';
 import { calendarDateInTimeZone, toText } from '@/shared/utils/validation/record-fields.util.js';
@@ -9,6 +10,9 @@ import {
   type OfferKind,
   type OfferStatus,
 } from './offers.constants.js';
+import { OffersRepository } from './offers.repository.js';
+
+const offersRepository = new OffersRepository();
 
 /** What an offer's derived status reads. */
 interface OfferStatusInput {
@@ -91,14 +95,58 @@ export function assertOfferValues(values: Record<string, unknown>): void {
   }
 }
 
+/**
+ * M26, PK4: an extra-sessions offer names only offerings that sell sessions — a treatment, a
+ * package or laser hair removal; on a product or a consultation nothing would be given (it-23 bug
+ * 182). Checked on a create of that kind, and on a change that sends `kind`, `value` or
+ * `offering_ids` and leaves the offer of that kind — a change of its name, dates, branches or
+ * `is_active` keeps an offer saved before the rule readable and editable.
+ *
+ * @remarks
+ * - **Algorithm:** the sent `offering_ids` (the shared service hands the prepare hooks the sent
+ *   reference lists as ids), else the offer's saved ones, read once and locked `FOR SHARE`
+ *   (`OffersRepository.findOfferingsWithoutSessions`) — a category change of one at the same
+ *   moment waits, or is waited for and seen.
+ * - **Failure modes:** `ValidationError` (400) on `offering_ids` —
+ *   `errors:validation.offerExtraSessionsNeedSessions`.
+ */
+async function assertExtraSessionsGiven(options: {
+  values: Record<string, unknown>;
+  sentOfferingIds: readonly number[] | undefined;
+  existing?: BaseRecordRow | undefined;
+  organizationId: number;
+}): Promise<void> {
+  const { values, existing, sentOfferingIds } = options;
+  const kind = values.kind ?? existing?.kind ?? OFFER_KIND.PERCENT;
+  if (kind !== OFFER_KIND.EXTRA) return;
+  const touches =
+    existing === undefined ||
+    sentOfferingIds !== undefined ||
+    values.kind !== undefined ||
+    values.value !== undefined;
+  if (!touches) return;
+  const withoutSessions = await offersRepository.findOfferingsWithoutSessions(
+    sentOfferingIds === undefined
+      ? { organizationId: options.organizationId, offerId: existing!.id }
+      : { organizationId: options.organizationId, offeringIds: sentOfferingIds },
+  );
+  if (withoutSessions.length > 0) {
+    throw fieldValidationError({
+      field: 'offering_ids',
+      messageKey: 'errors:validation.offerExtraSessionsNeedSessions',
+    });
+  }
+}
+
 /** Stores an offer code uppercase — any case is accepted (O11). */
 function upperCaseCode(values: Record<string, unknown>): void {
   if (typeof values.code === 'string') values.code = values.code.toUpperCase();
 }
 
 /**
- * The offers rules (launch ROUTE #128, routes-final 3.C): the code is stored uppercase (O11), and
- * every response carries the derived `status` on the organization's today (O10).
+ * The offers rules (launch ROUTE #128, routes-final 3.C): the code is stored uppercase (O11), an
+ * extra-sessions offer names only offerings that sell sessions ({@link assertExtraSessionsGiven}),
+ * and every response carries the derived `status` on the organization's today (O10).
  *
  * @remarks
  * - **Algorithm:** `decorate` reads the organization's time zone once per response and derives
@@ -106,8 +154,23 @@ function upperCaseCode(values: Record<string, unknown>): void {
  * - **Notes:** a code another live offer has is the unique index's 409 (`offerCodeInUse`).
  */
 export const offersRules: BaseRecordRules = {
-  prepareCreate: (values) => upperCaseCode(values),
-  prepareUpdate: (values) => upperCaseCode(values),
+  prepareCreate: async (values, context, sentLists) => {
+    upperCaseCode(values);
+    await assertExtraSessionsGiven({
+      values,
+      sentOfferingIds: sentLists.offering_ids,
+      organizationId: context.organizationId,
+    });
+  },
+  prepareUpdate: async (values, existing, context, sentLists) => {
+    upperCaseCode(values);
+    await assertExtraSessionsGiven({
+      values,
+      sentOfferingIds: sentLists.offering_ids,
+      existing,
+      organizationId: context.organizationId,
+    });
+  },
   decorate: async (outputs, context) => {
     const { timezone } = await context.ports.organizationSettings(context.scope);
     const today = calendarDateInTimeZone({ timeZone: timezone });

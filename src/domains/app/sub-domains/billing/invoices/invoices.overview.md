@@ -21,7 +21,6 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
 | `invoices.schema.ts` | the three tables: the two numbers from triggers (B11), the stored amounts, generated `due_amount` / `payment_status`, the deferrable line-number key, RLS |
 | `invoices.constants.ts` | types, payment statuses, GST rates, limits |
 | `invoices.amounts.ts` | the amounts of a bill in paise — line and overall discounts, GST inclusive or not, the rounding (B9) |
-| `invoices.pricing.ts` | the billed price of an offering — the best live offer on its base price, never below the lowest price, and the free sessions of an extra-sessions offer (M26) |
 | `invoices.lines.ts` | plans a save's lines (offerings or medicines, the billed price, the plan row, the treatments, the lowest price — naming the line, `items/<n>`) and writes them (B10, B13, B28, M26) |
 | `invoices.rules.ts` | the billed contact, settled and paid guards, "Paid now", the activity entry, the two previews, a page's lines, contact and who billed it |
 | `invoices.{dto,validator,serializer,types}.ts` | request shapes, parsing, the response |
@@ -50,7 +49,9 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
 - **Billed at the live offer (M26):** a new or changed offering line's rate is the lowest of its
   live percent, amount-off and fixed-price offers on the offer price (else the list price) at the
   invoice's branch on its date, raised to the lowest price; a session line adds the most free
-  sessions a live extra-sessions offer gives. A kept line keeps its rate, its offering
+  sessions a live extra-sessions offer gives (a product or consultation line names no
+  extra offer). The rule is the offerings' own (`offers/offers.pricing.ts`), the same one the
+  offerings list's `billed_prices` uses. A kept line keeps its rate, its offering
   (deleted since or not, O13) and the sessions it sold, whatever its offering is today — another
   quantity adds or takes what the changed units were sold with (`sessions_per_unit`, the same rule in
   the preview; not known for some old sales — then what is stored is shared over the quantity); one that sold none sells none. Taking a unit away when

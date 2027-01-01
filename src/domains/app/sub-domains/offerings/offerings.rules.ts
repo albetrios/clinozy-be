@@ -1,6 +1,24 @@
-import type { BaseRecordRules } from '@/domains/app/base-record.types.js';
-import { fieldValidationError, type ValidationError } from '@/shared/errors/index.js';
+import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
+import { resolveRecordIds } from '@/domains/app/base-record.repository.js';
+import {
+  billedPriceOf,
+  categorySellsSessions,
+  offersRunningAt,
+} from '@/domains/app/sub-domains/offerings/offers/offers.pricing.js';
+import { OffersRepository } from '@/domains/app/sub-domains/offerings/offers/offers.repository.js';
+import {
+  ConflictError,
+  fieldValidationError,
+  type ValidationError,
+} from '@/shared/errors/index.js';
+import { calendarDateInTimeZone } from '@/shared/utils/validation/record-fields.util.js';
 import type { OFFERING_CATEGORY_VALUES } from './offerings.constants.js';
+import { OfferingsRepository } from './offerings.repository.js';
+import { offerings } from './offerings.schema.js';
+import type { OfferingBilledPrice } from './offerings.types.js';
+
+const offersRepository = new OffersRepository();
+const offeringsRepository = new OfferingsRepository();
 
 /** The GST a consultation starts with — consultations are exempt (offerings rule). */
 const CONSULTATION_GST_PERCENT = 0;
@@ -54,6 +72,127 @@ export function assertOfferingPriceOrder(values: Record<string, unknown>): void 
   }
 }
 
+/** What {@link attachBilledPrices} reads of a serialized offering. */
+interface BilledPriceInput {
+  id: string;
+  category: string;
+  price: number;
+  offer_price: number | null;
+  min_price: number | null;
+  is_active: boolean;
+  branch_ids: string[];
+  billed_prices: OfferingBilledPrice[];
+}
+
+/**
+ * Fills each offering's `billed_prices` — what a bill of today takes (routes-final §3.10, M26,
+ * it-23 bugs 178 and 182): one entry per active branch the offering is offered at (none listed =
+ * every active branch, O5), led by the no-branch entry (`branch_id` null) — the price a bill at
+ * ANY of those branches takes unless an offer of only some of them beats it there.
+ *
+ * @remarks
+ * - **Algorithm:** the bill's own rule — {@link billedPriceOf} on the candidates
+ *   `OffersRepository.findOfferCandidates` reads, picked by {@link offersRunningAt}, on the
+ *   organization's today. A branch entry weighs the offers that run at that branch, exactly as a
+ *   bill there; the no-branch entry only the offers that run at every branch the offering is
+ *   offered at, so an offer of one branch (or of a branch it is not sold at) never lowers it.
+ *   Three reads per response whatever the page size: the offerings' ids, their offers, the active
+ *   branches.
+ * - **Failure modes:** none of its own.
+ * - **Notes:** empty for an offering no bill takes today — switched off (the bill refuses an
+ *   inactive offering) or offered at no active branch. Runs before the controller hides
+ *   `min_price` (O15): the floor raises the price for everybody, while the field itself stays
+ *   null for a member without `offering:lower_price:read`.
+ */
+async function attachBilledPrices({
+  outputs,
+  context,
+}: {
+  outputs: BilledPriceInput[];
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const ids = await resolveRecordIds({
+    table: offerings,
+    organizationId: context.organizationId,
+    publicIds: outputs.map((output) => output.id),
+  });
+  const candidates = await offersRepository.findOfferCandidates([...ids.values()]);
+  const branches = await offeringsRepository.findActiveBranches(context.organizationId);
+  const { timezone } = await context.ports.organizationSettings(context.scope);
+  const day = calendarDateInTimeZone({ timeZone: timezone });
+  for (const output of outputs) {
+    const internalId = ids.get(output.id);
+    const offers = internalId === undefined ? [] : (candidates.get(internalId) ?? []);
+    const offeredAt =
+      output.branch_ids.length === 0
+        ? branches
+        : branches.filter((branch) => output.branch_ids.includes(branch.public_id));
+    if (!output.is_active || offeredAt.length === 0) {
+      output.billed_prices = [];
+      continue;
+    }
+    const entry = ({
+      branchId,
+      branchIds,
+    }: {
+      branchId: string | null;
+      branchIds: number[];
+    }): OfferingBilledPrice => {
+      const billed = billedPriceOf({
+        price: output.price,
+        offerPrice: output.offer_price,
+        minPrice: output.min_price ?? 0,
+        offers: offersRunningAt({ offers, branchIds }),
+        day,
+        sellsSessions: categorySellsSessions(output.category),
+      });
+      return {
+        branch_id: branchId,
+        price: billed.rate,
+        price_offer_id: billed.priceOfferId,
+        extra_offer_id: billed.extraOfferId,
+        extra_sessions: billed.extraSessions,
+      };
+    };
+    output.billed_prices = [
+      entry({ branchId: null, branchIds: offeredAt.map((branch) => branch.id) }),
+      ...offeredAt.map((branch) => entry({ branchId: branch.public_id, branchIds: [branch.id] })),
+    ];
+  }
+}
+
+/**
+ * Bug 182 by the other door: an offering a live or scheduled extra-sessions offer names keeps a
+ * category that sells sessions — changed to a product or a consultation, the offer's free session
+ * would be promised and never given.
+ *
+ * @remarks
+ * - **Algorithm:** only when the save sends a `category` that sells no sessions
+ *   ({@link categorySellsSessions}); then one read (`OffersRepository.hasRunningExtraOffer`). The
+ *   offering row is already locked by the update, and an offer save locks the offerings it names
+ *   `FOR SHARE`, so the two cannot interleave: one waits and then sees the other.
+ * - **Failure modes:** `ConflictError` (409, `offering_in_extra_offer`) — pause, end or change the
+ *   offer first.
+ */
+async function assertNoRunningExtraOffer({
+  values,
+  existing,
+  context,
+}: {
+  values: Record<string, unknown>;
+  existing: { id: number };
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  if (values.category === undefined || categorySellsSessions(values.category)) return;
+  const named = await offersRepository.hasRunningExtraOffer({
+    organizationId: context.organizationId,
+    offeringId: existing.id,
+  });
+  if (named) {
+    throw new ConflictError('errors:offeringInExtraOffer').withReason('offering_in_extra_offer');
+  }
+}
+
 /**
  * The offerings rules (launch ROUTE #63, rebuilt at #128 — routes-final 3.B): a new offering
  * without a GST rate gets its category's — 0% for a consultation, 18% otherwise; changing the
@@ -62,7 +201,10 @@ export function assertOfferingPriceOrder(values: Record<string, unknown>): void 
  * @remarks
  * - **Notes:** prices need no code of their own — `offering:create` sets them and `offering:update`
  *   changes them (O3); the lowest price is hidden without `offering:lower_price:read` in the
- *   controller (O15).
+ *   controller (O15); every response carries `billed_prices` (routes-final §3.10,
+ *   {@link attachBilledPrices}) — the floor counted in, never shown; a category change to one that
+ *   sells no sessions is refused while a running extra-sessions offer names the offering
+ *   ({@link assertNoRunningExtraOffer}).
  */
 export const offeringsRules: BaseRecordRules = {
   prepareCreate: (values) => {
@@ -73,4 +215,8 @@ export const offeringsRules: BaseRecordRules = {
           : PROCEDURE_GST_PERCENT;
     }
   },
+  prepareUpdate: (values, existing, context) =>
+    assertNoRunningExtraOffer({ values, existing, context }),
+  decorate: (outputs, context) =>
+    attachBilledPrices({ outputs: outputs as unknown as BilledPriceInput[], context }),
 };

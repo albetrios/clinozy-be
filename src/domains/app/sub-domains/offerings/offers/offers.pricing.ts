@@ -1,32 +1,35 @@
-import {
-  OFFER_KIND,
-  OFFER_STATUS,
-} from '@/domains/app/sub-domains/offerings/offers/offers.constants.js';
-import { offerStatusOn } from '@/domains/app/sub-domains/offerings/offers/offers.rules.js';
 import { paiseOf } from '@/shared/utils/validation/record-fields.util.js';
+import { OFFERING_SESSION_CATEGORY_VALUES } from '@/domains/app/sub-domains/offerings/offerings.constants.js';
+import { OFFER_KIND, OFFER_STATUS } from './offers.constants.js';
+import { offerStatusOn } from './offers.rules.js';
+import type { BilledPrice, OfferCandidate } from './offers.types.js';
 
-/** An offer that names an offering and runs at the invoice's branch — live or not (the rule decides). */
-export interface InvoiceOfferCandidate {
-  /** The offer's public id. */
-  id: string;
-  kind: string;
-  /** `percent` 1–100 · `amount` / `fixed` rupees · `extra` whole sessions (O11). */
-  value: number;
-  starts_on: string | null;
-  ends_on: string | null;
-  is_active: boolean;
+/**
+ * Whether an offering category sells sessions — treatments, packages and laser hair removal: its
+ * line creates a patient offering (PK4), and only there an extra-sessions offer gives anything.
+ */
+export function categorySellsSessions(category: unknown): boolean {
+  return (OFFERING_SESSION_CATEGORY_VALUES as readonly unknown[]).includes(category);
 }
 
-/** What an offering bills on a day at a branch (routes-final §3.10, M26). */
-export interface InvoiceBilledPrice {
-  /** The line's rate (rupees) — the best price offer on the base, never below the lowest price. */
-  rate: number;
-  /** The price offer that won, or null. */
-  priceOfferId: string | null;
-  /** The free sessions the best extra-sessions offer adds per unit; 0 when none. */
-  extraSessions: number;
-  /** The extra-sessions offer that won, or null. */
-  extraOfferId: string | null;
+/**
+ * The candidates that run at every one of `branchIds` (O5): an every-branch offer, or one whose
+ * branches cover them all. A bill passes its one branch; the offerings list's no-branch entry
+ * passes every active branch the offering is sold at — so an offer of one branch never lowers the
+ * price quoted for "any branch". With no branch given, only every-branch offers run.
+ */
+export function offersRunningAt({
+  offers,
+  branchIds,
+}: {
+  offers: readonly OfferCandidate[];
+  branchIds: readonly number[];
+}): OfferCandidate[] {
+  return offers.filter(
+    (offer) =>
+      offer.branch_ids.length === 0 ||
+      (branchIds.length > 0 && branchIds.every((branchId) => offer.branch_ids.includes(branchId))),
+  );
 }
 
 /**
@@ -34,7 +37,7 @@ export interface InvoiceBilledPrice {
  * off is ₹1,148 — the screen's "Billed today"), an amount off never goes below 0, a fixed price
  * never raises the base; an extra-sessions offer leaves the price.
  */
-function priceAfter({ base, offer }: { base: number; offer: InvoiceOfferCandidate }): number {
+function priceAfter({ base, offer }: { base: number; offer: OfferCandidate }): number {
   switch (offer.kind) {
     case OFFER_KIND.PERCENT:
       return Math.round(base * (1 - offer.value / 100));
@@ -56,18 +59,22 @@ function priceAfter({ base, offer }: { base: number; offer: InvoiceOfferCandidat
  *   else the list price. Of the candidates live on `day` ({@link offerStatusOn} — the offers list's
  *   own status rule), price offers don't stack: the lowest result wins (a tie keeps the earlier
  *   candidate); extra-sessions offers don't stack either — the most sessions win — but combine
- *   with a price offer. The rate is then raised to the lowest price (`min_price`, 0 = none).
+ *   with a price offer — and only on an offering that sells sessions (`sellsSessions`, PK4): on a
+ *   product or a consultation an extra-sessions offer gives nothing, so it is not named either.
+ *   The rate is then raised to the lowest price (`min_price`, 0 = none).
  * - **Failure modes:** none — pure.
- * - **Notes:** the caller passes only offers that name the offering and run at the invoice's
- *   branch (none = every branch, O5), newest first — the offers list's order inside "live".
+ * - **Notes:** the caller passes only offers that name the offering and run at the branch
+ *   ({@link offersRunningAt}), newest first — the offers list's order inside "live".
  */
 export function billedPriceOf(options: {
   price: number;
   offerPrice: number | null;
   minPrice: number;
-  offers: readonly InvoiceOfferCandidate[];
+  offers: readonly OfferCandidate[];
   day: string;
-}): InvoiceBilledPrice {
+  /** The offering's category sells sessions (PK4) — else extra-sessions offers are skipped. */
+  sellsSessions: boolean;
+}): BilledPrice {
   const { price, offerPrice, minPrice } = options;
   const base = offerPrice !== null && offerPrice > 0 && offerPrice < price ? offerPrice : price;
   let rate = base;
@@ -77,7 +84,7 @@ export function billedPriceOf(options: {
   for (const offer of options.offers) {
     if (offerStatusOn({ offer, today: options.day }) !== OFFER_STATUS.LIVE) continue;
     if (offer.kind === OFFER_KIND.EXTRA) {
-      if (offer.value > extraSessions) {
+      if (options.sellsSessions && offer.value > extraSessions) {
         extraSessions = offer.value;
         extraOfferId = offer.id;
       }

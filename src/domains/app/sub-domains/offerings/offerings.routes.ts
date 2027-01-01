@@ -32,7 +32,7 @@ export function offeringsRoutes(service: OfferingsService): FastifyPluginAsync {
         schema: {
           summary: 'List offerings',
           description:
-            "Returns one page of the active organization's offerings (newest first by default), with the total count on the first page. `q` matches the name, the number (`274`, `#274`) or a search term; filters `category`, `specialty`, `is_active`, `offering_group_id`, and `branch_id` (offered there — every-branch offerings included, O5). `min_price` is null without offering:lower_price:read. Requires organization:read (every member).",
+            "Returns one page of the active organization's offerings (newest first by default), with the total count on the first page. `q` matches the name, the number (`274`, `#274`) or a search term; filters `category`, `specialty`, `is_active`, `offering_group_id`, and `branch_id` (offered there — every-branch offerings included, O5). `min_price` is null without offering:lower_price:read; `billed_prices` is what a bill of today takes (the lowest price counted in, for every member): the `branch_id` null entry counts only offers that run at every branch the offering is offered at, then one entry per such active branch; empty for an inactive offering. Requires organization:read (every member).",
           tags: ['Offering'],
           querystring: listOfferingsQueryDto,
         },
@@ -48,7 +48,7 @@ export function offeringsRoutes(service: OfferingsService): FastifyPluginAsync {
         schema: {
           summary: 'Export offerings',
           description:
-            'Returns the offerings the same filters and sort as the list would (every page, up to 5,000 rows; `limit` and `after` ignored) as a CSV file inside the JSON envelope (`file_name` `offerings-YYYY-MM-DD.csv`, `content_type`, `row_count`, `is_truncated`, `content` — the offering fields as columns, lists joined with `|`). Each download is audited (who, the filters, the row count); at most 5 per 5 minutes per member and 2 at a time per clinic, else a 429 with Retry-After (B1-3, D-4). Requires offering:export (O14).',
+            'Returns the offerings the same filters and sort as the list would (every page, up to 5,000 rows; `limit` and `after` ignored) as a CSV file inside the JSON envelope (`file_name` `offerings-YYYY-MM-DD.csv`, `content_type`, `row_count`, `is_truncated`, `content` — the offering fields as columns, lists joined with `|`; `billed_prices` is one column with each entry as JSON — the same billed prices the list answers, the lowest price never shown). Each download is audited (who, the filters, the row count); at most 5 per 5 minutes per member and 2 at a time per clinic, else a 429 with Retry-After (B1-3, D-4). Requires offering:export (O14).',
           tags: ['Offering'],
           querystring: listOfferingsQueryDto,
         },
@@ -80,7 +80,7 @@ export function offeringsRoutes(service: OfferingsService): FastifyPluginAsync {
         schema: {
           summary: 'Get offering',
           description:
-            'Returns one live offering of the active organization; a deleted one is a 404. `min_price` is null without offering:lower_price:read. Requires organization:read (every member).',
+            'Returns one live offering of the active organization; a deleted one is a 404. `min_price` is null without offering:lower_price:read; `billed_prices` is what a bill of today takes (the lowest price counted in, for every member): the `branch_id` null entry counts only offers that run at every branch the offering is offered at, then one entry per such active branch; empty for an inactive offering. Requires organization:read (every member).',
           tags: ['Offering'],
           params: offeringsIdParamsDto,
         },
@@ -96,7 +96,7 @@ export function offeringsRoutes(service: OfferingsService): FastifyPluginAsync {
         schema: {
           summary: 'Update offering',
           description:
-            "Changes any of an offering's fields, prices included; null clears an optional one, `branch_ids` replaces the set (`[]` = every branch). The prices the save would leave must keep `min_price` ≤ `offer_price` ≤ `price` (O4); `min_price` needs offering:lower_price:read too — sent without it, a 403 `field_permission_required`. A name another offering has (any case) is a 409 `offering_name_taken`. Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` naming who changed it (D43). Requires offering:update.",
+            "Changes any of an offering's fields, prices included; null clears an optional one, `branch_ids` replaces the set (`[]` = every branch). The prices the save would leave must keep `min_price` ≤ `offer_price` ≤ `price` (O4); `min_price` needs offering:lower_price:read too — sent without it, a 403 `field_permission_required`. A name another offering has (any case) is a 409 `offering_name_taken`; a `category` that sells no sessions (product, consultation) while a live or scheduled extra-sessions offer names the offering is a 409 `offering_in_extra_offer`. Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` naming who changed it (D43). Requires offering:update.",
           tags: ['Offering'],
           params: offeringsIdParamsDto,
           body: UpdateOfferingDto,
