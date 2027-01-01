@@ -114,7 +114,13 @@ while it runs, so a write committed during a run is picked up by the next.
   one, one added by hand — linked to a check-in or a session (`TASK_CLINICAL_REASON_READERS`) loses its
   `why`, closing note, `outcome` and `result_text` (null, with `is_why_hidden`) in every read and the CSV
   for a caller who may not read that record, and `q` does not search its `why` for them (iteration 16
-  TR18, TR21). The title stays. A task with no such record keeps everything.
+  TR18, TR21). The title stays. A task with no such record keeps everything. `is_why_hidden` is true
+  only when one of `why`, `note` or `result_text` held words (TR23).
+- **Words a caller cannot read are never changed blind (TR23, TR25):** on such a task, a `why` sent over
+  stored words is a 403 `field_permission_required` (a task with no `why` takes one); a resolve with no
+  note keeps the earlier note, and one with a note keeps the earlier note first, then a
+  `TASK_NOTE_ATTEMPT_SEPARATOR` line, then the new note — within the 280 of `TASK_NOTE_MAX_LENGTH`, else a
+  400 `note` with the room left. The kept note may be an earlier attempt's, beside the closer's name.
 - **An owner or a role queue (TK6):** one of the two; an owner is an active member who can see tasks,
   and a queue's role must hold `task:read` here — a queue nobody can see is a 400 `owner_role` (launch
   D83 (5); the rules' own queues are chosen by the rule).

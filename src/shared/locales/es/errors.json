@@ -176,6 +176,7 @@
     "taskRecordNotContacts": "El registro debe existir y pertenecer a la persona de la tarea",
     "taskSnoozeInPast": "Pospón hasta una hora en el futuro",
     "taskOutcomeNeedsPatient": "Este resultado necesita que la persona tenga una ficha de paciente",
+    "taskNoteBesideHiddenNote": "Esta tarea conserva una nota anterior que no puedes leer: tu nota puede tener como máximo {{max}} caracteres junto a ella, o cierra la tarea sin nota",
     "taskOutcomeNotOffered": "Esta tarea no ofrece ese resultado: elige uno de {{outcomes}}",
     "taskRuleNotAutomatic": "Esta regla no se puede gestionar automáticamente: solo Confirmar, Pago pendiente, Opinión y Sin visitas",
     "medicalPurchaseOrderDateInFuture": "La fecha del pedido no puede ser posterior a hoy",

@@ -35,6 +35,8 @@ import {
   TASK_HAND_OUTCOME_VALUES,
   TASK_KIND,
   TASK_NO_ANSWER_SNOOZE_HOURS,
+  TASK_NOTE_ATTEMPT_SEPARATOR,
+  TASK_NOTE_MAX_LENGTH,
   TASK_OUTCOME,
   TASK_OWNER_ROLE,
   TASK_PATIENT_OUTCOME_VALUES,
@@ -437,6 +439,28 @@ async function setNextTask(options: {
   nextTasks.set(context, created.public_id);
 }
 
+/**
+ * TR25: the note a resolve stores when the caller may not read the task's earlier note — the
+ * earlier note whole, then {@link TASK_NOTE_ATTEMPT_SEPARATOR}, then the caller's own. Words the
+ * caller never saw are never replaced or cut; a new note with no room left beside them is refused
+ * with the room there is, so the caller can shorten it or close without one.
+ */
+function noteBesideHidden(options: { hidden: unknown; added: string | undefined }): string | null {
+  const hidden = typeof options.hidden === 'string' ? options.hidden : null;
+  const { added } = options;
+  if (added === undefined) return hidden;
+  if (hidden === null) return added;
+  const room = TASK_NOTE_MAX_LENGTH - hidden.length - TASK_NOTE_ATTEMPT_SEPARATOR.length;
+  if (added.length > room) {
+    throw fieldValidationError({
+      field: 'note',
+      messageKey: 'errors:validation.taskNoteBesideHiddenNote',
+      messageParams: { field: 'note', max: Math.max(room, 0) },
+    });
+  }
+  return `${hidden}${TASK_NOTE_ATTEMPT_SEPARATOR}${added}`;
+}
+
 /** The values a resolve writes — `no_answer` snoozes the task three hours, the rest close it. */
 async function resolvedValues(options: {
   existing: BaseRecordRow;
@@ -446,10 +470,13 @@ async function resolvedValues(options: {
   const { existing, body, context } = options;
   // TR23: a resolve writes this close's own words; a caller who may not read the earlier ones
   // (a no-answer attempt's) leaves them in place when it sends none, instead of clearing them.
+  // TR25: nor may such a caller's new note replace them — the earlier note stays, the new one after it.
   const keepsHidden = await wordsHiddenFrom({ existing, context });
   const kept = {
     result_text: body.result_text ?? (keepsHidden ? (existing.result_text ?? null) : null),
-    note: body.note ?? (keepsHidden ? (existing.note ?? null) : null),
+    note: keepsHidden
+      ? noteBesideHidden({ hidden: existing.note, added: body.note })
+      : (body.note ?? null),
   };
   if (body.outcome === TASK_OUTCOME.NO_ANSWER) {
     return {
@@ -611,8 +638,11 @@ function hideClinicalReason({
 
 /**
  * TR23: a caller who may not read a task's words may not change them either — a `why` sent on a
- * task linked to a record they may not open is refused, else it could overwrite or clear clinical
- * text they never saw. Every other field of the task stays theirs to change.
+ * task linked to a record they may not open, over a stored `why`, is refused, else it could
+ * overwrite or clear clinical text they never saw (as `assertReasonReadable` does for a plan row's
+ * reason). A task with no `why` yet takes one (TR25); every other field stays theirs to change. The
+ * permission named is the link's first reader, `patient:clinical_record:read`, the one clinical
+ * detail is read through.
  */
 async function assertMayChangeWords(options: {
   values: Record<string, unknown>;
@@ -620,7 +650,7 @@ async function assertMayChangeWords(options: {
   context: BaseRecordWriteContext;
 }): Promise<void> {
   const { values, existing, context } = options;
-  if (!('why' in values)) return;
+  if (!('why' in values) || existing.why === null || existing.why === undefined) return;
   const link = await hiddenLinkOf({ existing, context });
   if (link === null) return;
   throw new ForbiddenError('errors:fieldNeedsPermission', {

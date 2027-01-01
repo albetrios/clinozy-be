@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { invalidateOrganizationPermissions } from '@/domains/tenancy/sub-domains/permission/permission-cache.service.js';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -487,7 +488,8 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     });
     flow.as('owner');
     await flow.expect(200, 'the owner opens it', 'GET', `/app/tasks/${worded}`);
-    flow.expectValue('the attempt note kept', '.data.note', ATTEMPT);
+    // TR25: the note kept may be an earlier attempt's, beside Marketing's close
+    flow.expectValue('the earlier attempt note kept', '.data.note', ATTEMPT);
     flow.expectValue('closed', '.data.status', 'done');
     // No words at all: the outcome is kept from Marketing, but nothing was withheld
     const bare = await handTask('Send Neha the map');
@@ -501,6 +503,119 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     flow.as('owner');
     await flow.expect(200, 'the owner opens it', 'GET', `/app/tasks/${bare}`);
     flow.expectValue('the owner reads the outcome', '.data.outcome', 'done');
+  });
+
+  it('A-1e (iteration 16 TR25, bug 138): a close by someone who may not read the earlier note adds to it, never replaces it', async () => {
+    const CLINICAL = 'Rash on the chin after the glycolic peel';
+    // A clinic may let its Accountant work tasks — they still may not read a session or check-in
+    await operatorQuery`
+      INSERT INTO tenancy.role_permissions (role_id, permission_code)
+      SELECT id, code FROM tenancy.roles, unnest(ARRAY['task:read', 'task:update']) AS code
+      WHERE public_id = ${fixture.roles.accountant}
+      ON CONFLICT DO NOTHING`;
+    await invalidateOrganizationPermissions(fixture.organization.publicId);
+    flow.as('owner');
+    const mira = await patient('Mira');
+    await flow.expect(200, 'a session', 'POST', `/app/patients/${mira.file}/treatments`, {
+      name: TREATMENT,
+    });
+    const session = flow.last('.data.id');
+    const checkInId = await checkIn(mira.file, { feel: 'worse', score: 3 });
+    const handTask = async (title: string, link: Record<string, string>, why?: string) => {
+      flow.as('owner');
+      await flow.expect(200, title, 'POST', '/app/tasks', {
+        title,
+        ...(why ? { why } : {}),
+        owner_membership_id: fixture.members.marketing.membershipPublicId,
+        due_at: `${day}T05:00:00Z`,
+        ...link,
+      });
+      return flow.last('.data.id');
+    };
+    const owner = async (id: string) => {
+      flow.as('owner');
+      await flow.expect(200, 'the owner opens it', 'GET', `/app/tasks/${id}`);
+    };
+
+    // The owner's clinical note on a no-answer, then Marketing closes with its own words
+    const call = await handTask('Call Mira', { patient_treatment_id: session });
+    await flow.expect(200, 'no answer', 'POST', `/app/tasks/${call}/resolve`, {
+      outcome: 'no_answer',
+      note: CLINICAL,
+    });
+    flow.as('marketing');
+    await flow.expect(200, 'marketing closes it', 'POST', `/app/tasks/${call}/resolve`, {
+      outcome: 'done',
+      note: 'Called',
+    });
+    await flow.expect(200, 'marketing opens it', 'GET', `/app/tasks/${call}`);
+    flow.expectValue('marketing reads no note', '.data.note', 'null');
+    await owner(call);
+    flow.expectValue(
+      'the owner reads both',
+      '.data.note',
+      `${CLINICAL}\n— later attempt —\nCalled`,
+    );
+
+    // A restricted no-answer over an earlier no-answer note keeps it too
+    const retry = await handTask('Call Mira again', { patient_treatment_id: session });
+    await flow.expect(200, 'no answer', 'POST', `/app/tasks/${retry}/resolve`, {
+      outcome: 'no_answer',
+      note: CLINICAL,
+    });
+    flow.as('accountant');
+    await flow.expect(200, 'no answer again', 'POST', `/app/tasks/${retry}/resolve`, {
+      outcome: 'no_answer',
+      note: 'Rang twice',
+    });
+    await owner(retry);
+    flow.expectValue(
+      'both attempts kept',
+      '.data.note',
+      `${CLINICAL}\n— later attempt —\nRang twice`,
+    );
+    // No room left beside the earlier words: refused with the room there is, nothing cut
+    flow.as('marketing');
+    await flow.expect(400, 'a note too long to fit', 'POST', `/app/tasks/${retry}/resolve`, {
+      outcome: 'done',
+      note: 'x'.repeat(250),
+    });
+    await owner(retry);
+    flow.expectValue(
+      'the words untouched',
+      '.data.note',
+      `${CLINICAL}\n— later attempt —\nRang twice`,
+    );
+    // The owner's own close replaces, as before
+    await flow.expect(200, 'the owner closes it', 'POST', `/app/tasks/${retry}/resolve`, {
+      outcome: 'done',
+      note: 'Spoke to her',
+    });
+    flow.expectValue('the owner writes over', '.data.note', 'Spoke to her');
+
+    // A `why` is refused only over stored words: a linked task with none takes one
+    for (const [label, link] of [
+      ['session', { patient_treatment_id: session }],
+      ['check-in', { patient_check_in_id: checkInId }],
+    ] as const) {
+      const bare = await handTask(`Send Mira the map (${label})`, link);
+      const worded = await handTask(`Ask Mira (${label})`, link, CLINICAL);
+      for (const role of ['accountant', 'marketing'] as const) {
+        flow.as(role);
+        await flow.expect(403, `${role}: why over words`, 'PATCH', `/app/tasks/${worded}`, {
+          why: 'Called',
+        });
+        flow.expectValue('refused', '.error.reason', 'field_permission_required');
+      }
+      flow.as('accountant');
+      await flow.expect(200, 'accountant adds a why', 'PATCH', `/app/tasks/${bare}`, {
+        why: 'Bring the parking pass',
+      });
+      await owner(bare);
+      flow.expectValue('the why taken', '.data.why', 'Bring the parking pass');
+      await owner(worded);
+      flow.expectValue('the words untouched', '.data.why', CLINICAL);
+    }
   });
 
   it('A-2 (bug 28): a call-back closes with the review or check-in it is about', async () => {

@@ -174,6 +174,15 @@ export const TASK_CLINICAL_REASON_READERS = {
   patient_treatment_id: [...PATIENT_MEDICAL_DETAIL_READERS, APP_PERMISSIONS.PATIENT_TREATMENT_READ],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
+/** The longest note a task keeps — the `tasks.note` column's length and the resolve body's limit. */
+export const TASK_NOTE_MAX_LENGTH = 280;
+
+/**
+ * TR25: the line between an earlier note the resolving caller may not read and the note it adds —
+ * both are kept, the earlier one first, so words the caller never saw are never replaced.
+ */
+export const TASK_NOTE_ATTEMPT_SEPARATOR = '\n— later attempt —\n';
+
 /** A record link of {@link TASK_CLINICAL_REASON_READERS}. */
 export type TaskClinicalLink = keyof typeof TASK_CLINICAL_REASON_READERS;
 
