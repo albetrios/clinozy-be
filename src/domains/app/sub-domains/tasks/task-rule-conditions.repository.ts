@@ -34,6 +34,9 @@ import { TASK_OWNER_ROLE, TASK_RULE, TASK_STATUS, type TaskRule } from './tasks.
 import type { TaskRecordLink } from './tasks.rule-tasks.js';
 import { tasks } from './tasks.schema.js';
 
+/** No branch: a task owner checked against the organization alone, not one branch. */
+const NO_BRANCH = sql`null::bigint`;
+
 /** What a rule's SQL is built for: one organization, in its time zone (due times are clinic-local). */
 export interface TaskRuleScope {
   organizationId: number;
@@ -256,7 +259,7 @@ function failedMessageRule(): TaskRuleSource {
     columns: {
       contactId: sql`${contacts.id}`,
       branchId: sql`null::bigint`,
-      ownerMembershipId: sql`coalesce(${taskMember(lastSentAuthor, sql`null::bigint`)}, ${taskMember(openLeadOwner, sql`null::bigint`)})`,
+      ownerMembershipId: sql`coalesce(${taskMember(lastSentAuthor, NO_BRANCH)}, ${taskMember(openLeadOwner, NO_BRANCH)})`,
       title: sql`'Message to ' || ${contacts.first_name} || ' failed'`,
       why: sql`'Send it again or call them'`,
       anchorAt: sql`last_sent.occurred_at`,

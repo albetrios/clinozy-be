@@ -494,8 +494,10 @@ export class TasksRepository extends BaseRecordRepository {
         )
         .for('share');
     }
+    const member = sql`${options.membershipId}::bigint`;
+    const branch = sql`${options.branchId}::bigint`;
     const rows = await database.execute<{ id: string | number | null }>(
-      sql`select ${taskMember(sql`${options.membershipId}::bigint`, sql`${options.branchId}::bigint`)} as id
+      sql`select ${taskMember(member, branch)} as id
         where exists (select 1 from ${memberships} where ${memberships.id} = ${options.membershipId}
           and ${memberships.organization_id} = ${options.organizationId})`,
     );
@@ -513,8 +515,9 @@ export class TasksRepository extends BaseRecordRepository {
     timeZone: string;
   }): Promise<boolean> {
     const { organizationId, timeZone } = options;
+    const contact = sql`${options.contactId}::bigint`;
     const rows = await getRequestDatabase().execute<{ booked: boolean }>(
-      sql`select not ${nothingBooked({ organizationId, timeZone }, sql`${options.contactId}::bigint`)} as booked`,
+      sql`select not ${nothingBooked({ organizationId, timeZone }, contact)} as booked`,
     );
     return rows.rows[0]?.booked === true;
   }

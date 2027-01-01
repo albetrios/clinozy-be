@@ -110,7 +110,7 @@ async function leadHeldError({
       ? null
       : await repository.findMemberSummary({
           membershipId: ownerId,
-          organizationId: lead.organization_id as number,
+          organizationId: lead.organization_id,
         });
   const heldUntil = (lead.held_until as Date | null) ?? null;
   return new ConflictError('errors:leadHeld', { owner_name: owner?.display_name ?? '' })

@@ -561,13 +561,11 @@ export class MembershipRepository {
       )
       .orderBy(asc(memberships.id))
       .for('no key update');
-    const candidates = held
-      .sort(
-        (left, right) =>
-          (right.joined_at?.getTime() ?? 0) - (left.joined_at?.getTime() ?? 0) ||
-          right.id - left.id,
-      )
-      .slice(0, options.suspend_count);
+    held.sort(
+      (left, right) =>
+        (right.joined_at?.getTime() ?? 0) - (left.joined_at?.getTime() ?? 0) || right.id - left.id,
+    );
+    const candidates = held.slice(0, options.suspend_count);
     if (candidates.length === 0) return [];
     return getRequestDatabase()
       .update(memberships)

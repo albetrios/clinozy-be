@@ -157,6 +157,9 @@ async function isInUse({
   );
 }
 
+/** What a contact-access read needs from the caller's write context. */
+type ContactAccessContext = Pick<BaseRecordWriteContext, 'can' | 'organizationId' | 'userId'>;
+
 /** What a caller may read of the records about a contact (B1-5) — also what they can open (#170). */
 export interface ContactRecordAccess {
   /** `lead:read` — the open lead. */
@@ -189,7 +192,7 @@ const accessReadForRequest = new WeakMap<
  * - **Notes:** only a `can` kept here is answered from memory; any other context reads afresh.
  */
 export function readContactRecordAccessOnce(
-  context: Pick<BaseRecordWriteContext, 'can' | 'organizationId' | 'userId'>,
+  context: ContactAccessContext,
 ): Promise<ContactRecordAccess> {
   const access = readContactRecordAccess(context);
   accessReadForRequest.set(context.can, access);
@@ -208,15 +211,13 @@ export function readContactRecordAccessOnce(
  * - **Notes:** the decoration of a page and the `is_openable` / `has_open_lead` list filters (#170)
  *   all read it — once per request — so what a row shows and what the search lists follow one rule.
  */
-export function contactRecordAccess(
-  context: Pick<BaseRecordWriteContext, 'can' | 'organizationId' | 'userId'>,
-): Promise<ContactRecordAccess> {
+export function contactRecordAccess(context: ContactAccessContext): Promise<ContactRecordAccess> {
   return accessReadForRequest.get(context.can) ?? readContactRecordAccess(context);
 }
 
 /** Asks the caller's rights and branches ({@link contactRecordAccess}) — no memory. */
 async function readContactRecordAccess(
-  context: Pick<BaseRecordWriteContext, 'can' | 'organizationId' | 'userId'>,
+  context: ContactAccessContext,
 ): Promise<ContactRecordAccess> {
   const [leads, patients, visits, everyBranch] = await Promise.all([
     context.can(APP_PERMISSIONS.LEAD_READ),

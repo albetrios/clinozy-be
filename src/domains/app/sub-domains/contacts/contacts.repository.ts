@@ -73,10 +73,12 @@ const hasLivePatientFile = sql`exists (select 1 from ${patients} where ${patient
 /** The contact has a live lead in an open status (L6), only in `branchIds` when not `null`. */
 function hasOpenLead(branchIds: readonly number[] | null): SQL {
   const inBranches = inVisibleBranches({ column: leads.branch_id, branchIds });
-  return sql`exists (select 1 from ${leads} where ${leads.contact_id} = ${contacts.id} and ${leads.deleted_at} is null and ${leads.status} in (${sql.join(
+  const openStatuses = sql.join(
     LEAD_OPEN_STATUS_VALUES.map((status) => sql`${status}`),
     sql`, `,
-  )})${inBranches ? sql` and ${inBranches}` : sql``})`;
+  );
+  const branchFilter = inBranches ? sql` and ${inBranches}` : sql``;
+  return sql`exists (select 1 from ${leads} where ${leads.contact_id} = ${contacts.id} and ${leads.deleted_at} is null and ${leads.status} in (${openStatuses})${branchFilter})`;
 }
 
 /**
