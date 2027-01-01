@@ -101,11 +101,24 @@ function replaceAndRestorePreferences(headers) {
     'get-preferences',
   );
   assertCondition(Array.isArray(preferences), 'preference fixture is an array');
-  const updatedPreferences = preferences.length
-    ? preferences.map((preference, index) =>
-        index === 0 ? { ...preference, is_enabled: !preference.is_enabled } : preference,
-      )
-    : [{ notification_type: 'system.welcome', channel: 'IN_APP', is_enabled: false }];
+  // The GET answers read-only fields too (`is_saved`, `is_locked`); the PUT body is strict and
+  // takes only the three a user sets, so every item is narrowed before it is sent back.
+  const writable = (item) => ({
+    notification_type: item.notification_type,
+    channel: item.channel,
+    is_enabled: item.is_enabled,
+  });
+  const original = preferences.map(writable);
+  // A locked switch keeps the organization's value whatever is sent, so the toggle picks an open one.
+  const toggled = preferences.findIndex((preference) => preference.is_locked !== true);
+  const updatedPreferences =
+    toggled === -1
+      ? original.length
+        ? original
+        : [{ notification_type: 'system.welcome', channel: 'IN_APP', is_enabled: false }]
+      : original.map((preference, index) =>
+          index === toggled ? { ...preference, is_enabled: !preference.is_enabled } : preference,
+        );
   // Compare semantic tuples, independent of JSON object property order.
   const normalized = (items) =>
     JSON.stringify(
@@ -135,10 +148,14 @@ function replaceAndRestorePreferences(headers) {
     );
   } finally {
     requireData(
-      http.put(`${API_PREFIX}/users/me/notification-preferences`, JSON.stringify({ preferences }), {
-        headers,
-        tags: { name: 'restore-preferences' },
-      }),
+      http.put(
+        `${API_PREFIX}/users/me/notification-preferences`,
+        JSON.stringify({ preferences: original }),
+        {
+          headers,
+          tags: { name: 'restore-preferences' },
+        },
+      ),
       'restore-preferences',
     );
     const restored = requireData(
