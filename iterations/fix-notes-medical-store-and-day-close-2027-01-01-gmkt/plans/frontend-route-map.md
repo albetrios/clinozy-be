@@ -17,8 +17,8 @@ OpenAPI document and `plans/routes-final.md`. Write sections 1, 2 and 4 by hand.
 
 | Design operation | Route(s) today | Notes |
 | --- | --- | --- |
-| Prescriptions to fill — list, count, search by name, mobile or Rx, scroll past 50 | `GET /api/v1/app/patient-prescriptions?status=approved&is_filled=false&q=&limit=50&after=` | count from `meta.estimated_total` |
-| Send payment reminders — who owes, true total | `GET /api/v1/app/medical-sales/dues?branch_id=` | totals from `meta.summary`; rows stop at 100 |
+| Prescriptions to fill — list, count, search by name, mobile or Rx, scroll past 50 | `GET /api/v1/app/patient-prescriptions?status=approved&is_filled=false&q=&limit=50&after=` | count from `meta.pagination.estimated_total` |
+| Send payment reminders — who owes, true total | `GET /api/v1/app/medical-sales/dues?branch_id=&limit=100` | totals from `meta.summary`; `limit` defaults to 25, so the website sends 100 (the maximum) |
 | Sales list in the header's branches | `GET /api/v1/app/medical-sales?branch_id=` | unchanged route; the website now sends `branch_id` |
 
 ## 3. Every available route
