@@ -258,7 +258,7 @@
     "lowercaseKey": "Use a lowercase key such as no_calls",
     "exactlyOnePrimaryNumber": "Mark exactly one number as primary",
     "ownerNotAlsoInvolved": "The owner is not also involved",
-    "leadTeamMemberCannotWork": "This team member is not active or can’t see this lead’s branch — choose someone who works there",
+    "leadTeamMemberCannotWork": "This team member is not active, can’t open leads or can’t see this lead’s branch — choose someone who works there",
     "medicineIdOrNewMedicineName": "Send a medicine_id or a new_medicine_name",
     "yearMonthFormat": "Use YYYY-MM",
     "dateYearOutOfRange": "This date is too far away — use a year from 1900 to 2199",

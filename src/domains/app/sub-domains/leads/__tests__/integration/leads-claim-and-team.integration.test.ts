@@ -140,7 +140,7 @@ describe('Leads — the claim, refusal details and the team one at a time (itera
     const [frontDeskRole] = await operatorQuery<{ id: string }[]>`
       SELECT id FROM tenancy.roles WHERE public_id = ${fixture.roles.front_desk}
     `;
-    for (const name of ['Asha', 'Bela', 'Chitra']) {
+    for (const name of ['Asha', 'Bela', 'Chitra', 'Dipti', 'Ekta', 'Fiza']) {
       const user = await createTestUser({
         email: `extra-${name.toLowerCase()}.${S}@fixture.example`,
         firstName: name,
@@ -389,19 +389,11 @@ describe('Leads — the claim, refusal details and the team one at a time (itera
 
     it('at most ten: the eleventh of two adds at once is a 409 lead_involved_full', async () => {
       const lead = await leadFor('Mala');
-      const roles = [
-        'admin',
-        'doctor',
-        'therapist',
-        'front_desk',
-        'counsellor',
-        'pharmacist',
-        'accountant',
-        'marketing',
-      ] as const;
+      // Members who may join a lead's team: lead:read and Vesu (the one team-member rule).
+      const roles = ['admin', 'doctor', 'front_desk', 'counsellor', 'marketing'] as const;
       const nine = [
         ...roles.map((role) => fixture.members[role].membershipPublicId),
-        extraMembers[0]!.publicId,
+        ...extraMembers.slice(0, 4).map((member) => member.publicId),
       ];
       flow.as('owner');
       await flow.expect(200, 'nine on the team', 'PATCH', `/app/leads/${lead}`, {
@@ -409,8 +401,8 @@ describe('Leads — the claim, refusal details and the team one at a time (itera
       });
       const members = `/app/leads/${lead}/involved-members`;
       const answers = await Promise.all([
-        flowOf('owner').call('POST', members, { membership_id: extraMembers[1]!.publicId }),
-        flowOf('admin').call('POST', members, { membership_id: extraMembers[2]!.publicId }),
+        flowOf('owner').call('POST', members, { membership_id: extraMembers[4]!.publicId }),
+        flowOf('admin').call('POST', members, { membership_id: extraMembers[5]!.publicId }),
       ]);
       expect(statusesOf(answers)).toBe('200,409');
       expect(refusedReason(answers)).toBe('lead_involved_full');

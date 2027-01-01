@@ -258,7 +258,7 @@
     "lowercaseKey": "Usa una clave en minúsculas, como no_calls",
     "exactlyOnePrimaryNumber": "Marca exactamente un número como principal",
     "ownerNotAlsoInvolved": "El responsable no puede figurar también como participante",
-    "leadTeamMemberCannotWork": "Este miembro del equipo no está activo o no ve la sucursal de este cliente potencial: elige a alguien que trabaje allí",
+    "leadTeamMemberCannotWork": "Este miembro del equipo no está activo, no puede abrir clientes potenciales o no ve la sucursal de este cliente potencial: elige a alguien que trabaje allí",
     "medicineIdOrNewMedicineName": "Envía un medicine_id o un new_medicine_name",
     "yearMonthFormat": "Usa AAAA-MM",
     "dateYearOutOfRange": "Esta fecha está demasiado lejos: usa un año entre 1900 y 2199",

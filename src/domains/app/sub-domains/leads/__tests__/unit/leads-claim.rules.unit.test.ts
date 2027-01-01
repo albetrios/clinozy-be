@@ -52,6 +52,7 @@ function claimOfLeadHeldUntil(heldUntil: Date) {
     addInvolvedMemberships: vi.fn(async () => undefined),
     removeInvolvedMembership: vi.fn(async () => undefined),
     listInvolvedMembershipIds: vi.fn(async () => []),
+    involveWithinCap: vi.fn(async () => 'added'),
   };
   const claim = createLeadsRules(repository as unknown as LeadsRepository).actions?.claim;
   if (!claim) throw new Error('the leads rules have no claim action');
