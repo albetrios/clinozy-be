@@ -1017,6 +1017,10 @@
     "model": "organization",
     "verifyNoMutation": true
   },
+  "POST /api/v1/app/medical-sales/:medical_sale_id/returns/:medical_sale_return_id/undo": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
   "POST /api/v1/app/suppliers/:supplier_id/payments": {
     "model": "organization",
     "verifyNoMutation": true
