@@ -17,6 +17,9 @@
 --   migrator is RLS-subject: there, and only there, each batch lifts FORCE on the three tables and
 --   puts it back before its COMMIT (docs/reference/data/migrations.md › "A fill runs as data") — an
 --   ACCESS EXCLUSIVE lock for one batch, on a developer's or a test database.
+-- - A batch that meets the session's lock timeout or a deadlock (a bill edit holding one of its
+--   lines) rolls back alone and is tried again, up to 5 times with a growing pause (this lane has
+--   no runner retry); only then does the file fail, and a re-run finishes what is left.
 -- - Readers fall back to today's values while `units_per_pack` is null, so a fill that ends after
 --   the rollout starts shows the same figures meanwhile.
 --
@@ -33,8 +36,10 @@ DECLARE
   );
   last_id BIGINT := 0;
   batch_last_id BIGINT;
+  tries INT := 0;
 BEGIN
   LOOP
+    BEGIN
     IF rls_subject THEN
       ALTER TABLE app.medicines NO FORCE ROW LEVEL SECURITY;
       ALTER TABLE app.medicine_batches NO FORCE ROW LEVEL SECURITY;
@@ -70,7 +75,17 @@ BEGIN
       ALTER TABLE app.medicine_batches FORCE ROW LEVEL SECURITY;
       ALTER TABLE app.medicines FORCE ROW LEVEL SECURITY;
     END IF;
+    EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+      -- The batch (and any FORCE lift) rolled back whole; wait and try the same batch again
+      tries := tries + 1;
+      IF tries > 5 THEN
+        RAISE;
+      END IF;
+      PERFORM pg_sleep(tries);
+      CONTINUE;
+    END;
     COMMIT;
+    tries := 0;
 
     EXIT WHEN batch_last_id IS NULL;
     last_id := batch_last_id;
