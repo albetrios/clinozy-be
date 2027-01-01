@@ -110,6 +110,30 @@ export function keepUnnamedDays(options: { items: unknown; kept: unknown }): unk
   });
 }
 
+/**
+ * Refuses a prescription whose follow-up date is before its prescription date (bug 190): a
+ * follow-up on the same day or later, or none, passes.
+ *
+ * @remarks
+ * - **Algorithm:** both dates are `YYYY-MM-DD` calendar days, so their text order is their day
+ *   order; only a follow-up strictly before the date is refused. The caller passes the effective
+ *   pair — the sent value, else the stored one — so a change of either date alone is checked
+ *   against the other.
+ * - **Failure modes:** `ValidationError` on `follow_up_date` (`prescriptionFollowUpBeforeDate`).
+ */
+export function assertFollowUpNotBeforeDate(options: {
+  prescriptionDate: unknown;
+  followUpDate: unknown;
+}): void {
+  const { prescriptionDate, followUpDate } = options;
+  if (typeof prescriptionDate !== 'string' || typeof followUpDate !== 'string') return;
+  if (followUpDate >= prescriptionDate) return;
+  throw fieldValidationError({
+    field: 'follow_up_date',
+    messageKey: 'errors:validation.prescriptionFollowUpBeforeDate',
+  });
+}
+
 /** MD29: each prescription names its patient — "Prescriptions to fill" in one read. */
 async function attachPatients({
   outputs,
@@ -134,14 +158,16 @@ async function attachPatients({
  *
  * @remarks
  * - **Algorithm:** a create or change checks each line's medicine (P15 — a deleted one of the
- *   organization turns the line outside, see {@link linesWithLiveMedicines}) and the visit (TR3); a
+ *   organization turns the line outside, see {@link linesWithLiveMedicines}), the visit (TR3) and
+ *   that the follow-up is not before the prescription date — the sent value of each, else the
+ *   stored one; an approval checks the stored pair too (bug 190, {@link assertFollowUpNotBeforeDate}); a
  *   `PATCH` or `DELETE` of an approved prescription is refused (P15). `approve` needs at least one
  *   line and records the caller's membership as the approver (a caller who is not a member is a
  *   403); after it a `system` entry linked to the prescription joins the contact's activity —
  *   shown only to `patient_prescription:read` holders (7.10, M10). Every read names the patient
  *   (`patient` — number, contact, name; MD29).
- * - **Failure modes:** `ConflictError` `prescription_approved`; `ValidationError` on `items` or
- *   `appointment_id`; `ForbiddenError` `not_a_member`.
+ * - **Failure modes:** `ConflictError` `prescription_approved`; `ValidationError` on `items`,
+ *   `appointment_id` or `follow_up_date`; `ForbiddenError` `not_a_member`.
  */
 export const patientPrescriptionsRules: BaseRecordRules = {
   prepareCreate: async (values, context) => {
@@ -151,9 +177,18 @@ export const patientPrescriptionsRules: BaseRecordRules = {
       appointmentId: values.appointment_id,
       patientId: values.patient_id as number,
     });
+    assertFollowUpNotBeforeDate({
+      prescriptionDate: values.prescription_date,
+      followUpDate: values.follow_up_date,
+    });
   },
   prepareUpdate: async (values, existing, context) => {
     if (existing.status === PATIENT_PRESCRIPTION_STATUS.APPROVED) throw prescriptionApprovedError();
+    // Every save leaves a valid pair: the sent date, else the stored one (bug 190).
+    assertFollowUpNotBeforeDate({
+      prescriptionDate: values.prescription_date ?? existing.prescription_date,
+      followUpDate: 'follow_up_date' in values ? values.follow_up_date : existing.follow_up_date,
+    });
     if ('items' in values) {
       const items = await linesWithLiveMedicines({
         items: values.items,
@@ -180,6 +215,11 @@ export const patientPrescriptionsRules: BaseRecordRules = {
         messageKey: 'errors:validation.prescriptionApproveNeedsLines',
       });
     }
+    // A draft saved before the rule with its follow-up before its date: the doctor fixes it first.
+    assertFollowUpNotBeforeDate({
+      prescriptionDate: existing.prescription_date,
+      followUpDate: existing.follow_up_date,
+    });
     const membershipId = await findMembershipIdOfUser({
       organizationId: context.organizationId,
       userId: context.userId,

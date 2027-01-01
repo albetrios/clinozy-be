@@ -72,7 +72,7 @@ export function patientPrescriptionsRoutes(
         schema: {
           summary: 'Write a prescription',
           description:
-            "Writes a draft prescription for a patient: `doctor_membership_id` and `prescription_date`; optional `appointment_id` (a visit of the patient's — a 400 otherwise), `items` (up to 30 lines; a line's `days`, 1–365, stand apart from its `remarks`; its `medicine_id` a medicine of the organization — one deleted since is kept as an outside line with its written name, any other id a 400 on `items`, P15, P16), `advice`, `lab_report`, `procedure_today` (up to 2000 each), `follow_up_date`, `print_language`. Numbered `RX-<n>` per organization. Requires patient_prescription:create.",
+            "Writes a draft prescription for a patient: `doctor_membership_id` and `prescription_date`; optional `appointment_id` (a visit of the patient's — a 400 otherwise), `items` (up to 30 lines; a line's `days`, 1–365, stand apart from its `remarks`; its `medicine_id` a medicine of the organization — one deleted since is kept as an outside line with its written name, any other id a 400 on `items`, P15, P16), `advice`, `lab_report`, `procedure_today` (up to 2000 each), `follow_up_date` (the prescription date or later — an earlier one is a 400 on `follow_up_date`), `print_language`. Numbered `RX-<n>` per organization. Requires patient_prescription:create.",
           tags: ['Patient file'],
           params: patientPrescriptionsParentParamsDto,
           body: CreatePatientPrescriptionDto,
@@ -105,7 +105,7 @@ export function patientPrescriptionsRoutes(
         schema: {
           summary: 'Change a draft prescription',
           description:
-            'Changes any field of a draft (at least one; null clears an optional one; `items` replaces the lines, each with its `days` apart from its `remarks`). An approved prescription is final — a 409 `prescription_approved` (P15). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires patient_prescription:update.',
+            'Changes any field of a draft (at least one; null clears an optional one; `items` replaces the lines, each with its `days` apart from its `remarks`). The follow-up date is never before the prescription date — the sent one of each, else the stored one, so moving either alone past the other is a 400 on `follow_up_date`. An approved prescription is final — a 409 `prescription_approved` (P15). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires patient_prescription:update.',
           tags: ['Patient file'],
           params: patientPrescriptionsIdParamsDto,
           body: UpdatePatientPrescriptionDto,
@@ -122,7 +122,7 @@ export function patientPrescriptionsRoutes(
         schema: {
           summary: 'Approve a prescription',
           description:
-            "Approves a draft — final from then on: `status` `approved`, `approved_at` now and `approved_by_membership_id` the caller (a member — a 403 `not_a_member` otherwise, P15). A draft with no line is a 400 on `items`; a prescription that is not a draft a 409 `transition_not_allowed`. A `system` entry joins the contact's activity, shown to prescription readers (M10). Requires patient_prescription:update.",
+            "Approves a draft — final from then on: `status` `approved`, `approved_at` now and `approved_by_membership_id` the caller (a member — a 403 `not_a_member` otherwise, P15). A draft with no line is a 400 on `items`, one whose `follow_up_date` is before its `prescription_date` (saved before the rule) a 400 on `follow_up_date` — fix it first; a prescription that is not a draft a 409 `transition_not_allowed`. A `system` entry joins the contact's activity, shown to prescription readers (M10). Requires patient_prescription:update.",
           tags: ['Patient file'],
           params: patientPrescriptionsIdParamsDto,
         },

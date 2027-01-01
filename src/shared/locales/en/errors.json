@@ -107,6 +107,7 @@
     "clinicalNoteDiagnosisKindOnly": "Only a diagnosis note points at the diagnosis catalogue",
     "prescriptionMedicineNotLive": "Line {{line}}: this medicine was not found — it may have been deleted. Pick another one.",
     "prescriptionApproveNeedsLines": "Add at least one medicine line before approving",
+    "prescriptionFollowUpBeforeDate": "The follow-up date can't be before the prescription date",
     "patientImageUploadType": "A photo is a JPG or PNG",
     "patientImageUploadTooLarge": "A photo is at most 15 MB",
     "patientTreatmentOtherPatient": "Pick a treatment of this patient",
