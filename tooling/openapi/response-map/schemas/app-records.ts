@@ -5,6 +5,7 @@ import {
   PAYMENT_MODE_VALUES,
 } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
 import { LEAD_STATUS_VALUES } from '@/domains/app/sub-domains/leads/leads.constants.js';
+import { MEDICAL_SALE_RETURN_UNDO_REASON_VALUES } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.constants.js';
 import {
   TASK_DONE_BY_CLINOZY,
   TASK_NO_ANSWER_SNOOZE_HOURS,
@@ -1186,6 +1187,12 @@ export const invoicesRecordSchema = {
           quantity: { type: 'integer' },
           rate: { type: 'number' },
           discount_percent: { type: 'number' },
+          final_amount: {
+            type: 'number',
+            nullable: true,
+            description:
+              'The amount agreed for the line, GST included, kept to the paisa (bug 185) — null when priced by its percent',
+          },
           discount_amount: { type: 'number' },
           gst_percent: { type: 'integer', enum: [0, 5, 12, 18, 28] },
           is_gst_inclusive: { type: 'boolean' },
@@ -1249,6 +1256,7 @@ export const invoicesRecordExample = {
       quantity: 1,
       rate: 1000,
       discount_percent: 0,
+      final_amount: null,
       discount_amount: 0,
       gst_percent: 18,
       is_gst_inclusive: false,
@@ -1316,6 +1324,12 @@ export const invoicePreviewSchema = {
             description: "The server's rate — the best live offer, never below the lowest price",
           },
           discount_percent: { type: 'number' },
+          final_amount: {
+            type: 'number',
+            nullable: true,
+            description:
+              'The amount agreed for the line, GST included, kept to the paisa (bug 185) — null when priced by its percent',
+          },
           discount_amount: { type: 'number' },
           gst_percent: { type: 'integer', enum: [0, 5, 12, 18, 28] },
           is_gst_inclusive: { type: 'boolean' },
@@ -1368,6 +1382,7 @@ export const invoicePreviewExample = {
       quantity: 1,
       rate: 900,
       discount_percent: 0,
+      final_amount: null,
       discount_amount: 0,
       gst_percent: 18,
       is_gst_inclusive: false,
@@ -1660,6 +1675,17 @@ export const paymentsRecordSchema = {
         supplier_bill_number: { type: 'string', nullable: true },
       },
     },
+    medical_sale_id: {
+      type: 'string',
+      nullable: true,
+      description: "The medical sale of a return's refund, or of the reversal of one (bug 148)",
+    },
+    medical_sale_return_id: {
+      type: 'string',
+      nullable: true,
+      description:
+        'The medicine return that refund gives back — the same on its reversal (bug 148)',
+    },
     reverses_payment_id: { type: 'string', nullable: true },
     reversed_by_payment_id: { type: 'string', nullable: true },
     payee_name: {
@@ -1718,6 +1744,8 @@ export const paymentsRecordExample = {
   stock_purchase: null,
   medical_purchase_order_id: null,
   medical_purchase_order: null,
+  medical_sale_id: null,
+  medical_sale_return_id: null,
   reverses_payment_id: null,
   reversed_by_payment_id: null,
   payee_name: null,
@@ -2744,6 +2772,12 @@ export const medicalSalesRecordSchema = {
           quantity: { type: 'integer' },
           rate: { type: 'number' },
           discount_percent: { type: 'number' },
+          final_amount: {
+            type: 'number',
+            nullable: true,
+            description:
+              "The line's share of the agreed final amount, GST included (bug 185) — null when priced by its percent",
+          },
           amount: { type: 'number' },
           returned_quantity: { type: 'integer' },
         },
@@ -2768,7 +2802,20 @@ export const medicalSalesRecordSchema = {
           refund_mode: {
             type: 'string',
             enum: ['cash', 'upi', 'card', 'credit'],
-            description: '`credit` — kept as store credit, no money moved (MD33)',
+            description:
+              'How the money went back, as its refund payment says now — its largest split when split (bug 148); `credit` — kept as store credit, no money moved (MD33)',
+          },
+          refund_splits: {
+            type: 'array',
+            description: "The refund payment's splits — `[]` for store credit or packs given free",
+            items: {
+              type: 'object',
+              properties: {
+                mode: { type: 'string', enum: [...PAYMENT_MODE_VALUES] },
+                amount: { type: 'number' },
+              },
+              required: ['mode', 'amount'],
+            },
           },
           note: { type: 'string', nullable: true },
           amount: { type: 'number' },
@@ -2792,6 +2839,20 @@ export const medicalSalesRecordSchema = {
           },
           returned_by_membership_id: { type: 'string', nullable: true },
           created_at: { type: 'string', format: 'date-time' },
+          undone_at: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description:
+              'When it was undone (RC9) — null while it is live; an undone return counts in no total',
+          },
+          undo_reason: {
+            type: 'string',
+            nullable: true,
+            enum: [...MEDICAL_SALE_RETURN_UNDO_REASON_VALUES],
+            description: 'Why it was undone — null while it is live',
+          },
+          undo_note: { type: 'string', nullable: true, description: "The undo's note" },
         },
       },
     },
@@ -2835,6 +2896,7 @@ export const medicalSalesRecordExample = {
       quantity: 1,
       rate: 369,
       discount_percent: 0,
+      final_amount: null,
       amount: 369,
       returned_quantity: 0,
     },

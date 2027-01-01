@@ -1311,6 +1311,11 @@ export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapSuccess(schemas.medicalSalesRecordSchema, schemas.medicalSalesRecordExample),
     example: null,
   },
+  'POST /api/v1/app/medical-sales/{medical_sale_id}/returns/{medical_sale_return_id}/undo': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.medicalSalesRecordSchema, schemas.medicalSalesRecordExample),
+    example: null,
+  },
   'GET /api/v1/app/medical-payments': {
     statusCode: 200,
     schema: wrapPaginated(schemas.paymentsRecordSchema, [schemas.paymentsRecordExample], {

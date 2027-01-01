@@ -149,6 +149,7 @@ import {
 import {
   CreateMedicalSaleDto as appCreateMedicalSaleDto,
   ReturnMedicalSaleDto as appReturnMedicalSaleDto,
+  UndoMedicalSaleReturnDto as appUndoMedicalSaleReturnDto,
 } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.dto.js';
 import { CreateSupplierCreditDto as appCreateSupplierCreditDto } from '@/domains/app/sub-domains/medical/suppliers/supplier-credits/supplier-credits.dto.js';
 import {
@@ -393,6 +394,8 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/app/suppliers/{supplier_id}/credits': appCreateSupplierCreditDto,
   'POST /api/v1/app/medical-sales': appCreateMedicalSaleDto,
   'POST /api/v1/app/medical-sales/{medical_sale_id}/returns': appReturnMedicalSaleDto,
+  'POST /api/v1/app/medical-sales/{medical_sale_id}/returns/{medical_sale_return_id}/undo':
+    appUndoMedicalSaleReturnDto,
   'POST /api/v1/app/medical-purchase-orders/{medical_purchase_order_id}/receive':
     appReceiveMedicalPurchaseOrderDto,
   'PATCH /api/v1/app/medical-purchase-orders/{medical_purchase_order_id}':
