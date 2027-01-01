@@ -376,7 +376,7 @@ describe('Medical store — the pharmacy queue and dues at their limits (bug 211
     );
   });
 
-  it('limit: old website tab — RX-<n>, #<n> and the mobile digits', async () => {
+  it('limit: old website tab — RX-<n>, #<n>, a bare <n> and the mobile digits', async () => {
     const organization = await limitOrganization('search');
     const people = await patients(organization, ['Ira', 'Jay']);
     const [ira, jay] = people as [(typeof people)[number], (typeof people)[number]];
@@ -407,6 +407,25 @@ describe('Medical store — the pharmacy queue and dues at their limits (bug 211
       `${QUEUE}&q=rx-${shortest?.number ?? ''}`,
     );
     flow.expectValue('rx-<n>: exactly that one', ids, shortest?.id ?? '');
+    // A bare number is read as the prescription number AND as text in the patients' contacts
+    // (contact numbers, phone digits), as the invoice and payment searches read it: that
+    // prescription always comes back, beside any patient whose contact holds those digits.
+    await flow.expect(
+      200,
+      'q=<n>, a bare number',
+      'GET',
+      `${QUEUE}&q=${shortest?.number ?? ''}&limit=100`,
+    );
+    flow.expectEqual(
+      '<n>: that prescription among the answers',
+      String(
+        flow
+          .last(ids)
+          .split(',')
+          .includes(shortest?.id ?? ''),
+      ),
+      'true',
+    );
     await flow.expect(200, "q=Jay's mobile digits", 'GET', `${QUEUE}&q=${jay.mobile}&limit=100`);
     flow.expectValue(
       "the mobile: Jay's six, none of Ira's",
