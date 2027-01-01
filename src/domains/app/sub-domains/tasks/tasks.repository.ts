@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, ne, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, type SQL, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
@@ -10,6 +10,7 @@ import { roles } from '@/domains/tenancy/sub-domains/member-roles/member-role.sc
 import { role_permissions } from '@/domains/tenancy/sub-domains/member-roles/member-role-permission/member-role-permission.schema.js';
 import { BaseRecordRepository, nullsLastSortKeys } from '@/domains/app/base-record.repository.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { organization_settings } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.schema.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { branch_members } from '@/domains/app/sub-domains/branches/branch-members/branch-members.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js';
@@ -28,13 +29,19 @@ import {
   TASK_KIND,
   TASK_OPEN_STATUS_VALUES,
   TASK_OWNER_CHANGES_SHOWN,
+  TASK_OWNER_ROLE,
   TASK_OWNER_ROLE_VALUES,
   TASK_RULE,
 } from './tasks.constants.js';
 import type { RuleTaskInput, TaskRecordLink } from './tasks.rule-tasks.js';
 import { task_owner_changes, tasks } from './tasks.schema.js';
 import type { TaskSearch, TaskTypeFilter } from './tasks.types.js';
-import { CALL_BACK_NEEDED_AGAIN, CALL_BACK_REOPENED } from './task-rule-conditions.repository.js';
+import {
+  CALL_BACK_NEEDED_AGAIN,
+  CALL_BACK_REOPENED,
+  taskMember,
+  taskRuleSources,
+} from './task-rule-conditions.repository.js';
 
 /** The person and branch a task's record carries (TK3, TK5). */
 export interface TaskRecordContext {
@@ -61,6 +68,31 @@ export interface TaskOwnerChangeRow {
 
 /** The records a call-back is about. */
 export type TaskCallBackLink = 'patient_check_in_id' | 'patient_review_id';
+
+/**
+ * The open tasks one member lost in one change (iteration 21 — QA #171): how many, and the role
+ * queues they went to.
+ */
+export interface TaskRelease {
+  membershipId: number;
+  taskCount: number;
+  queues: string[];
+}
+
+/** Who to tell that a member's tasks were handed on: the organization's owner, in its language. */
+export interface TaskReleaseNoticeTarget {
+  ownerUserId: number;
+  organizationSlug: string | null;
+  locale: string;
+  memberNames: Map<number, string>;
+}
+
+/** The queue a rule's task waits in when nobody owns it (TK6) — the scope does not change it. */
+function ruleQueueOf(rule: string): string | undefined {
+  return taskRuleSources({ organizationId: 0, timeZone: 'UTC' }).find(
+    (source) => source.rule === rule,
+  )?.ownerRole;
+}
 
 /** A role's queue key — its name in lower case with `_` for spaces (`Front desk` → `front_desk`). */
 const ROLE_KEY = sql<string>`replace(lower(${roles.name}), ' ', '_')`;
@@ -198,10 +230,22 @@ export class TasksRepository extends BaseRecordRepository {
 
   /**
    * TK4: inserts a rule's task unless one is open for the same rule and record already (the unique
-   * open-task index — `ON CONFLICT DO NOTHING`); true when it inserted one. TK6: an owner, or —
-   * nobody — the role queue.
+   * open-task index — `ON CONFLICT DO NOTHING`); true when it inserted one. TK6: an owner who can
+   * own it ({@link memberCanOwnTask} — active, sees tasks and the task's branch), else — a doctor
+   * who left, is paused, sees no tasks or works elsewhere (QA #136) — the role queue; the priority
+   * and the due time stay.
    */
   async insertRuleTask(input: RuleTaskInput): Promise<boolean> {
+    const ownerMembershipId =
+      input.ownerMembershipId !== null &&
+      (await this.memberCanOwnTask({
+        organizationId: input.organizationId,
+        membershipId: input.ownerMembershipId,
+        branchId: input.branchId,
+        forShare: true,
+      }))
+        ? input.ownerMembershipId
+        : null;
     const rows = await getRequestDatabase()
       .insert(tasks)
       .values({
@@ -211,8 +255,8 @@ export class TasksRepository extends BaseRecordRepository {
         rule_key: input.rule,
         title: input.title,
         why: input.why,
-        owner_membership_id: input.ownerMembershipId,
-        owner_role: input.ownerMembershipId === null ? input.ownerRole : null,
+        owner_membership_id: ownerMembershipId,
+        owner_role: ownerMembershipId === null ? input.ownerRole : null,
         contact_id: input.contactId,
         ...input.link,
         branch_id: input.branchId,
@@ -252,7 +296,7 @@ export class TasksRepository extends BaseRecordRepository {
   /**
    * The undo of a delete — a check-in's, a review's or their patient's — opens again the call-backs
    * the rules closed when the record went (TR4): the same task, when its record needs it and no later
-   * one is there.
+   * one is there. An owner who can no longer own it is released ({@link releaseUnworkable}).
    */
   async reopenCallBacks(
     of: { link: TaskCallBackLink; recordId: number } | { patientId: number },
@@ -266,13 +310,20 @@ export class TasksRepository extends BaseRecordRepository {
             sql`${tasks.patient_check_in_id} in ${ofPatient(patient_check_ins, of.patientId)}`,
             sql`${tasks.patient_review_id} in ${ofPatient(patient_reviews, of.patientId)}`,
           );
-    await getRequestDatabase()
+    const reopened = await getRequestDatabase()
       .update(tasks)
       .set({
         ...CALL_BACK_REOPENED,
         updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
       } as never)
-      .where(and(about, CALL_BACK_NEEDED_AGAIN));
+      .where(and(about, CALL_BACK_NEEDED_AGAIN))
+      .returning({ id: tasks.id, organizationId: tasks.organization_id });
+    const [first] = reopened;
+    if (first === undefined) return;
+    await this.releaseUnworkable({
+      organizationId: first.organizationId,
+      taskIds: reopened.map((task) => task.id),
+    });
   }
 
   /**
@@ -385,6 +436,112 @@ export class TasksRepository extends BaseRecordRepository {
       )
       .limit(1);
     return rows.length > 0;
+  }
+
+  /**
+   * TK6, the one owner check (iteration 21 — QA #136, #171): whether a member may own a task of
+   * `branchId` — active here, a role of theirs holds `task:read`, and the branch is none or one they
+   * may open (they work there, or read every branch). With `forShare` their row is held until the
+   * write commits, so a change of their access waits for it and then releases what it wrote.
+   */
+  async memberCanOwnTask(options: {
+    organizationId: number;
+    membershipId: number;
+    branchId: number | null;
+    forShare?: boolean;
+  }): Promise<boolean> {
+    const database = getRequestDatabase();
+    if (options.forShare === true) {
+      await database
+        .select({ id: memberships.id })
+        .from(memberships)
+        .where(
+          and(
+            eq(memberships.id, options.membershipId),
+            eq(memberships.organization_id, options.organizationId),
+          ),
+        )
+        .for('share');
+    }
+    const rows = await database.execute<{ id: string | number | null }>(
+      sql`select ${taskMember(sql`${options.membershipId}::bigint`, sql`${options.branchId}::bigint`)} as id
+        where exists (select 1 from ${memberships} where ${memberships.id} = ${options.membershipId}
+          and ${memberships.organization_id} = ${options.organizationId})`,
+    );
+    return rows.rows[0]?.id !== null && rows.rows[0]?.id !== undefined;
+  }
+
+  /**
+   * Holds the rows of the members whose access is about to be swept (`FOR UPDATE`, in id order):
+   * the ones named, or every member holding `roleId`. A task given to one of them at this moment
+   * holds their row `FOR SHARE` ({@link memberCanOwnTask}), so the sweep after this waits for it and
+   * sees it. Answers the members held.
+   */
+  async lockMemberships(options: {
+    organizationId: number;
+    membershipIds?: readonly number[];
+    roleId?: number;
+  }): Promise<number[]> {
+    const { membershipIds, roleId } = options;
+    if (membershipIds !== undefined && membershipIds.length === 0) return [];
+    const rows = await getRequestDatabase()
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.organization_id, options.organizationId),
+          membershipIds === undefined ? undefined : inArray(memberships.id, [...membershipIds]),
+          roleId === undefined ? undefined : membershipHoldsRole(roleId),
+        ),
+      )
+      .orderBy(asc(memberships.id))
+      .for('update');
+    return rows.map((row) => row.id);
+  }
+
+  /** The queue keys of roles by their internal ids (custom roles, which no queue names, left out). */
+  async findRoleKeys(roleIds: readonly number[]): Promise<Map<number, string>> {
+    if (roleIds.length === 0) return new Map();
+    const rows = await getRequestDatabase()
+      .select({ id: roles.id, role_key: ROLE_KEY })
+      .from(roles)
+      .where(inArray(roles.id, [...roleIds]));
+    const known = new Set<string>(TASK_OWNER_ROLE_VALUES);
+    return new Map(
+      rows.filter((row) => known.has(row.role_key)).map((row) => [row.id, row.role_key]),
+    );
+  }
+
+  /** Whom a release is told to: the organization's owner, its slug and language, the members' names. */
+  async findReleaseNoticeTarget(options: {
+    organizationId: number;
+    membershipIds: readonly number[];
+  }): Promise<TaskReleaseNoticeTarget | null> {
+    const database = getRequestDatabase();
+    const [organization] = await database
+      .select({
+        ownerUserId: organizations.owner_user_id,
+        slug: organizations.slug,
+        locale: organization_settings.default_locale,
+      })
+      .from(organizations)
+      .leftJoin(organization_settings, eq(organization_settings.organization_id, organizations.id))
+      .where(eq(organizations.id, options.organizationId))
+      .limit(1);
+    if (!organization) return null;
+    const names =
+      options.membershipIds.length === 0
+        ? []
+        : await database
+            .select({ id: memberships.id, name: memberships.display_name })
+            .from(memberships)
+            .where(inArray(memberships.id, [...options.membershipIds]));
+    return {
+      ownerUserId: organization.ownerUserId,
+      organizationSlug: organization.slug,
+      locale: organization.locale ?? 'en',
+      memberNames: new Map(names.map((row) => [row.id, row.name])),
+    };
   }
 
   /**
@@ -591,9 +748,10 @@ export class TasksRepository extends BaseRecordRepository {
   }
 
   /**
-   * K4: a member who leaves — their open tasks go back to their role queue (the task's, else the
-   * member's main role's, else Admin's), each with an owner-change row by the server. With
-   * `appointmentId`, that visit's tasks alone; with `taskId`, that one. Answers the released ones.
+   * K4: a member who leaves — their open tasks go back to a role queue ({@link releaseQueue}: their
+   * main role's when it sees tasks, else the rule's, else Admin's), each with an owner-change row by
+   * the server. With `appointmentId`, that visit's tasks alone; with `taskId`, that one. Answers the
+   * released ones.
    */
   async releaseForMembership(options: {
     organizationId: number;
@@ -601,14 +759,10 @@ export class TasksRepository extends BaseRecordRepository {
     appointmentId?: number;
     taskId?: number;
   }): Promise<Pick<typeof tasks.$inferSelect, 'id' | 'owner_role'>[]> {
-    const fallbackRole = (await this.findRoleKeyOfMembership(options.membershipId)) ?? 'admin';
-    const released = await getRequestDatabase()
-      .update(tasks)
-      .set({
-        owner_membership_id: null,
-        owner_role: fallbackRole,
-        updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
-      } as never)
+    const previousRoleKey = await this.findRoleKeyOfMembership(options.membershipId);
+    const owned = await getRequestDatabase()
+      .select({ id: tasks.id, owner: tasks.owner_membership_id, rule: tasks.rule_key })
+      .from(tasks)
       .where(
         and(
           eq(tasks.organization_id, options.organizationId),
@@ -621,17 +775,151 @@ export class TasksRepository extends BaseRecordRepository {
           isNull(tasks.deleted_at),
         ),
       )
-      .returning({ id: tasks.id, owner_role: tasks.owner_role });
-    for (const task of released) {
-      await this.insertOwnerChange({
-        organizationId: options.organizationId,
-        taskId: task.id,
-        from: { membershipId: options.membershipId, role: null },
-        to: { membershipId: null, role: task.owner_role },
-        changedByMembershipId: null,
-        userId: null,
-      });
+      .for('update');
+    const released = await this.releaseTasks({
+      organizationId: options.organizationId,
+      owned,
+      previousRoleKeys: new Map(
+        previousRoleKey === null ? [] : [[options.membershipId, previousRoleKey]],
+      ),
+    });
+    return released.flatMap((release) => release.tasks);
+  }
+
+  /**
+   * Iteration 21 (QA #136, #171): every open task whose owner can no longer own it ({@link
+   * taskMember} — left, paused, on roles that see no tasks, or without the task's branch) goes back
+   * to a role queue, with an owner-change row by the server (the "Was …" the list shows, and the
+   * record of the move). Narrowed to `membershipIds` or `taskIds` when given.
+   *
+   * @remarks
+   * - **Algorithm:** one read of the stuck tasks `FOR UPDATE`, then per member and queue one update
+   *   that still finds them with that owner ({@link releaseQueue}: their previous main role from
+   *   `previousRoleKeys` when it sees tasks, else the rule's queue, else their main role now when it
+   *   sees tasks, else Admin's).
+   * - **Failure modes:** none beyond the queries; a second run finds nothing and writes nothing.
+   * - **Side effects:** updates `app.tasks`; inserts `app.task_owner_changes`.
+   */
+  async releaseUnworkable(options: {
+    organizationId: number;
+    membershipIds?: readonly number[];
+    taskIds?: readonly number[];
+    previousRoleKeys?: ReadonlyMap<number, string>;
+  }): Promise<TaskRelease[]> {
+    const { membershipIds, taskIds } = options;
+    if (membershipIds?.length === 0 || taskIds?.length === 0) return [];
+    const owned = await getRequestDatabase()
+      .select({ id: tasks.id, owner: tasks.owner_membership_id, rule: tasks.rule_key })
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.organization_id, options.organizationId),
+          isNotNull(tasks.owner_membership_id),
+          membershipIds === undefined
+            ? undefined
+            : inArray(tasks.owner_membership_id, [...membershipIds]),
+          taskIds === undefined ? undefined : inArray(tasks.id, [...taskIds]),
+          inArray(tasks.status, [...TASK_OPEN_STATUS_VALUES]),
+          isNull(tasks.deleted_at),
+          sql`${taskMember(tasks.owner_membership_id, tasks.branch_id)} is null`,
+        ),
+      )
+      .orderBy(asc(tasks.id))
+      .for('update');
+    const released = await this.releaseTasks({
+      organizationId: options.organizationId,
+      owned,
+      previousRoleKeys: options.previousRoleKeys ?? new Map(),
+    });
+    return released.map((release) => ({
+      membershipId: release.membershipId,
+      taskCount: release.tasks.length,
+      queues: [...new Set(release.tasks.map((task) => task.owner_role ?? TASK_OWNER_ROLE.ADMIN))],
+    }));
+  }
+
+  /**
+   * The queue a released task goes to (iteration 21): the member's previous main role when it sees
+   * tasks; else the rule's own queue; else their main role now when it sees tasks; else Admin's.
+   */
+  private async releaseQueue(options: {
+    organizationId: number;
+    membershipId: number;
+    previousRoleKey: string | undefined;
+    rule: string | null;
+    holds: Map<string, Promise<boolean>>;
+  }): Promise<string> {
+    const { organizationId, holds } = options;
+    const seesTasks = (roleKey: string) => {
+      const known =
+        holds.get(roleKey) ??
+        this.roleQueueHolds({ organizationId, roleKey, code: APP_PERMISSIONS.TASK_READ });
+      holds.set(roleKey, known);
+      return known;
+    };
+    if (options.previousRoleKey !== undefined && (await seesTasks(options.previousRoleKey))) {
+      return options.previousRoleKey;
     }
-    return released;
+    const ruleQueue = options.rule === null ? undefined : ruleQueueOf(options.rule);
+    if (ruleQueue !== undefined) return ruleQueue;
+    const current = await this.findRoleKeyOfMembership(options.membershipId);
+    if (current !== null && (await seesTasks(current))) return current;
+    return TASK_OWNER_ROLE.ADMIN;
+  }
+
+  /**
+   * Gives the tasks read back to their queues, per member, each with an owner-change row by the
+   * server; a task whose owner changed meanwhile is left as it is.
+   */
+  private async releaseTasks(options: {
+    organizationId: number;
+    owned: readonly { id: number; owner: number | null; rule: string | null }[];
+    previousRoleKeys: ReadonlyMap<number, string>;
+  }): Promise<
+    { membershipId: number; tasks: Pick<typeof tasks.$inferSelect, 'id' | 'owner_role'>[] }[]
+  > {
+    const { organizationId } = options;
+    const holds = new Map<string, Promise<boolean>>();
+    const groups = new Map<string, { membershipId: number; queue: string; ids: number[] }>();
+    for (const task of options.owned) {
+      if (task.owner === null) continue;
+      const queue = await this.releaseQueue({
+        organizationId,
+        membershipId: task.owner,
+        previousRoleKey: options.previousRoleKeys.get(task.owner),
+        rule: task.rule,
+        holds,
+      });
+      const key = `${task.owner}:${queue}`;
+      const group = groups.get(key) ?? { membershipId: task.owner, queue, ids: [] };
+      group.ids.push(task.id);
+      groups.set(key, group);
+    }
+    const byMember = new Map<number, Pick<typeof tasks.$inferSelect, 'id' | 'owner_role'>[]>();
+    for (const { membershipId, queue, ids } of groups.values()) {
+      const released = await getRequestDatabase()
+        .update(tasks)
+        .set({
+          owner_membership_id: null,
+          owner_role: queue,
+          updated_at: databaseUpdatedAtTimestamp(tasks.created_at),
+        } as never)
+        .where(and(inArray(tasks.id, ids), eq(tasks.owner_membership_id, membershipId)))
+        .returning({ id: tasks.id, owner_role: tasks.owner_role });
+      for (const task of released) {
+        await this.insertOwnerChange({
+          organizationId,
+          taskId: task.id,
+          from: { membershipId, role: null },
+          to: { membershipId: null, role: task.owner_role },
+          changedByMembershipId: null,
+          userId: null,
+        });
+      }
+      if (released.length > 0) {
+        byMember.set(membershipId, [...(byMember.get(membershipId) ?? []), ...released]);
+      }
+    }
+    return [...byMember].map(([membershipId, released]) => ({ membershipId, tasks: released }));
   }
 }

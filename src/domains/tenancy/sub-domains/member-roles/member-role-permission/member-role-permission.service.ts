@@ -15,6 +15,7 @@ import {
 import type { AuthorizationService } from '@/domains/tenancy/sub-domains/permission/authorization.service.js';
 import type { PermissionRepository } from '@/domains/tenancy/sub-domains/permission/permission.repository.js';
 import { assertCallerCanGrantPermissionCodes } from '@/domains/tenancy/sub-domains/permission/assert-grantable-permissions.util.js';
+import type { MembershipLeavePort } from '@/domains/tenancy/sub-domains/membership/membership.service.js';
 
 /** One save of a role's permission codes: who, on which role, with the unvalidated body. */
 interface MemberRolePermissionsSave {
@@ -43,7 +44,9 @@ interface MemberRolePermissionsSave {
  *   row lock, so saves of one role run one after the other, then call
  *   {@link invalidateOrganizationPermissions} so every member holding the role
  *   re-resolves their permissions on the next request (a role's permission set
- *   change can affect many users, so the whole organization namespace is bumped).
+ *   change can affect many users, so the whole organization namespace is bumped). A save that takes
+ *   codes away also lets the app hand on its members' open tasks they can no longer open
+ *   ({@link MemberRolePermissionService.wireAccessRelease}, QA #171), in the same transaction.
  * - **Notes:** `listPermissionCodesForRole` is the read path consumed by
  *   {@link MembershipService.getPermissions}; it returns only `permission_code`
  *   strings and does not enforce organization context (callers must already be inside
@@ -58,6 +61,17 @@ export class MemberRolePermissionService {
     private readonly permissionRepository: PermissionRepository,
     private readonly membershipRepository: MembershipRepository,
   ) {}
+
+  /** The app's hand-over of what members can no longer open; null in minimal test harnesses. */
+  private accessRelease: Pick<MembershipLeavePort, 'releaseLostAccess'> | null = null;
+
+  /**
+   * Late-wires the app's hand-over (iteration 21, QA #171): a role that loses codes — `task:read`,
+   * `branch:read` — hands on its members' open tasks they can no longer open.
+   */
+  wireAccessRelease(accessRelease: Pick<MembershipLeavePort, 'releaseLostAccess'>): void {
+    this.accessRelease = accessRelease;
+  }
 
   async listPermissionCodesForRole(role_id: number): Promise<string[]> {
     const rows = await this.memberRolePermissionRepository.findByRoleId(role_id);
@@ -221,7 +235,18 @@ export class MemberRolePermissionService {
         const userId = created_by_user_public_id
           ? await this.organizationRepository.resolveUserIdByPublicId(created_by_user_public_id)
           : null;
-        return write({ roleId: role.id, userId: userId ?? null, currentCodes });
+        const written = await write({ roleId: role.id, userId: userId ?? null, currentCodes });
+        // QA #171: a code taken away may leave members with tasks they can no longer open.
+        if (this.accessRelease !== null) {
+          const codesNow = new Set(await this.listPermissionCodesForRole(role.id));
+          if (currentCodes.some((code) => !codesNow.has(code))) {
+            await this.accessRelease.releaseLostAccess({
+              organizationId: organization.id,
+              change: { roleId: role.id },
+            });
+          }
+        }
+        return written;
       },
     });
     // sec-R11: invalidate AFTER the write transaction commits. Doing it inside the transaction

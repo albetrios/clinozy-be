@@ -39,6 +39,7 @@ import {
   type TaskRuleSource,
 } from './task-rule-conditions.repository.js';
 import { tasks } from './tasks.schema.js';
+import { TasksRepository } from './tasks.repository.js';
 import {
   TASK_RULES_SWEEP_BATCH,
   TASK_RULES_TASKS_PER_RULE,
@@ -246,7 +247,10 @@ export class TaskRulesRepository {
     return rows.length;
   }
 
-  /** TR4: opens again the call-backs a run closed although their record's delete was undone. */
+  /**
+   * TR4: opens again the call-backs a run closed although their record's delete was undone — and
+   * releases an owner who can no longer own one (iteration 21, QA #136).
+   */
   private async reopenCallBacks(organizationId: number): Promise<number> {
     const rows = await this.databaseHandle
       .update(tasks)
@@ -256,7 +260,24 @@ export class TaskRulesRepository {
       } as never)
       .where(and(eq(tasks.organization_id, organizationId), CALL_BACK_NEEDED_AGAIN))
       .returning({ id: tasks.id });
+    if (rows.length > 0) {
+      await new TasksRepository().releaseUnworkable({
+        organizationId,
+        taskIds: rows.map((row) => row.id),
+      });
+    }
     return rows.length;
+  }
+
+  /**
+   * Iteration 21 (QA #171): the open tasks still with an owner who cannot own them — left, paused,
+   * on roles that see no tasks, or without the task's branch, from before the owner check or a
+   * change that did not sweep — go back to a role queue, each with an owner-change row
+   * ({@link TasksRepository.releaseUnworkable}, on the run's pinned handle). Answers how many moved.
+   */
+  async releaseUnworkable(organizationId: number): Promise<number> {
+    const released = await new TasksRepository().releaseUnworkable({ organizationId });
+    return released.reduce((total, release) => total + release.taskCount, 0);
   }
 
   /**

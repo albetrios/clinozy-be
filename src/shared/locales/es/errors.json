@@ -171,6 +171,7 @@
     "paymentOnePurchase": "Paga una compra a la vez: una compra de stock o un pedido médico",
     "taskOwnerOrQueue": "Asigna la tarea a un miembro del equipo o a una cola de rol",
     "taskOwnerCannotWork": "Este miembro del equipo no puede trabajar en tareas: elige un miembro activo que pueda ver las tareas",
+    "taskOwnerCannotSeeBranch": "Este miembro del equipo no puede ver la sucursal de esta tarea: elige a alguien que trabaje allí",
     "taskQueueCannotWork": "Nadie con este rol puede trabajar en tareas: elige un rol cuyos miembros puedan ver las tareas",
     "taskOneRecord": "Una tarea puede apuntar como máximo a un registro",
     "taskRecordNotContacts": "El registro debe existir y pertenecer a la persona de la tarea",

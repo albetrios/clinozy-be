@@ -206,6 +206,7 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
   };
   const leaveStep: MembershipLeavePort = {
     releaseEndedMembership: vi.fn().mockResolvedValue(undefined),
+    releaseLostAccess: vi.fn().mockResolvedValue(undefined),
   };
   const reserveSeatCeilingForMemberAdd = vi.fn().mockResolvedValue(null);
   const enqueueSeatQuantitySync = vi.fn();

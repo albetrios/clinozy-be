@@ -31,7 +31,8 @@ import { paiseOf, rupees } from '@/shared/utils/validation/record-fields.util.js
  * - **Notes:** `wokenCount` — snoozed tasks open again; `closedCount` — tasks closed as done by
  *   the app because their record changed; `openedCount` — new rule tasks; `handledCount` — steps
  *   "Let the app handle" took; `messageCount` — booking messages and receipts queued (D78);
- *   `retargetCount` — re-target leads opened for lapsed patients (D35, WC-17).
+ *   `retargetCount` — re-target leads opened for lapsed patients (D35, WC-17); `releasedCount` —
+ *   open tasks taken from an owner who can no longer own them (iteration 21, QA #171).
  */
 export interface TaskRulesRunCounts {
   wokenCount: number;
@@ -40,6 +41,7 @@ export interface TaskRulesRunCounts {
   handledCount: number;
   messageCount: number;
   retargetCount: number;
+  releasedCount: number;
 }
 
 /** A rule with no saved switch is on, by hand (TK10). */
@@ -169,7 +171,9 @@ async function openLapsedPatientLeads({
  *
  * @remarks
  * - **Algorithm:** inside the organization's context (one transaction), holding the organization's
- *   run lock ({@link TaskRulesRepository.lockRun} — two runs at once take turns): per rule (10.A.10, in the
+ *   run lock ({@link TaskRulesRepository.lockRun} — two runs at once take turns): first the open
+ *   tasks whose owner can no longer own them go back to a queue
+ *   ({@link TaskRulesRepository.releaseUnworkable}); then per rule (10.A.10, in the
  *   Rules popover's order) close first, then open — so a moved record's task closes and its fresh
  *   one opens in the same run. A rule that is off opens nothing (its open tasks are hidden from
  *   the list, TK10) but its tasks still close when their record changes. Then the due tasks of the
@@ -199,9 +203,12 @@ export async function runTaskRulesJob({
     handledCount: 0,
     messageCount: 0,
     retargetCount: 0,
+    releasedCount: 0,
   };
   if (organization === null) return counts;
   await repository.lockRun(organization.id);
+  // Iteration 21 (QA #171): a task stuck with someone who cannot open it goes back to a queue.
+  counts.releasedCount = await repository.releaseUnworkable(organization.id);
   const scope = { organizationId: organization.id, timeZone: organization.timeZone };
   counts.wokenCount = await repository.wakeSnoozed(organization.id);
   const switches = await repository.findRuleSwitches(organization.id);

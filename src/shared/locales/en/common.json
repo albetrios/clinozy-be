@@ -19,7 +19,10 @@
     "invitationDeclinedTitle": "Invitation declined",
     "invitationDeclinedMessage": "{{inviteeName}} declined your invitation to join {{organizationName}}.",
     "leadAssignedTitle": "New lead for you",
-    "leadAssignedMessage": "{{personName}} (lead #{{leadNumber}}) is now assigned to you."
+    "leadAssignedMessage": "{{personName}} (lead #{{leadNumber}}) is now assigned to you.",
+    "taskReleasedTitle": "Tasks handed on",
+    "taskReleasedMessage_one": "{{memberName}} can no longer open {{count}} open task — it went to the {{queue}} list.",
+    "taskReleasedMessage_other": "{{memberName}} can no longer open {{count}} open tasks — they went to the {{queue}} list."
   },
   "teamAlerts": {
     "deadLetterJobsSubject": "{{count}} background jobs reached the dead-letter queue",

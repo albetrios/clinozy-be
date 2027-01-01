@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     openRetargetLead: vi.fn(),
     closeTaskByClinozy: vi.fn(),
     findLapsedPatients: vi.fn(),
+    releaseUnworkable: vi.fn(),
   },
   queueClinozyMessages: vi.fn(),
 }));
@@ -84,6 +85,7 @@ describe('runTaskRulesJob', () => {
     repository.closeGoneTasks.mockResolvedValue(1);
     repository.openTasks.mockResolvedValue(2);
     repository.findDueClinozySteps.mockResolvedValue([]);
+    repository.releaseUnworkable.mockResolvedValue(1);
   });
 
   it('wakes, closes and opens per rule, then queues the booking messages and receipts', async () => {
@@ -96,6 +98,7 @@ describe('runTaskRulesJob', () => {
       handledCount: 0,
       messageCount: 2,
       retargetCount: 0,
+      releasedCount: 1,
     });
     expect(mocks.queueClinozyMessages).toHaveBeenCalledOnce();
   });
@@ -106,6 +109,15 @@ describe('runTaskRulesJob', () => {
     expect(repository.lockRun).toHaveBeenCalledWith(7);
     expect(repository.lockRun.mock.invocationCallOrder[0]).toBeLessThan(
       repository.wakeSnoozed.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('first hands back the tasks stuck with someone who cannot own them (iteration 21, QA #171)', async () => {
+    await runTaskRulesJob({ databaseHandle: {} as never, organizationPublicId: ORGANIZATION });
+
+    expect(repository.releaseUnworkable).toHaveBeenCalledWith(7);
+    expect(repository.lockRun.mock.invocationCallOrder[0]).toBeLessThan(
+      repository.releaseUnworkable.mock.invocationCallOrder[0] ?? 0,
     );
   });
 
@@ -224,6 +236,7 @@ describe('runTaskRulesJob', () => {
       handledCount: 0,
       messageCount: 0,
       retargetCount: 0,
+      releasedCount: 0,
     });
     expect(repository.wakeSnoozed).not.toHaveBeenCalled();
     expect(repository.lockRun).not.toHaveBeenCalled();

@@ -24,6 +24,7 @@ import { BranchesSerializer } from './branches.serializer.js';
 import type { BranchCreateData, BranchUpdateData } from './branches.types.js';
 import type { CreateBranchInput, UpdateBranchInput } from './branches.dto.js';
 import { validateCreateBranch, validateUpdateBranch } from './branches.validator.js';
+import { releaseLostTaskAccess } from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
 
 /** The four default-staff fields: API field (a `mem_` id) → column (the membership's id). */
 const DEFAULT_STAFF_FIELDS = [
@@ -63,7 +64,8 @@ const UNIQUE_CONFLICT_KEYS: Record<string, string> = {
  *   at or before the opening time; `ConflictError` for a taken name, a second main branch, a stale
  *   save (`record_changed`) or a close with visits still to come (`branch_has_coming_visits`).
  * - **Side effects:** a create gives its creator access to the new branch; a new team clears a
- *   default who is not on it (LS12); a close or a reopen takes the branch out of every member's saved
+ *   default who is not on it (LS12) and hands a dropped member's open tasks of the branch to a
+ *   queue (QA #171); a close or a reopen takes the branch out of every member's saved
  *   branch filter (LS10).
  */
 export class BranchesService {
@@ -285,11 +287,17 @@ export class BranchesService {
             organizationId: organization.id,
             membershipPublicIds,
           });
+          const before = await this.branchMembersRepository.listMembershipIdsForBranch(found.id);
           await this.branchMembersRepository.replaceForBranch({
             branch_id: found.id,
             organization_id: organization.id,
             membership_ids: [...memberIds],
             created_by_user_id: userId,
+          });
+          // QA #171: who no longer works here hands on their open tasks of this branch.
+          await releaseLostTaskAccess({
+            organizationId: organization.id,
+            change: { membershipIds: before },
           });
         }
         const existing = await this.holdForSave({ organizationId: organization.id, branch: found });

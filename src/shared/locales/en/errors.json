@@ -171,6 +171,7 @@
     "paymentOnePurchase": "Pay one purchase at a time — a stock purchase or a medical order",
     "taskOwnerOrQueue": "Give the task either a team member or a role queue",
     "taskOwnerCannotWork": "This team member can't work on tasks — choose an active member who can see tasks",
+    "taskOwnerCannotSeeBranch": "This team member can't see this task's branch — choose someone who works there",
     "taskQueueCannotWork": "Nobody in this role can work on tasks — choose a role whose members can see tasks",
     "taskOneRecord": "A task can point at one record at most",
     "taskRecordNotContacts": "The record must exist and belong to the task's person",

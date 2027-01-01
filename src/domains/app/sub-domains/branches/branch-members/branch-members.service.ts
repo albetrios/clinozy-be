@@ -13,6 +13,7 @@ import type { BranchMembersRepository } from './branch-members.repository.js';
 import { BranchMembersSerializer } from './branch-members.serializer.js';
 import { resolveMembershipIds } from '@/domains/app/sub-domains/memberships/memberships.rules.js';
 import { validateReplaceBranchMembers } from './branch-members.validator.js';
+import { releaseLostTaskAccess } from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
 
 /**
  * Who works in a branch (launch ROUTE #2, D9) — read and replaced by the few who manage branches;
@@ -25,7 +26,8 @@ import { validateReplaceBranchMembers } from './branch-members.validator.js';
  * - **Failure modes:** `NotFoundError('Branch')`; `ValidationError` for a bad body or an id that is
  *   no live member of this organization.
  * - **Side effects:** a replace deletes and inserts `app.branch_members` rows (an ended member's
- *   row stays, D57) and clears a default-staff field naming someone no longer working there (C15).
+ *   row stays, D57), clears a default-staff field naming someone no longer working there (C15) and
+ *   hands a dropped member's open tasks of the branch to a queue (QA #171, `releaseLostTaskAccess`).
  */
 export class BranchMembersService implements MembershipBranchAccessPort {
   constructor(
@@ -77,6 +79,7 @@ export class BranchMembersService implements MembershipBranchAccessPort {
         const userId =
           (await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId)) ??
           undefined;
+        const before = await this.branchMembersRepository.listMembershipIdsForBranch(ids.branch);
         await this.branchMembersRepository.replaceForBranch({
           branch_id: ids.branch,
           organization_id: ids.organization,
@@ -87,6 +90,11 @@ export class BranchMembersService implements MembershipBranchAccessPort {
         await this.branchesRepository.clearDefaultStaffNotWorkingThere({
           organization_id: ids.organization,
           branch_id: ids.branch,
+        });
+        // QA #171: who no longer works here hands on their open tasks of this branch.
+        await releaseLostTaskAccess({
+          organizationId: ids.organization,
+          change: { membershipIds: before },
         });
         return BranchMembersSerializer.many(
           await this.branchMembersRepository.listForBranch(ids.branch),

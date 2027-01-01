@@ -6,6 +6,7 @@ import { MembershipPreferencesRepository } from './sub-domains/memberships/membe
 import { MembershipSavedViewsRepository } from './sub-domains/memberships/membership-saved-views/membership-saved-views.repository.js';
 import { PrescriptionKitsRepository } from './sub-domains/patients/prescription-kits/prescription-kits.repository.js';
 import { TasksRepository } from './sub-domains/tasks/tasks.repository.js';
+import { releaseLostTaskAccess } from './sub-domains/tasks/tasks.access-release.js';
 
 /** The membership a part of the leave step releases: its organization's and its own internal id. */
 export type EndedMembershipReference = { organizationId: number; membershipId: number };
@@ -25,12 +26,28 @@ export type MembershipLeavePart = (membership: EndedMembershipReference) => Prom
  * - **Side effects:** each part writes its own sub-domain's tables.
  * - **Notes:** each app sub-domain adds its part to {@link createAppMembershipLeaveStep} as it is
  *   built (contact members, lead ownership, open tasks, personal settings, prescription kits).
+ *   {@link AppMembershipLeaveStep.releaseLostAccess} is the same hand-over of open tasks for a
+ *   member who stays but sees less (QA #171).
  */
 export class AppMembershipLeaveStep implements MembershipLeavePort {
   constructor(private readonly parts: readonly MembershipLeavePart[]) {}
 
   async releaseEndedMembership(membership: EndedMembershipReference): Promise<void> {
     for (const part of this.parts) await part(membership);
+  }
+
+  /**
+   * Iteration 21 (QA #171): a member who stays but sees less — a role without tasks, a pause, lost
+   * branches, a role losing a permission — hands on the open tasks they can no longer open
+   * ({@link releaseLostTaskAccess}: back to a role queue, an owner-change row each, the owner told).
+   * Runs in the transaction that made the change.
+   */
+  async releaseLostAccess(options: {
+    organizationId: number;
+    change: { membershipIds: readonly number[] } | { roleId: number };
+    previousMainRoleIds?: ReadonlyMap<number, number>;
+  }): Promise<void> {
+    await releaseLostTaskAccess(options);
   }
 }
 

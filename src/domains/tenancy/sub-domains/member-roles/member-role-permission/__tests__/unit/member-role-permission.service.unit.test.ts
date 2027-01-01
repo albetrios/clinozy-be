@@ -430,4 +430,56 @@ describe('MemberRolePermissionService', () => {
       expect(memberRolePermissionRepository.add).not.toHaveBeenCalled();
     });
   });
+
+  describe('codes taken away (iteration 21, QA #171)', () => {
+    const releaseLostAccess = vi.fn().mockResolvedValue(undefined);
+    const wired = new MemberRolePermissionService(
+      organizationRepository,
+      memberRoleRepository,
+      memberRolePermissionRepository,
+      authorizationService as never,
+      permissionRepository as never,
+      membershipRepository as never,
+    );
+    wired.wireAccessRelease({ releaseLostAccess });
+
+    it("hands on the role's members' tasks when a code goes", async () => {
+      vi.mocked(memberRolePermissionRepository.findByRoleId)
+        .mockResolvedValueOnce([
+          { permission_code: 'tenancy:read' },
+          { permission_code: 'tenancy:write' },
+        ] as never)
+        .mockResolvedValueOnce([{ permission_code: 'tenancy:read' }] as never);
+
+      await wired.put({
+        scope: asScope('org_public_abc'),
+        role_public_id: 'role_public',
+        body: { permission_codes: ['tenancy:read'] },
+        created_by_user_public_id: 'admin_public',
+      });
+
+      expect(releaseLostAccess).toHaveBeenCalledWith({
+        organizationId: 1,
+        change: { roleId: 2 },
+      });
+    });
+
+    it('hands on nothing when codes are only added', async () => {
+      vi.mocked(memberRolePermissionRepository.findByRoleId)
+        .mockResolvedValueOnce([{ permission_code: 'tenancy:read' }] as never)
+        .mockResolvedValueOnce([
+          { permission_code: 'tenancy:read' },
+          { permission_code: 'tenancy:write' },
+        ] as never);
+
+      await wired.put({
+        scope: asScope('org_public_abc'),
+        role_public_id: 'role_public',
+        body: PUT_BODY,
+        created_by_user_public_id: 'admin_public',
+      });
+
+      expect(releaseLostAccess).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -179,13 +179,16 @@ async function assertCanMoveLead(context: BaseRecordWriteContext): Promise<void>
 /**
  * TK6: exactly one of a member and a role queue; a member must be active here and hold
  * `task:read` (400 `owner_membership_id`), and so must the role a queue names — a queue nobody can
- * see is refused the same way (400 `owner_role`, D83 (5), QA C6).
+ * see is refused the same way (400 `owner_role`, D83 (5), QA C6). A member must also see the task's
+ * branch (`branchId` — they work there or read every branch), else 400 `owner_membership_id`
+ * `taskOwnerCannotSeeBranch` (iteration 21, QA #171): they could not open it.
  */
 async function assertOwner(options: {
   repository: TasksRepository;
   context: BaseRecordWriteContext;
   memberId: unknown;
   role: unknown;
+  branchId: number | null;
   prefix?: string;
 }): Promise<void> {
   const { memberId, role } = options;
@@ -221,6 +224,18 @@ async function assertOwner(options: {
     throw fieldValidationError({
       field: field('owner_membership_id'),
       messageKey: 'errors:validation.taskOwnerCannotWork',
+    });
+  }
+  const canOwn = await options.repository.memberCanOwnTask({
+    organizationId: options.context.organizationId,
+    membershipId: memberId as number,
+    branchId: options.branchId,
+    forShare: true,
+  });
+  if (!canOwn) {
+    throw fieldValidationError({
+      field: field('owner_membership_id'),
+      messageKey: 'errors:validation.taskOwnerCannotSeeBranch',
     });
   }
 }
@@ -415,6 +430,7 @@ async function setNextTask(options: {
     context,
     memberId: ownerMembershipId,
     role: next.owner_role,
+    branchId: (task.branch_id as number | null) ?? null,
     prefix: 'next.',
   });
   const links = Object.fromEntries(
@@ -530,7 +546,13 @@ async function reassignTask(input: BaseRecordActionInput): Promise<BaseRecordRow
     context,
     field: 'owner_membership_id',
   });
-  await assertOwner({ repository, context, memberId, role: body.owner_role });
+  await assertOwner({
+    repository,
+    context,
+    memberId,
+    role: body.owner_role,
+    branchId: (existing.branch_id as number | null) ?? null,
+  });
   const toMember = memberId ?? null;
   const toRole = toMember === null ? (body.owner_role ?? null) : null;
   const fromMember = (existing.owner_membership_id as number | null) ?? null;
@@ -647,9 +669,11 @@ async function decorateTasks(options: {
  * the reassign, and what a page reads.
  *
  * @remarks
- * - **Algorithm:** a create is `manual`, goes to a member who can work tasks or a role queue (TK6),
- *   points at the person and at most one of their records — taking the record's person and branch
- *   (TK3, TK5). A rule task is never changed or deleted by hand (TK7, TK9). A snooze wants a future
+ * - **Algorithm:** a create is `manual`, points at the person and at most one of their records —
+ *   taking the record's person and branch (TK3, TK5) — and goes to a member who can work tasks and
+ *   sees that branch, or a role queue (TK6, QA #171); a reassign and "What's next" check the owner
+ *   the same way against the task's branch. A restored open task leaves an owner who can no longer
+ *   own it. A rule task is never changed or deleted by hand (TK7, TK9). A snooze wants a future
  *   time. Resolve (TK7) takes an outcome the task offers ({@link TASK_RULE_OUTCOMES}, a task made
  *   by hand `done` or `no_answer` — D81 TASKS-M2): `no_answer` snoozes three hours; the rest close
  *   the task — `doing_well` logs a Better check-in, `unhappy` on a feedback task opens a call-back,
@@ -665,13 +689,15 @@ export function createTasksRules(repository: TasksRepository): BaseRecordRules {
   return {
     prepareCreate: async (values, context) => {
       values.kind = TASK_KIND.MANUAL;
+      // The record first: its branch is the one the owner must see.
+      await linkRecord({ values, repository });
       await assertOwner({
         repository,
         context,
         memberId: values.owner_membership_id,
         role: values.owner_role,
+        branchId: (values.branch_id as number | null | undefined) ?? null,
       });
-      await linkRecord({ values, repository });
     },
     prepareUpdate: (_values, existing) => assertMadeByHand(existing),
     prepareRemove: (existing) => assertMadeByHand(existing),
@@ -688,17 +714,27 @@ export function createTasksRules(repository: TasksRepository): BaseRecordRules {
     // A resolve writes a follow-up that points at the visit; a move locks the visit, then its tasks.
     holdBeforeAction: (options) => repository.holdAppointmentOf(options),
     afterWrite: async (row, change) => {
-      if (change.kind !== 'restore' || typeof row.appointment_id !== 'number') return;
+      if (change.kind !== 'restore') return;
       // One already done stays where it was done, as in a move.
       if (!(TASK_OPEN_STATUS_VALUES as readonly unknown[]).includes(row.status)) return;
-      const placed = await repository.placeAtAppointment({
-        id: row.id,
+      if (typeof row.appointment_id === 'number') {
+        const placed = await repository.placeAtAppointment({
+          id: row.id,
+          organizationId: row.organization_id,
+          appointmentId: row.appointment_id,
+          branchId: row.branch_id as number | null,
+          ownerMembershipId: row.owner_membership_id as number | null,
+        });
+        Object.assign(row, placed);
+      }
+      // QA #171: an owner who left, is paused or lost the task's branch meanwhile does not get it back.
+      if (row.owner_membership_id === null) return;
+      const [released] = await repository.releaseUnworkable({
         organizationId: row.organization_id,
-        appointmentId: row.appointment_id,
-        branchId: row.branch_id as number | null,
-        ownerMembershipId: row.owner_membership_id as number | null,
+        taskIds: [row.id],
       });
-      Object.assign(row, placed);
+      if (released)
+        Object.assign(row, { owner_membership_id: null, owner_role: released.queues[0] });
     },
     decorate: (outputs, context) => decorateTasks({ outputs, repository, context }),
   };

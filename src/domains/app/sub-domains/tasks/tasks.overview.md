@@ -18,7 +18,8 @@ task is resolved, and the tasks the rules open and close by themselves. Tables `
 | `tasks.schema.ts` | `app.tasks` (kind, rule key, owner or role queue, the person, one record link, the generated `source_key`, the one-open-task-per-rule-per-record index) and `app.task_owner_changes` (append-only), RLS |
 | `tasks.constants.ts` | kinds, the 15 rules, the role queues, statuses, outcomes and the ones each rule offers (`TASK_RULE_OUTCOMES`), tabs, scopes |
 | `tasks.{dto,validator,serializer,types}.ts` | request shapes, parsing (the tab → status, the type filter, the rules-on filter), the response (the person's summary, owner changes, `can_clinozy_handle`, `next_task_id`) |
-| `tasks.repository.ts` | the shared app record layer plus Mine, the type filter, the rules-on filter, owner checks, owner-change rows, the record's person and branch, the leave step's release, `insertRuleTask` |
+| `tasks.repository.ts` | the shared app record layer plus Mine, the type filter, the rules-on filter, owner checks (`memberCanOwnTask`), owner-change rows, the record's person and branch, the leave step's release and `releaseUnworkable`, `insertRuleTask` |
+| `tasks.access-release.ts` | `releaseLostTaskAccess` — after a change that takes access away: hold the members, release their tasks, tell the owner (`events/tasks.events.ts`, `TASK_EVENT.RELEASED`) |
 | `tasks.rules.ts` | owner and record checks, rule tasks never edited, the actions `resolve` (the outcomes the task offers and their effects, what's next) and `reassign` (the lead moves too), the drawer's decoration |
 | `tasks.rule-tasks.ts` | `openRuleTask` / `openCallBackTask` — the write-time rule tasks (a check-in or review needing action, an `unhappy` outcome) |
 | `tasks.service.ts` / `.controller.ts` / `.routes.ts` | the routes below |
@@ -105,8 +106,25 @@ while it runs, so a write committed during a run is picked up by the next.
 - **An owner or a role queue (TK6):** one of the two; an owner is an active member who can see tasks,
   and a queue's role must hold `task:read` here — a queue nobody can see is a 400 `owner_role` (launch
   D83 (5); the rules' own queues are chosen by the rule).
+- **One owner check, everywhere (iteration 21 — QA #136, #171):** an owner is active, not removed, a
+  main or extra role of theirs holds `task:read`, and they may open the task's branch (none, one they
+  work at, or every branch through `branch:read`) — `taskMember` in SQL, `memberCanOwnTask` in code.
+  The rules and the write-time call-backs (a worse check-in, a 1-star review, "Unhappy") give the task
+  to the record's member only when it holds, else the rule's queue — urgent and due as before; the
+  visit keeps its doctor. A create, a reassign and "What's next" to a member who cannot see the
+  task's branch are a 400 `owner_membership_id` (`taskOwnerCannotSeeBranch`); a restored open task,
+  or a call-back opened again, leaves an owner who no longer passes.
+- **Seeing less hands tasks on (QA #171):** a role change, a pause, a lost branch (the member's
+  `branch_ids`, a branch's members `PUT`, a branch edit's `membership_ids`), an ownership transfer or a
+  role losing codes runs `releaseLostTaskAccess` in that change's transaction: the members' rows held
+  `FOR UPDATE` (an assignment in flight holds them `FOR SHARE`, so one waits for the other), then
+  `releaseUnworkable` — each open task they can no longer open goes to their previous main role's queue
+  when it sees tasks, else the rule's queue, else their main role's now when it sees tasks, else
+  Admin's, with an owner-change row by the server ("Was …") — and one `app.task.released` event per
+  member: the organization's owner gets an in-app `task.released` notice. The leave step uses the same
+  queue order. Every rules run first heals a task already stuck this way; a second run moves nothing.
 - **Rule tasks are the server's (TK7, TK9):** never changed or deleted by hand (`409 rule_task`).
-- **Who had it (TK8):** every reassign and every leave writes an owner-change row.
+- **Who had it (TK8):** every reassign, every leave and every release writes an owner-change row.
 - **An answer after its own record (`record_saved`):** an answer whose form was saved first ("Rebooked" and
   its booking) may find the task just closed by the rules because of that record. It then completes the
   close with its words, its note and who gave it; a person's close, or a step Clinozy took, stays. Where the
