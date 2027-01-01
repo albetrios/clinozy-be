@@ -16,6 +16,7 @@ import {
 } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
 import {
   canWriteInBranch,
+  createBranchWriteCheck,
   recordPayment,
   requirePaymentBranchId,
   splitsToColumns,
@@ -306,20 +307,21 @@ export async function recordStoreCredit(options: {
 /**
  * DC26: what of a credit's give-back the reader can undo — its refunds on a day still open, at a
  * branch they may write in ({@link canWriteInBranch}), when they hold `payment:delete`: exactly
- * what `DELETE /payments/{payment_id}` would let them delete. One branch check per branch a page
- * names, however many credits.
+ * what `DELETE /payments/{payment_id}` would let them delete. The permission and the reader's
+ * branches are read once per page, and only when a credit has money given back on an open day.
  */
 function createUndoableReader(
   context: BaseRecordWriteContext,
 ): (openDayGivenBackPaise: ReadonlyMap<number, number>) => Promise<number> {
-  const writable = new Map<number, Promise<boolean>>();
-  const canDelete = context.can(APP_PERMISSIONS.PAYMENT_DELETE);
+  const canWrite = createBranchWriteCheck(context);
+  let canDelete: Promise<boolean> | undefined;
   return async (openDayGivenBackPaise) => {
+    if (openDayGivenBackPaise.size === 0) return 0;
+    canDelete ??= context.can(APP_PERMISSIONS.PAYMENT_DELETE);
     if (!(await canDelete)) return 0;
     let paise = 0;
     for (const [branchId, amount] of openDayGivenBackPaise) {
-      if (!writable.has(branchId)) writable.set(branchId, canWriteInBranch({ branchId, context }));
-      if (await writable.get(branchId)) paise += amount;
+      if (await canWrite(branchId)) paise += amount;
     }
     return paise;
   };

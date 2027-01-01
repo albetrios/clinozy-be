@@ -8,6 +8,7 @@ import {
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
 import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import { grantTestBranchMember } from '@/tests/factories/branches.factory.js';
 
 /**
  * Undo a give-back (iteration fix-day-close-and-bill-form-2026-12-30-xgbp, bug 79, DC11): money given
@@ -431,9 +432,49 @@ describe('Undo a give-back from Pending (bug 79)', () => {
     const answer = await flow
       .as('accountant')
       .call('DELETE', `/app/payments/${today}?reason=mistake`);
+    expect.soft(answer.status, 'and their delete cannot even find it').toBe(404);
+
+    // Works at Adajan too: theirs to undo, until Adajan closes — still theirs to read, not to undo
+    await grantTestBranchMember({
+      branchId: fixture.branchIds.adajan,
+      membershipId: fixture.members.accountant.membershipId,
+      organizationId: fixture.organization.id,
+    });
     expect
-      .soft([400, 404], 'and their delete is refused, as the field said')
-      .toContain(answer.status);
+      .soft(await read('accountant'), "now working at Adajan: today's ₹600 is theirs to undo")
+      .toBe('given_back:1000:600');
+    await flow.as('owner').expect(200, 'Adajan closes', 'PATCH', `/app/branches/${adajan}`, {
+      is_active: false,
+    });
+    expect
+      .soft(await read('accountant'), 'Adajan closed: they read it, none of it to undo')
+      .toBe('given_back:1000:0');
+    await flow
+      .as('accountant')
+      .expect(400, 'their delete is refused', 'DELETE', `/app/payments/${today}?reason=mistake`);
+    flow.expectValue('on the branch', '.error.errors[0].field', 'branch_id');
+    expect.soft(await read('owner'), 'the Owner still can').toBe('given_back:1000:600');
+
+    // The Owner's own deletes agree with 1000:600: the closed day's refund stays, today's goes
+    flow.as('owner');
+    await flow.expect(200, 'its refunds', 'GET', `/app/payments?invoice_id=${bill}&kind=refund`);
+    const then = flow.last('.data[1].id');
+    await flow.expect(
+      409,
+      'the closed day keeps its refund',
+      'DELETE',
+      `/app/payments/${then}?reason=mistake`,
+    );
+    flow.expectValue('why', '.error.reason', 'day_closed');
+    await flow.expect(
+      204,
+      "today's refund goes",
+      'DELETE',
+      `/app/payments/${today}?reason=mistake`,
+    );
+    expect
+      .soft(await read('owner'), '₹400 still given back, none of it undoable')
+      .toBe('open:400:0');
   });
 
   it('a closed day keeps the give-back', async () => {
