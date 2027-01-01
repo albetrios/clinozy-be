@@ -12,6 +12,7 @@ import type {
 import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
 import { ContactActivitiesRepository } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.repository.js';
 import {
+  assertLeadClaimable,
   claimLeadForCaller,
   followLeadOwner,
   lockOpenLead,
@@ -189,8 +190,13 @@ async function leavesRuleAwake(options: {
  * The owners are read before anything is locked, so they may change before the locks are taken.
  * After the task's lock both are read again: an owner outside the members held — the task or its
  * lead given to someone else meanwhile — is a `409` `record_changed` (retry), never a member locked
- * out of order, which could close a cycle with that member's leave (40P01). An unknown id holds
- * nothing; the action refuses it. Any other action holds only the task's visit.
+ * out of order, which could close a cycle with that member's leave (40P01). One exception (bug
+ * 168): when only the lead's owner changed and the action is the caller's claim ("Claim it", or a
+ * claim task given to oneself), it answers as the Leads page's claim does
+ * ({@link assertLeadClaimable}) — a `409` `lead_held` naming the new holder, or `lead_closed` —
+ * since the lead is locked and the holder's name is an unlocked read; a lead it may still claim is
+ * `record_changed`. An unknown id holds nothing; the action refuses it. Any other action holds only
+ * the task's visit.
  */
 async function holdBeforeTaskAction(options: {
   repository: TasksRepository;
@@ -210,6 +216,7 @@ async function holdBeforeTaskAction(options: {
   if (!target) return;
   const body = (options.body ?? {}) as {
     owner_membership_id?: unknown;
+    outcome?: unknown;
     next?: { owner_membership_id?: unknown } | null;
   };
   const newOwner =
@@ -218,14 +225,15 @@ async function holdBeforeTaskAction(options: {
   const add = (id: unknown) => {
     if (typeof id === 'number') held.add(id);
   };
-  if (typeof newOwner === 'string') {
-    add(
-      (await resolveRecordIds({ table: memberships, organizationId, publicIds: [newOwner] })).get(
-        newOwner,
-      ),
-    );
-  }
-  add(await findMembershipIdOfUser({ organizationId, userId: options.userId }));
+  const newOwnerId =
+    typeof newOwner === 'string'
+      ? (await resolveRecordIds({ table: memberships, organizationId, publicIds: [newOwner] })).get(
+          newOwner,
+        )
+      : undefined;
+  add(newOwnerId);
+  const callerId = await findMembershipIdOfUser({ organizationId, userId: options.userId });
+  add(callerId);
   add(target.ownerMembershipId);
   add(target.leadOwnerMembershipId);
   await repository.lockMembershipsForShare({ organizationId, membershipIds: [...held] });
@@ -234,13 +242,22 @@ async function holdBeforeTaskAction(options: {
   const now = await repository.lockActionTarget({ taskId: target.taskId, leadId: target.leadId });
   if (!now) return;
   const notHeld = (id: number | null) => id !== null && !held.has(id);
-  if (
-    now.leadId !== target.leadId ||
-    notHeld(now.ownerMembershipId) ||
-    notHeld(now.leadOwnerMembershipId)
-  ) {
-    throw new ConflictError('errors:resourceBusy').withReason('record_changed');
+  const changed = new ConflictError('errors:resourceBusy').withReason('record_changed');
+  if (now.leadId !== target.leadId || notHeld(now.ownerMembershipId)) throw changed;
+  if (!notHeld(now.leadOwnerMembershipId)) return;
+  // Only the lead's owner changed (bug 168): a claim answers as the Leads page's claim does.
+  const { leadId } = now;
+  const claimsLead =
+    now.ruleKey === TASK_RULE.CLAIM &&
+    (action === 'resolve' ? body.outcome === TASK_OUTCOME.DONE : newOwnerId === callerId);
+  if (claimsLead && leadId !== null && callerId !== null) {
+    await assertLeadClaimable({
+      repository: leadsRepository,
+      lead: await leadsRepository.findById(leadId),
+      membershipId: callerId,
+    });
   }
+  throw changed;
 }
 
 /**

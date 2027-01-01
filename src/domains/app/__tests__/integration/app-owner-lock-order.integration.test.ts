@@ -22,8 +22,9 @@ import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 /**
  * Iteration 21, S1 review (lock order): an ownership transfer writes two memberships — the new
  * owner's and the former owner's. The rules run holds the organization's members `FOR SHARE` in id
- * order and a branch-team save holds its members `FOR UPDATE` in id order; the transfer takes the
- * two the same way, lowest id first, so the two never wait for each other in a circle (40P01).
+ * order and a branch-team save holds its members `FOR NO KEY UPDATE` in id order (S1d — never
+ * `FOR UPDATE`, which an insert pointing at a member would wait for); the transfer takes the two
+ * the same way, lowest id first, so the two never wait for each other in a circle (40P01).
  * A second connection plays the other side: it holds the lower member, lets the transfer queue
  * behind it, then takes the higher one — as the run and the team save do.
  */
@@ -66,7 +67,7 @@ describe('An ownership transfer against a rules run or a team save — lock orde
 
   it.each([
     ['a rules run (FOR SHARE)', 'SHARE'],
-    ['a branch-team save (FOR UPDATE)', 'UPDATE'],
+    ['a branch-team save (FOR NO KEY UPDATE)', 'NO KEY UPDATE'],
   ])(
     'a transfer while %s holds the members in id order: no deadlock, both finish',
     async (_name, mode) => {
@@ -145,7 +146,7 @@ describe('An ownership transfer against a rules run or a team save — lock orde
       await other`SELECT id FROM tenancy.memberships WHERE id = ${therapist.membershipId} FOR NO KEY UPDATE`;
       // A third writer holds the front desk while it adds the therapist to the team.
       await withOperatorTransaction(async (adding) => {
-        await adding`SELECT id FROM tenancy.memberships WHERE id = ${frontDesk.membershipId} FOR UPDATE`;
+        await adding`SELECT id FROM tenancy.memberships WHERE id = ${frontDesk.membershipId} FOR NO KEY UPDATE`;
         await adding`
           INSERT INTO app.branch_members (branch_id, membership_id, organization_id)
           VALUES (${fixture.branchIds.adajan}, ${therapist.membershipId}, ${fixture.organization.id})`;
@@ -158,7 +159,7 @@ describe('An ownership transfer against a rules run or a team save — lock orde
       // The save saw the therapist join and now waits for them.
       await waitUntilBlockedBy(Number(backend?.pid));
       // Held out of order (front desk, then therapist), this closes a circle.
-      await other`SELECT id FROM tenancy.memberships WHERE id = ${frontDesk.membershipId} FOR UPDATE`;
+      await other`SELECT id FROM tenancy.memberships WHERE id = ${frontDesk.membershipId} FOR NO KEY UPDATE`;
     });
     const answer = await saved;
     expect(answer?.status, JSON.stringify(answer?.body)).toBe(200);

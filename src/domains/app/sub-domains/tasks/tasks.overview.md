@@ -121,7 +121,7 @@ while it runs, so a write committed during a run is picked up by the next.
   downgrade), a lost branch (the member's `branch_ids`, a branch's members `PUT`, a branch edit's
   `membership_ids`), an ownership transfer or a role losing `task:read` or `branch:read` (no other
   code) runs `releaseLostTaskAccess` in that change's transaction: the members' rows held
-  `FOR UPDATE` in id order (an assignment in flight holds them `FOR SHARE`, so one waits for the
+  `FOR NO KEY UPDATE` in id order (an assignment in flight holds them `FOR SHARE`, so one waits for the
   other), then `releaseUnworkable` — each open task they can no longer open goes to the first queue
   whose role sees tasks: their previous main role's, the rule's, their main role's now, else Admin's,
   with an owner-change row by the server ("Was …", one insert per sweep; the roles read once per
@@ -132,7 +132,10 @@ while it runs, so a write committed during a run is picked up by the next.
   once per member at its end; a second run moves nothing and tells nobody.
 - **Lock order (iteration 21):** memberships, then `branch_members`, then tasks. A member's own edit
   writes their row first; a branch-team replace holds its team and new members first
-  (`holdMembersBeforeAccessChange`); the seat check holds its candidates in id order. A sweep takes
+  (`holdMembersBeforeAccessChange`); the seat check holds its candidates in id order. Those member
+  holds (a team save, a sweep's `lockMemberships`, the seat check) are `FOR NO KEY UPDATE`, never
+  `FOR UPDATE` (S1d): an insert that only points at a member (its foreign key's `FOR KEY SHARE`)
+  never waits for them, while an owner check's `FOR SHARE` still does. A sweep takes
   the tasks `FOR UPDATE SKIP LOCKED` and reads them again under the lock: a task another writer holds
   (a reassign) is left to it — its owner check of a swept member waits for the sweep and refuses,
   and anything left stuck is healed by the next rules run — so the two never deadlock. A reassign
@@ -145,7 +148,10 @@ while it runs, so a write committed during a run is picked up by the next.
   then the task (`lockActionTarget`) — a leave's order — and reads both owners again under the task's
   lock. An owner it does not hold (the task or its lead given to someone else meanwhile) is a `409`
   `record_changed` the client retries, never a member locked out of order, which could deadlock with
-  that member's leave (40P01).
+  that member's leave (40P01). One exception (bug 168): when only the lead's owner changed and the
+  action is the caller's own claim ("Claim it", or a `claim` task given to oneself), it answers as
+  the Leads page's claim does (`assertLeadClaimable`) — `409` `lead_held` naming the new holder, or
+  `lead_closed` — with no lock on the new holder (the name is an unlocked read).
 - **Rule tasks are the server's (TK7, TK9):** never changed or deleted by hand (`409 rule_task`).
 - **Who had it (TK8):** every reassign, every leave and every release writes an owner-change row.
 - **A claim task given to oneself is the lead's claim (S3 review of LT17):** a reassign of a `claim`

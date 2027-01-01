@@ -56,6 +56,8 @@ export interface TaskRecordContext {
 /** A task an action changes, with its lead's owner (S3b review — the members the action holds). */
 export interface TaskActionTarget {
   taskId: number;
+  /** The task's rule (`claim`, …); null for a task made by hand. */
+  ruleKey: string | null;
   ownerMembershipId: number | null;
   leadId: number | null;
   leadOwnerMembershipId: number | null;
@@ -601,6 +603,7 @@ export class TasksRepository extends BaseRecordRepository {
     const rows = await getRequestDatabase()
       .select({
         taskId: tasks.id,
+        ruleKey: tasks.rule_key,
         ownerMembershipId: tasks.owner_membership_id,
         leadId: tasks.lead_id,
         leadOwnerMembershipId: leads.owner_membership_id,
@@ -639,13 +642,18 @@ export class TasksRepository extends BaseRecordRepository {
               .for('update')
           )[0];
     const [task] = await database
-      .select({ ownerMembershipId: tasks.owner_membership_id, leadId: tasks.lead_id })
+      .select({
+        ruleKey: tasks.rule_key,
+        ownerMembershipId: tasks.owner_membership_id,
+        leadId: tasks.lead_id,
+      })
       .from(tasks)
       .where(eq(tasks.id, options.taskId))
       .for('update');
     if (!task) return null;
     return {
       taskId: options.taskId,
+      ruleKey: task.ruleKey,
       ownerMembershipId: task.ownerMembershipId,
       leadId: task.leadId,
       leadOwnerMembershipId: lead?.ownerMembershipId ?? null,

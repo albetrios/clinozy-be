@@ -10,7 +10,10 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  moveOrganizationToLocalHour,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import { TASK_DONE_BY_CLINOZY } from '@/domains/app/sub-domains/tasks/tasks.constants.js';
 
 /**
@@ -122,6 +125,9 @@ describe('Tasks — answers after their record, and the timeline line', () => {
     ({ app } = await createTestApp());
     await cleanupDatabase();
     fixture = await createAppFixture(app);
+    // Visits "today at 00:00 and on" must have started 15 minutes ago for "arrive": at the
+    // clinic's noon they have, whatever the real clock reads (no failures just after midnight).
+    await moveOrganizationToLocalHour(fixture, 12);
     flow = new AppFlow(app, fixture);
     flow.as('front_desk');
   });

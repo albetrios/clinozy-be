@@ -76,11 +76,13 @@ describe('Tasks — an action whose owners change before its locks', () => {
 
     let reassigned: Promise<AppFlowResponse> | undefined;
     let left: Promise<AppFlowResponse> | undefined;
-    // Outer: holds T a moment once it has moved. Inner: holds X, so the reassign has read T's and
-    // L's owner (X) and waits before it locks anything.
+    // Outer: holds T a moment once it has moved. Inner: holds X `FOR NO KEY UPDATE`, as a team save
+    // or a sweep does (S1d), so the reassign has read T's and L's owner (X) and waits before it
+    // locks anything.
     await withOperatorTransaction(async (taskHolder) => {
       await withOperatorTransaction(async (memberHolder) => {
-        await memberHolder`SELECT id FROM tenancy.memberships WHERE id = ${x.membershipId} FOR UPDATE`;
+        await memberHolder`
+          SELECT id FROM tenancy.memberships WHERE id = ${x.membershipId} FOR NO KEY UPDATE`;
         reassigned = owner.call('POST', `/app/tasks/${task}/reassign`, {
           owner_role: 'front_desk',
         });

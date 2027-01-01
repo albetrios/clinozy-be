@@ -2,7 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import {
+  operatorQuery,
+  waitForLockWait,
+  withOperatorTransaction,
+} from '@/tests/helpers/operator-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { grantTestBranchMember } from '@/tests/factories/branches.factory.js';
 import { createMembership } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
@@ -246,6 +250,46 @@ describe('Leads — the claim, refusal details and the team one at a time (itera
       ]);
       expect(statusesOf(answers)).toBe('200,409');
       expect(refusedReason(answers)).toBe('lead_held');
+    });
+
+    it('the Leads page claims between the task claim reading the lead and locking it: lead_held with details, never record_changed', async () => {
+      const lead = await leadFor('Gauri', { owner_membership_id: frontDesk });
+      await endHold(lead);
+      const task = await ruleTaskOf('claim', lead);
+      const claimer = fixture.members.counsellor;
+      let fromTask: Promise<AppFlowResponse> | undefined;
+      // Holds the counsellor's row, so "Claim it" has read the lead's owner (the front desk) and
+      // waits before it locks the lead; meanwhile the admin's claim on the Leads page commits.
+      await withOperatorTransaction(async (memberHolder) => {
+        await memberHolder`
+          SELECT id FROM tenancy.memberships WHERE id = ${claimer.membershipId} FOR NO KEY UPDATE`;
+        fromTask = flowOf('counsellor').call('POST', `/app/tasks/${task}/resolve`, {
+          outcome: 'done',
+        });
+        await waitForLockWait({
+          tableName: 'memberships',
+          failureMessage: '"Claim it" never waited for the counsellor',
+        });
+        // The colleague's claim lands and commits: the admin owns and holds the lead now.
+        await operatorQuery`
+          UPDATE app.leads SET owner_membership_id = ${fixture.members.admin.membershipId},
+            held_until = now() + interval '3 days' WHERE public_id = ${lead}`;
+      });
+      const answer = await fromTask;
+      const body = JSON.stringify(answer?.body);
+      expect(answer?.status, body).toBe(409);
+      const error = (answer?.body as { error?: Record<string, unknown> } | undefined)?.error ?? {};
+      expect(error.reason, body).toBe('lead_held');
+      expect(error.details, body).toMatchObject({
+        lead_id: lead,
+        owner_membership_id: admin,
+        owner_name: await displayNameOf(admin),
+      });
+      expect(String(error.detail), body).toContain(await displayNameOf(admin));
+      // The refusal leaves the task open and the lead with the admin.
+      flow.as('owner');
+      await flow.expect(200, 'the task', 'GET', `/app/tasks/${task}`);
+      flow.expectValue('the task stays open', '.data.status', 'open');
     });
 
     it('two Leads-page claims at once — one 200, one 409 lead_held', async () => {

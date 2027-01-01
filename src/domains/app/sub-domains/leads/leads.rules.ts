@@ -145,6 +145,37 @@ export async function lockOpenLead({
 }
 
 /**
+ * The claim's refusals of a lead as it is (LT18, LT19): a closed or removed lead is a 409
+ * `lead_closed`, another member's running hold a 409 `lead_held` with `details` — the one check
+ * behind {@link claimLeadForCaller} and "Claim it" on a task whose lead changed owner before its
+ * locks (iteration 21, bug 168).
+ *
+ * @remarks
+ * - **Algorithm:** reads only the lead given (the caller has it locked) and, for `lead_held`, the
+ *   holder's name — an unlocked read of words, so the holder's membership is not locked.
+ * - **Failure modes:** `ConflictError` `lead_closed`, `lead_held`; resolves when the caller may
+ *   claim it.
+ */
+export async function assertLeadClaimable({
+  repository,
+  lead,
+  membershipId,
+}: {
+  repository: LeadsRepository;
+  lead: BaseRecordRow | null;
+  membershipId: number;
+}): Promise<void> {
+  if (!(lead && isOpen(lead.status))) throw leadClosedError('errors:leadClosed');
+  const heldUntil = lead.held_until as Date | null;
+  const heldByOther =
+    lead.owner_membership_id !== null &&
+    lead.owner_membership_id !== membershipId &&
+    heldUntil !== null &&
+    heldUntil > serverDate();
+  if (heldByOther) throw await leadHeldError({ repository, lead });
+}
+
+/**
  * The lead claim (D40, L9, LT17) — the one function behind "Claim" on the Leads page and "Claim it"
  * on a lead's task: the caller, a member, owns the open lead and holds it for `lead_hold_days`;
  * claiming again extends the hold.
@@ -190,13 +221,7 @@ export async function claimLeadForCaller({
       branchId,
     }));
   if (!seesBranch) throw new NotFoundError('Lead');
-  const heldUntil = before.held_until as Date | null;
-  const heldByOther =
-    before.owner_membership_id !== null &&
-    before.owner_membership_id !== membershipId &&
-    heldUntil !== null &&
-    heldUntil > serverDate();
-  if (heldByOther) throw await leadHeldError({ repository, lead: before });
+  await assertLeadClaimable({ repository, lead: before, membershipId });
   const claimed = await repository.claim({
     leadId,
     membershipId,
