@@ -168,10 +168,11 @@ export const invoices = appSchema
         .where(sql`${table.updated_by_user_id} IS NOT NULL`),
       check('chk_invoices_invoice_sequence', sql`${table.invoice_sequence} > 0`),
       check('chk_invoices_financial_year', sql`${table.financial_year} ~ '^\\d{4}-\\d{2}$'`),
-      // The series a number was taken from: a GSTIN, a branch, or '' (numbered before the series)
+      // The series a number was taken from: the bill's own GSTIN, else its branch, or '' (numbered
+      // before the series) — the GSTIN printed is the one counted under (VC25)
       check(
         'chk_invoices_invoice_series',
-        sql`${table.invoice_series} = '' OR ${table.invoice_series} ~ '^invoices:(gstin:[0-9A-Z]{15}|[0-9]+)$'`,
+        sql`${table.invoice_series} = '' OR (${table.gst_number} IS NOT NULL AND ${table.invoice_series} = 'invoices:gstin:' || ${table.gst_number}) OR (${table.gst_number} IS NULL AND ${table.invoice_series} = 'invoices:' || ${table.branch_id}::text)`,
       ),
       check('chk_invoices_type', sql`${table.type} IN (${sqlLiteralList(INVOICE_TYPE_VALUES)})`),
       check(

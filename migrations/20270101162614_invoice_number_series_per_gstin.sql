@@ -31,7 +31,10 @@
 -- 5. The bill's kept GSTIN (`invoices.gst_number`, 20261230081818) is set from the same locked read
 --    as its series, so the GSTIN printed on a bill is always the one it is counted under (VC25).
 -- 6. A bill that arrives with its own number (an import, a repair) still gets its series, so the
---    unique index covers it; `chk_invoices_invoice_series` keeps the series to its two shapes.
+--    unique index covers it — and its GSTIN from the same read, whatever it brought: a bill is
+--    counted, and prints, under its branch's GSTIN at numbering. `chk_invoices_invoice_series` ties
+--    the series to the bill's own GSTIN (or, without one, to its branch), so no write can print one
+--    GSTIN and count under another; '' marks a bill numbered before the series and is exempt.
 --
 -- Deploy off-peak: the file holds ACCESS EXCLUSIVE on invoices, branches and record_counters until
 -- it commits (the column and the seed scan); the series CHECK is added NOT VALID and validated by the
@@ -47,7 +50,11 @@ ALTER TABLE app.invoices ADD COLUMN IF NOT EXISTS invoice_series varchar(40) DEF
 ALTER TABLE app.invoices DROP CONSTRAINT IF EXISTS chk_invoices_invoice_series;
 --> statement-breakpoint
 ALTER TABLE app.invoices ADD CONSTRAINT chk_invoices_invoice_series
-  CHECK (invoice_series = '' OR invoice_series ~ '^invoices:(gstin:[0-9A-Z]{15}|[0-9]+)$') NOT VALID;
+  CHECK (
+    invoice_series = ''
+    OR (gst_number IS NOT NULL AND invoice_series = 'invoices:gstin:' || gst_number)
+    OR (gst_number IS NULL AND invoice_series = 'invoices:' || branch_id::text)
+  ) NOT VALID;
 --> statement-breakpoint
 ALTER TABLE app.invoices NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint

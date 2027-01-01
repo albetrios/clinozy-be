@@ -518,5 +518,12 @@ describe('Invoice numbering — integration (B11)', () => {
       `${row?.gst_number}|${row?.invoice_series}`,
       '24PQRSX1234L1Z6|invoices:gstin:24PQRSX1234L1Z6',
     );
+    await expect(
+      getOperatorPool().query(
+        `UPDATE app.invoices SET gst_number = '24ABCDE1111F1Z2' WHERE public_id = $1`,
+        [copy],
+      ),
+      'a GSTIN other than the one it is counted under',
+    ).rejects.toThrow(/chk_invoices_invoice_series/);
   });
 });

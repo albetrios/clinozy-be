@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { getOperatorPool, operatorQuery } from '@/tests/helpers/operator-database.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   APP_FIXTURE_ROLES,
@@ -181,22 +181,29 @@ describe('Bills keep their GSTIN; a branch prints the same for everyone (bug 76)
       FROM app.contacts AS contact WHERE contact.public_id = ${contact}`;
     const [row] = await operatorQuery<Array<{ gst_number: string | null }>>`
       SELECT gst_number FROM app.invoices WHERE public_id = ${publicId}`;
-    expect.soft(row?.gst_number, 'filled by the trigger').toBe(FIRST_GST);
+    expect.soft(row?.gst_number, 'filled at numbering (VC25)').toBe(FIRST_GST);
 
-    // A bill from before the migration: no GSTIN yet. The migration's fill, run twice, gives it its
+    // A bill from before the migration: no GSTIN yet, and no series (bug 73). The migration's fill, run twice, gives it its
     // branch's; a bill of a branch without one stays without.
     await setBranchGst(fixture.branches.vesu, null);
     const vesuBill = await clinicBill(fixture.branches.vesu);
     await operatorQuery`
-      UPDATE app.invoices SET gst_number = NULL WHERE public_id IN (${publicId}, ${vesuBill})`;
+      UPDATE app.invoices SET gst_number = NULL, invoice_series = ''
+      WHERE public_id IN (${publicId}, ${vesuBill})`;
     const migration = readFileSync('migrations/20261230081818_invoices_gst_number.sql', 'utf8');
     const fill = migration.slice(
       migration.indexOf('UPDATE app.invoices AS invoice'),
       migration.indexOf('AND invoice.gst_number IS NULL;') +
         'AND invoice.gst_number IS NULL;'.length,
     );
-    await operatorQuery.unsafe(fill);
-    await operatorQuery.unsafe(fill);
+    // Run on the two old bills only: this file's later bills are counted under a series, and a fill
+    // that gave one a GSTIN it was not counted under is refused (`chk_invoices_invoice_series`, VC25).
+    const onTheOldBills = fill.replace(
+      'AND invoice.gst_number IS NULL;',
+      'AND invoice.gst_number IS NULL AND invoice.public_id IN ($1, $2);',
+    );
+    await getOperatorPool().query(onTheOldBills, [publicId, vesuBill]);
+    await getOperatorPool().query(onTheOldBills, [publicId, vesuBill]);
     const filled = await operatorQuery<Array<{ public_id: string; gst_number: string | null }>>`
       SELECT public_id, gst_number FROM app.invoices WHERE public_id IN (${publicId}, ${vesuBill})`;
     const gstBy = new Map(filled.map((bill) => [bill.public_id, bill.gst_number]));
