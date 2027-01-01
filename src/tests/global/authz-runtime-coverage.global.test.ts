@@ -426,6 +426,8 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'app-cross-organization: medical-reps',
   'POST /api/v1/app/medical-sales/:medical_sale_id/returns':
     'app-cross-organization: medical-sales',
+  'POST /api/v1/app/medical-sales/:medical_sale_id/returns/:medical_sale_return_id/undo':
+    'app-cross-organization: medical-sales',
   'POST /api/v1/app/suppliers/:supplier_id/payments': 'app-cross-organization: suppliers',
 };
 
