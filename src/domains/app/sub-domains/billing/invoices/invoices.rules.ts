@@ -429,6 +429,7 @@ async function afterInvoiceWrite(options: {
       patientId: pending.movedToPatientId,
       userId: context.userId,
     });
+    // Lock order: the credits were held before the bill (InvoicesRepository.findByPublicId)
     await pendingCreditsRepository.leaveInvoice({ invoiceId: row.id, userId: context.userId });
   }
   if (pending.plan) {
@@ -604,8 +605,10 @@ export async function recordInvoice(options: {
  *   offerings, plan links and billed treatments follow ({@link writeInvoiceLines}), then "Paid now"
  *   (B13) and a `system` entry (B7) — one transaction. A change is refused once settled (B12), may
  *   not move the date to another financial year (B11) or the total under what is paid; a contact
- *   change (no money came in) moves the patient offerings with it, a date change the end dates nobody
- *   set by hand (PK4). A delete needs nothing paid or
+ *   change (no money came in) moves the patient offerings with it and the pending credits naming
+ *   the bill stop naming it — those credits are locked before the bill (the repository's
+ *   `findByPublicId` on a write), the order a settle takes, so the two never wait in a circle — a
+ *   date change the end dates nobody set by hand (PK4). A delete needs nothing paid or
  *   credited and no spent session (B14); its patient offerings go and come back with it. A
  *   medical sale's invoice is the sale's (MDC18) — changing, deleting or restoring it here is a
  *   409 `invoice_of_sale`; a `medical` bill or a medicine line through `/invoices` is a 400
