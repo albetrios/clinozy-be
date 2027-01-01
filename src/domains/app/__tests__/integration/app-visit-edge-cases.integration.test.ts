@@ -110,6 +110,14 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
       WHERE public_id = ${appointment}`;
   }
 
+  /** Waits until the clinic's clock is at least `minutes` into its day (never longer than that). */
+  async function clinicMinutePassed(minutes: number): Promise<void> {
+    const [row] = await operatorQuery<{ into: number }[]>`
+      SELECT extract(epoch from (now() at time zone ${fixture.organization.timezone})::time)::int AS into`;
+    const waitSeconds = minutes * 60 - Number(row?.into ?? minutes * 60);
+    if (waitSeconds > 0) await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
+  }
+
   async function move(appointment: string, action: string, body: unknown = {}): Promise<void> {
     await flow.expect(200, action, 'POST', `/app/appointments/${appointment}/${action}`, body);
   }
@@ -708,88 +716,98 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     flow.expectValue('the second call-back is back', COUNT, 1);
   });
 
-  it('A-3 (bug 50): a finished visit task stays finished until the visit gets a new time', async () => {
-    flow.as('owner');
-    const kavya = await contact('Kavya');
-    const visit = await book(kavya, day, '11:00');
-    const filter = `appointment_id=${visit}`;
-    await place(visit, 'soon');
-    await runTaskRules();
-    await finishTask('confirm', filter);
-    await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${visit}`, {
-      notes: 'Bring old reports',
-    });
-    await runTaskRules();
-    await openTasks('confirm', filter);
-    flow.expectValue('a note does not ask again', COUNT, 0);
+  it(
+    'A-3 (bug 50): a finished visit task stays finished until the visit gets a new time',
+    async () => {
+      flow.as('owner');
+      const kavya = await contact('Kavya');
+      const visit = await book(kavya, day, '11:00');
+      const filter = `appointment_id=${visit}`;
+      await place(visit, 'soon');
+      await runTaskRules();
+      await finishTask('confirm', filter);
+      await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${visit}`, {
+        notes: 'Bring old reports',
+      });
+      await runTaskRules();
+      await openTasks('confirm', filter);
+      flow.expectValue('a note does not ask again', COUNT, 0);
 
-    await flow.expect(200, 'moved', 'PATCH', `/app/appointments/${visit}`, {
-      appointment_date: laterDay,
-      start_time: '12:00',
-    });
-    await place(visit, 'soon');
-    await runTaskRules();
-    await finishTask('confirm', filter);
+      await flow.expect(200, 'moved', 'PATCH', `/app/appointments/${visit}`, {
+        appointment_date: laterDay,
+        start_time: '12:00',
+      });
+      await place(visit, 'soon');
+      await runTaskRules();
+      await finishTask('confirm', filter);
 
-    await move(visit, 'cancel', { cancel_reason: 'patient_asked' });
-    await operatorQuery`UPDATE app.appointments SET appointment_date = ${day}, start_time = '12:30' WHERE public_id = ${visit}`;
-    await move(visit, 'reinstate');
-    await place(visit, 'soon');
-    await runTaskRules();
-    await openTasks('confirm', filter);
-    flow.expectValue('booked again, asked again', COUNT, 1);
+      await move(visit, 'cancel', { cancel_reason: 'patient_asked' });
+      await operatorQuery`UPDATE app.appointments SET appointment_date = ${day}, start_time = '12:30' WHERE public_id = ${visit}`;
+      await move(visit, 'reinstate');
+      await place(visit, 'soon');
+      await runTaskRules();
+      await openTasks('confirm', filter);
+      flow.expectValue('booked again, asked again', COUNT, 1);
 
-    // Moved within the day: the due moment stays, the task still says the new time
-    const same = await book(await contact('Sam'), day, '14:00', {
-      doctor_membership_id: fixture.members.admin.membershipPublicId,
-    });
-    await place(same, 'soon');
-    await runTaskRules();
-    await openTasks('confirm', `appointment_id=${same}`);
-    const old = flow.last('.data[0].id');
-    await operatorQuery`
+      // Moved within the day: the due moment stays, the task still says the new time
+      const same = await book(await contact('Sam'), day, '14:00', {
+        doctor_membership_id: fixture.members.admin.membershipPublicId,
+      });
+      await place(same, 'soon');
+      await runTaskRules();
+      await openTasks('confirm', `appointment_id=${same}`);
+      const old = flow.last('.data[0].id');
+      await operatorQuery`
       UPDATE app.appointments SET slot_set_at = now(), start_time = start_time + interval '15 minutes'
       WHERE public_id = ${same}`;
-    await runTaskRules();
-    await openTasks('confirm', `appointment_id=${same}`);
-    flow.expectValue(
-      'one task, a fresh one',
-      `[(.data | length), (.data[0].id != "${old}")] | map(tostring) | join(",")`,
-      '1,true',
-    );
+      await runTaskRules();
+      await openTasks('confirm', `appointment_id=${same}`);
+      flow.expectValue(
+        'one task, a fresh one',
+        `[(.data | length), (.data[0].id != "${old}")] | map(tostring) | join(",")`,
+        '1,true',
+      );
 
-    // Moved to another branch at the same time: the task goes along, and is finished once
-    const fresh = flow.last('.data[0].id');
-    await operatorQuery`UPDATE app.appointments SET slot_set_at = now() WHERE public_id = ${same}`;
-    await runTaskRules();
-    await openTasks('confirm', `appointment_id=${same}`);
-    flow.expectValue('the same task', '.data[0].id', fresh);
-    await finishTask('confirm', `appointment_id=${same}`);
-    await runTaskRules();
-    await openTasks('confirm', `appointment_id=${same}`);
-    flow.expectValue('it stays finished', COUNT, 0);
+      // Moved to another branch at the same time: the task goes along, and is finished once
+      const fresh = flow.last('.data[0].id');
+      await operatorQuery`UPDATE app.appointments SET slot_set_at = now() WHERE public_id = ${same}`;
+      await runTaskRules();
+      await openTasks('confirm', `appointment_id=${same}`);
+      flow.expectValue('the same task', '.data[0].id', fresh);
+      await finishTask('confirm', `appointment_id=${same}`);
+      await runTaskRules();
+      await openTasks('confirm', `appointment_id=${same}`);
+      flow.expectValue('it stays finished', COUNT, 0);
 
-    // The other two tasks of a visit
-    const late = await book(await contact('Late'), day, '12:00');
-    await place(late, 'today');
-    await runTaskRules();
-    await finishTask('arrive', `appointment_id=${late}`);
-    await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${late}`, { notes: 'In traffic' });
-    await runTaskRules();
-    await openTasks('arrive', `appointment_id=${late}`);
-    flow.expectValue('arrive stays finished', COUNT, 0);
-    await move(late, 'check-in');
-    await move(late, 'undo-check-in');
-    await runTaskRules();
-    await finishTask('arrive', `appointment_id=${late}`); // checked in by mistake: awaited again
-    await move(late, 'no-show');
-    await runTaskRules();
-    await finishTask('rebook', `appointment_id=${late}`);
-    await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${late}`, { notes: 'Will call' });
-    await runTaskRules();
-    await openTasks('rebook', `appointment_id=${late}`);
-    flow.expectValue('rebook stays finished', COUNT, 0);
-  });
+      // The other two tasks of a visit. A visit at 00:00 today is late only from 00:15 clinic time,
+      // so a run in the day's first minutes waits for that moment instead of failing
+      await clinicMinutePassed(16);
+      const late = await book(await contact('Late'), day, '12:00');
+      await place(late, 'today');
+      await runTaskRules();
+      await finishTask('arrive', `appointment_id=${late}`);
+      await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${late}`, {
+        notes: 'In traffic',
+      });
+      await runTaskRules();
+      await openTasks('arrive', `appointment_id=${late}`);
+      flow.expectValue('arrive stays finished', COUNT, 0);
+      await move(late, 'check-in');
+      await move(late, 'undo-check-in');
+      await runTaskRules();
+      await finishTask('arrive', `appointment_id=${late}`); // checked in by mistake: awaited again
+      await move(late, 'no-show');
+      await runTaskRules();
+      await finishTask('rebook', `appointment_id=${late}`);
+      await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${late}`, {
+        notes: 'Will call',
+      });
+      await runTaskRules();
+      await openTasks('rebook', `appointment_id=${late}`);
+      flow.expectValue('rebook stays finished', COUNT, 0);
+    },
+    20 * 60_000,
+  ); // up to 16 minutes in the first quarter hour after clinic midnight
 
   it('A-3 (bug 50): an aftercare call made is not asked for again by an edit of the session', async () => {
     flow.as('owner');
