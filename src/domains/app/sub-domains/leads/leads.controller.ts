@@ -1,7 +1,12 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
-import { requireOrganizationScope } from '@/shared/utils/http/request.util.js';
+import {
+  getRequestIdentifier,
+  requireOrganizationScope,
+} from '@/shared/utils/http/request.util.js';
+import { successResponse } from '@/shared/utils/http/response.util.js';
 import { BaseRecordController } from '@/domains/app/base-record.controller.js';
+import { teamChangeWasNoOp } from './leads.rules.js';
 import type { LeadsService } from './leads.service.js';
 import type { LeadOutput } from './leads.types.js';
 
@@ -22,29 +27,67 @@ export class LeadsController extends BaseRecordController<LeadOutput> {
   }
 
   /**
+   * `POST /app/leads/{lead_id}/involved-members` (bug 123) — puts one member on the lead's team
+   * through the `add_involved_member` action; audited with the member, only when it changed the
+   * team (iteration 21 S2c); answers the lead.
+   */
+  readonly addInvolvedMember = async (request: FastifyRequest, _reply: FastifyReply) => {
+    const body = request.body as { membership_id: string };
+    const data = await this.changeTeam({
+      request,
+      action: 'add_involved_member',
+      body: { membership_id: body.membership_id },
+    });
+    return successResponse({
+      data: await this.present({ request, output: data }),
+      request_id: getRequestIdentifier(request),
+    });
+  };
+
+  /**
    * `DELETE /app/leads/{lead_id}/involved-members/{membership_id}` (bug 123) — takes one member off
-   * the lead's team through the `remove_involved_member` action, audited like any action; 204.
+   * the lead's team through the `remove_involved_member` action; audited with the member, only
+   * when it changed the team (iteration 21 S2c); 204.
    */
   readonly removeInvolvedMember = async (request: FastifyRequest, reply: FastifyReply) => {
-    const publicId = this.readId(request);
     const { membership_id } = request.params as { membership_id: string };
-    await this.service.transition({
+    await this.changeTeam({ request, action: 'remove_involved_member', body: { membership_id } });
+    return reply.code(204).send();
+  };
+
+  /**
+   * Runs one team action and writes its audit row (`metadata.membership_id`) — none when the
+   * action found the team already as asked ({@link teamChangeWasNoOp}).
+   */
+  private async changeTeam({
+    request,
+    action,
+    body,
+  }: {
+    request: FastifyRequest;
+    action: 'add_involved_member' | 'remove_involved_member';
+    body: { membership_id: string };
+  }): Promise<LeadOutput> {
+    const publicId = this.readId(request);
+    const data = await this.service.transition({
       scope: requireOrganizationScope(request),
       publicId,
-      action: 'remove_involved_member',
-      body: { membership_id },
+      action,
+      body,
       actingUserPublicId: this.actor(request),
       visibility: await this.visibility(request),
       parentPublicId: this.readParentId(request),
     });
-    await this.audit({
-      request,
-      verb: 'remove_involved_member',
-      publicId,
-      metadata: { membership_id },
-    });
-    return reply.code(204).send();
-  };
+    if (!teamChangeWasNoOp(body)) {
+      await this.audit({
+        request,
+        verb: action,
+        publicId,
+        metadata: { membership_id: body.membership_id },
+      });
+    }
+    return data;
+  }
 }
 
 /** The `leads` controller the routes register. */

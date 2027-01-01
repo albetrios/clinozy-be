@@ -375,9 +375,25 @@ async function assertNewTeamMembersCanJoin({
 }
 
 /**
+ * The add / remove bodies whose action found the team already as asked (iteration 21 S2c) — the
+ * member already on it, or not on it — keyed on the body object the action was given, so the
+ * controller that sent it writes no audit row for a change that never happened.
+ */
+const teamLeftUnchanged = new WeakSet<object>();
+
+/**
+ * Whether the team action given this body changed nothing (iteration 21 S2c) — read by the
+ * controller after the action, with the same body object it passed in.
+ */
+export function teamChangeWasNoOp(body: object): boolean {
+  return teamLeftUnchanged.has(body);
+}
+
+/**
  * Adds one member to a lead's team (bug 123, LT5, LT7). The action holds the lead row locked, so
  * two adds at once both land and the count is exact: at most ten (409 `lead_involved_full`), never
- * the owner (400 `membership_id`); one already there is a no-op, so a retry is safe.
+ * the owner (400 `membership_id`); one already there is a no-op (no audit row,
+ * {@link teamChangeWasNoOp}), so a retry is safe.
  */
 function createAddInvolvedMember(leadsRepository: LeadsRepository) {
   return async ({ existing, input, context }: BaseRecordActionInput): Promise<BaseRecordRow> => {
@@ -395,7 +411,10 @@ function createAddInvolvedMember(leadsRepository: LeadsRepository) {
       membershipId,
       userId: context.userId,
     });
-    if (joined === 'present') return existing;
+    if (joined === 'present') {
+      teamLeftUnchanged.add(input);
+      return existing;
+    }
     if (joined === 'full') {
       throw new ConflictError('errors:leadInvolvedFull', {
         max: LEAD_INVOLVED_MEMBERSHIPS_MAX,
@@ -414,7 +433,7 @@ function createAddInvolvedMember(leadsRepository: LeadsRepository) {
 
 /**
  * Takes one member off a lead's team (bug 123, LT5) — only that one; one not on it (the owner
- * included) is a no-op, so a retry is safe.
+ * included) is a no-op (no audit row, {@link teamChangeWasNoOp}), so a retry is safe.
  */
 function createRemoveInvolvedMember(leadsRepository: LeadsRepository) {
   return async ({ existing, input, context }: BaseRecordActionInput): Promise<BaseRecordRow> => {
@@ -427,7 +446,10 @@ function createRemoveInvolvedMember(leadsRepository: LeadsRepository) {
       toAdd: false,
     });
     const involved = await leadsRepository.listInvolvedMembershipIds(existing.id);
-    if (!involved.includes(membershipId)) return existing;
+    if (!involved.includes(membershipId)) {
+      teamLeftUnchanged.add(input);
+      return existing;
+    }
     await leadsRepository.removeInvolvedMembership({ leadId: existing.id, membershipId });
     await leadsRepository.touch({ leadId: existing.id, userId: context.userId });
     return (await leadsRepository.findById(existing.id)) ?? existing;

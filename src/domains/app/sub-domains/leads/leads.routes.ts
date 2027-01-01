@@ -146,13 +146,13 @@ export function leadsRoutes(service: LeadsService): FastifyPluginAsync {
         schema: {
           summary: 'Add a lead team member',
           description:
-            "Adds one member to the lead's involved members and answers the lead — only that one, so a colleague's add at the same moment is never lost (the whole-list `PATCH` is kept for a full edit). At most ten: an eleventh is a 409 `lead_involved_full`. The owner is never also involved, and the member must be an active member whose role can view leads and who works at the lead's branch (or holds branch:read) — a 400 on `membership_id` otherwise, as for an unknown one. Adding a member already there changes nothing and answers 200, so a retry is safe. The member also handles the contact (CT11). A lead in a branch you cannot see is a 404. Requires lead:update.",
+            "Adds one member to the lead's involved members and answers the lead — only that one, so a colleague's add at the same moment is never lost (the whole-list `PATCH` is kept for a full edit). At most ten: an eleventh is a 409 `lead_involved_full`. The owner is never also involved, and the member must be an active member whose role can view leads and who works at the lead's branch (or holds branch:read) — a 400 on `membership_id` otherwise, as for an unknown one. Adding a member already there changes nothing (no audit row) and answers 200, so a retry is safe. The member also handles the contact (CT11). A lead in a branch you cannot see is a 404. Requires lead:update.",
           tags: ['Lead'],
           params: leadsIdParamsDto,
           body: LeadInvolvedMemberDto,
         },
       },
-      controller.transition('add_involved_member'),
+      controller.addInvolvedMember,
     );
     zodApplication.delete<{ Params: { lead_id: string; membership_id: string } }>(
       '/leads/:lead_id/involved-members/:membership_id',
@@ -163,7 +163,7 @@ export function leadsRoutes(service: LeadsService): FastifyPluginAsync {
         schema: {
           summary: 'Remove a lead team member',
           description:
-            "Takes one member off the lead's involved members — only that one. A member who is not on it (the owner included) changes nothing and answers 204 too, so a retry is safe; a `membership_id` that is no member of this clinic is a 400. A lead in a branch you cannot see is a 404. Requires lead:update.",
+            "Takes one member off the lead's involved members — only that one. A member who is not on it (the owner included) changes nothing (no audit row) and answers 204 too, so a retry is safe; a `membership_id` that is no member of this clinic is a 400. A lead in a branch you cannot see is a 404. Requires lead:update.",
           tags: ['Lead'],
           params: leadInvolvedMemberParamsDto,
         },
