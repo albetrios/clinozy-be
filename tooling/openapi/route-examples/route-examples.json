@@ -6983,12 +6983,12 @@
         "error": {
           "type": "validation_error",
           "code": "invalid_field",
-          "detail": "Search by a prescription number, such as RX-500",
+          "detail": "Invalid values for fields in request",
           "documentation_url": "https://example.com/resource",
           "errors": [
             {
-              "field": "q",
-              "message": "Search by a prescription number, such as RX-500"
+              "field": "querystring.status",
+              "message": "Invalid option: expected one of \"draft\"|\"approved\""
             }
           ]
         },
