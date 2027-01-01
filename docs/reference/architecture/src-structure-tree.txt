@@ -391,6 +391,7 @@ src/
     │   │   │   │   └── integration/
     │   │   │   │   │   ├── medical-batches.integration.test.ts
     │   │   │   │   │   ├── medical-edge-cases.integration.test.ts
+    │   │   │   │   │   ├── medical-prescription-queue-limits.integration.test.ts
     │   │   │   │   │   ├── medical-purchase-gst.integration.test.ts
     │   │   │   │   │   ├── medical-record-fields.integration.test.ts
     │   │   │   │   │   ├── medical-short-delivery.integration.test.ts

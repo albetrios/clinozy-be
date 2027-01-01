@@ -110,9 +110,26 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
   // ── Medical store: who owes on sales (MD25 — one answer, no cursor) ──
   'GET /api/v1/app/medical-sales/dues': {
     statusCode: 200,
-    schema: wrapSuccess({ type: 'array', items: schemas.medicalSaleDuesSchema }, [
-      schemas.medicalSaleDuesExample,
-    ]),
+    schema: wrapSuccess(
+      { type: 'array', items: schemas.medicalSaleDuesSchema },
+      [schemas.medicalSaleDuesExample],
+      {
+        properties: {
+          summary: {
+            type: 'object',
+            description:
+              'Every buyer the filters match, beyond `limit` (bug 211): how many owe and what they owe together — read in the same statement as the rows',
+            properties: {
+              customer_count: { type: 'integer', example: 106 },
+              due_total: { type: 'number', example: 10800 },
+            },
+            required: ['customer_count', 'due_total'],
+          },
+        },
+        required: ['summary'],
+        example: { summary: { customer_count: 1, due_total: 369 } },
+      },
+    ),
     example: null,
   },
   // ── Roles (the role directory, launch D81 (4)) ──
