@@ -10,8 +10,12 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
+import { alias, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import {
+  acquireResourceQuotaLock,
+  RESOURCE_QUOTA_LOCK_NAMESPACE,
+} from '@/infrastructure/database/resource-quota-lock.util.js';
 import { DEFAULT_REPOSITORY_LIST_LIMIT } from '@/shared/constants/limits.constants.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
@@ -20,6 +24,7 @@ import { memberships } from '@/domains/tenancy/sub-domains/membership/membership
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import { branch_members } from '@/domains/app/sub-domains/branches/branch-members/branch-members.schema.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
 import type { BranchCreateData, BranchUpdateData } from './branches.types.js';
 
 /** A raw `app.branches` row. */
@@ -40,7 +45,8 @@ const BRANCH_ORDER = [desc(branches.is_main), asc(branches.name)] as const;
 
 /**
  * What `GET /app/branches/my` reads — a picker's, the booking rules' and a printed bill's header
- * (D81), and the Google review link the payment received view sends (feat-payment-celebration BR1).
+ * (D81), the Google review link the payment received view sends (feat-payment-celebration BR1), and
+ * the default staff the booking form preselects (#199).
  */
 const branchSummaryColumns = {
   public_id: branches.public_id,
@@ -59,7 +65,29 @@ const branchSummaryColumns = {
   closes_at: branches.closes_at,
   working_days: branches.working_days,
   review_link: branches.review_link,
+  default_doctor_membership_public_id: defaultDoctor.public_id,
+  default_front_desk_membership_public_id: defaultFrontDesk.public_id,
+  default_therapist_membership_public_id: defaultTherapist.public_id,
+  default_pharmacist_membership_public_id: defaultPharmacist.public_id,
 };
+
+/**
+ * Joins one default-staff column to its membership only while that member is active and not
+ * removed, so a summary never offers a suspended or departed member for preselection (#199).
+ */
+function activeDefaultStaff({
+  membership,
+  staffColumn,
+}: {
+  membership: { id: AnyPgColumn; status: AnyPgColumn; deleted_at: AnyPgColumn };
+  staffColumn: AnyPgColumn;
+}): SQL | undefined {
+  return and(
+    eq(membership.id, staffColumn),
+    eq(membership.status, MEMBERSHIP_STATUS.ACTIVE),
+    isNull(membership.deleted_at),
+  );
+}
 
 /**
  * Persistence for `app.branches`. Every query runs on the request's database handle, so RLS
@@ -121,6 +149,41 @@ export class BranchesRepository {
       .for('no key update');
   }
 
+  /**
+   * Holds the teams of `branchIds` until the transaction ends — the lock every save of a branch's
+   * team takes first (the members `PUT`, a `PATCH` with `membership_ids`, a member's own branch
+   * edit), taken by branch id so saves of several teams never wait on each other in a circle.
+   * Taking one already held is a no-op (#202).
+   */
+  async holdTeams(branchIds: Iterable<number>): Promise<void> {
+    for (const branchId of [...new Set(branchIds)].sort((first, second) => first - second)) {
+      await acquireResourceQuotaLock({
+        namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.BRANCH_TEAM,
+        key: branchId,
+      });
+    }
+  }
+
+  /**
+   * The rows of `branchIds` held as {@link lockForSave} holds one, in id order (#202): a team save
+   * holds them after their teams and before touching `branch_members` — a booking's order.
+   */
+  async lockManyForSave(branchIds: Iterable<number>, organization_id: number): Promise<void> {
+    for (const branchId of [...new Set(branchIds)].sort((first, second) => first - second)) {
+      await this.lockForSave(branchId, organization_id);
+    }
+  }
+
+  /** The internal ids of every branch of the organization, open or closed (#202: a member edit holds their teams). */
+  async listIdsByOrganization(organization_id: number): Promise<number[]> {
+    const rows = await getRequestDatabase()
+      .select({ id: branches.id })
+      .from(branches)
+      .where(inOrganization(organization_id))
+      .orderBy(asc(branches.id));
+    return rows.map((row) => row.id);
+  }
+
   /** Every live branch of the organization (inactive ones only when asked). */
   async listByOrganization(organization_id: number, options: { include_inactive: boolean }) {
     const conditions: SQL[] = [inOrganization(organization_id)];
@@ -131,11 +194,47 @@ export class BranchesRepository {
       .limit(DEFAULT_REPOSITORY_LIST_LIMIT);
   }
 
-  /** Every live, active branch of the organization, as summaries. */
-  async listActiveSummaries(organization_id: number) {
+  /**
+   * Branch summaries with each default staff member as a membership public id — null when unset or
+   * when that member is no longer active (joins only).
+   */
+  private selectSummaries() {
     return getRequestDatabase()
       .select(branchSummaryColumns)
       .from(branches)
+      .leftJoin(
+        defaultDoctor,
+        activeDefaultStaff({
+          membership: defaultDoctor,
+          staffColumn: branches.default_doctor_membership_id,
+        }),
+      )
+      .leftJoin(
+        defaultFrontDesk,
+        activeDefaultStaff({
+          membership: defaultFrontDesk,
+          staffColumn: branches.default_front_desk_membership_id,
+        }),
+      )
+      .leftJoin(
+        defaultTherapist,
+        activeDefaultStaff({
+          membership: defaultTherapist,
+          staffColumn: branches.default_therapist_membership_id,
+        }),
+      )
+      .leftJoin(
+        defaultPharmacist,
+        activeDefaultStaff({
+          membership: defaultPharmacist,
+          staffColumn: branches.default_pharmacist_membership_id,
+        }),
+      );
+  }
+
+  /** Every live, active branch of the organization, as summaries. */
+  async listActiveSummaries(organization_id: number) {
+    return this.selectSummaries()
       .where(and(inOrganization(organization_id), eq(branches.is_active, true)))
       .orderBy(...BRANCH_ORDER)
       .limit(DEFAULT_REPOSITORY_LIST_LIMIT);
@@ -143,9 +242,7 @@ export class BranchesRepository {
 
   /** The live, active branches the user is given access to in the organization, as summaries. */
   async listActiveSummariesForUser(organization_id: number, user_id: number) {
-    return getRequestDatabase()
-      .select(branchSummaryColumns)
-      .from(branches)
+    return this.selectSummaries()
       .innerJoin(branch_members, eq(branch_members.branch_id, branches.id))
       .innerJoin(memberships, eq(memberships.id, branch_members.membership_id))
       .where(

@@ -160,6 +160,38 @@ export class BranchMembersRepository {
     return new Set(rows.map((row) => row.membership_id));
   }
 
+  /**
+   * The member's shown name and the branch's name, for a message that names both (null when gone)
+   * — both read within `organization_id`, beside RLS.
+   */
+  async findMemberAndBranchNames(options: {
+    organization_id: number;
+    branch_id: number;
+    membership_id: number;
+  }): Promise<{ member_name: string | null; branch_name: string | null }> {
+    const [member] = await getRequestDatabase()
+      .select({ name: memberships.display_name })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.id, options.membership_id),
+          eq(memberships.organization_id, options.organization_id),
+        ),
+      )
+      .limit(1);
+    const [branch] = await getRequestDatabase()
+      .select({ name: branches.name })
+      .from(branches)
+      .where(
+        and(
+          eq(branches.id, options.branch_id),
+          eq(branches.organization_id, options.organization_id),
+        ),
+      )
+      .limit(1);
+    return { member_name: member?.name ?? null, branch_name: branch?.name ?? null };
+  }
+
   /** Gives the user's live membership in the organization access to the branch (idempotent). */
   async grantToUser(options: {
     branch_id: number;

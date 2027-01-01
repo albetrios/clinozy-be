@@ -569,13 +569,19 @@ export class TasksRepository extends BaseRecordRepository {
     };
   }
 
-  /** Whether a member reads a branch's records: they work there, or a role of theirs reads every branch. */
+  /**
+   * Whether a member reads a branch's records: they work there, or a role of theirs reads every
+   * branch. `forShare` holds their branch row until the unit of work ends — a booking that names
+   * them keeps a removal from the branch waiting until it commits (bug 202); the caller holds the
+   * branch row first, the order a team save locks them in.
+   */
   async membershipReadsBranch(options: {
     organizationId: number;
     membershipId: number;
     branchId: number;
+    forShare?: boolean | undefined;
   }): Promise<boolean> {
-    const rows = await getRequestDatabase()
+    const query = getRequestDatabase()
       .select({ id: branch_members.membership_id })
       .from(branch_members)
       .where(
@@ -586,8 +592,13 @@ export class TasksRepository extends BaseRecordRepository {
         ),
       )
       .limit(1);
+    const rows = await (options.forShare ? query.for('share') : query);
     if (rows.length > 0) return true;
-    return this.membershipHolds({ ...options, code: APP_PERMISSIONS.BRANCH_READ });
+    return this.membershipHolds({
+      organizationId: options.organizationId,
+      membershipId: options.membershipId,
+      code: APP_PERMISSIONS.BRANCH_READ,
+    });
   }
 
   /**
