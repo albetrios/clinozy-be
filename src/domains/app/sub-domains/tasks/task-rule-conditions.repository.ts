@@ -117,9 +117,6 @@ const booked = alias(appointments, 'booked');
 /** A completed visit of the person (`next_visit`, `gone_quiet`) — `from ${appointments} as visit`. */
 const visit = alias(appointments, 'visit');
 
-/** A `payment_due` task closed because its bill was paid in full — `from ${tasks} as paid_in_full`. */
-const paidInFull = alias(tasks, 'paid_in_full');
-
 /** `a, b, c` of literal parameters, for an `IN (…)`. */
 function valueList(values: readonly string[]): SQL {
   return sql.join(
@@ -566,10 +563,13 @@ function callBackRule(): TaskRuleSource {
 
 /**
  * `next_visit`: last visit 1–45 days ago, nothing booked, no follow-up date still to come (today or
- * later, clinic time — a passed one blocks nothing, iteration 16 TR7) — 17:00 the next day.
+ * later, clinic time — a passed one blocks nothing, iteration 16 TR7) — 17:00 the next day. A passed
+ * follow-up date is a new occasion (TR16): the task closed with "Set follow-up date" returns once the
+ * date has gone by with no visit.
  */
 function nextVisitRule(scope: TaskRuleScope): TaskRuleSource {
   const lastVisitDate = localDate(scope, sql`last_visit.completed_at`);
+  const followUpDate = localDate(scope, patients.follow_up_at);
   return {
     rule: TASK_RULE.NEXT_VISIT,
     link: null,
@@ -580,7 +580,7 @@ function nextVisitRule(scope: TaskRuleScope): TaskRuleSource {
     organizationColumn: patients.organization_id,
     recordId: sql`${patients.contact_id}`,
     qualifies: sql`${patients.deleted_at} is null and ${nothingBooked(scope, patients.contact_id)}`,
-    opens: sql`(${patients.follow_up_at} is null or ${localDate(scope, patients.follow_up_at)} < ${today(scope)})
+    opens: sql`(${patients.follow_up_at} is null or ${followUpDate} < ${today(scope)})
       and ${lastVisitDate} between ${today(scope)} - 45 and ${today(scope)} - 1`,
     due: () => localAt(scope, sql`${lastVisitDate} + 1`, '17:00'),
     tracksDue: false,
@@ -590,7 +590,10 @@ function nextVisitRule(scope: TaskRuleScope): TaskRuleSource {
       ownerMembershipId: sql`null::bigint`,
       title: sql`'Book ' || ${contacts.first_name} || '''s next visit'`,
       why: sql`'Last visit on ' || to_char(${lastVisitDate}, 'DD Mon')`,
-      anchorAt: sql`last_visit.completed_at`,
+      // A passed follow-up date is a new occasion: a task closed with "Set follow-up date" comes
+      // back once that date has gone by with no visit (TR16)
+      anchorAt: sql`greatest(last_visit.completed_at, case when ${followUpDate} < ${today(scope)}
+        then ${patients.follow_up_at} end)`,
     },
   };
 }
@@ -631,10 +634,11 @@ function goneQuietRule(scope: TaskRuleScope): TaskRuleSource {
  * `payment_due`: an invoice still has a due the day after its date — that day 11:00.
  *
  * @remarks
- * - **Algorithm:** the debt began (`anchorAt`) when the bill was made, or when its last `payment_due`
- *   task closed because the bill was paid in full (closed by the app, not handled by it) — whichever
- *   is later (iteration 16 TR5). A part payment or an edit is the same debt: a task handled or
- *   resolved for it keeps the rule quiet; a bill due again after it was paid in full is a new debt.
+ * - **Algorithm:** the debt began (`anchorAt`) when the bill was made, or when it was last paid in
+ *   full (`invoices.paid_in_full_at`, kept by a database trigger) — whichever is later (iteration 16
+ *   TR15). A part payment or an edit is the same debt: a task handled or resolved for it keeps the
+ *   rule quiet; a bill due again after it was paid in full is a new debt, however its earlier task
+ *   closed.
  *   The words carry the amount still due, so they follow the bill ({@link TaskRuleSource}
  *   `wordsFollowRecord`).
  */
@@ -662,14 +666,7 @@ function paymentDueRule(scope: TaskRuleScope): TaskRuleSource {
       ownerMembershipId: taskMember(firstMember),
       title: sql`'Collect the due on ' || ${invoices.invoice_number}`,
       why: sql`'₹' || ${invoices.due_amount}::text || ' due' || coalesce(' from ' || ${contacts.first_name}, '')`,
-      anchorAt: sql`greatest(${invoices.created_at}, (select max(${paidInFull.resolved_at}) from ${tasks} as paid_in_full
-        where ${paidInFull.organization_id} = ${invoices.organization_id}
-          and ${paidInFull.invoice_id} = ${invoices.id}
-          and ${paidInFull.rule_key} = ${TASK_RULE.PAYMENT_DUE}
-          and ${paidInFull.status} = ${TASK_STATUS.DONE}
-          and ${paidInFull.is_resolved_automatically}
-          and not ${paidInFull.is_handled_by_clinozy}
-          and ${paidInFull.deleted_at} is null))`,
+      anchorAt: sql`greatest(${invoices.created_at}, ${invoices.paid_in_full_at})`,
     },
   };
 }

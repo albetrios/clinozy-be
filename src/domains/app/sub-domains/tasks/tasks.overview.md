@@ -96,13 +96,15 @@ while it runs, so a write committed during a run is picked up by the next.
   from when the booking took its time (`appointments.slot_set_at`; `arrive` also from the undo of a
   check-in, `check_in_undone_at`), and an open one of before a move closes for a fresh one; `aftercare` and `medical_rep_visit`
   from their due moment (`anchorAt` null); a message, a visit or a follow-up date from its own time.
-  `payment_due` counts from the bill's creation, or from when its last `payment_due` task closed
-  because the bill was paid in full (closed by Clinozy, not handled) — whichever is later (iteration
-  16 TR5): a part payment or an edit is the same debt, so one task and one reminder per debt; a bill
-  due again after it was paid in full is a new one. Only `claim` and `settle_by` count from the
+  `payment_due` counts from the bill's creation, or from when the bill was last paid in full
+  (`invoices.paid_in_full_at`, kept by a database trigger) — whichever is later (iteration 16 TR15):
+  a part payment or an edit is the same debt, so one task and one reminder per debt; a bill due again
+  after it was paid in full is a new one, however its earlier task closed. Only `claim` and `settle_by` count from the
   record's `updated_at`: any change there may change what is owed or who holds it.
 - **Book the next visit (iteration 16 TR7):** `next_visit` opens when the patient has no follow-up
   date still to come — none, or one before today (clinic time); a date today or later keeps it away.
+  A passed follow-up date is a new occasion (TR16): a task closed with "Set follow-up date" comes back
+  once that date has gone by with no visit.
 - **A call-back follows its record (TR4):** `call_back` stays open while its check-in or review is live, of
   a live patient, low and without an action (`CALL_BACK_NEEDED`); an edit rewords it, a delete or a
   correction asks for the run that closes it, and the undo of a delete opens the same task again

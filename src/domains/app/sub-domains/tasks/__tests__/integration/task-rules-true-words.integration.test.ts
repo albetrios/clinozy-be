@@ -414,6 +414,94 @@ describe('Task rules — true words, one reminder per bill, the right patients (
         'a fresh task for the new debt',
       ).toEqual(['done', 'open']);
     });
+    it('the app handles it: paid in full, then the payment deleted — a fresh task and one more reminder', async () => {
+      await setRules(['payment_due']);
+      const ravi = await patient('Ravi');
+      const bill = await unpaidBill(ravi, 1);
+      await runTaskRules();
+      expect(await reminders(ravi), 'the first reminder').toBe(1);
+      flow.as('owner');
+      await flow.expect(200, 'Ravi pays all', 'POST', '/app/payments', payment(ravi, bill, 500));
+      const paid = flow.last('.data.id');
+      await runTaskRules();
+      expect(await reminders(ravi), 'paid: nothing sent').toBe(1);
+      await flow.expect(
+        204,
+        'the payment was a mistake',
+        'DELETE',
+        `/app/payments/${paid}?reason=mistake`,
+      );
+      await runTaskRules();
+      await runTaskRules();
+      expect(await reminders(ravi), 'the new debt: one more reminder').toBe(2);
+      expect(await tasksOf('payment_due', 'invoice_id', bill), 'a task per debt').toHaveLength(2);
+    });
+
+    it('a task a person closed, the bill paid in full, then due again — a fresh task', async () => {
+      const sara = await patient('Sara');
+      const bill = await unpaidBill(sara, 1);
+      await runTaskRules();
+      const [opened] = await tasksOf('payment_due', 'invoice_id', bill);
+      flow.as('owner');
+      await flow.expect(
+        200,
+        'closed by a person',
+        'POST',
+        `/app/tasks/${opened?.public_id}/resolve`,
+        {
+          outcome: 'done',
+          result_text: 'Called, will pay',
+        },
+      );
+      await flow.expect(200, 'Sara pays all', 'POST', '/app/payments', payment(sara, bill, 500));
+      const paid = flow.last('.data.id');
+      await runTaskRules();
+      await flow.expect(
+        204,
+        'the payment was a mistake',
+        'DELETE',
+        `/app/payments/${paid}?reason=mistake`,
+      );
+      await runTaskRules();
+      expect(
+        (await tasksOf('payment_due', 'invoice_id', bill)).map((task) => task.status),
+        'a fresh task for the new debt',
+      ).toEqual(['done', 'open']);
+    });
+
+    it('the bill keeps the moment it was paid in full: a part payment leaves it empty, a full one sets it, a free bill starts paid', async () => {
+      const paidInFullAt = async (bill: string) => {
+        const [row] = await operatorQuery<{ paid_in_full_at: string | null }[]>`
+          SELECT paid_in_full_at::text FROM app.invoices WHERE public_id = ${bill}
+        `;
+        return row?.paid_in_full_at ?? null;
+      };
+      const uma = await patient('Uma');
+      const bill = await unpaidBill(uma, 2);
+      expect(await paidInFullAt(bill), 'unpaid').toBeNull();
+      flow.as('owner');
+      await flow.expect(200, 'Uma pays 300', 'POST', '/app/payments', payment(uma, bill, 300));
+      expect(await paidInFullAt(bill), 'a part payment').toBeNull();
+      await flow.expect(200, 'Uma pays the rest', 'POST', '/app/payments', payment(uma, bill, 700));
+      const first = await paidInFullAt(bill);
+      expect(first, 'paid in full').not.toBeNull();
+      await flow.expect(200, 'a remark', 'PATCH', `/app/invoices/${bill}`, { remark: 'Thanks' });
+      expect(await paidInFullAt(bill), 'an edit of a paid bill keeps the moment').toBe(first);
+
+      await flow.expect(200, 'offering Free check', 'POST', '/app/offerings', {
+        name: `Free check ${T}`,
+        category: 'consultation',
+        price: 0,
+      });
+      const free = flow.last('.data.id');
+      await flow.expect(200, 'a free bill', 'POST', '/app/invoices', {
+        branch_id: vesu,
+        contact_id: uma,
+        invoice_date: calendarDay(fixture, -2),
+        items: [{ offering_id: free, quantity: 1 }],
+      });
+      expect(await paidInFullAt(flow.last('.data.id')), 'nothing to pay').not.toBeNull();
+    });
   });
 
   describe('bug 132 — an old follow-up date no longer stops "Book the next visit"', () => {
@@ -430,12 +518,17 @@ describe('Task rules — true words, one reminder per bill, the right patients (
       expect(await tasksOf('next_visit', 'contact_id', person), label).toHaveLength(expected);
     });
 
-    it('after "Set follow-up date" the task does not come back before that date', async () => {
+    it('after "Set follow-up date" the task stays away until that date, and comes back once it has passed', async () => {
       const omar = await patient('Omar');
-      await visitDaysAgo(omar, 2);
+      await visitDaysAgo(omar, 5);
       await runTaskRules();
       const [opened] = await tasksOf('next_visit', 'contact_id', omar);
       expect(opened?.status).toBe('open');
+      // The task opened the day after the visit, as the sweep would have opened it
+      await operatorQuery`
+        UPDATE app.tasks SET created_at = now() - interval '4 days'
+        WHERE public_id = ${opened?.public_id ?? ''}
+      `;
       flow.as('owner');
       await flow.expect(
         200,
@@ -450,9 +543,31 @@ describe('Task rules — true words, one reminder per bill, the right patients (
       await followUp(omar, 10);
       await runTaskRules();
       await runTaskRules();
-      expect((await tasksOf('next_visit', 'contact_id', omar)).map((task) => task.status)).toEqual([
-        'done',
-      ]);
+      expect(
+        (await tasksOf('next_visit', 'contact_id', omar)).map((task) => task.status),
+        'a date still to come keeps the task away',
+      ).toEqual(['done']);
+
+      await followUp(omar, -1);
+      await runTaskRules();
+      await runTaskRules();
+      expect(
+        (await tasksOf('next_visit', 'contact_id', omar)).map((task) => task.status),
+        'the date passed with no visit: the task is back, once',
+      ).toEqual(['done', 'open']);
+    });
+
+    it('a follow-up date early today (00:10 clinic time, yesterday in UTC) keeps the task away today', async () => {
+      const zara = await patient('Zara');
+      await visitDaysAgo(zara, 2);
+      const timeZone = fixture.organization.timezone;
+      await operatorQuery`
+        UPDATE app.patients
+        SET follow_up_at = ((now() AT TIME ZONE ${timeZone})::date + time '00:10') AT TIME ZONE ${timeZone}
+        WHERE contact_id = (SELECT id FROM app.contacts WHERE public_id = ${zara})
+      `;
+      await runTaskRules();
+      expect(await tasksOf('next_visit', 'contact_id', zara)).toHaveLength(0);
     });
   });
 

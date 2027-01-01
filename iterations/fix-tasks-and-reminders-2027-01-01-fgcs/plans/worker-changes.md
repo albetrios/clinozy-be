@@ -19,6 +19,6 @@ Intake hash `28c97e97314f` · 2027-01-01.
 | # | Background work | What changes | Before | After | Why |
 | --- | --- | --- | --- | --- | --- |
 | WC-1 | open payment / credit task | words | written once at opening | rewritten while open | TR4 |
-| WC-2 | `payment_due` occasion | when the debt began | the bill's last change | the bill's creation, or its last "paid in full" close | TR5 |
+| WC-2 | `payment_due` occasion | when the debt began | the bill's last change | the bill's creation, or when the bill was last paid in full (kept by the database) | TR15 |
 | WC-3 | `next_visit` opens | follow-up date | any date blocks for ever | only a date today or later blocks | TR7 |
 | WC-4 | re-target | bookings that block | any scheduled / confirmed, past too | from today on | TR8 |

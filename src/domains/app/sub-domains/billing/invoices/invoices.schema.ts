@@ -55,7 +55,8 @@ import {
  *   ("2026-27/0412", `trg_invoices_invoice_number`); the amounts are computed and stored by the
  *   server (B5, B9), `paid_amount` and `refunded_amount` kept by the payment writes (a refund
  *   moves its money from one to the other), `due_amount` (total − paid − refunded) and
- *   `payment_status` generated. The billed person is a contact — required but for a `medical` invoice (B3); the
+ *   `payment_status` generated, `paid_in_full_at` (the last moment the due reached 0) kept by
+ *   `trg_invoices_paid_in_full_at`. The billed person is a contact — required but for a `medical` invoice (B3); the
  *   branch is fixed (B4). Its lines are `app.invoice_items`, its credited team
  *   `app.invoice_members`. RLS on the organization GUC with the retention-cleanup arm for the purge;
  *   the branch is an application filter.
@@ -107,6 +108,9 @@ export const invoices = appSchema
         (): SQL =>
           sql`CASE WHEN total - paid_amount - refunded_amount <= 0 THEN 'paid' WHEN paid_amount + refunded_amount > 0 THEN 'partial' ELSE 'unpaid' END`,
       ),
+      // The last moment the bill was paid in full, kept by `trg_invoices_paid_in_full_at` — the
+      // `payment_due` task rule counts a debt from it (iteration 16 TR15); never sent in the API
+      paid_in_full_at: timestamp('paid_in_full_at', { withTimezone: true }),
       remark: varchar('remark', { length: 500 }),
       patient_prescription_id: bigint('patient_prescription_id', { mode: 'number' }).references(
         (): AnyPgColumn => patient_prescriptions.id,
