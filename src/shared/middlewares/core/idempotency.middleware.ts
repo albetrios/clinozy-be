@@ -646,7 +646,9 @@ async function handleIdempotencyClaimRace({
       request,
       error: {
         type: 'request_error',
-        code: 'conflict',
+        // The same code as a duplicate seen in flight: a lost race is a request still running, and a
+        // client must never read it as a business conflict (those are plain `conflict`).
+        code: 'conflict_in_flight',
         detail,
       },
     }),

@@ -534,7 +534,7 @@ describe('idempotency middleware happy paths and conflicts', () => {
     expect(reply.status).toHaveBeenCalledWith(409);
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'conflict' }),
+        error: expect.objectContaining({ code: 'conflict_in_flight' }),
       }),
     );
   });
