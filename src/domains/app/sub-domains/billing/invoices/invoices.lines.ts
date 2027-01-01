@@ -24,6 +24,7 @@ import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import {
   addDaysToCalendarDate,
   paiseOf,
+  rupees,
   toAmount,
 } from '@/shared/utils/validation/record-fields.util.js';
 import {
@@ -536,8 +537,10 @@ function validityOf({
 
 /**
  * Bug 185 (RC14): the agreed final amount a line is saved with — the one sent (`null` clears it);
- * none once a percent is sent; else a kept line keeps its own while its item and quantity stay
- * (its rate is its snapshot then), and drops to the percent it came to otherwise.
+ * none once another percent is sent; else a kept line keeps its own while its item and quantity
+ * stay (its rate is its snapshot then), and drops to the percent it came to otherwise. A kept line
+ * sent with the very percent it stores — the derived one an older tab or the previous release sends
+ * back for every line — keeps its final: only a different percent clears it.
  */
 function finalAmountOf({
   item,
@@ -549,8 +552,11 @@ function finalAmountOf({
   keepsItem: boolean;
 }): number | null {
   if (item.final_amount !== undefined) return item.final_amount;
-  if (item.discount_percent !== undefined || !keepsItem) return null;
-  return item.quantity === kept?.quantity ? (toAmount(kept.final_amount) ?? null) : null;
+  if (!(keepsItem && kept) || item.quantity !== kept.quantity) return null;
+  const sendsOtherPercent =
+    item.discount_percent !== undefined &&
+    paiseOf(item.discount_percent) !== paiseOf(toAmount(kept.discount_percent) ?? 0);
+  return sendsOtherPercent ? null : (toAmount(kept.final_amount) ?? null);
 }
 
 /**
@@ -659,7 +665,7 @@ function assertFinalWithinFullPrice({
   throw fieldValidationError({
     field: `items/${index}`,
     messageKey: 'errors:validation.invoiceFinalAboveFullPrice',
-    messageParams: { name: String(name), full },
+    messageParams: { name: String(name), full: rupees(full) },
   }).withReason('final_above_full_price');
 }
 

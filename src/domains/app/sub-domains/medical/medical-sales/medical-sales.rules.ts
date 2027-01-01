@@ -41,7 +41,12 @@ import { PatientPrescriptionsRepository } from '@/domains/app/sub-domains/patien
 import { organizationToday } from '@/domains/app/sub-domains/patients/patients.rules.js';
 import { ConflictError, fieldValidationError, NotFoundError } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
-import { paiseOf, splitRecordIds, toAmount } from '@/shared/utils/validation/record-fields.util.js';
+import {
+  paiseOf,
+  rupees,
+  splitRecordIds,
+  toAmount,
+} from '@/shared/utils/validation/record-fields.util.js';
 import {
   MEDICAL_SALE_REFUND_MODE,
   MEDICAL_SALE_RESTOCKED_REASON_VALUES,
@@ -144,7 +149,7 @@ function shareFinalAmount(options: {
     throw fieldValidationError({
       field: `items/${options.index}`,
       messageKey: 'errors:validation.invoiceFinalAboveFullPrice',
-      messageParams: { name: String(medicine.name), full: total / 100 },
+      messageParams: { name: String(medicine.name), full: rupees(total / 100) },
     }).withReason('final_above_full_price');
   }
   const shares = full.map((value) => (total === 0 ? 0 : Math.floor((agreed * value) / total)));

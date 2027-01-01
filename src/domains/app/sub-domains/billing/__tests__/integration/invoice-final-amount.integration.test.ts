@@ -167,6 +167,11 @@ describe('Invoices — a line keeps its agreed final amount (bug 185)', () => {
       items: [{ offering_id: peel, quantity: 1, final_amount: 4130.01 }],
     });
     flow.expectValue('names the line', '.error.errors[0].field', 'items/0');
+    flow.expectValue(
+      'shows the full price as money',
+      '.error.errors[0].message',
+      `Chemical peel ${T}: the final is more than its full price of ₹4,130.00`,
+    );
     await peelBill('the full price itself is fine', { final_amount: 4130 });
     flow.expectValue('no discount', `${LINE}.discount_amount`, 0);
   });
@@ -244,6 +249,48 @@ describe('Invoices — a line keeps its agreed final amount (bug 185)', () => {
       '3717,null',
     );
     expect(await storedLine(bill)).toBe('10.00,null,3717.00');
+  });
+
+  it('an older tab that sends back the stored percent keeps the final; another percent clears it', async () => {
+    // The previous release (and an older website tab) sends every kept line with its discount_percent
+    await flow.expect(200, 'Final 4000, paid 4000', 'POST', '/app/invoices', {
+      branch_id: vesu,
+      contact_id: contact,
+      items: [{ offering_id: peel, quantity: 1, final_amount: 4000 }],
+      payment: { splits: [{ mode: 'cash', amount: 4000 }] },
+    });
+    const paid = flow.last('.data.id');
+    await flow.expect(200, 'the paid bill sent back at 3.15%', 'PATCH', `/app/invoices/${paid}`, {
+      items: [{ id: flow.last(`${LINE}.id`), quantity: 1, discount_percent: 3.15 }],
+      expected_updated_at: flow.last('.data.updated_at'),
+    });
+    flow.expectValue(
+      'the paid bill keeps its final',
+      `[.data.total, ${LINE}.final_amount] | join(",")`,
+      '4000,4000',
+    );
+    expect(await storedLine(paid)).toBe('3.15,4000.00,4000.00');
+
+    const bill = await peelBill('Final 4000', { final_amount: 4000 });
+    const line = flow.last(`${LINE}.id`);
+    await flow.expect(200, 'sent back at its stored 3.15%', 'PATCH', `/app/invoices/${bill}`, {
+      items: [{ id: line, quantity: 1, discount_percent: 3.15 }],
+      expected_updated_at: flow.last('.data.updated_at'),
+    });
+    flow.expectValue(
+      'the final is kept',
+      `[.data.total, ${LINE}.final_amount] | join(",")`,
+      '4000,4000',
+    );
+    await flow.expect(200, 'sent at 10%', 'PATCH', `/app/invoices/${bill}`, {
+      items: [{ id: line, quantity: 1, discount_percent: 10 }],
+      expected_updated_at: flow.last('.data.updated_at'),
+    });
+    flow.expectValue(
+      'another percent clears the final',
+      `[.data.total, ${LINE}.final_amount] | map(tostring) | join(",")`,
+      '3717,null',
+    );
   });
 
   it('a retry with the same idempotency key stores the bill once', async () => {
