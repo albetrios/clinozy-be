@@ -900,6 +900,10 @@ describe('App — repair of packages saved before the fix (fix-bill-save-and-con
       const offer = `/app/offers/${flow.last('.data.id')}`;
       const nisha = await patient('Nisha');
       const billed = await bill(nisha.contact, free);
+      // Since it-23 bug 182 a running extra-sessions offer blocks this change (409
+      // offering_in_extra_offer); the data this repair reads was made before that, so the offer is
+      // paused first — the repair asks only whether such an offer named the item.
+      await flow.expect(200, 'the offer pauses', 'PATCH', offer, { is_active: false });
       await itemChanged(free, { category: 'product' });
       await erasePackageOfLine(billed.line);
       await billSaved(billed.id, { overall_discount: 100 });
