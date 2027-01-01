@@ -131,8 +131,9 @@ while it runs, so a write committed during a run is picked up by the next.
   cannot lose access before it commits), heals a task already stuck this way and tells the owner
   once per member at its end; a second run moves nothing and tells nobody.
 - **Lock order (iteration 21):** memberships, then `branch_members`, then tasks. A member's own edit
-  writes their row first; a branch-team replace holds its team and new members first
-  (`holdMembersBeforeAccessChange`); the seat check holds its candidates in id order. Those member
+  writes their row first; a branch-team replace holds its team and new members first, then its
+  team lock and branch row (`holdMembersBeforeAccessChange` with `holdAfterMembers`, one savepoint
+  that starts again if the team grew meanwhile); the seat check holds its candidates in id order. Those member
   holds (a team save, a sweep's `lockMemberships`, the seat check) are `FOR NO KEY UPDATE`, never
   `FOR UPDATE` (S1d): an insert that only points at a member (its foreign key's `FOR KEY SHARE`)
   never waits for them, while an owner check's `FOR SHARE` still does. A sweep takes

@@ -245,7 +245,8 @@ describe('MembershipService', () => {
       userId: 'user_public',
       organizationId: 'org_public',
     });
-    expect(result.id).toBe('mem_public');
+    expect(result.membership.id).toBe('mem_public');
+    expect(result.removedBranches).toEqual([]);
   });
 
   it('create rejects a disposable invitee email before any provisioning or write', async () => {

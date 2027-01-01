@@ -1,6 +1,7 @@
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type {
   MembershipBranchAccessPort,
+  MembershipRemovedBranch,
   MembershipService,
 } from '@/domains/tenancy/sub-domains/membership/membership.service.js';
 import {
@@ -9,14 +10,14 @@ import {
 } from '@/infrastructure/database/contexts/database-context.js';
 import { NotFoundError, ValidationError } from '@/shared/errors/index.js';
 import type { BranchesRepository } from '@/domains/app/sub-domains/branches/branches.repository.js';
+import { AppointmentsRepository } from '@/domains/app/sub-domains/appointments/appointments.repository.js';
 import type { BranchMembersRepository } from './branch-members.repository.js';
 import { BranchMembersSerializer } from './branch-members.serializer.js';
 import { resolveMembershipIds } from '@/domains/app/sub-domains/memberships/memberships.rules.js';
 import { validateReplaceBranchMembers } from './branch-members.validator.js';
-import {
-  holdMembersBeforeAccessChange,
-  releaseLostTaskAccess,
-} from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
+import { releaseLostTaskAccess } from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
+import { holdBranchTeamForSave } from '@/domains/app/sub-domains/branches/branches.service.js';
+import { describeRemovedMembers } from './branch-members.rules.js';
 
 /**
  * Who works in a branch (launch ROUTE #2, D9) — read and replaced by the few who manage branches;
@@ -31,6 +32,8 @@ import {
  * - **Side effects:** a replace deletes and inserts `app.branch_members` rows (an ended member's
  *   row stays, D57), clears a default-staff field naming someone no longer working there (C15) and
  *   hands a dropped member's open tasks of the branch to a queue (QA #171, `releaseLostTaskAccess`).
+ *   It changes no appointment: a member taken off keeps their visits there, which the branch's desk
+ *   still reads; the replace answers how many are still to come, per member it removed (#202).
  */
 export class BranchMembersService implements MembershipBranchAccessPort {
   constructor(
@@ -38,6 +41,7 @@ export class BranchMembersService implements MembershipBranchAccessPort {
     private readonly membershipService: MembershipService,
     private readonly branchesRepository: BranchesRepository,
     private readonly branchMembersRepository: BranchMembersRepository,
+    private readonly appointmentsRepository: AppointmentsRepository = new AppointmentsRepository(),
   ) {}
 
   async list({
@@ -82,12 +86,19 @@ export class BranchMembersService implements MembershipBranchAccessPort {
         const userId =
           (await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId)) ??
           undefined;
-        // Iteration 21: the members first, then their branch rows — a member's own edit's order.
-        const before = await holdMembersBeforeAccessChange({
+        // The one lock order of every team save (holdBranchTeamForSave): the members, then the team
+        // lock and the branch row, then `branch_members` — a member's own edit's order and a
+        // booking's (the branch row before the `branch_members` rows).
+        const teamBefore = await holdBranchTeamForSave({
           organizationId: ids.organization,
-          readTeam: () => this.branchMembersRepository.listMembershipIdsForBranch(ids.branch),
+          branchId: ids.branch,
           membershipIds: [...resolved.values()],
+          branchesRepository: this.branchesRepository,
+          branchMembersRepository: this.branchMembersRepository,
         });
+        // #202: who works here, read inside the team lock — two saves at once take turns and each
+        // reports exactly the members it removed (the later one reads the earlier's).
+        const before = await this.branchMembersRepository.listForBranch(ids.branch);
         await this.branchMembersRepository.replaceForBranch({
           branch_id: ids.branch,
           organization_id: ids.organization,
@@ -102,11 +113,22 @@ export class BranchMembersService implements MembershipBranchAccessPort {
         // QA #171: who no longer works here hands on their open tasks of this branch.
         await releaseLostTaskAccess({
           organizationId: ids.organization,
-          change: { membershipIds: before },
+          change: { membershipIds: teamBefore },
         });
-        return BranchMembersSerializer.many(
-          await this.branchMembersRepository.listForBranch(ids.branch),
-        );
+        return {
+          members: BranchMembersSerializer.many(
+            await this.branchMembersRepository.listForBranch(ids.branch),
+          ),
+          removedMembers: await describeRemovedMembers({
+            membershipService: this.membershipService,
+            appointmentsRepository: this.appointmentsRepository,
+            organizationId: ids.organization,
+            branchId: ids.branch,
+            removedPublicIds: before
+              .map((row) => row.membership_public_id)
+              .filter((publicId) => !resolved.has(publicId)),
+          }),
+        };
       },
     });
   }
@@ -142,20 +164,27 @@ export class BranchMembersService implements MembershipBranchAccessPort {
   }
 
   /**
-   * Sets the exact branches a membership works in (the member invite and edit, launch ROUTE #4).
+   * Sets the exact branches a membership works in (the member invite and edit, launch ROUTE #4), and
+   * answers each branch it took them off with the visits they still have coming there (#202).
    *
    * @remarks
    * - **Algorithm:** in the caller's context, resolve every `brn_` id to a live branch of the
-   *   organization, then make that set the membership's branch list.
+   *   organization; with their membership row already held by the caller's write, hold every team
+   *   of the organization (by branch id, so no save waits on another in a circle and none changes
+   *   where they work meanwhile), read where they work, then hold the rows of the branches left
+   *   and joined, in id order — the one order of every team save (member rows, team locks, branch
+   *   rows, then `branch_members`; `holdBranchTeamForSave`); then make the set the membership's
+   *   branch list and count, per branch left, their scheduled or confirmed visits from today on.
    * - **Failure modes:** `ValidationError` on `branch_ids` for an id that is no live branch here.
-   * - **Side effects:** deletes and inserts `app.branch_members` rows.
+   * - **Side effects:** deletes and inserts `app.branch_members` rows and clears a default-staff
+   *   field naming them at a branch they left (C15); changes no appointment.
    */
   async replaceBranchesForMembership(options: {
     organizationId: number;
     membershipId: number;
     branchPublicIds: readonly string[];
     createdByUserId: number | null;
-  }): Promise<void> {
+  }): Promise<MembershipRemovedBranch[]> {
     const resolved = await this.branchesRepository.findIdsByPublicIds(
       options.organizationId,
       options.branchPublicIds,
@@ -171,6 +200,25 @@ export class BranchMembersService implements MembershipBranchAccessPort {
         },
       ]);
     }
+    // Their membership row is held by the caller's write; then every team of the organization, by
+    // branch id: no team save can change where they work while this one reads it (#202). Then the
+    // rows of the branches this save touches, in id order, before `branch_members` — the one order
+    // of every team save (holdBranchTeamForSave) and a booking's (the branch row first).
+    await this.branchesRepository.holdTeams(
+      await this.branchesRepository.listIdsByOrganization(options.organizationId),
+    );
+    const before = await this.branchesRepository.findIdsByPublicIds(
+      options.organizationId,
+      (
+        await this.branchMembersRepository.listBranchPublicIdsByMembershipIds([
+          options.membershipId,
+        ])
+      ).get(options.membershipId) ?? [],
+    );
+    await this.branchesRepository.lockManyForSave(
+      [...resolved.values(), ...before.values()],
+      options.organizationId,
+    );
     await this.branchMembersRepository.replaceForMembership({
       membership_id: options.membershipId,
       organization_id: options.organizationId,
@@ -182,6 +230,20 @@ export class BranchMembersService implements MembershipBranchAccessPort {
       organization_id: options.organizationId,
       membership_id: options.membershipId,
     });
+    const removed: MembershipRemovedBranch[] = [];
+    for (const [branchPublicId, branchId] of before) {
+      if (resolved.has(branchPublicId)) continue;
+      const counts = await this.appointmentsRepository.countComingAtBranchByPerson({
+        organizationId: options.organizationId,
+        branchId,
+        membershipIds: [options.membershipId],
+      });
+      removed.push({
+        branch_public_id: branchPublicId,
+        upcoming_appointments: counts.get(options.membershipId) ?? 0,
+      });
+    }
+    return removed;
   }
 
   /** The organization's and the live branch's internal ids; 404 when the branch is not here. */

@@ -33,13 +33,13 @@ One set of permission codes for the whole sub-domain (D12): `branch:read|create|
 
 | Route | Gate | Note |
 | --- | --- | --- |
-| `GET /app/branches/my` | `organization:read` (every member) | my active branches; a `branch:read` holder gets all (D1) — each with its hours, the address, phone and GSTIN a printed bill carries (D81), and its Google `review_link` (or `null`) for the payment received view's review ask (feat-payment-celebration BR1) |
+| `GET /app/branches/my` | `organization:read` (every member) | my active branches; a `branch:read` holder gets all (D1) — each with its hours, the address, phone and GSTIN a printed bill carries (D81), its Google `review_link` (or `null`) for the payment received view's review ask (feat-payment-celebration BR1), and the four `default_*_membership_id` a new booking's staff start from — `null` when unset or when that member is no longer active there (#199) |
 | `GET /app/branches` | `branch:read` | all active, `include_inactive=true` for retired ones too |
 | `GET /app/branches/{branch_id}` | `branch:read` | |
-| `GET /app/branches/{branch_id}/contact` | `organization:read` (every member) | the `phone` and `gst_number` a printed paper carries, of any branch — not worked at, closed — and nothing else |
+| `GET /app/branches/{branch_id}/contact` | `organization:read` (every member) | the `name`, address, `phone` and `gst_number` a printed paper's header and footer carry (bug 76), of any branch — not worked at, closed — and nothing else |
 | `POST /app/branches` | `branch:create` | `membership_ids` = who works there (D13); without it the creator does |
-| `PATCH /app/branches/{branch_id}` | `branch:update` | any field, `null` clears an optional one; `membership_ids` sets the team in the same save (LS11); `expected_updated_at` (C12); `is_active=false` closes it |
-| `GET`/`PUT /app/branches/{branch_id}/members` | `branch:update` | PUT sets the exact list |
+| `PATCH /app/branches/{branch_id}` | `branch:update` | any field, `null` clears an optional one; `membership_ids` sets the team in the same save (LS11) and `meta.removed_members` answers as the members `PUT` does (#202); `expected_updated_at` (C12); `is_active=false` closes it |
+| `GET`/`PUT /app/branches/{branch_id}/members` | `branch:update` | PUT sets the exact list; its `meta.removed_members` lists each member it took off, as `{ membership_id, upcoming_appointments }` — their scheduled or confirmed visits here from today on, which stay as they are (#202) |
 
 ## Key invariants
 
@@ -66,8 +66,20 @@ One set of permission codes for the whole sub-domain (D12): `branch:read|create|
 - **A branch with coming visits does not close (LS5, LS6):** `is_active: false` on an open branch
   with live scheduled or confirmed visits from the organization's today on is a 409
   `branch_has_coming_visits` naming the branch and the number. The save holds the branch row while
-  it counts and a booking holds it shared, so neither slips past the other (LS9). Lock order, for
-  every writer: memberships → `branch_members` → the branch → the saved filters.
+  it counts and a booking holds it shared, so neither slips past the other (LS9).
+- **One lock order for every team save (iteration 21, #202):** a members `PUT`, a `PATCH` with
+  `membership_ids` and a member's own branch edit all take member rows `FOR NO KEY UPDATE` (a team
+  save: the team, the new members and the default staff named, in one id-ordered pass; a member
+  edit: their own row, by its `UPDATE`), then the team lock (`BRANCH_TEAM`, by branch id; a member
+  edit holds every team of the organization), then the branch rows in id order, and only then
+  `branch_members`; the saved filters after (`holdBranchTeamForSave`). Who worked there is read
+  under the team lock, so two saves at once each report exactly whom they removed and hand on the
+  open tasks of exactly those (QA #171); someone who joined between the member hold and the team
+  lock rolls the hold back and starts it again with them in it, so a member row is never taken
+  after a team lock or a branch row. A booking holds the branch row `FOR SHARE`, then the named
+  people's `branch_members` rows `FOR SHARE`, and references the people only by foreign key
+  (`FOR KEY SHARE`, which `FOR NO KEY UPDATE` never blocks): it waits for nothing a team save holds
+  before the branch row, so the two never deadlock (40P01).
 - **A closed branch leaves every saved choice (LS10):** a close or a reopen deletes the branch from
   every member's preferences filter.
 - **Members are memberships of this organization (K8):** `app.branch_members` keys

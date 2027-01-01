@@ -15,7 +15,7 @@ ROUTE #133 — routes-final 7.C, P15, P16, P27). Table `app.patient_prescription
 | --- | --- |
 | `patient-prescriptions.schema.ts` | the table: the counter (`RX-500`), the lines as `jsonb` (≤ 30), the K8 doctor and approver, `chk_patient_prescriptions_approved`, the pharmacy-queue index, RLS |
 | `patient-prescriptions.constants.ts` | statuses, print languages, the line and text limits |
-| `patient-prescriptions.{dto,validator,serializer,types}.ts` | the line shape shared with kits, the bodies, the list query (`q` a number only) |
+| `patient-prescriptions.{dto,validator,serializer,types}.ts` | the line shape shared with kits, the bodies, the list query (`q` the number, or the patient's name or mobile) |
 | `patient-prescriptions.rules.ts` | live medicines on the lines (shared with kits), the visit, final once approved, the approver, the approval's `system` entry |
 | `patient-prescriptions.repository.ts` / `.service.ts` / `.controller.ts` / `.routes.ts` | routes 13–20: the queue top-level, the rest nested under the patient |
 

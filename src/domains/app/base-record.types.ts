@@ -509,3 +509,20 @@ export interface BaseRecordExportOutput {
 
 /** The most rows one export carries. */
 export const BASE_RECORD_EXPORT_ROW_LIMIT = 5000;
+
+/**
+ * A collection view's answer with `meta` fields beside its rows — `data` answers as the rows, and
+ * each `meta` field sits next to `request_id` (bug 211: the dues' `summary`). A view that returns
+ * anything else answers as before, with no extra `meta`.
+ */
+export class BaseRecordCollectionPage {
+  /** The rows the view answers with. */
+  readonly data: unknown;
+  /** The extra `meta` fields (never `request_id`, which the controller sets). */
+  readonly meta: Readonly<Record<string, unknown>>;
+
+  constructor({ data, meta }: { data: unknown; meta: Readonly<Record<string, unknown>> }) {
+    this.data = data;
+    this.meta = meta;
+  }
+}

@@ -110,13 +110,11 @@ describe('Branch access — integration (D9)', () => {
       start_time: start,
       service_label: 'Consultation',
     });
-    await owner.expect(
-      200,
-      'a booking at Adajan',
-      'POST',
-      '/app/appointments',
-      booking(adajan, '10:00'),
-    );
+    await owner.expect(200, 'a booking at Adajan', 'POST', '/app/appointments', {
+      ...booking(adajan, '10:00'),
+      // Any doctor who works at Adajan: the admin reads every branch (bug 202)
+      doctor_membership_id: fixture.members.admin.membershipPublicId,
+    });
     const starts = ['12:00', '13:00'];
     await expectBranchWalled({
       role: 'front_desk',

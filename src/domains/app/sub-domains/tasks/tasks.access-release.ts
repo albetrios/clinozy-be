@@ -74,9 +74,11 @@ class TeamGrewWhileHeld extends Error {}
  *
  * @remarks
  * - **Algorithm:** in a savepoint, read the team (`readTeam`), hold it and the new members in ONE
- *   id-ordered statement, read it again. Nobody new: done. Someone added meanwhile: the savepoint
- *   is rolled back — its row locks go with it — and the hold starts again with them in the set, so
- *   every attempt takes its rows in id order from nothing held, never a lower id after a higher one.
+ *   id-ordered statement, take the caller's next locks (`holdAfterMembers` — a branch-team save's
+ *   team lock and branch row, `holdBranchTeamForSave`), read it again. Nobody new: done.
+ *   Someone added meanwhile: the savepoint is rolled back — every lock it took goes with it — and
+ *   the hold starts again with them in the set, so every attempt takes its locks in order from
+ *   nothing held: never a lower member id after a higher one, never a member after the later locks.
  * - **Failure modes:** `ConflictError('errors:conflict')` (409, retryable) only when the team
  *   changed under the hold {@link TEAM_HOLD_ATTEMPTS} times in a row; a query error propagates.
  * - **Side effects:** the rows stay held until the caller's transaction ends.
@@ -85,6 +87,8 @@ export async function holdMembersBeforeAccessChange(options: {
   organizationId: number;
   membershipIds: readonly number[];
   readTeam: () => Promise<number[]>;
+  /** Locks taken after the members and before the team is read again (none when absent). */
+  holdAfterMembers?: () => Promise<void>;
 }): Promise<number[]> {
   const repository = new TasksRepository();
   const wanted = new Set(options.membershipIds);
@@ -96,6 +100,7 @@ export async function holdMembersBeforeAccessChange(options: {
           organizationId: options.organizationId,
           membershipIds: [...wanted],
         });
+        await options.holdAfterMembers?.();
         const team = await options.readTeam();
         const added = team.filter((id) => !wanted.has(id));
         if (added.length === 0) return team;

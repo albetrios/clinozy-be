@@ -53,3 +53,18 @@ export function serializeMembership(options: {
     commission_percent: Number(row.commission_percent),
   };
 }
+
+/**
+ * The branches a member add or edit took the member off (#202), as `meta.removed_branches`: the
+ * branch's public id and the visits still coming there.
+ *
+ * @remarks Shape only; the service decides which branches and counts.
+ */
+export function serializeRemovedBranches(
+  rows: readonly { branch_public_id: string; upcoming_appointments: number }[],
+) {
+  return rows.map((row) => ({
+    branch_id: row.branch_public_id,
+    upcoming_appointments: row.upcoming_appointments,
+  }));
+}

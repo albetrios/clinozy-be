@@ -20,6 +20,10 @@ import {
 } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { TENANCY_PERMISSIONS } from '@/domains/tenancy/tenancy.permissions.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { eq } from 'drizzle-orm';
+import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
+import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
 
 const ALL_BRANCH_PERMISSIONS = Object.values(APP_PERMISSIONS);
 const UNKNOWN_BRANCH_ID = 'brn_aaaaaaaaaaaaaaaaaaaaa';
@@ -125,6 +129,10 @@ describe('Branches — Integration', () => {
           'area',
           'city',
           'closes_at',
+          'default_doctor_membership_id',
+          'default_front_desk_membership_id',
+          'default_pharmacist_membership_id',
+          'default_therapist_membership_id',
           'gst_number',
           'id',
           'is_main',
@@ -213,6 +221,74 @@ describe('Branches — Integration', () => {
         postal_code: '395009',
         phone: '+919800000000',
         gst_number: '24ABCDE1234F1Z5',
+      });
+    });
+
+    it("gives a front desk member the branch's default doctor — null when unset or no longer active (#199)", async () => {
+      const { organization, token } = await adminContext();
+      const frontDesk = await memberWith([], organization);
+      const doctor = await memberWith([], organization);
+      const branch = await createTestBranch({ organizationId: organization.id, name: 'Main' });
+      for (const member of [frontDesk, doctor]) {
+        await grantTestBranchMember({
+          branchId: branch.id,
+          membershipId: member.membership.id,
+          organizationId: organization.id,
+        });
+      }
+      const readMine = async () => {
+        const response = await injectAuthenticated(app, {
+          method: 'GET',
+          url: testApiPath('/app/branches/my'),
+          token: frontDesk.token,
+        });
+        expect(response.statusCode).toBe(200);
+        return (response.json() as BranchListBody).data[0];
+      };
+      const noDefaultStaff = {
+        default_doctor_membership_id: null,
+        default_front_desk_membership_id: null,
+        default_therapist_membership_id: null,
+        default_pharmacist_membership_id: null,
+      };
+
+      expect(await readMine()).toMatchObject({ id: branch.public_id, ...noDefaultStaff });
+
+      const saved = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/app/branches/${branch.public_id}`),
+        token,
+        payload: {
+          default_doctor_membership_id: doctor.membership.public_id,
+          default_front_desk_membership_id: frontDesk.membership.public_id,
+        },
+      });
+      expect(saved.statusCode).toBe(200);
+      expect(await readMine()).toMatchObject({
+        id: branch.public_id,
+        default_doctor_membership_id: doctor.membership.public_id,
+        default_front_desk_membership_id: frontDesk.membership.public_id,
+        default_therapist_membership_id: null,
+        default_pharmacist_membership_id: null,
+      });
+
+      // Old data: the branch still names the doctor, but the doctor is suspended, then removed.
+      await getOperatorDatabase()
+        .update(memberships)
+        .set({ status: MEMBERSHIP_STATUS.SUSPENDED })
+        .where(eq(memberships.id, doctor.membership.id));
+      expect(await readMine()).toMatchObject({
+        default_doctor_membership_id: null,
+        default_front_desk_membership_id: frontDesk.membership.public_id,
+      });
+
+      await getOperatorDatabase()
+        .update(memberships)
+        .set({ status: MEMBERSHIP_STATUS.ACTIVE, deleted_at: new Date() })
+        .where(eq(memberships.id, doctor.membership.id));
+      expect(await readMine()).toMatchObject({
+        default_doctor_membership_id: null,
+        default_front_desk_membership_id: frontDesk.membership.public_id,
       });
     });
 

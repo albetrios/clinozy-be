@@ -52,8 +52,13 @@ describe('createMembershipController', () => {
       next_cursor: 'membership_cursor_2',
     }),
     getByPublicId: vi.fn().mockResolvedValue(membership),
-    create: vi.fn().mockResolvedValue(membership),
-    update: vi.fn().mockResolvedValue(membership),
+    create: vi.fn().mockResolvedValue({ membership, removedBranches: [] }),
+    update: vi.fn().mockResolvedValue({
+      membership,
+      removedBranches: [
+        { branch_public_id: 'brn_aaaaaaaaaaaaaaaaaaaaa', upcoming_appointments: 2 },
+      ],
+    }),
     delete: vi.fn().mockResolvedValue(undefined),
     revokeInvitation: vi.fn().mockResolvedValue(undefined),
     getPermissions: vi.fn().mockResolvedValue({ permissions: ['organization:read'] }),
@@ -101,7 +106,7 @@ describe('createMembershipController', () => {
   });
 
   it('updateMembership and deleteMembership delegate to service', async () => {
-    await controller.updateMembership(
+    const updated = await controller.updateMembership(
       mockRequest({
         params: { membership_id: membershipPublicId },
         body: { status: 'active' },
@@ -116,6 +121,10 @@ describe('createMembershipController', () => {
       reply as unknown as FastifyReply,
     );
     expect(service.update).toHaveBeenCalled();
+    // #202: the branches the edit took the member off, with their coming visits, in meta.
+    expect(updated.meta.removed_branches).toEqual([
+      { branch_id: 'brn_aaaaaaaaaaaaaaaaaaaaa', upcoming_appointments: 2 },
+    ]);
     expect(reply.code).toHaveBeenCalledWith(204);
   });
 
