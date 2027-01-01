@@ -40,6 +40,9 @@ routes-final 8.D, B23–B24). Table `app.pending_credits`.
   credit and moves its settled amount in the same transaction. A use on a bill lands at the
   invoice's branch, dated now, as one `credit` split — that day must be open (`409 day_closed`;
   D81 PAY-M6).
+- **Sessions go with the money (bug 145):** a `give` credit that names a bill may send
+  `cancel_sessions` with its settlement (money or use on another bill) — the credit note on the named
+  bill keeps them and the package loses them; without a named bill, or on a `take`, a 400.
 - **A credit that names a bill moves that bill (bugs 147, 150):** a `give` credit for bill A used on
   bill B writes a credit note on A that the receipt on B carries, so the one payment moves A from
   paid to refunded and pays B — at most what A has paid (`409 more_than_paid`), never on A itself

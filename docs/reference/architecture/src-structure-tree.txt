@@ -98,7 +98,8 @@ src/
     │   │   │   │   │   ├── billing.integration.test.ts
     │   │   │   │   │   ├── invoice-final-amount.integration.test.ts
     │   │   │   │   │   ├── invoice-numbering.integration.test.ts
-    │   │   │   │   │   └── invoices-branch-cover.integration.test.ts
+    │   │   │   │   │   ├── invoices-branch-cover.integration.test.ts
+    │   │   │   │   │   └── package-refund-sessions.integration.test.ts
     │   │   │   ├── day-closes/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
@@ -818,6 +819,7 @@ src/
     │   │   │   │   ├── patient-offerings.schema.ts
     │   │   │   │   ├── patient-offerings.serializer.ts
     │   │   │   │   ├── patient-offerings.service.ts
+    │   │   │   │   ├── patient-offerings.sessions.ts
     │   │   │   │   ├── patient-offerings.types.ts
     │   │   │   │   └── patient-offerings.validator.ts
     │   │   │   ├── patient-prescriptions/

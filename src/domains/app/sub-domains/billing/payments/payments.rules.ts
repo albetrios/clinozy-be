@@ -18,6 +18,7 @@ import { medical_purchase_orders } from '@/domains/app/sub-domains/medical/medic
 import { InvoicesRepository } from '@/domains/app/sub-domains/billing/invoices/invoices.repository.js';
 import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.repository.js';
 import { assertCreditNoteRefundable } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.rules.js';
+import { moveCreditNoteSessions } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.sessions.js';
 import { PendingCreditsRepository } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.repository.js';
 import { DAY_CLOSE_STATUS } from '@/domains/app/sub-domains/billing/day-closes/day-closes.constants.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
@@ -541,7 +542,8 @@ async function reversePayment(input: BaseRecordActionInput): Promise<BaseRecordR
 
 /**
  * A payment deleted or restored: its money leaves or comes back (an existing payment's money coming
- * back takes back the supplier credits laid meanwhile, RC18), and a refund's credit note goes with it.
+ * back takes back the supplier credits laid meanwhile, RC18), and a refund's credit note goes with it
+ * — and the package sessions it cancelled come back, or go again (bug 145).
  */
 async function moveRemovedPayment(options: {
   row: BaseRecordRow;
@@ -560,8 +562,11 @@ async function moveRemovedPayment(options: {
   if (typeof row.invoice_credit_note_id !== 'number') return;
   if (restored) {
     await creditNotesRepository.restore(row.invoice_credit_note_id, context.userId);
+    // Bug 145: its cancelled sessions go again — a 409 `sessions_in_use` if used meanwhile
+    await moveCreditNoteSessions({ creditNoteId: row.invoice_credit_note_id, sign: 1, context });
     return;
   }
+  await moveCreditNoteSessions({ creditNoteId: row.invoice_credit_note_id, sign: -1, context });
   await creditNotesRepository.softDelete(
     row.invoice_credit_note_id,
     {
@@ -710,7 +715,8 @@ async function decoratePayments({
  *   `branch:read` — LS20), `splits`, `contact_id`, `invoice_id`, `payee_name`,
  *   `expense_category`, `attachment_keys`; `ConflictError` `day_closed`, `more_than_due`,
  *   `more_than_paid`, `credit_closed`, `day_open`, `already_reversed`, `record_restore_conflict`,
- *   `refund_of_return`.
+ *   `refund_of_return`, `sessions_in_use` (a refund brought back whose cancelled sessions were used
+ *   meanwhile, bug 145).
  */
 export function createPaymentsRules(repository: PaymentsRepository): BaseRecordRules {
   return {

@@ -30,6 +30,10 @@ import {
   fieldValidationError,
   MISSING_PERMISSION_REASON,
 } from '@/shared/errors/index.js';
+import {
+  creditNoteSessionsOf,
+  moveCreditNoteSessions,
+} from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.sessions.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import { paiseOf } from '@/shared/utils/validation/record-fields.util.js';
 import {
@@ -118,20 +122,47 @@ async function namedInvoiceOf(options: {
 async function writeNamedCreditNote(options: {
   credit: BaseRecordRow;
   invoice: BaseRecordRow;
-  amount: number;
+  body: SettlePendingCreditInput;
   context: BaseRecordWriteContext;
 }): Promise<number> {
-  const { credit, invoice, amount, context } = options;
-  await assertCreditNoteRefundable({ invoice, amount });
+  const { credit, invoice, body, context } = options;
+  await assertCreditNoteRefundable({ invoice, amount: body.amount });
+  // Bug 145: the package sessions that go with the money — kept on the note, moved with it
+  const sessions = await creditNoteSessionsOf({
+    cancel: body.cancel_sessions,
+    invoiceId: invoice.id,
+    context,
+  });
   const creditNote = await creditNotesRepository.insert({
     organization_id: context.organizationId,
     invoice_id: invoice.id,
-    amount,
+    amount: body.amount,
     reason: credit.reason,
+    ...(sessions ?? {}),
     created_by_user_id: context.userId,
     updated_by_user_id: context.userId,
   });
+  await moveCreditNoteSessions({ creditNoteId: creditNote.id, sign: 1, context });
   return creditNote.id;
+}
+
+/**
+ * Bug 145 (RC7): `cancel_sessions` goes with money given back on a named bill — a `give` credit
+ * that names a live bill of its contact; otherwise a 400 on `cancel_sessions`.
+ */
+async function assertCancelSessionsAllowed(options: {
+  credit: BaseRecordRow;
+  body: SettlePendingCreditInput;
+}): Promise<void> {
+  const { credit, body } = options;
+  if (body.cancel_sessions === undefined) return;
+  if (credit.direction === PENDING_CREDIT_DIRECTION.GIVE && (await namedInvoiceOf({ credit }))) {
+    return;
+  }
+  throw fieldValidationError({
+    field: 'cancel_sessions',
+    messageKey: 'errors:validation.cancelSessionsNeedsInvoice',
+  });
 }
 
 /**
@@ -152,7 +183,7 @@ async function settleByRefund(options: {
   const invoice = await namedInvoiceOf({ credit });
   let creditNoteId: number | null = null;
   if (invoice) {
-    creditNoteId = await writeNamedCreditNote({ credit, invoice, amount: body.amount, context });
+    creditNoteId = await writeNamedCreditNote({ credit, invoice, body, context });
   }
   await recordPayment({
     context,
@@ -310,7 +341,7 @@ async function settleOnBill(options: {
   }
   const named = namedId === null ? null : await namedInvoiceOf({ credit });
   const creditNoteId = named
-    ? await writeNamedCreditNote({ credit, invoice: named, amount: body.amount, context })
+    ? await writeNamedCreditNote({ credit, invoice: named, body, context })
     : null;
   await recordPayment({
     context,
@@ -359,6 +390,7 @@ async function settlePendingCredit(input: BaseRecordActionInput): Promise<BaseRe
       messageKey: 'errors:validation.pendingCreditAmountMoreThanLeft',
     });
   }
+  await assertCancelSessionsAllowed({ credit: existing, body });
   if (body.method === PENDING_CREDIT_SETTLE_METHOD.USE_ON_BILL) {
     if (!give) {
       throw fieldValidationError({
@@ -414,13 +446,17 @@ export async function recordStoreCredit(options: {
  *   settled, and on a medical return's store credit only its note and settle-by change (MD33). The settle action writes one payment pointing at the credit — a refund (with a credit
  *   note on the credit's invoice), a receipt on the bill a `take` names or else `money_back`
  *   (bug 150), or a receipt paid by `credit_amount` on one of the party's invoices that carries a
- *   credit note on the bill the credit names (bug 147) — and the payment's write moves the settled amount and the status
+ *   credit note on the bill the credit names (bug 147) — and the payment's write moves the settled amount and the status.
+ *   Money given back on a named bill may cancel a package's sessions (`cancel_sessions`, bug 145):
+ *   the credit note keeps them and the package loses them in the same transaction
  *   ({@link recordPayment}, B24). A page reads the contact's summary, the settlements and who
  *   recorded each credit (D81).
  * - **Failure modes:** `ValidationError` on `party_name`, `invoice_id`, `amount`, `method`,
  *   `branch_id`; `ForbiddenError` `missing_permission` (settling a `give` credit without
  *   `payment:delete`, D83 (1)); `ConflictError` `credit_settled`, `credit_of_return`, `credit_closed`, `nothing_due`,
- *   `credit_own_invoice`, `invoice_paid`, `more_than_paid`, `more_than_due`, `day_closed`.
+ *   `credit_own_invoice`, `invoice_paid`, `more_than_paid`, `more_than_due`, `day_closed`,
+ *   `sessions_in_use`; `ValidationError` on `cancel_sessions` (no named bill, a `take`) and
+ *   `cancel_sessions.patient_offering_id` (a package another bill sold).
  */
 export function createPendingCreditsRules(): BaseRecordRules {
   return {

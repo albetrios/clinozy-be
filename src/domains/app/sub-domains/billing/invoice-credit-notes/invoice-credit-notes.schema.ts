@@ -4,10 +4,12 @@ import {
   bigint,
   bigserial,
   check,
+  foreignKey,
   index,
   integer,
   numeric,
   pgPolicy,
+  smallint,
   timestamp,
   uniqueIndex,
   varchar,
@@ -17,6 +19,7 @@ import { sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util
 import { users } from '@/domains/user/user.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { invoices } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
+import { patient_offerings } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.schema.js';
 import { RECORD_DELETE_REASON_VALUES } from '@/shared/constants/record-fields.constants.js';
 
 /**
@@ -26,7 +29,8 @@ import { RECORD_DELETE_REASON_VALUES } from '@/shared/constants/record-fields.co
  * @remarks
  * - **Notes:** "CN-001" from the record counter (`trg_invoice_credit_notes_credit_note_number`),
  *   never reused; `amount > 0`; never edited — its soft-delete columns are written only with its
- *   refund payment. The invoice `ON DELETE RESTRICT`. RLS on the organization GUC with the
+ *   refund payment. The invoice `ON DELETE RESTRICT`; the package whose sessions it cancelled
+ *   (bug 145) `ON DELETE SET NULL` on that column alone (a bill line removed with its unused package). RLS on the organization GUC with the
  *   retention-cleanup arm for the purge; the branch through its invoice (B4).
  */
 export const invoice_credit_notes = appSchema
@@ -44,6 +48,9 @@ export const invoice_credit_notes = appSchema
         .references((): AnyPgColumn => invoices.id, { onDelete: 'restrict' }),
       amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
       reason: varchar('reason', { length: 280 }).notNull(),
+      // Bug 145: the package whose sessions this refund cancelled, and how many (none = 0)
+      patient_offering_id: bigint('patient_offering_id', { mode: 'number' }),
+      sessions_cancelled: smallint('sessions_cancelled').notNull().default(0),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
       created_by_user_id: bigint('created_by_user_id', { mode: 'number' }).references(
@@ -65,6 +72,14 @@ export const invoice_credit_notes = appSchema
         table.credit_note_number,
       ),
       index('idx_invoice_credit_notes_invoice_id').on(table.invoice_id),
+      foreignKey({
+        name: 'invoice_credit_notes_patient_offering_fk',
+        columns: [table.organization_id, table.patient_offering_id],
+        foreignColumns: [patient_offerings.organization_id, patient_offerings.id],
+      }).onDelete('set null'),
+      index('idx_invoice_credit_notes_organization_patient_offering')
+        .on(table.organization_id, table.patient_offering_id)
+        .where(sql`${table.patient_offering_id} IS NOT NULL`),
       // Every credit note, newest first
       index('idx_invoice_credit_notes_organization_created')
         .on(table.organization_id, table.created_at, table.id)
@@ -80,6 +95,14 @@ export const invoice_credit_notes = appSchema
         .where(sql`${table.updated_by_user_id} IS NOT NULL`),
       check('chk_invoice_credit_notes_number', sql`${table.credit_note_number} > 0`),
       check('chk_invoice_credit_notes_amount', sql`${table.amount} > 0`),
+      check(
+        'chk_invoice_credit_notes_sessions_cancelled',
+        sql`${table.sessions_cancelled} BETWEEN 0 AND 999`,
+      ),
+      check(
+        'chk_invoice_credit_notes_patient_offering_sessions',
+        sql`${table.patient_offering_id} IS NULL OR ${table.sessions_cancelled} > 0`,
+      ),
       check('chk_invoice_credit_notes_reason', sql`char_length(${table.reason}) > 0`),
       check('chk_invoice_credit_notes_updated', sql`${table.updated_at} >= ${table.created_at}`),
       check(

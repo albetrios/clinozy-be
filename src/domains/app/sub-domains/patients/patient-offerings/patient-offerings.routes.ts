@@ -33,7 +33,7 @@ export function patientOfferingsRoutes(service: PatientOfferingsService): Fastif
         schema: {
           summary: 'List what a patient bought',
           description:
-            "Returns one page of what a patient bought — each with `offering_name` (the name its invoice line sold it under — a later price-list rename does not change it), `sessions_left`, `is_package` (sold with more than one session, or has more than one — one cut down to 1 stays a package) and `status` (`active` — a session left, not expired · `used_up` · `expired`, past `valid_until` in the organization's time zone; PK5). The Packages tab is `is_package=true`. Filters: `status` (several, comma-separated), `offering_id`, `is_package`, the created range; sort `created_at` (default, newest first) or `valid_until` (no expiry last). Bought only by invoicing (PK4); sessions are spent only by treatments. Requires patient:read.",
+            "Returns one page of what a patient bought — each with `offering_name` (the name its invoice line sold it under — a later price-list rename does not change it), `sessions_left`, `sessions_cancelled` (sessions a refund gave back — already off `sessions_total`; a package cancelled in full reads 0 left and `used_up`, bug 145), `is_package` (sold with more than one session, or has more than one — one cut down to 1 stays a package) and `status` (`active` — a session left, not expired · `used_up` · `expired`, past `valid_until` in the organization's time zone; PK5). The Packages tab is `is_package=true`. Filters: `status` (several, comma-separated), `offering_id`, `is_package`, the created range; sort `created_at` (default, newest first) or `valid_until` (no expiry last). Bought only by invoicing (PK4); sessions are spent only by treatments. Requires patient:read.",
           tags: ['Patient file'],
           params: patientOfferingsParentParamsDto,
           querystring: listPatientOfferingsQueryDto,
@@ -66,7 +66,7 @@ export function patientOfferingsRoutes(service: PatientOfferingsService): Fastif
         schema: {
           summary: 'Change a bought offering',
           description:
-            "Changes a bought offering's `valid_until` (a date — never before its invoice's, a 400 — or null for no expiry) or `sessions_total` (1–999, never below `sessions_used` — a 400; a refund of unused sessions lowers it to what was spent, PK6; raising it gives unpaid sessions and needs offering:update too — a 403 `field_permission_required` otherwise, B1-4). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires payment:update.",
+            "Changes a bought offering's `valid_until` (a date — never before its invoice's, a 400 — or null for no expiry) or `sessions_total` (0–999, never below `sessions_used` — a 400; a refund of unused sessions lowers it to what was spent, 0 when none was, PK6; raising it gives unpaid sessions and needs offering:update too — a 403 `field_permission_required` otherwise, B1-4). Send `expected_updated_at` (the `updated_at` you read) and a save over a newer change is a 409 `record_changed` (D43). Requires payment:update.",
           tags: ['Patient file'],
           params: patientOfferingsIdParamsDto,
           body: UpdatePatientOfferingDto,
