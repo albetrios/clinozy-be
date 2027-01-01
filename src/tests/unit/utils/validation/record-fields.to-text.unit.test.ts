@@ -39,6 +39,18 @@ describe('toCsv cells', () => {
     );
   });
 
+  it('writes a list of records as one JSON array', () => {
+    expect(
+      cells({
+        prices: [
+          { branch_id: null, price: 10 },
+          { branch_id: 'brn_a', price: 9 },
+        ],
+      }),
+    ).toBe('"[{""branch_id"":null,""price"":10},{""branch_id"":""brn_a"",""price"":9}]"');
+    expect(cells({ prices: [] })).toBe('');
+  });
+
   it('keeps a list item that holds | or a quote whole: in quotes, its own doubled', () => {
     // The cell a spreadsheet shows: one more|"red|blue"|green.
     expect(cells({ tags: ['one more', 'red|blue', 'green'] })).toBe(

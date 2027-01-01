@@ -1,4 +1,5 @@
-import { type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
+import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
   BaseRecordRepository,
   type BaseRecordLinkTable,
@@ -6,8 +7,15 @@ import {
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import { offerings } from '@/domains/app/sub-domains/offerings/offerings.schema.js';
+import { OFFERING_SESSION_CATEGORY_VALUES } from '@/domains/app/sub-domains/offerings/offerings.constants.js';
 import { offers, offer_offerings, offer_branches } from './offers.schema.js';
-import { OFFER_STATUS, OFFER_STATUS_VALUES, type OfferStatus } from './offers.constants.js';
+import {
+  OFFER_KIND,
+  OFFER_STATUS,
+  OFFER_STATUS_VALUES,
+  type OfferStatus,
+} from './offers.constants.js';
+import type { OfferCandidate } from './offers.types.js';
 
 /** The `offering_ids` link of an offer (`app.offer_offerings`) — 1–50 active offerings (O12). */
 export const OFFER_OFFERINGS_LINK: BaseRecordLinkTable = {
@@ -85,5 +93,128 @@ export class OffersRepository extends BaseRecordRepository {
       defaultSort: 'status',
       defaultOrder: 'desc',
     });
+  }
+
+  /**
+   * The offers that name each offering — the candidates a bill and the offerings list's "Billed
+   * today" weigh (M26, routes-final §3.10) — by offering id, newest first, each with the branches
+   * it runs at (none = every branch, O5). Which run at a branch is `offersRunningAt`'s to decide,
+   * which are live on a day `billedPriceOf`'s.
+   *
+   * @remarks
+   * - **Algorithm:** one read for every offering of a page or a bill (no read per offering): the
+   *   live (not deleted) offers joined through `app.offer_offerings`, their branches aggregated.
+   * - **Failure modes:** none; an offering without offers is absent from the map.
+   */
+  async findOfferCandidates(
+    offeringIds: readonly number[],
+  ): Promise<Map<number, OfferCandidate[]>> {
+    const candidates = new Map<number, OfferCandidate[]>();
+    if (offeringIds.length === 0) return candidates;
+    const rows = await getRequestDatabase()
+      .select({
+        offering_id: offer_offerings.offering_id,
+        id: offers.public_id,
+        kind: offers.kind,
+        value: offers.value,
+        starts_on: offers.starts_on,
+        ends_on: offers.ends_on,
+        is_active: offers.is_active,
+        branch_ids: sql<
+          (number | string)[]
+        >`coalesce((select array_agg(${offer_branches.branch_id}) from ${offer_branches} where ${offer_branches.offer_id} = ${offers.id}), '{}')`,
+      })
+      .from(offer_offerings)
+      .innerJoin(offers, eq(offers.id, offer_offerings.offer_id))
+      .where(
+        and(
+          inArray(offer_offerings.offering_id, [...new Set(offeringIds)]),
+          isNull(offers.deleted_at),
+        ),
+      )
+      .orderBy(desc(offers.created_at), desc(offers.id));
+    for (const { offering_id, value, branch_ids, ...offer } of rows) {
+      candidates.set(offering_id, [
+        ...(candidates.get(offering_id) ?? []),
+        { ...offer, value: Number(value), branch_ids: branch_ids.map(Number) },
+      ]);
+    }
+    return candidates;
+  }
+
+  /**
+   * The offerings among `offeringIds` (sent ids, or the ones linked to `offerId`) whose category
+   * sells no sessions (a product, a consultation — PK4): an extra-sessions offer gives them
+   * nothing (it-23 bug 182). Answers their public ids; a deleted offering is never billed, so it
+   * never counts.
+   *
+   * @remarks
+   * - **Algorithm:** one read of `app.offerings` — by id within the organization, or
+   *   through `app.offer_offerings` for an offer's saved links — that keeps every named offering
+   *   `FOR SHARE` until the write commits: a category change of one at the same moment (it locks
+   *   the offering first) waits for the offer, or the offer waits and reads the new category. The
+   *   session categories are `OFFERING_SESSION_CATEGORY_VALUES`.
+   * - **Failure modes:** none.
+   */
+  async findOfferingsWithoutSessions(
+    options:
+      | { organizationId: number; offeringIds: readonly number[] }
+      | { organizationId: number; offerId: number },
+  ): Promise<string[]> {
+    const database = getRequestDatabase();
+    const inOrganization = eq(offerings.organization_id, options.organizationId);
+    if (!('offerId' in options) && options.offeringIds.length === 0) return [];
+    const which =
+      'offerId' in options
+        ? inArray(
+            offerings.id,
+            database
+              .select({ id: offer_offerings.offering_id })
+              .from(offer_offerings)
+              .where(eq(offer_offerings.offer_id, options.offerId)),
+          )
+        : inArray(offerings.id, [...new Set(options.offeringIds)]);
+    const named = await database
+      .select({ public_id: offerings.public_id, category: offerings.category })
+      .from(offerings)
+      .where(and(which, inOrganization, isNull(offerings.deleted_at)))
+      .for('share');
+    return named
+      .filter(
+        (row) => !(OFFERING_SESSION_CATEGORY_VALUES as readonly string[]).includes(row.category),
+      )
+      .map((row) => row.public_id);
+  }
+
+  /**
+   * Whether a live or scheduled extra-sessions offer names the offering (switched on, not ended
+   * on the organization's today, not deleted) — a category change to one that sells no sessions
+   * would leave its free session unpaid (it-23 bug 182).
+   *
+   * @remarks
+   * - **Algorithm:** one `exists` read through `app.offer_offerings`, the end date against the
+   *   organization's today in SQL (the offers list's own status day, D41).
+   * - **Failure modes:** none.
+   */
+  async hasRunningExtraOffer(options: {
+    organizationId: number;
+    offeringId: number;
+  }): Promise<boolean> {
+    const today = organizationToday(options.organizationId);
+    const rows = await getRequestDatabase()
+      .select({ id: offers.id })
+      .from(offer_offerings)
+      .innerJoin(offers, eq(offers.id, offer_offerings.offer_id))
+      .where(
+        and(
+          eq(offer_offerings.offering_id, options.offeringId),
+          eq(offers.kind, OFFER_KIND.EXTRA),
+          eq(offers.is_active, true),
+          isNull(offers.deleted_at),
+          sql`(${offers.ends_on} is null or ${offers.ends_on} >= ${today})`,
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
   }
 }
