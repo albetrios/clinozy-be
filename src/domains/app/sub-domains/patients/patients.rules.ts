@@ -1,7 +1,6 @@
 import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
 import { AppointmentsRepository } from '@/domains/app/sub-domains/appointments/appointments.repository.js';
 import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
-import { CONTACT_ACTIVITY_TYPE } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.constants.js';
 import { ContactActivitiesRepository } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.repository.js';
 import { ContactMembersRepository } from '@/domains/app/sub-domains/contacts/contact-members/contact-members.repository.js';
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
@@ -142,15 +141,13 @@ export async function writePatientFileActivity(options: {
   isPrivatePhoto?: boolean;
 }): Promise<void> {
   const { context } = options;
-  await contactActivitiesRepository.insert({
-    organization_id: context.organizationId,
-    contact_id: await contactOfPatient(options.patientId),
-    type: CONTACT_ACTIVITY_TYPE.SYSTEM,
+  await contactActivitiesRepository.insertSystemEntry({
+    organizationId: context.organizationId,
+    contactId: await contactOfPatient(options.patientId),
     body: options.body,
-    ...options.link,
-    is_private_photo: options.isPrivatePhoto ?? false,
-    created_by_user_id: context.userId,
-    updated_by_user_id: context.userId,
+    link: options.link,
+    isPrivatePhoto: options.isPrivatePhoto ?? false,
+    userId: context.userId,
   });
 }
 

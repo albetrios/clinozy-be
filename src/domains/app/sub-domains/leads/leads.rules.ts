@@ -617,6 +617,37 @@ export async function followLeadOwner(change: {
 }
 
 /**
+ * Whether the caller may open a lead's branch: the lead has none, the caller holds `branch:read`,
+ * or the caller is a member who works there — the branch rule a lead's read follows.
+ */
+async function callerReadsLeadBranch({
+  repository,
+  leadId,
+  context,
+}: {
+  repository: LeadsRepository;
+  leadId: number;
+  context: BaseRecordWriteContext;
+}): Promise<boolean> {
+  const lead = await repository.findById(leadId);
+  const branchId = (lead?.branch_id as number | null | undefined) ?? null;
+  if (branchId === null) return true;
+  if (await context.can(APP_PERMISSIONS.BRANCH_READ)) return true;
+  const membershipId = await findMembershipIdOfUser({
+    organizationId: context.organizationId,
+    userId: context.userId,
+  });
+  return (
+    membershipId !== null &&
+    tasksRepository.membershipReadsBranch({
+      organizationId: context.organizationId,
+      membershipId,
+      branchId,
+    })
+  );
+}
+
+/**
  * The leads rules (launch ROUTE #131, routes-final 5): one open lead per contact, the bookings'
  * `appointment_scheduled`, the `clinic_visited` end state, the owner's hold, claim and release,
  * and what a lead reads of its contact.
@@ -651,16 +682,26 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
   /** The team each `PATCH` found, by the row it read — so its new entries alone are checked. */
   const teamBeforeUpdate = new WeakMap<BaseRecordRow, number[]>();
 
-  /** Refuses a second open lead for the contact, naming the one it has (L6). */
+  /**
+   * Refuses a second open lead for the contact (L6, `409 lead_open_exists`). It names the open lead
+   * — its number in the words, `lead_id` and `lead_number` in `details` — only to a caller who may
+   * open it: the lead has no branch, or the caller works at its branch or holds `branch:read`.
+   * Anyone else learns only that one is open in another branch (iteration 21, S3b review).
+   */
   const assertNoOtherOpenLead = async ({
     contactId,
     exceptLeadId,
+    context,
   }: {
     contactId: number;
     exceptLeadId?: number | undefined;
+    context: BaseRecordWriteContext;
   }) => {
     const open = await repository.findOpenLeadOfContact({ contactId, exceptLeadId });
     if (!open) return;
+    if (!(await callerReadsLeadBranch({ repository, leadId: open.id, context }))) {
+      throw new ConflictError('errors:leadOpenExistsInOtherBranch').withReason('lead_open_exists');
+    }
     const contact = await contactsRepository.findById(contactId);
     throw new ConflictError('errors:leadOpenExists', {
       name: [contact?.first_name, contact?.last_name].filter(Boolean).join(' '),
@@ -679,7 +720,7 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
         throw leadStatusByBookingError('errors:leadScheduledByBookingOnly');
       }
       if (isOpen(values.status ?? LEAD_STATUS.NEW)) {
-        await assertNoOtherOpenLead({ contactId: values.contact_id as number });
+        await assertNoOtherOpenLead({ contactId: values.contact_id as number, context });
       }
       values.closed_at = closedAtAfter({ status: values.status ?? LEAD_STATUS.NEW });
       if (typeof values.owner_membership_id === 'number')
@@ -703,6 +744,7 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
           await assertNoOtherOpenLead({
             contactId: existing.contact_id as number,
             exceptLeadId: existing.id,
+            context,
           });
         }
         values.closed_at = closedAtAfter({ status, previous: existing });
@@ -715,7 +757,7 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
         values.held_until = values.owner_membership_id === null ? null : await holdEnd(context);
       }
     },
-    prepareRestore: async (deleted) => {
+    prepareRestore: async (deleted, context) => {
       const contact = await contactsRepository.findById(deleted.contact_id as number);
       if (!contact) {
         throw new ConflictError('errors:leadContactRemoved').withReason('record_restore_conflict');
@@ -724,6 +766,7 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
         await assertNoOtherOpenLead({
           contactId: deleted.contact_id as number,
           exceptLeadId: deleted.id,
+          context,
         });
     },
     afterWrite: async (row, change, context) => {

@@ -44,8 +44,8 @@ contact (launch ROUTE #131 — routes-final §5). The person lives on the [conta
 
 - **One open lead per contact (L6):** open = `new`, `contacted`, `follow_up`,
   `appointment_scheduled`, `no_response`; a
-  create, a reopening `PATCH` or a restore of a second is a 409 `lead_open_exists` naming the one
-  there; the partial unique index backs it up.
+  create, a reopening `PATCH` or a restore of a second is a 409 `lead_open_exists`, naming the one
+  there only when the caller may open its branch; the partial unique index backs it up.
 - **`clinic_visited` is check-in's (L8):** set only when the person checks in at an appointment
   (sub-domain 6) — the open lead, or one closed as `lost` / `not_interested` within 90 days won
   back (`winBack`, D2) — and final; a 409 `lead_closed` otherwise; claim and release work on open leads only.
@@ -62,8 +62,9 @@ contact (launch ROUTE #131 — routes-final §5). The person lives on the [conta
   good claim; reassigning a closed lead's task is the same 409 `lead_closed` (LT18).
 - **Refusals carry details (LT19):** `lead_held` names the holder in its words and carries
   `error.details` `lead_id`, `owner_membership_id`, `owner_name`, `held_until`; `lead_open_exists`
-  names the open lead by its number and carries `lead_id`, `lead_number`. No ids or machine times in
-  the words.
+  names the open lead by its number and carries `lead_id`, `lead_number` — only when the caller works
+  at its branch or holds branch:read (else "an open lead in another branch", no details). No ids or
+  machine times in the words.
 - **`appointment_scheduled` follows the bookings (L11):** a scheduled or confirmed appointment of
   the person — booked, reinstated or restored — moves their open lead there; when the last one is
   cancelled, marked no-show or removed it goes back to `follow_up`, its `follow_up_at` now, so the

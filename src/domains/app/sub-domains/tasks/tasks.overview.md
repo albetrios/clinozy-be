@@ -139,8 +139,13 @@ while it runs, so a write committed during a run is picked up by the next.
   and a resolve hold their members `FOR SHARE` in id order before the task row (`holdBeforeAction`:
   the caller, the new owner of the reassign or of "What's next", the task's owner and its lead's
   owner), the order a sweep and a membership leave (membership, leads, tasks) take — so a team change
-  dropping the new owner waits for the reassign and then sweeps what it gave, and "Claim it" against
-  the caller's own removal never closes a cycle.
+  dropping the new owner waits for the reassign and then sweeps what it gave. The owners are read
+  before any lock, so they can change first (S3b review): the action holds its members `FOR SHARE`
+  in one statement (`lockMembershipsForShare`), then the task's visit, then its lead `FOR UPDATE`,
+  then the task (`lockActionTarget`) — a leave's order — and reads both owners again under the task's
+  lock. An owner it does not hold (the task or its lead given to someone else meanwhile) is a `409`
+  `record_changed` the client retries, never a member locked out of order, which could deadlock with
+  that member's leave (40P01).
 - **Rule tasks are the server's (TK7, TK9):** never changed or deleted by hand (`409 rule_task`).
 - **Who had it (TK8):** every reassign, every leave and every release writes an owner-change row.
 - **A claim task given to oneself is the lead's claim (S3 review of LT17):** a reassign of a `claim`
@@ -155,13 +160,21 @@ while it runs, so a write committed during a run is picked up by the next.
   none, and a second resolve of a done task is a 409 that writes nothing.
 - **An answer after its own record (`record_saved`):** an answer whose form was saved first ("Rebooked" and
   its booking) may find the task just closed by the rules because of that record. It then completes the
-  close with its words, its note and who gave it; a person's close, or a step Clinozy took, stays. Where the
-  record ends the rule's condition the close stays automatic (`is_resolved_automatically`, with a resolver),
-  whichever came first: the new visit cancelled, the rule asks again. A `next_visit` answer stays awake
-  only when the person has a visit booked ahead; a follow-up date is the person's own plan, and
-  clearing it later does not ask again. The website sends `record_saved` for every answer whose
-  record step wrote — "Rebooked", "Retry send", "Checked in", "Confirmed on call", "No show" (QA
-  #137) — so the answer, its note and who gave it are kept, never the words of an automatic close; the record step
+  close with its words, its note and who gave it; a person's close, or a step the app took, stays.
+  `record_saved` is checked, not trusted (S3b review): the caller must have written, since the task
+  opened, a record that ends its rule (`TASK_RULE_CAUSE_RECORDS` — the resent message, the visit
+  confirmed or checked in, the booking, the follow-up date, the check-in or review). A stale page
+  whose record another member wrote keeps the system's close and is refused like any answer to a
+  done task. `call_back`, `payment_due`, `settle_by` and `medical_rep_visit` have no record an answer
+  saves and keep the 15-minute window alone. Whether the close leaves the rule awake
+  (`is_resolved_automatically`, with a resolver) is the rule's alone (`RULES_ENDED_BY_A_RECORD`:
+  `rebook`, `next_visit`, `feedback`, `aftercare`), so the same answer leaves the same rule whichever
+  came first: the new visit cancelled, the rule asks again. A `next_visit` answer stays awake only
+  when the person has a visit booked ahead — the rule's own "booked" (scheduled, confirmed or checked
+  in, from today; `hasSomethingBooked`); a follow-up date is the person's own plan, and clearing it
+  later does not ask again. The website sends `record_saved` for every answer whose record step
+  wrote — "Rebooked", "Retry send", "Checked in", "Confirmed on call", "No show" (QA #137) — so the
+  answer, its note and who gave it are kept, never the words of an automatic close; the record step
   (the message sent again) runs once, and the answer writes no record of its own.
 - **Each task its own outcomes (D81 TASKS-M2):** a resolve takes only an outcome its rule offers
   (`TASK_RULE_OUTCOMES`) — a task made by hand `done` or `no_answer` — else a 400 `outcome`.

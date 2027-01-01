@@ -369,10 +369,12 @@ src/
     │   │   │   │   ├── integration/
     │   │   │   │   │   ├── leads-claim-and-team.integration.test.ts
     │   │   │   │   │   ├── leads-claim-lock-order.integration.test.ts
+    │   │   │   │   │   ├── leads-open-lead-branch.integration.test.ts
     │   │   │   │   │   ├── leads-team-review.integration.test.ts
     │   │   │   │   │   └── leads.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── leads-claim.rules.unit.test.ts
+    │   │   │   │   │   ├── leads-team-openapi.unit.test.ts
     │   │   │   │   │   └── leads.service.unit.test.ts
     │   │   │   ├── events/
     │   │   │   │   └── leads.events.ts
@@ -1023,7 +1025,9 @@ src/
     │   │   └── tasks/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
+    │   │   │       │   ├── task-action-lock-order.integration.test.ts
     │   │   │       │   ├── task-answer-after-record.integration.test.ts
+    │   │   │       │   ├── task-answer-review.integration.test.ts
     │   │   │       │   ├── task-answers-and-timeline.integration.test.ts
     │   │   │       │   ├── task-claim-lead.integration.test.ts
     │   │   │       │   ├── task-rules-clock.integration.test.ts
@@ -1036,6 +1040,7 @@ src/
     │   │   │       │   ├── task-rules.processor.unit.test.ts
     │   │   │       │   ├── task-rules.queue.unit.test.ts
     │   │   │       │   ├── task-rules.worker.unit.test.ts
+    │   │   │       │   ├── tasks.action-hold.unit.test.ts
     │   │   │       │   ├── tasks.organization-clock.unit.test.ts
     │   │   │       │   ├── tasks.owner-check.unit.test.ts
     │   │   │       │   ├── tasks.serializer.unit.test.ts

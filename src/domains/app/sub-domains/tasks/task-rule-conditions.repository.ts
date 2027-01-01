@@ -173,8 +173,13 @@ export function taskMember(membership: SQL | AnyPgColumn, branch: SQL | AnyPgCol
 /** A lead that is still being worked (L6). */
 const OPEN_LEAD = sql`${leads.deleted_at} is null and ${leads.status} in (${valueList(LEAD_OPEN_STATUS_VALUES)})`;
 
-/** Nothing booked for the person from today on. */
-function nothingBooked(scope: TaskRuleScope, contactId: SQL | AnyPgColumn): SQL {
+/**
+ * Nothing booked for the person from today on — no live visit scheduled, confirmed or checked in
+ * ({@link BOOKED_STATUS_VALUES}) dated the organization's today or later. The rules' one "booked"
+ * test: `rebook`, `next_visit`, `gone_quiet` read it, and so does an answer's "a visit ahead"
+ * (`TasksRepository.hasSomethingBooked`).
+ */
+export function nothingBooked(scope: TaskRuleScope, contactId: SQL | AnyPgColumn): SQL {
   return sql`not exists (select 1 from ${appointments} as booked
     where ${booked.contact_id} = ${contactId}
       and ${booked.deleted_at} is null

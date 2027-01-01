@@ -14,6 +14,7 @@ import { organization_settings } from '@/domains/tenancy/sub-domains/organizatio
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { branch_members } from '@/domains/app/sub-domains/branches/branch-members/branch-members.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js';
+import { contact_activities } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.schema.js';
 import { leads } from '@/domains/app/sub-domains/leads/leads.schema.js';
 import { appointments } from '@/domains/app/sub-domains/appointments/appointments.schema.js';
 import { patients } from '@/domains/app/sub-domains/patients/patients.schema.js';
@@ -26,12 +27,14 @@ import { medical_reps } from '@/domains/app/sub-domains/medical/medical-reps/med
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { task_rule_settings } from './task-rule-settings/task-rule-settings.schema.js';
 import {
+  TASK_CAUSE_RECORD,
   TASK_KIND,
   TASK_OPEN_STATUS_VALUES,
   TASK_OWNER_CHANGES_SHOWN,
   TASK_OWNER_ROLE,
   TASK_OWNER_ROLE_VALUES,
   TASK_RULE,
+  type TaskCauseRecord,
 } from './tasks.constants.js';
 import type { RuleTaskInput, TaskRecordLink } from './tasks.rule-tasks.js';
 import { task_owner_changes, tasks } from './tasks.schema.js';
@@ -39,6 +42,7 @@ import type { TaskSearch, TaskTypeFilter } from './tasks.types.js';
 import {
   CALL_BACK_NEEDED_AGAIN,
   CALL_BACK_REOPENED,
+  nothingBooked,
   taskMember,
   taskRuleSources,
 } from './task-rule-conditions.repository.js';
@@ -47,6 +51,14 @@ import {
 export interface TaskRecordContext {
   contactId: number | null;
   branchId: number | null;
+}
+
+/** A task an action changes, with its lead's owner (S3b review — the members the action holds). */
+export interface TaskActionTarget {
+  taskId: number;
+  ownerMembershipId: number | null;
+  leadId: number | null;
+  leadOwnerMembershipId: number | null;
 }
 
 /** What the caller works as: their membership and the role queues they serve (TK3). */
@@ -489,6 +501,158 @@ export class TasksRepository extends BaseRecordRepository {
   }
 
   /**
+   * Whether the person has a visit booked from the organization's today (`timeZone`) on — the
+   * rules' own "booked" test ({@link nothingBooked}: scheduled, confirmed or checked in), so an
+   * answer reads a visit ahead as the rule that would ask again does (S3b review).
+   */
+  async hasSomethingBooked(options: {
+    organizationId: number;
+    contactId: number;
+    timeZone: string;
+  }): Promise<boolean> {
+    const { organizationId, timeZone } = options;
+    const rows = await getRequestDatabase().execute<{ booked: boolean }>(
+      sql`select not ${nothingBooked({ organizationId, timeZone }, sql`${options.contactId}::bigint`)} as booked`,
+    );
+    return rows.rows[0]?.booked === true;
+  }
+
+  /**
+   * Whether the user wrote — created, or last changed — one of `causes` about the task since it
+   * opened (S3b review of QA #137): the record a person's answer says it saved. A record another
+   * member wrote, or one written before the task, does not count; no user, nothing counts.
+   */
+  async callerWroteCauseOf(options: {
+    taskId: number;
+    userId: number | null;
+    causes: readonly TaskCauseRecord[];
+  }): Promise<boolean> {
+    const { userId } = options;
+    if (userId === null || options.causes.length === 0) return false;
+    const byCaller = (table: {
+      created_by_user_id: AnyPgColumn;
+      created_at: AnyPgColumn;
+      updated_by_user_id: AnyPgColumn;
+      updated_at: AnyPgColumn;
+    }) =>
+      sql`((${table.created_by_user_id} = ${userId} and ${table.created_at} >= ${tasks.created_at})
+        or (${table.updated_by_user_id} = ${userId} and ${table.updated_at} >= ${tasks.created_at}))`;
+    const ofPatientFile = (patientId: AnyPgColumn) =>
+      sql`${patientId} in (select ${patients.id} from ${patients} where ${patients.contact_id} = ${tasks.contact_id})`;
+    const checks: Record<TaskCauseRecord, SQL> = {
+      [TASK_CAUSE_RECORD.CONTACT_ACTIVITY]: sql`exists (select 1 from ${contact_activities}
+        where ${contact_activities.contact_id} = ${tasks.contact_id} and ${byCaller(contact_activities)})`,
+      [TASK_CAUSE_RECORD.LINKED_APPOINTMENT]: sql`exists (select 1 from ${appointments}
+        where ${appointments.id} = ${tasks.appointment_id} and ${byCaller(appointments)})`,
+      [TASK_CAUSE_RECORD.PERSON_APPOINTMENT]: sql`exists (select 1 from ${appointments}
+        where ${appointments.contact_id} = ${tasks.contact_id} and ${byCaller(appointments)})`,
+      [TASK_CAUSE_RECORD.PATIENT_FILE]: sql`exists (select 1 from ${patients}
+        where ${patients.contact_id} = ${tasks.contact_id} and ${byCaller(patients)})`,
+      [TASK_CAUSE_RECORD.LINKED_LEAD]: sql`exists (select 1 from ${leads}
+        where ${leads.id} = ${tasks.lead_id} and ${byCaller(leads)})`,
+      [TASK_CAUSE_RECORD.CHECK_IN]: sql`exists (select 1 from ${patient_check_ins}
+        where ${ofPatientFile(patient_check_ins.patient_id)} and ${byCaller(patient_check_ins)})`,
+      [TASK_CAUSE_RECORD.REVIEW]: sql`exists (select 1 from ${patient_reviews}
+        where ${ofPatientFile(patient_reviews.patient_id)} and ${byCaller(patient_reviews)})`,
+    };
+    const rows = await getRequestDatabase().execute<{ wrote: boolean }>(
+      sql`select (${sql.join(
+        options.causes.map((cause) => checks[cause]),
+        sql` or `,
+      )}) as wrote from ${tasks} where ${tasks.id} = ${options.taskId}`,
+    );
+    return rows.rows[0]?.wrote === true;
+  }
+
+  /**
+   * The rows of the members a task action writes about, held `FOR SHARE` in id order, in one
+   * statement — before the visit, the lead and the task (S3b review): a sweep or a membership leave
+   * that changes one of them waits for the action, or the action for it. Answers the ids held; an
+   * id of another organization holds nothing.
+   */
+  async lockMembershipsForShare(options: {
+    organizationId: number;
+    membershipIds: readonly number[];
+  }): Promise<number[]> {
+    if (options.membershipIds.length === 0) return [];
+    const rows = await getRequestDatabase()
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(
+        and(
+          inArray(memberships.id, [...options.membershipIds]),
+          eq(memberships.organization_id, options.organizationId),
+        ),
+      )
+      .orderBy(asc(memberships.id))
+      .for('share');
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * A task an action is about to change, read once without a lock: its id, its owner, its lead and
+   * the lead's owner — the members the action holds before it locks anything (S3b review). Null
+   * when there is no live task of that public id.
+   */
+  async findActionTarget(options: {
+    organizationId: number;
+    publicId: string;
+  }): Promise<TaskActionTarget | null> {
+    const rows = await getRequestDatabase()
+      .select({
+        taskId: tasks.id,
+        ownerMembershipId: tasks.owner_membership_id,
+        leadId: tasks.lead_id,
+        leadOwnerMembershipId: leads.owner_membership_id,
+      })
+      .from(tasks)
+      .leftJoin(leads, eq(leads.id, tasks.lead_id))
+      .where(
+        and(
+          eq(tasks.organization_id, options.organizationId),
+          eq(tasks.public_id, options.publicId),
+          isNull(tasks.deleted_at),
+        ),
+      )
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Locks a task's lead (`FOR UPDATE`), then the task (`FOR UPDATE`) — the order a membership leave
+   * takes them in (its member, then the leads it owns, then the tasks) — and answers both owners as
+   * they are now. Null when the task is gone.
+   */
+  async lockActionTarget(options: {
+    taskId: number;
+    leadId: number | null;
+  }): Promise<TaskActionTarget | null> {
+    const database = getRequestDatabase();
+    const lead =
+      options.leadId === null
+        ? undefined
+        : (
+            await database
+              .select({ ownerMembershipId: leads.owner_membership_id })
+              .from(leads)
+              .where(eq(leads.id, options.leadId))
+              .for('update')
+          )[0];
+    const [task] = await database
+      .select({ ownerMembershipId: tasks.owner_membership_id, leadId: tasks.lead_id })
+      .from(tasks)
+      .where(eq(tasks.id, options.taskId))
+      .for('update');
+    if (!task) return null;
+    return {
+      taskId: options.taskId,
+      ownerMembershipId: task.ownerMembershipId,
+      leadId: task.leadId,
+      leadOwnerMembershipId: lead?.ownerMembershipId ?? null,
+    };
+  }
+
+  /**
    * Holds the rows of the members whose access is about to be swept (`FOR UPDATE`, in id order):
    * the ones named, or every member holding `roleId`. A task given to one of them at this moment
    * holds their row `FOR SHARE` ({@link memberCanOwnTask}), so the sweep after this waits for it and
@@ -820,9 +984,11 @@ export class TasksRepository extends BaseRecordRepository {
    * - **Concurrency:** a task another transaction holds (a reassign, a resolve) is skipped, never
    *   waited for. A sweep holds its members' rows `FOR UPDATE` ({@link lockMemberships}); an
    *   action on a task takes its members (caller, old and new owner, the lead's owner) `FOR SHARE`
-   *   before the task row, so it waits for the sweep — skipping also keeps any other row holder
-   *   from closing a cycle (40P01). Nothing is lost: the holder's owner check of one of these members waits for
-   *   this commit and refuses; a holder that gives the task to someone who may own it has handed it
+   *   before the task row ({@link lockMembershipsForShare}), so it waits for the sweep. Skipping
+   *   keeps a sweep out of any cycle with a row holder; an action whose owners changed between its
+   *   read and its locks refuses (`409 record_changed`) rather than lock a member out of order.
+   *   Nothing is lost: the holder's owner check of one of these members waits for this commit and
+   *   refuses; a holder that gives the task to someone who may own it has handed it
    *   on itself; one that leaves the owner as it was leaves the task to the next rules run, which
    *   heals it (`TaskRulesRepository.releaseUnworkable`).
    * - **What "held" means:** ANY lock on the task row makes this sweep skip it — not only a

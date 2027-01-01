@@ -458,6 +458,7 @@
   "leadNotYours": "Solo el responsable del cliente potencial puede liberarlo",
   "leadOpenExists": "{{name}} ya tiene un cliente potencial abierto, #{{lead_number}}: abre ese",
   "leadOpenExistsGeneric": "Este contacto ya tiene un cliente potencial abierto: abre ese",
+  "leadOpenExistsInOtherBranch": "Esta persona ya tiene un cliente potencial abierto en otra sucursal",
   "leadClosed": "Este cliente potencial está cerrado: reclamar y liberar solo funcionan con clientes potenciales abiertos",
   "leadInvolvedFull": "Este cliente potencial ya tiene {{max}} personas trabajando en él: quita a alguien primero",
   "leadVisitedByCheckInOnly": "«Visitó la clínica» se marca cuando la persona hace el check-in de una cita",

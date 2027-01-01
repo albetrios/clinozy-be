@@ -458,6 +458,7 @@
   "leadNotYours": "Only the lead’s owner can release it",
   "leadOpenExists": "{{name}} already has an open lead, #{{lead_number}} — open that one",
   "leadOpenExistsGeneric": "This contact already has an open lead — open that one",
+  "leadOpenExistsInOtherBranch": "This person already has an open lead in another branch",
   "leadClosed": "This lead is closed — claim and release work on open leads only",
   "leadInvolvedFull": "This lead already has {{max}} people working on it — take someone off first",
   "leadVisitedByCheckInOnly": "Clinic visited is set when the person checks in at an appointment",

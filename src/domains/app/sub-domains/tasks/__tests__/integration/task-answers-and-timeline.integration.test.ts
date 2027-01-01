@@ -131,8 +131,11 @@ describe('Tasks — answers after their record, and the timeline line', () => {
   });
 
   describe('#137 the answer whose record step wrote first', () => {
-    /** The person's kept answer, never a system close. */
-    const kept = (words: string) => `done | ${words} | Asked for a female doctor | t | t` as const;
+    /**
+     * The person's kept answer, never a system close — a person's close: these rules' records
+     * (`failed_message`, `confirm`, `arrive`) do not end a condition that asks again (S3b review).
+     */
+    const kept = (words: string) => `done | ${words} | Asked for a female doctor | f | t` as const;
 
     it('"Retry send": the rules close first, the answer and the note stay, the message goes once, a retry adds nothing', async () => {
       const { contact } = await person();
@@ -219,11 +222,11 @@ describe('Tasks — answers after their record, and the timeline line', () => {
         const [task] = await tasksOf(contact, 'next_visit');
         expect(task?.state).toBe('open | f | f');
 
+        // The one who sets the date answers: the answer's record is theirs (S3b review).
         flow.as('owner');
         await flow.expect(200, 'a follow-up date', 'PATCH', `/app/patients/${file}`, {
           follow_up_at: '2030-01-02T10:00:00+05:30',
         });
-        flow.as('front_desk');
         if (rulesFirst) await runRules();
         await answer(task!.id, 'Set follow-up date');
         expect((await tasksOf(contact, 'next_visit')).map((each) => each.state)).toEqual([
@@ -231,7 +234,6 @@ describe('Tasks — answers after their record, and the timeline line', () => {
         ]);
 
         // The date cleared later: the person's close keeps the rule quiet, no second task.
-        flow.as('owner');
         await flow.expect(200, 'the date cleared', 'PATCH', `/app/patients/${file}`, {
           follow_up_at: null,
         });

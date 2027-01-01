@@ -44,17 +44,18 @@ describe('Tasks — an answer after its own record', () => {
     return flow.last('.data.contact_id');
   }
 
-  /** A visit some days from today, each at its own half hour; its public id. */
+  /** A visit some days from today, each at its own half hour, booked by the front desk; its public id. */
   async function visit(contact: string, offset: number, status: string): Promise<string> {
     visits += 1;
     const id = generatePublicId('appointment');
     await operatorQuery`
       INSERT INTO app.appointments (public_id, organization_id, contact_id, branch_id, service_label,
-        doctor_membership_id, appointment_date, start_time, status)
+        doctor_membership_id, appointment_date, start_time, status, created_by_user_id)
       SELECT ${id}, contact.organization_id, contact.id, ${fixture.branchIds.vesu}, 'Peel',
         ${fixture.members.doctor.membershipId},
         (now() AT TIME ZONE organization.timezone)::date + ${offset}::int,
-        '00:00'::time + make_interval(mins => 30 * ${visits}::int), ${status}
+        '00:00'::time + make_interval(mins => 30 * ${visits}::int), ${status},
+        ${fixture.members.front_desk.userId}
       FROM app.contacts AS contact
       JOIN tenancy.organizations AS organization ON organization.id = contact.organization_id
       WHERE contact.public_id = ${contact}`;

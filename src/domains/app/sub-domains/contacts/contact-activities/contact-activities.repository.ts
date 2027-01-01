@@ -3,6 +3,7 @@ import { getRequestDatabase } from '@/infrastructure/database/contexts/database-
 import { BaseRecordRepository, columnOf } from '@/domains/app/base-record.repository.js';
 import { contact_activities } from './contact-activities.schema.js';
 import {
+  CONTACT_ACTIVITY_BODY_MAX,
   CONTACT_ACTIVITY_CLINICAL_LINKS,
   CONTACT_ACTIVITY_GROUP,
   CONTACT_ACTIVITY_MONEY_LINKS,
@@ -68,5 +69,31 @@ export class ContactActivitiesRepository extends BaseRecordRepository {
       .update(contact_activities)
       .set({ is_private_photo: options.isPrivate })
       .where(eq(contact_activities.patient_image_id, options.patientImageId));
+  }
+
+  /**
+   * Writes one `system` entry on a contact's timeline (M10), linked to the record it is about
+   * (`link`: one record link column and its id) — the one insert every sub-domain's timeline line
+   * goes through (a patient-file event, a task done). The body is cut to
+   * {@link CONTACT_ACTIVITY_BODY_MAX}; `isPrivatePhoto` hides it with a private photo (P23).
+   */
+  async insertSystemEntry(options: {
+    organizationId: number;
+    contactId: number;
+    body: string;
+    link: Partial<Record<ContactActivityLinkColumn, number>>;
+    isPrivatePhoto?: boolean;
+    userId: number | null;
+  }): Promise<void> {
+    await this.insert({
+      organization_id: options.organizationId,
+      contact_id: options.contactId,
+      type: CONTACT_ACTIVITY_TYPE.SYSTEM,
+      body: options.body.slice(0, CONTACT_ACTIVITY_BODY_MAX),
+      ...options.link,
+      is_private_photo: options.isPrivatePhoto ?? false,
+      created_by_user_id: options.userId,
+      updated_by_user_id: options.userId,
+    });
   }
 }
