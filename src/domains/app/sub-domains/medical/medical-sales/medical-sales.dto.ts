@@ -11,7 +11,10 @@ import {
   recordIdSchema,
   valueListSchema,
 } from '@/shared/utils/validation/record-fields.util.js';
-import { invoicePaidNowDto } from '@/domains/app/sub-domains/billing/invoices/invoices.dto.js';
+import {
+  finalAmountOrPercent,
+  invoicePaidNowDto,
+} from '@/domains/app/sub-domains/billing/invoices/invoices.dto.js';
 import {
   INVOICE_ITEM_DESCRIPTION_MAX,
   INVOICE_REMARK_MAX,
@@ -42,8 +45,8 @@ export const medicalSalesIdParamsDto = z
 
 /**
  * Body of `POST /app/medical-sales` (11.H.8 #46, MD19): `branch_id*` (one of yours), `contact_id*`
- * (the buyer), `items*` (1–50: `medicine_id*` — each once — `quantity*`, `discount_percent`, the
- * medicine's near-expiry discount on near-expiry packs unless sent, `description` — printed under the line); optional `overall_discount`, `member_ids`
+ * (the buyer), `items*` (1–50: `medicine_id*` — each once — `quantity*`, `discount_percent` or the
+ * agreed `final_amount` (bug 185, shared across the batches drawn), the medicine's near-expiry discount on near-expiry packs unless sent, `description` — printed under the line); optional `overall_discount`, `member_ids`
  * ("Prescribed by", up to 10), `patient_prescription_id`, `remark`, `payment` ("Paid now" —
  * needs payment:create).
  */
@@ -58,12 +61,15 @@ export const CreateMedicalSaleDto = z
             medicine_id: recordIdSchema,
             quantity: packsSchema,
             discount_percent: percentSchema.optional(),
+            // Bug 185 (RC15): the amount agreed for the medicine, GST included — not with a percent
+            final_amount: moneySchema.optional(),
             // Printed under the line's name — on every line its batches draw (a sale's bill is locked)
             description: trimmedStringMinMax({ min: 1, max: INVOICE_ITEM_DESCRIPTION_MAX })
               .nullable()
               .optional(),
           })
-          .strict(),
+          .strict()
+          .superRefine((item, context) => finalAmountOrPercent({ item, context })),
       )
       .min(1)
       .max(MEDICAL_SALE_ITEMS_MAX)

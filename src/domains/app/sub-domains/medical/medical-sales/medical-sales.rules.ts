@@ -32,7 +32,9 @@ import { MedicinesRepository } from '@/domains/app/sub-domains/medical/medicines
 import { medicines } from '@/domains/app/sub-domains/medical/medicines/medicines.schema.js';
 import {
   drawMedicineFromBatches,
+  type MedicineBatchDraw,
   moveMedicineBatch,
+  unitSellingRate,
 } from '@/domains/app/sub-domains/medical/medicines/medicines.stock.js';
 import { PATIENT_PRESCRIPTION_STATUS } from '@/domains/app/sub-domains/patients/patient-prescriptions/patient-prescriptions.constants.js';
 import { PatientPrescriptionsRepository } from '@/domains/app/sub-domains/patients/patient-prescriptions/patient-prescriptions.repository.js';
@@ -113,6 +115,52 @@ async function resolveMemberIds({
 }
 
 /**
+ * Bug 185 (RC15): a sale line's agreed final amount shared across the batches it drew — each batch
+ * line's share in proportion to what it comes to at its MRP (GST inside), the last one taking the
+ * paise left and never more than its own full price (any excess moves to the lines before it), so
+ * the lines add up to the final exactly. A final above the item's full price is a 400 on
+ * `items/<n>`.
+ */
+function shareFinalAmount(options: {
+  finalAmount: number;
+  draws: readonly MedicineBatchDraw[];
+  medicine: BaseRecordRow;
+  index: number;
+}): number[] {
+  const { medicine } = options;
+  const full = options.draws.map(
+    (draw) =>
+      draw.quantity *
+      paiseOf(
+        unitSellingRate({
+          packMrp: toAmount(draw.batch.mrp) ?? toAmount(medicine.mrp) ?? 0,
+          unitsPerPack: Number(medicine.units_per_pack ?? 1),
+        }),
+      ),
+  );
+  const total = full.reduce((sum, value) => sum + value, 0);
+  const agreed = paiseOf(options.finalAmount);
+  if (agreed > total) {
+    throw fieldValidationError({
+      field: `items/${options.index}`,
+      messageKey: 'errors:validation.invoiceFinalAboveFullPrice',
+      messageParams: { name: String(medicine.name), full: total / 100 },
+    }).withReason('final_above_full_price');
+  }
+  const shares = full.map((value) => (total === 0 ? 0 : Math.floor((agreed * value) / total)));
+  const last = shares.length - 1;
+  shares[last] = agreed - shares.slice(0, last).reduce((sum, value) => sum + value, 0);
+  let excess = (shares[last] ?? 0) - (full[last] ?? 0);
+  if (excess > 0) shares[last] = full[last] ?? 0;
+  for (let at = last - 1; at >= 0 && excess > 0; at -= 1) {
+    const moved = Math.min((full[at] ?? 0) - (shares[at] ?? 0), excess);
+    shares[at] = (shares[at] ?? 0) + moved;
+    excess -= moved;
+  }
+  return shares.map((value) => value / 100);
+}
+
+/**
  * MD5, MD19: each line's medicine taken from its unexpired batches, earliest expiry first — the
  * invoice's lines, one per batch drawn (its number and id), at the line's discount (unless sent, the
  * medicine's near-expiry discount on a batch that is near expiry and none on another, MD14), each
@@ -141,12 +189,20 @@ async function drawSaleLines(options: {
     }
     const nearExpiryDiscount = toAmount(medicine.near_expiry_discount_percent) ?? 0;
     const draws = await drawMedicineFromBatches({ context, medicine, quantity: item.quantity });
-    for (const draw of draws) {
+    const finals =
+      item.final_amount === undefined
+        ? null
+        : shareFinalAmount({ finalAmount: item.final_amount, draws, medicine, index });
+    for (const [at, draw] of draws.entries()) {
       lines.push({
         medicine_id: item.medicine_id,
         quantity: draw.quantity,
-        discount_percent:
-          item.discount_percent ?? (draw.batch.is_near_expiry ? nearExpiryDiscount : 0),
+        ...(finals
+          ? { final_amount: finals[at] ?? 0 }
+          : {
+              discount_percent:
+                item.discount_percent ?? (draw.batch.is_near_expiry ? nearExpiryDiscount : 0),
+            }),
         description: item.description ?? null,
         batch_number: draw.batch.batch_number,
         medicine_batch_id: draw.batch.id,
@@ -519,6 +575,7 @@ function lineOutput(line: MedicalSaleLineRow): Record<string, unknown> {
     quantity: line.quantity,
     rate: toAmount(line.rate) ?? 0,
     discount_percent: toAmount(line.discount_percent) ?? 0,
+    final_amount: line.final_amount === null ? null : (toAmount(line.final_amount) ?? 0),
     amount: toAmount(line.amount) ?? 0,
     returned_quantity: line.returned_quantity,
   };

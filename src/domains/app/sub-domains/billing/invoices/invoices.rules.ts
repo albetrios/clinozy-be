@@ -136,7 +136,10 @@ function keptLine(row: InvoiceItemWriteRow): InvoiceItemInput {
   return {
     id: row.public_id,
     quantity: row.quantity,
-    discount_percent: toAmount(row.discount_percent) ?? 0,
+    // An agreed final stays the final (bug 185) — a percent sent would clear it
+    ...(row.final_amount === null
+      ? { discount_percent: toAmount(row.discount_percent) ?? 0 }
+      : { final_amount: toAmount(row.final_amount) ?? 0 }),
   };
 }
 

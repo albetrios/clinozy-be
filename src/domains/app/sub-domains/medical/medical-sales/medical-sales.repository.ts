@@ -78,6 +78,8 @@ export interface MedicalSaleLineRow {
   quantity: number;
   rate: string;
   discount_percent: string;
+  /** The line's share of the agreed final amount (bug 185); null when priced by its percent. */
+  final_amount: string | null;
   amount: string;
   returned_quantity: number;
   /** Of `returned_quantity`, what went back on the shelf — its cost leaves the margin (RC17). */
@@ -269,6 +271,7 @@ export class MedicalSalesRepository extends BaseRecordRepository {
         quantity: invoice_items.quantity,
         rate: invoice_items.rate,
         discount_percent: invoice_items.discount_percent,
+        final_amount: invoice_items.final_amount,
         amount: invoice_items.amount,
         returned_quantity: sql<number>`coalesce(${returnedOfLine({ column: medical_sale_return_items.quantity })}, 0)::int`,
         restocked_quantity: sql<number>`coalesce(${returnedOfLine({ column: medical_sale_return_items.quantity, restockedOnly: true })}, 0)::int`,

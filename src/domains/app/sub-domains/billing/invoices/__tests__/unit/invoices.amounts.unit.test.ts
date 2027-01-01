@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeInvoiceAmounts,
+  fullLineAmountOf,
   type InvoiceLinePricing,
 } from '@/domains/app/sub-domains/billing/invoices/invoices.amounts.js';
 
@@ -153,5 +154,72 @@ describe('computeInvoiceAmounts — the money columns hold every amount (C-1)', 
         overallDiscount: 0,
       }),
     ).toThrow(expect.objectContaining({ statusCode: 422 }));
+  });
+});
+
+/**
+ * Bug 185 (RC14): a line typed as its Final keeps that amount to the paisa — the line is priced as
+ * if GST were inside `finalAmount`; the percent it shows is derived from it. A line without one is
+ * priced exactly as before.
+ */
+describe('computeInvoiceAmounts — a line kept at its agreed final amount (bug 185)', () => {
+  it('₹3,500 + 18% typed as ₹4,000 comes to ₹4,000.00, not ₹3,999.91', () => {
+    const amounts = computeInvoiceAmounts({
+      lines: [line({ rate: 3500, finalAmount: 4000 })],
+      overallDiscount: 0,
+    });
+    const taxable = Math.round(400_000 / 1.18) / 100;
+    expect(amounts.total).toBe(4000);
+    expect(amounts.lines[0]).toMatchObject({
+      amount: 4000,
+      taxableAmount: taxable,
+      gstAmount: Math.round((4000 - taxable) * 100) / 100,
+      discountAmount: Math.round((3500 - taxable) * 100) / 100,
+      discountPercent: 3.15,
+    });
+  });
+
+  it('₹12,000 + 18% typed as ₹12,500 and ₹13,000 stay exact; a GST-inclusive line too', () => {
+    for (const finalAmount of [12_500, 13_000]) {
+      const amounts = computeInvoiceAmounts({
+        lines: [line({ rate: 12_000, finalAmount })],
+        overallDiscount: 0,
+      });
+      expect(amounts.total).toBe(finalAmount);
+    }
+    const inclusive = computeInvoiceAmounts({
+      lines: [line({ rate: 6000, isGstInclusive: true, finalAmount: 5000 })],
+      overallDiscount: 0,
+    });
+    expect([inclusive.total, inclusive.lines[0]?.discountAmount]).toEqual([5000, 1000]);
+  });
+
+  it('with an overall discount on top, the bill still adds up and the line takes its share', () => {
+    const amounts = computeInvoiceAmounts({
+      lines: [line({ rate: 3500, finalAmount: 4000 }), line({ rate: 1000 })],
+      overallDiscount: 100,
+    });
+    const sum = amounts.lines.reduce((total, each) => total + Math.round(each.amount * 100), 0);
+    expect(Math.round(amounts.total * 100)).toBe(sum);
+    expect(amounts.lines[0]!.amount).toBeLessThan(4000);
+  });
+
+  it('a line without a final amount is priced exactly as before (regression)', () => {
+    const before = computeInvoiceAmounts({
+      lines: [line({ rate: 3500, discountPercent: 3.15 })],
+      overallDiscount: 0,
+    });
+    const after = computeInvoiceAmounts({
+      lines: [line({ rate: 3500, discountPercent: 3.15, finalAmount: null })],
+      overallDiscount: 0,
+    });
+    expect(after).toEqual(before);
+    expect(before.total).toBe(3999.91);
+    expect(before.lines[0]?.discountPercent).toBe(3.15);
+  });
+
+  it("the full amount of a line is what it comes to with no discount — a final's ceiling", () => {
+    expect(fullLineAmountOf(line({ rate: 3500 }))).toBe(4130);
+    expect(fullLineAmountOf(line({ rate: 6000, isGstInclusive: true, quantity: 2 }))).toBe(12_000);
   });
 });

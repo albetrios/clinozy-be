@@ -96,6 +96,7 @@ src/
     │   │   │   │   │   ├── billing-packages.integration.test.ts
     │   │   │   │   │   ├── billing-races.integration.test.ts
     │   │   │   │   │   ├── billing.integration.test.ts
+    │   │   │   │   │   ├── invoice-final-amount.integration.test.ts
     │   │   │   │   │   ├── invoice-numbering.integration.test.ts
     │   │   │   │   │   └── invoices-branch-cover.integration.test.ts
     │   │   │   ├── day-closes/

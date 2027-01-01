@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as fc from 'fast-check';
 import {
   computeInvoiceAmounts,
+  fullLineAmountOf,
   type InvoiceLinePricing,
 } from '@/domains/app/sub-domains/billing/invoices/invoices.amounts.js';
 import { propertyAssertOptions } from '@/tests/helpers/fast-check-property.util.js';
@@ -146,6 +147,29 @@ describe('computeInvoiceAmounts (property)', () => {
         expect(backward.subtotal).toBe(forward.subtotal);
         expect(backward.total).toBe(forward.total);
         expect(backward.gstTotal).toBe(forward.gstTotal);
+      }),
+      propertyOptions,
+    );
+  });
+});
+
+/** Bug 185 (RC14): any agreed final up to a line's full amount is what the line comes to. */
+describe('computeInvoiceAmounts — an agreed final amount is kept to the paisa (bug 185)', () => {
+  it('for every GST slab, either side of the price', () => {
+    fc.assert(
+      fc.property(lineArbitrary, fc.integer({ min: 0, max: 1_000_000 }), (base, per) => {
+        const full = paise(fullLineAmountOf(base));
+        const finalAmount = Math.floor((full * per) / 1_000_000) / 100;
+        const amounts = computeInvoiceAmounts({
+          lines: [{ ...base, finalAmount }],
+          overallDiscount: 0,
+        });
+        const only = amounts.lines[0]!;
+        expect(paise(only.amount)).toBe(paise(finalAmount));
+        expect(paise(only.taxableAmount) + paise(only.gstAmount)).toBe(paise(finalAmount));
+        expect(only.discountAmount).toBeGreaterThanOrEqual(0);
+        expect(only.discountPercent).toBeGreaterThanOrEqual(0);
+        expect(only.discountPercent).toBeLessThanOrEqual(100);
       }),
       propertyOptions,
     );

@@ -136,6 +136,8 @@
     "invoiceOfferingLinesOnly": "Esta factura solo admite servicios",
     "invoiceOfferingNotAtBranch": "Línea {{line}}: este servicio no se ofrece en esta sucursal. Elige otro.",
     "invoiceOverallDiscountTooHigh": "El descuento general es mayor que el importe de las líneas",
+    "invoiceFinalAboveFullPrice": "{{name}}: el importe final supera su precio completo de {{full}}",
+    "finalAmountOrDiscountPercent": "Envía un final_amount o un discount_percent, no ambos",
     "invoicePatientFileRequired": "El contacto facturado necesita una ficha de paciente para esta factura",
     "invoiceSuggestionNotThePatients": "{{id}} no es una fila del plan de este paciente para ese servicio",
     "invoiceSessionsAlreadyTakenOff": "{{name}}: ya se quitaron sesiones de este paquete. Corrige primero sus sesiones en la ficha del paciente y después cambia la cantidad.",

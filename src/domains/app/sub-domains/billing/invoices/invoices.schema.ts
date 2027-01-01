@@ -223,7 +223,8 @@ export const invoices = appSchema
  *   line is deleted, and the rows go with their invoice (`CASCADE`). The plan row it invoices
  *   (`patient_offering_suggestion_id`, PK7); the patient offering it sold points back at it
  *   (`patient_offerings.invoice_item_id`, PK4). A medicine line keeps its cost when sold
- *   (`purchase_rate`, `units_per_pack`, bug 207) — written by the medical sale. RLS on the organization GUC; the branch through its
+ *   (`purchase_rate`, `units_per_pack`, bug 207) — written by the medical sale. A line typed as its
+ *   Final keeps that amount (`final_amount`, bug 185). RLS on the organization GUC; the branch through its
  *   invoice.
  */
 export const invoice_items = appSchema
@@ -282,6 +283,10 @@ export const invoice_items = appSchema
       // line the previous release wrote (readers fall back to today's values)
       purchase_rate: numeric('purchase_rate', { precision: 12, scale: 2 }),
       units_per_pack: smallint('units_per_pack'),
+      // The amount agreed for the line, GST included — the line is priced to it to the paisa and
+      // `discount_percent` holds the percent it comes to (bug 185, RC14); null = priced by the percent,
+      // as every line saved before
+      final_amount: numeric('final_amount', { precision: 12, scale: 2 }),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
       created_by_user_id: bigint('created_by_user_id', { mode: 'number' }).references(
@@ -314,6 +319,10 @@ export const invoice_items = appSchema
       check(
         'chk_invoice_items_cost',
         sql`(${table.purchase_rate} IS NULL OR (${table.purchase_rate} >= 0 AND ${table.medicine_id} IS NOT NULL)) AND (${table.units_per_pack} IS NULL OR (${table.units_per_pack} >= 1 AND ${table.medicine_id} IS NOT NULL))`,
+      ),
+      check(
+        'chk_invoice_items_final_amount',
+        sql`${table.final_amount} IS NULL OR ${table.final_amount} >= 0`,
       ),
       index('idx_invoice_items_patient_offering_suggestion_id')
         .on(table.patient_offering_suggestion_id)

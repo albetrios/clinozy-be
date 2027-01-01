@@ -136,6 +136,8 @@
     "invoiceOfferingLinesOnly": "This invoice takes offerings only",
     "invoiceOfferingNotAtBranch": "Line {{line}}: this service is not offered at this branch. Pick another one.",
     "invoiceOverallDiscountTooHigh": "The overall discount is more than the lines come to",
+    "invoiceFinalAboveFullPrice": "{{name}}: the final is more than its full price of {{full}}",
+    "finalAmountOrDiscountPercent": "Send a final_amount or a discount_percent, not both",
     "invoicePatientFileRequired": "The billed contact needs a patient file for this invoice",
     "invoiceSuggestionNotThePatients": "{{id}} is not this patient's plan row for that offering",
     "invoiceSessionsAlreadyTakenOff": "{{name}}: sessions were already taken off this package. Correct its sessions in the patient file first, then change the quantity.",

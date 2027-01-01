@@ -46,6 +46,8 @@ export interface InvoiceItemReadRow {
   quantity: number;
   rate: string;
   discount_percent: string;
+  /** The agreed final amount (bug 185); null on a line priced by its percent. */
+  final_amount: string | null;
   discount_amount: string;
   gst_percent: number;
   is_gst_inclusive: boolean;
@@ -71,6 +73,8 @@ export interface InvoiceItemWriteRow {
   quantity: number;
   rate: string;
   discount_percent: string;
+  /** The agreed final amount (bug 185); null on a line priced by its percent. */
+  final_amount: string | null;
   gst_percent: number;
   is_gst_inclusive: boolean;
   patient_offering_suggestion_id: number | null;
@@ -133,6 +137,7 @@ export class InvoicesRepository extends BaseRecordRepository {
         quantity: invoice_items.quantity,
         rate: invoice_items.rate,
         discount_percent: invoice_items.discount_percent,
+        final_amount: invoice_items.final_amount,
         discount_amount: invoice_items.discount_amount,
         gst_percent: invoice_items.gst_percent,
         is_gst_inclusive: invoice_items.is_gst_inclusive,
@@ -220,6 +225,7 @@ export class InvoicesRepository extends BaseRecordRepository {
         quantity: invoice_items.quantity,
         rate: invoice_items.rate,
         discount_percent: invoice_items.discount_percent,
+        final_amount: invoice_items.final_amount,
         gst_percent: invoice_items.gst_percent,
         is_gst_inclusive: invoice_items.is_gst_inclusive,
         patient_offering_suggestion_id: invoice_items.patient_offering_suggestion_id,

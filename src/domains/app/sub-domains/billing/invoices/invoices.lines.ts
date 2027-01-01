@@ -26,7 +26,12 @@ import {
   paiseOf,
   toAmount,
 } from '@/shared/utils/validation/record-fields.util.js';
-import { computeInvoiceAmounts, type InvoiceLineAmounts } from './invoices.amounts.js';
+import {
+  computeInvoiceAmounts,
+  fullLineAmountOf,
+  type InvoiceLineAmounts,
+  type InvoiceLinePricing,
+} from './invoices.amounts.js';
 import { INVOICE_SESSION_CATEGORY_VALUES, INVOICE_TYPE } from './invoices.constants.js';
 import type { InvoiceItemInput } from './invoices.dto.js';
 import {
@@ -530,6 +535,25 @@ function validityOf({
 }
 
 /**
+ * Bug 185 (RC14): the agreed final amount a line is saved with — the one sent (`null` clears it);
+ * none once a percent is sent; else a kept line keeps its own while its item and quantity stay
+ * (its rate is its snapshot then), and drops to the percent it came to otherwise.
+ */
+function finalAmountOf({
+  item,
+  kept,
+  keepsItem,
+}: {
+  item: InvoiceLineInput;
+  kept: InvoiceItemWriteRow | undefined;
+  keepsItem: boolean;
+}): number | null {
+  if (item.final_amount !== undefined) return item.final_amount;
+  if (item.discount_percent !== undefined || !keepsItem) return null;
+  return item.quantity === kept?.quantity ? (toAmount(kept.final_amount) ?? null) : null;
+}
+
+/**
  * Plans one line (B8–B13, B28): its item, the fit, the spent-session guard, the snapshot (a new or
  * changed offering line at its billed price — the best live offer, M26), the sessions and validity
  * it sells, the treatments it bills and the plan row it invoices.
@@ -596,7 +620,9 @@ async function planLine(options: {
       ...snapshot,
       line_number: line,
       quantity: item.quantity,
+      // With a final the percent is the one it comes to, set with the amounts (bug 185)
       discount_percent: item.discount_percent ?? toAmount(kept?.discount_percent) ?? 0,
+      final_amount: finalAmountOf({ item, kept, keepsItem }),
       description: item.description === undefined ? (kept?.description ?? null) : item.description,
       batch_number:
         item.batch_number === undefined ? (kept?.batch_number ?? null) : item.batch_number,
@@ -614,6 +640,29 @@ async function planLine(options: {
   };
 }
 
+/**
+ * Bug 185: an agreed final amount is at most what the line comes to with no discount — a 400 on
+ * the line (`items/<n>`) naming that full price.
+ */
+function assertFinalWithinFullPrice({
+  line,
+  index,
+  name,
+}: {
+  line: InvoiceLinePricing;
+  index: number;
+  name: unknown;
+}): void {
+  if (line.finalAmount === null || line.finalAmount === undefined) return;
+  const full = fullLineAmountOf(line);
+  if (paiseOf(line.finalAmount) <= paiseOf(full)) return;
+  throw fieldValidationError({
+    field: `items/${index}`,
+    messageKey: 'errors:validation.invoiceFinalAboveFullPrice',
+    messageParams: { name: String(name), full },
+  }).withReason('final_above_full_price');
+}
+
 /** B9: the planned lines with their amounts, and the invoice's totals — the overall discount at most what the lines come to. */
 function withAmounts({
   pending,
@@ -622,16 +671,24 @@ function withAmounts({
   pending: readonly Omit<PlannedInvoiceLine, 'amounts'>[];
   overallDiscount: number;
 }): { lines: PlannedInvoiceLine[]; totals: InvoiceLinePlan['totals'] } {
-  const computed = computeInvoiceAmounts({
-    lines: pending.map((line) => ({
+  const pricing = pending.map(
+    (line): InvoiceLinePricing => ({
       quantity: Number(line.values.quantity),
       rate: Number(line.values.rate),
       discountPercent: Number(line.values.discount_percent),
       gstPercent: Number(line.values.gst_percent),
       isGstInclusive: line.values.is_gst_inclusive === true,
-    })),
-    overallDiscount,
-  });
+      finalAmount: (line.values.final_amount as number | null | undefined) ?? null,
+    }),
+  );
+  for (const [index, line] of pricing.entries()) {
+    assertFinalWithinFullPrice({
+      line,
+      index: pending[index]!.index,
+      name: pending[index]!.values.name,
+    });
+  }
+  const computed = computeInvoiceAmounts({ lines: pricing, overallDiscount });
   if (overallDiscount > computed.afterLineDiscounts) {
     throw fieldValidationError({
       field: 'overall_discount',
@@ -639,7 +696,14 @@ function withAmounts({
     });
   }
   return {
-    lines: pending.map((line, index) => ({ ...line, amounts: computed.lines[index]! })),
+    lines: pending.map((line, index) => {
+      const amounts = computed.lines[index]!;
+      return {
+        ...line,
+        values: { ...line.values, discount_percent: amounts.discountPercent },
+        amounts,
+      };
+    }),
     totals: {
       subtotal: computed.subtotal,
       discount_total: computed.discountTotal,

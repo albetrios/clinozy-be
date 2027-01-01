@@ -19,6 +19,8 @@ export interface MedicalSaleItemOutput {
   quantity: number;
   rate: number;
   discount_percent: number;
+  /** The line's share of the agreed final amount, GST included (bug 185); null: priced by its percent. */
+  final_amount: number | null;
   amount: number;
   returned_quantity: number;
 }
