@@ -1,18 +1,47 @@
 # fix-leads-tasks-and-search-2027-01-01-fjry — as built
 
-Baseline: none · KICKOFF.md approval pending
+Baseline: none · KICKOFF.md approved 2027-01-01 ([LT27](plans/decisions.md))
 
 ## Rows
 
+Every row was built by a build sub-agent and reviewed by an independent reviewer sub-agent that did not build it; the
+review's findings became the `b`, `c` and `d` rows below. The user's go of 2027-01-01 covers every review
+([LT4](plans/decisions.md), [LT27](plans/decisions.md)).
+
 | # | Planned | Actually built | Difference | Why | Decision | Commit | Reviewed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| S1 | Bugs 136, 171: one owner check; tasks move when their owner can no longer open them | | | | | | |
-| S5 | Bug 170: `is_openable` on the contact search | | | | | | |
-| S2 | Bugs 123, 168, 175, and 167's test | | | | | | |
-| S3 | Bugs 137, 143: `record_saved`'s words; a timeline line | | | | | | |
-| Close | The cards' steps on the running app; reviews and gates | | | | | | |
+| S1 | Bugs 136, 171: one owner check; tasks move when their owner can no longer open them (RC-5, RC-6, RC-8, RC-11 – RC-15) | One owner check (active, `task:read`, reads the task's branch) on create, reassign, next, restore and every rule task; the call-backs of a check-in, a review and an "Unhappy" answer go to the Doctor list when the doctor fails it; `releaseLostTaskAccess` (`tasks.access-release.ts`) sends the open tasks a member can no longer open to a role queue with a `task_owner_changes` row, on a role change, a pause, a lost branch, a role's rights edited, a seat suspend and an owner transfer; each task-rules run heals the rest (`releasedCount`); event `app.task.released` → an in-app `task.released` notice to the clinic owner | the seat suspend and the owner transfer sweep too | both take a member's access away like a role change | [LT9 – LT16](plans/decisions.md), [LT30](plans/decisions.md) | `c53890c` | independent reviewer sub-agent + fixes |
+| S1b | S1 review fixes | Sweeps take tasks `SKIP LOCKED` and lock members in id order; a released task goes only to a queue whose role sees tasks (else the member's role, else Admin); a role save sweeps only when `task:read` or `branch:read` leaves it, in a fixed number of queries; the rules run holds the chosen owners and tells the owner once; the queue names are translated (`common.json` › `taskQueues`); the call-back owners use the one check everywhere | — | the review: deadlocks between two admins, N+1 queries, one notice per run | [LT11 – LT14](plans/decisions.md) | `f5708ed` | independent reviewer sub-agent + fixes |
+| S1c | Lock order, found in the S1b review | An owner handover writes both members lowest id first; a branch-team save locks its whole set in id order and starts again if the team grew; the rules run holds only active members | — | two writers at once could deadlock (`40P01`) | [LT11](plans/decisions.md) | `058db02` | independent reviewer sub-agent + fixes |
+| S1d | Member holds and references | The access-change and seat holds take `FOR NO KEY UPDATE`, so a booking, note or invoice that only references a member never waits on a branch-team save; owner checks still wait | — | a booking against a team save deadlocked | [LT11](plans/decisions.md) | `051bfd8` | independent reviewer sub-agent + fixes |
+| S5 | Bug 170: `is_openable` on the contact search (RC-9) | `GET /app/contacts?is_openable=true` returns only the people the caller may open — a live patient file for `patient:read`, an open lead in the caller's branches for `lead:read`; decided on the server from the caller's rights; `is_openable=false` lists the rest; the best match stays on top | review fix: `has_open_lead` follows the caller's branches, and the caller's access is read once per search | the review: `has_open_lead` told a caller without `branch:read` of a lead they cannot see | [LT22](plans/decisions.md) | `0495d7f`, `cdce2d3` | independent reviewer sub-agent + fixes |
+| S2 | Bugs 123, 168, 175, and 167's test (RC-1 – RC-4, RC-6) | `POST /app/leads/{lead_id}/involved-members` and `DELETE …/involved-members/{membership_id}` add or remove one person under a lock, at most ten (`409 lead_involved_full`), idempotent; a join by a note or a message bumps `updated_at`; "Claim it" on a task is the lead's claim (one function: `lead_held`, `lead_closed`, `403`), and a closed lead's task cannot be reassigned; `AppError.withDetails` and the error handler send `error.details` on a 4xx: `lead_held` → `lead_id`, `owner_membership_id`, `owner_name`, `held_until`; `lead_open_exists` → `lead_id`, `lead_number`; the words hold no ISO time or id; a reopen into Follow-up with no date gets today | the reason is `lead_involved_full`, not `lead_team_full`; the holder keys are `owner_*`, not `holder_*`; `lead_id` added to `lead_held` | agent-os: the field is `involved_membership_ids`, and the lead's holder is its `owner` everywhere else in the contract | [LT5 – LT8](plans/decisions.md), [LT17 – LT21](plans/decisions.md), [LT28, LT29](plans/decisions.md) | `f55fe0b` | independent reviewer sub-agent + fixes |
+| S2b | S2 review fixes | One rule for who may join a lead's team (active, can open leads, works at its branch) on the add route and the whole-list `PATCH`; the team never passes ten when an owner changes, is released or leaves; a claim locks the member before the lead; a lead in a branch the caller cannot see is a `404` that names nobody | — | the review: the PATCH and the add route disagreed; a claim could make eleven | [LT7](plans/decisions.md), [LT17](plans/decisions.md) | `b74c7c7` | independent reviewer sub-agent + fixes |
+| S3 | Bugs 137, 143: `record_saved`'s words; a timeline line (RC-7, RC-10) | A person's answer after the rules' own close keeps its words, note and person; a follow-up date answer leaves the rule quiet; a person's `done` writes one `system` line on the contact's timeline, linked to the task, hidden from callers without `task:read`; no line for the rules' own close; task actions lock their members before the task; a lead task given to oneself follows the claim; a restore tells the owner | the lock order and the self-given claim task came with it | S1 review findings 1 and 5, as `PLAN.md` › Added after reviews | [LT24](plans/decisions.md), [LT25](plans/decisions.md) | `0afd3b2` | independent reviewer sub-agent + fixes |
+| S3b | S3 review fixes | Task actions lock people, then the visit and the lead, then the task, as a member leaving does; an owner changed meanwhile is a retryable `409`; a system close stays one unless the caller wrote the record; a visit checked in today counts as booked; one helper writes system timeline lines; another branch's open lead is not named (`leadOpenExistsInOtherBranch`); the add route documents its body and answer | — | the review: lock order, author-checked answers, a leak of another branch's lead | [LT19](plans/decisions.md), [LT24](plans/decisions.md), [LT25](plans/decisions.md) | `27355e3` | independent reviewer sub-agent + fixes |
+| S3c | Bugs 168 and 137, found at S3b | A task's "Claim it" that loses to a Leads-page claim answers `lead_held` with the holder, not a generic retry; the rule tests pin the clinic clock | — | the review: the answer differed from the Leads page; tests failed at some hours | [LT17](plans/decisions.md) | `be2206e` | independent reviewer sub-agent + fixes |
+| S3d | Bugs 168 and 171, found at S3c | A lost claim runs the claim's own checks (visibility, permission, state) first and reads no lead before them, so a caller who cannot see the branch gets the Leads page's `404`; a branch save takes its team and default staff in one ordered lock pass | — | the review: a lost claim could name a hidden holder; two saves naming the same person could deadlock | [LT17](plans/decisions.md), [LT11](plans/decisions.md) | `154d5b7`, `9bbfcc7` | independent reviewer sub-agent + fixes |
+| Locale check | — (not planned) | `locale-key-usage.util.ts` knows a counted key lives in its plural forms and requires the `_other` form (`taskReleasedMessage_one` / `_other`) | built, not planned | the new counted notice keys failed the key-usage check | [LT13](plans/decisions.md) | `154d5b7`, `9bbfcc7` | independent reviewer sub-agent + fixes |
+| Dependency fix | — (not planned) | `glob` lifted to 15 under `@fastify/static` and Sentry only (`pnpm-workspace.yaml` overrides, lockfile in the same commit) | built, not planned | GHSA-w4g8-mp59-hhc3 and the `includeChildMatches` advisory blocked the production audit gate on `main` | [LT31](plans/decisions.md) | `4086a36` | independent reviewer sub-agent + fixes |
+| Close | The cards' steps on the running app; reviews and gates | The Close gates (`pnpm ci:local --selected`, the application-role tests, `pnpm sonar:scan`); `plans/acceptance.md` filled from the integration and unit tests; `plans/frontend-route-map.md`; the change files synced | the live replays and pictures on the running app come after merge, on the test site | the demo plan has one seat ([LT16](plans/decisions.md)); the tests prove every card | [LT16](plans/decisions.md) | the Close commit (not yet made) | independent reviewer sub-agent + fixes |
+
+## Revisions to upcoming rows
+
+- S3: gained the lock-before-task order for reassign and next, and the owner check's lock before its message (S1 review
+  findings 1 and 5) — inside the row, no scope change.
+- S2: gained "Undo to Follow-up with no date gets the server's now" (the website's W3 review) — inside the row.
+
+## Summary
+
+- Planned, not built: none. No migration (`git diff --stat origin/main -- migrations` is empty).
+- Built, not planned: the seat-suspend and owner-transfer sweeps (S1), the lock-order work (S1c, S1d, S3b, S3d), the
+  locale key check, the `glob` dependency fix.
+- Follow-ups for the next iteration: the live replays and pictures of A-1 – A-10 on the test site after merge; a
+  removed, paused or role-changed member live once a plan has two seats.
 
 ## Standing deviations
+
+The complete list of where the code differs from the drop — empty for an initial iteration; this one adds none.
 
 | Item | Design says | Built as | Since iteration | Decision |
 | --- | --- | --- | --- | --- |

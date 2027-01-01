@@ -10,7 +10,7 @@
 | Branch | fix/leads-tasks-and-search |
 | Baseline | none |
 | Status | implementing |
-| Summary | Iteration 21 of the bug hunt: bugs 123, 136, 137, 143, 167, 168, 170, 171, 172 and 175 — leads keep their team, tasks go to someone who can open them, search finds everyone, answers are kept |
+| Summary | Iteration 21 of the bug hunt: bugs 123, 136, 137, 143, 167, 168, 170, 171, 172 and 175 — leads keep their team (one person added or removed at a time), tasks go to someone who can open them and move when their owner loses access, search finds every person a role may open, answers are kept, a refusal speaks plainly with `details`; no migration |
 | Drop placed | 2027-01-01 |
 | Drop source | /home/user/it21-work/drop |
 | Intake mode | brief |

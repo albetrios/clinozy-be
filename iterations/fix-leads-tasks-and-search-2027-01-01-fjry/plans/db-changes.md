@@ -7,7 +7,7 @@ Intake hash `273c0c051bf7` · 2027-01-01.
 | --- | --- | --- |
 | 0 | 0 | 0 |
 
-No table or field changes; no migration.
+No table or field changes; no migration — as built, `git diff --stat origin/main -- migrations` is empty.
 
 ## What is written differently
 
