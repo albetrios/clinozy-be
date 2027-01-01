@@ -51,7 +51,8 @@ export interface MedicalSaleReturnOutput {
  * @remarks
  * - **Notes:** money in rupees; `status` is `voided` (deleted), `returned` (any return), `paid` or
  *   `unpaid` (its invoice's due, MD21); the margin is the lines' amounts less their batches'
- *   purchase cost. Everything but the row's own columns is the rules' `decorate`.
+ *   purchase cost, net of live returns (their money back; the cost only of packs restocked, RC17).
+ *   Everything but the row's own columns is the rules' `decorate`.
  */
 export interface MedicalSaleOutput {
   id: string;

@@ -62,6 +62,12 @@ ROUTE #186–#187). The store's Payments tab moved to [`medical-payments/`](../m
   medicine's when the batch has none) over the medicine's `units_per_pack`, rounded down to the
   paisa; the line snapshots the pack label (`pack_size`) and `hsn_code`. The sale's cost is the
   batch's purchase rate per unit.
+- **Margin (bug 207, RC16, RC17):** each medicine line keeps its cost when sold
+  (`invoice_items.purchase_rate`, `units_per_pack`, written while the drawn batches are locked), so
+  a re-buy, a rate edit or a pack-size change never moves an old sale; a line without it (the
+  previous release) reads today's values. The lines' amounts less their cost, net of live returns — the money a
+  return gave back leaves the sale, and the cost only of the packs that went back on the shelf (a
+  written-off pack stays a cost); an undone return counts for nothing.
 - **Search:** `q` on the Sales tab and on the dues is the sale number, or one phrase of the buyer's
   search text or of the medicines' names; a mobile typed any way matches by its digits, and a
   handle with or without its `@`.

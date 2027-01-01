@@ -158,13 +158,15 @@ async function drawSaleLines(options: {
 
 /**
  * MD19: a new sale — the prescription checked, the stock drawn by earliest expiry, the `medical`
- * invoice written through the invoice ledger (its lines, team, "Paid now" and activity entry), and
- * the sale pointing at it; one transaction.
+ * invoice written through the invoice ledger (its lines, team, "Paid now" and activity entry), its
+ * lines' cost frozen (bug 207), and the sale pointing at it; one transaction.
  */
 async function prepareSale({
+  repository,
   values,
   context,
 }: {
+  repository: MedicalSalesRepository;
   values: Record<string, unknown>;
   context: BaseRecordWriteContext;
 }): Promise<void> {
@@ -197,6 +199,8 @@ async function prepareSale({
   for (const key of ['items', 'overall_discount', 'member_ids', 'remark', 'payment']) {
     delete values[key];
   }
+  // Bug 207 (RC16): the lines keep their cost, read while the drawn batches are still locked
+  await repository.freezeLineCosts(invoice.id);
   values.invoice_id = invoice.id;
   values.sold_at = serverDate();
 }
@@ -557,12 +561,20 @@ async function decorateSales(options: {
     const saleReturns = returns.filter((entry) => entry.medical_sale_id === row.id);
     // RC9: an undone return stays in the list, marked; only live ones count
     const ownReturns = saleReturns.filter((entry) => entry.undone_at === null);
-    const salePaise = own.reduce((total, line) => total + paiseOf(line.amount), 0);
+    // RC17: live returns take their share out — the money they gave back, and the cost of the packs
+    // that went back on the shelf (a written-off pack stays a cost); an undone return counts for nothing
+    const salePaise = own.reduce(
+      (total, line) => total + paiseOf(line.amount) - paiseOf(line.returned_amount),
+      0,
+    );
     const costPaise = own.reduce(
       // The batch's purchase rate is a pack's; the line counts units (change-pharmacy-record-fields D5)
       (total, line) =>
         total +
-        Math.round((paiseOf(line.purchase_rate) * line.quantity) / (line.units_per_pack ?? 1)),
+        Math.round(
+          (paiseOf(line.purchase_rate) * (line.quantity - line.restocked_quantity)) /
+            (line.units_per_pack ?? 1),
+        ),
       0,
     );
     output.invoice = invoice
@@ -666,7 +678,7 @@ async function listDues({
  */
 export function createMedicalSalesRules(repository: MedicalSalesRepository): BaseRecordRules {
   return {
-    prepareCreate: (values, context) => prepareSale({ values, context }),
+    prepareCreate: (values, context) => prepareSale({ repository, values, context }),
     prepareRemove: async (existing, context) => {
       await assertMoneyBranch({ branchId: existing.branch_id as number, context });
       await assertVoidable({ repository, sale: existing });

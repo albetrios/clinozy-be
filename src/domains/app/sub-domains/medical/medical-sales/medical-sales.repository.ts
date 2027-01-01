@@ -25,11 +25,19 @@ import {
 /** Whether a sale has a live return — an undone one no longer counts (RC9). */
 const HAS_RETURN = sql`exists (select 1 from ${medical_sale_returns} where ${medical_sale_returns.medical_sale_id} = ${medical_sales.id} and ${medical_sale_returns.deleted_at} is null)`;
 
-/** What a line's live returns add up to in `column` (an undone return no longer counts, RC9). */
-function returnedOfLine(
-  column: typeof medical_sale_return_items.quantity | typeof medical_sale_return_items.amount,
-): SQL {
-  return sql`(select sum(${column}) from ${medical_sale_return_items} join ${medical_sale_returns} on ${medical_sale_returns.id} = ${medical_sale_return_items.medical_sale_return_id} where ${medical_sale_return_items.invoice_item_id} = ${invoice_items.id} and ${medical_sale_returns.deleted_at} is null)`;
+/**
+ * What a line's live returns add up to in `column` (an undone return no longer counts, RC9) — only
+ * the packs that went back on the shelf when `restockedOnly` (bug 207, RC17: the margin's cost).
+ */
+function returnedOfLine({
+  column,
+  restockedOnly = false,
+}: {
+  column: typeof medical_sale_return_items.quantity | typeof medical_sale_return_items.amount;
+  restockedOnly?: boolean;
+}): SQL {
+  const restocked = restockedOnly ? sql` and ${medical_sale_return_items.is_restocked}` : sql``;
+  return sql`(select sum(${column}) from ${medical_sale_return_items} join ${medical_sale_returns} on ${medical_sale_returns.id} = ${medical_sale_return_items.medical_sale_return_id} where ${medical_sale_return_items.invoice_item_id} = ${invoice_items.id} and ${medical_sale_returns.deleted_at} is null${restocked})`;
 }
 
 /** What is still due on a sale's invoice. */
@@ -72,6 +80,8 @@ export interface MedicalSaleLineRow {
   discount_percent: string;
   amount: string;
   returned_quantity: number;
+  /** Of `returned_quantity`, what went back on the shelf — its cost leaves the margin (RC17). */
+  restocked_quantity: number;
   /** What the line's returns gave back so far. */
   returned_amount: string;
 }
@@ -212,7 +222,29 @@ export class MedicalSalesRepository extends BaseRecordRepository {
     });
   }
 
-  /** The lines of the invoices of a page's sales (or one sale's, for a write), in line order. */
+  /**
+   * Bug 207 (RC16): freezes the cost of a new sale's medicine lines — each line's batch pack rate and
+   * its medicine's units per pack as they are now, in the sale's transaction while the batches it
+   * drew are locked, so a later re-buy, rate edit or pack-size change never moves the sale's margin.
+   */
+  async freezeLineCosts(invoiceId: number): Promise<void> {
+    await getRequestDatabase()
+      .update(invoice_items)
+      .set({
+        purchase_rate: sql`(select ${medicine_batches.purchase_rate} from ${medicine_batches} where ${medicine_batches.id} = ${invoice_items.medicine_batch_id})`,
+        units_per_pack: sql`${medicines.units_per_pack}`,
+      })
+      .from(medicines)
+      .where(
+        and(eq(invoice_items.invoice_id, invoiceId), eq(medicines.id, invoice_items.medicine_id)),
+      );
+  }
+
+  /**
+   * The lines of the invoices of a page's sales (or one sale's, for a write), in line order — a
+   * medicine line's cost is the one frozen when sold; a line the previous release wrote without it
+   * reads today's batch rate and units per pack (bug 207).
+   */
   async findLines(invoiceIds: readonly number[]): Promise<MedicalSaleLineRow[]> {
     if (invoiceIds.length === 0) return [];
     return getRequestDatabase()
@@ -225,17 +257,22 @@ export class MedicalSalesRepository extends BaseRecordRepository {
         description: invoice_items.description,
         pack_size: invoice_items.pack_size,
         hsn_code: invoice_items.hsn_code,
-        units_per_pack: medicines.units_per_pack,
+        units_per_pack: sql<
+          number | null
+        >`case when ${invoice_items.units_per_pack} is null then ${medicines.units_per_pack} else ${invoice_items.units_per_pack} end`,
         batch_number: invoice_items.batch_number,
         medicine_batch_id: invoice_items.medicine_batch_id,
         expiry_month: medicine_batches.expiry_month,
-        purchase_rate: medicine_batches.purchase_rate,
+        purchase_rate: sql<
+          string | null
+        >`case when ${invoice_items.units_per_pack} is null then ${medicine_batches.purchase_rate} else ${invoice_items.purchase_rate} end`,
         quantity: invoice_items.quantity,
         rate: invoice_items.rate,
         discount_percent: invoice_items.discount_percent,
         amount: invoice_items.amount,
-        returned_quantity: sql<number>`coalesce(${returnedOfLine(medical_sale_return_items.quantity)}, 0)::int`,
-        returned_amount: sql<string>`coalesce(${returnedOfLine(medical_sale_return_items.amount)}, 0)::text`,
+        returned_quantity: sql<number>`coalesce(${returnedOfLine({ column: medical_sale_return_items.quantity })}, 0)::int`,
+        restocked_quantity: sql<number>`coalesce(${returnedOfLine({ column: medical_sale_return_items.quantity, restockedOnly: true })}, 0)::int`,
+        returned_amount: sql<string>`coalesce(${returnedOfLine({ column: medical_sale_return_items.amount })}, 0)::text`,
       })
       .from(invoice_items)
       .leftJoin(medicines, eq(medicines.id, invoice_items.medicine_id))

@@ -490,9 +490,11 @@ Table app.invoice_items {
   pack_size varchar(30)
   patient_offering_suggestion_id bigint
   public_id varchar(28) [not null]
+  purchase_rate numeric(12, 2)
   quantity smallint [not null]
   rate numeric(12, 2) [not null]
   taxable_amount numeric(12, 2) [not null]
+  units_per_pack smallint
   updated_at timestamptz [not null]
   updated_by_user_id bigint
 }
@@ -757,6 +759,10 @@ Table app.medical_sale_returns {
   amount numeric(12, 2) [not null]
   created_at timestamptz [not null]
   created_by_user_id bigint
+  delete_note varchar(280)
+  delete_reason varchar(14)
+  deleted_at timestamptz
+  deleted_by_user_id bigint
   id bigint [pk, increment, not null]
   invoice_credit_note_id bigint
   medical_sale_id bigint [not null]
@@ -2559,6 +2565,7 @@ Ref: app.medical_sale_return_items.invoice_item_id > app.invoice_items.id [delet
 Ref: app.medical_sale_return_items.medical_sale_return_id > app.medical_sale_returns.id [delete: cascade]
 Ref: app.medical_sale_return_items.organization_id > tenancy.organizations.id [delete: cascade]
 Ref: app.medical_sale_returns.created_by_user_id > auth.users.id [delete: no action]
+Ref: app.medical_sale_returns.deleted_by_user_id > auth.users.id [delete: set null]
 Ref: app.medical_sale_returns.invoice_credit_note_id > app.invoice_credit_notes.id [delete: restrict]
 Ref: app.medical_sale_returns.medical_sale_id > app.medical_sales.id [delete: restrict]
 Ref: app.medical_sale_returns.organization_id > tenancy.organizations.id [delete: cascade]

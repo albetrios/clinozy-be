@@ -222,7 +222,8 @@ export const invoices = appSchema
  *   — a constraint the init migration makes deferrable, so a save can renumber kept lines; a removed
  *   line is deleted, and the rows go with their invoice (`CASCADE`). The plan row it invoices
  *   (`patient_offering_suggestion_id`, PK7); the patient offering it sold points back at it
- *   (`patient_offerings.invoice_item_id`, PK4). RLS on the organization GUC; the branch through its
+ *   (`patient_offerings.invoice_item_id`, PK4). A medicine line keeps its cost when sold
+ *   (`purchase_rate`, `units_per_pack`, bug 207) — written by the medical sale. RLS on the organization GUC; the branch through its
  *   invoice.
  */
 export const invoice_items = appSchema
@@ -276,6 +277,11 @@ export const invoice_items = appSchema
         (): AnyPgColumn => medicine_batches.id,
         { onDelete: 'restrict' },
       ),
+      // A medicine line's cost when sold — its batch's pack rate and the medicine's units per pack,
+      // frozen so the sale's margin never moves (bug 207, RC16); null on an offering line, and on a
+      // line the previous release wrote (readers fall back to today's values)
+      purchase_rate: numeric('purchase_rate', { precision: 12, scale: 2 }),
+      units_per_pack: smallint('units_per_pack'),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
       created_by_user_id: bigint('created_by_user_id', { mode: 'number' }).references(
@@ -304,6 +310,10 @@ export const invoice_items = appSchema
       check(
         'chk_invoice_items_medicine_batch',
         sql`${table.medicine_batch_id} IS NULL OR ${table.medicine_id} IS NOT NULL`,
+      ),
+      check(
+        'chk_invoice_items_cost',
+        sql`(${table.purchase_rate} IS NULL OR (${table.purchase_rate} >= 0 AND ${table.medicine_id} IS NOT NULL)) AND (${table.units_per_pack} IS NULL OR (${table.units_per_pack} >= 1 AND ${table.medicine_id} IS NOT NULL))`,
       ),
       index('idx_invoice_items_patient_offering_suggestion_id')
         .on(table.patient_offering_suggestion_id)

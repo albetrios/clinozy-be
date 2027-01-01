@@ -394,6 +394,7 @@ src/
     │   │   │   │   │   ├── medical-purchase-gst.integration.test.ts
     │   │   │   │   │   ├── medical-record-fields.integration.test.ts
     │   │   │   │   │   ├── medical-return-undo.integration.test.ts
+    │   │   │   │   │   ├── medical-sale-margin.integration.test.ts
     │   │   │   │   │   ├── medical-short-delivery.integration.test.ts
     │   │   │   │   │   ├── medical-stock-repair.integration.test.ts
     │   │   │   │   │   ├── medical-stock-returns.integration.test.ts
