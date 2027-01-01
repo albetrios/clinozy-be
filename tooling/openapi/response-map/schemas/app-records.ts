@@ -1420,9 +1420,22 @@ export const patientOfferingsRecordSchema = {
       nullable: true,
       description: 'Its invoice line (sub-domain 8)',
     },
-    sessions_total: { type: 'integer', minimum: 1, maximum: 999 },
+    sessions_total: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 999,
+      description:
+        'What it holds now — 0 once every session was cancelled or lowered (bug 145, PK6)',
+    },
     sessions_used: { type: 'integer', minimum: 0 },
     sessions_left: { type: 'integer', minimum: 0 },
+    sessions_cancelled: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 999,
+      description:
+        'What refunds took off sessions_total — back when the refund is undone (bug 145)',
+    },
     is_package: {
       type: 'boolean',
       description: 'Sold with more than one session, or has more than one',
@@ -1450,6 +1463,7 @@ export const patientOfferingsRecordExample = {
   sessions_total: 7,
   sessions_used: 2,
   sessions_left: 5,
+  sessions_cancelled: 0,
   is_package: true,
   valid_until: '2027-04-08',
   status: 'active',
@@ -1771,6 +1785,18 @@ export const invoiceCreditNotesRecordSchema = {
     amount: { type: 'number' },
     reason: { type: 'string' },
     payment_id: { type: 'string', nullable: true, description: 'Its refund payment' },
+    patient_offering_id: {
+      type: 'string',
+      nullable: true,
+      description:
+        'The package whose sessions it cancelled (`cancel_sessions`, bug 145); null for none',
+    },
+    sessions_cancelled: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 999,
+      description: "How many of the package's sessions it cancelled; 0 for none (bug 145)",
+    },
     created_at: { type: 'string', format: 'date-time' },
     updated_at: { type: 'string', format: 'date-time' },
   },
@@ -1784,6 +1810,8 @@ export const invoiceCreditNotesRecordExample = {
   amount: 200,
   reason: 'Unhappy with the result',
   payment_id: 'pay_k7x9m2pqr4w8n1v3a1b2c',
+  patient_offering_id: 'poff_k7x9m2pqr4w8n1v3a1b2c',
+  sessions_cancelled: 2,
   created_at: '2026-10-08T10:30:00.000Z',
   updated_at: '2026-10-08T10:30:00.000Z',
 };

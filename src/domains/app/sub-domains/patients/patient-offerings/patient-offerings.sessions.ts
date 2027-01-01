@@ -1,6 +1,7 @@
 import type { BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
 import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.repository.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
+import { PATIENT_OFFERING_SESSIONS_MAX } from './patient-offerings.constants.js';
 import { PatientOfferingsRepository } from './patient-offerings.repository.js';
 
 const creditNotesRepository = new InvoiceCreditNotesRepository();
@@ -61,7 +62,8 @@ export async function creditNoteSessionsOf(options: {
  *   ({@link PatientOfferingsRepository.moveCancelledSessions}); a session spent at the same moment
  *   runs before or after it, so the count never goes negative.
  * - **Failure modes:** `ConflictError` `sessions_in_use` — more sessions than are left (used since
- *   the screen was read, or used before the refund is brought back).
+ *   the screen was read, or used before the refund is brought back); `sessions_over_limit` —
+ *   giving them back would pass 999 (only a package raised before that rule, B5b).
  */
 export async function moveCreditNoteSessions(options: {
   creditNoteId: number;
@@ -83,9 +85,18 @@ export async function moveCreditNoteSessions(options: {
     userId: context.userId,
   });
   if (moved) return;
+  const total = Number(held.sessions_total);
+  if (options.sign === -1 && total + sessions > PATIENT_OFFERING_SESSIONS_MAX) {
+    // Only rows from before the 999 rule (B5b): every write now leaves room to give them back
+    throw new ConflictError('errors:patientOfferingSessionsOverLimit', {
+      count: sessions,
+      most: Math.max(0, PATIENT_OFFERING_SESSIONS_MAX - sessions),
+    }).withReason('sessions_over_limit');
+  }
   const used = Number(held.sessions_used);
   throw new ConflictError('errors:patientOfferingSessionsInUse', {
+    count: used,
     used,
-    left: Math.max(0, Number(held.sessions_total) - used),
+    left: Math.max(0, total - used),
   }).withReason('sessions_in_use');
 }

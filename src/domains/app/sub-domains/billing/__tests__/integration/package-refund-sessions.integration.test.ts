@@ -215,6 +215,11 @@ describe('Billing — a refunded package loses the sessions it gave back (bug 14
       creditNote(4000, { bought: bina.bought, sessions: 4 }),
     );
     flow.expectValue('sessions in use', REASON, 'sessions_in_use');
+    flow.expectValue(
+      'one session, singular',
+      '.error.detail',
+      '1 session is already used — only 3 can be cancelled',
+    );
     await flow.expect(200, 'the bill', 'GET', `/app/invoices/${bina.invoice}`);
     flow.expectValue('nothing was given back', MONEY, '4000,0,0');
     await flow.expect(
@@ -460,5 +465,179 @@ describe('Billing — a refunded package loses the sessions it gave back (bug 14
       },
     );
     flow.expectValue('0 left', PACKAGE, '0/0/0/0/used_up');
+  });
+
+  /** Bug 145 follow-up (B5b): the bill's line id and a second 6-pack offering priced the same. */
+  async function lineAndSixPack(invoice: string): Promise<{ line: string; six: string }> {
+    await flow.expect(200, 'the bill', 'GET', `/app/invoices/${invoice}`);
+    const line = flow.last('.data.items[0].id');
+    await flow.expect(200, 'a 6-pack', 'POST', '/app/offerings', {
+      name: `Peel six ${S}-${people}`,
+      category: 'package',
+      price: 4000,
+      sessions: 6,
+      gst_percent: 0,
+    });
+    return { line, six: flow.last('.data.id') };
+  }
+
+  it('B5b: a bill edit that changes the item of a package with cancelled sessions is a 409 — they are not revived', async () => {
+    const nina = await soldPack('Nina');
+    await flow.expect(
+      200,
+      'give 2 back',
+      'POST',
+      `/app/invoices/${nina.invoice}/credit-notes`,
+      creditNote(2000, { bought: nina.bought, sessions: 2 }),
+    );
+    const refund = flow.last('.data.payment_id');
+    const { line, six } = await lineAndSixPack(nina.invoice);
+    await flow.expect(409, 'change the item', 'PATCH', `/app/invoices/${nina.invoice}`, {
+      items: [{ id: line, offering_id: six, quantity: 1 }],
+    });
+    flow.expectValue('the reason', REASON, 'package_sessions_cancelled');
+    expect(await packageOf(nina.file, nina.bought), 'nothing revived').toBe('2/0/2/2/active');
+    await flow.expect(204, 'undo the refund', 'DELETE', `/app/payments/${refund}?reason=mistake`);
+    expect(await packageOf(nina.file, nina.bought), 'sessions back').toBe('4/0/4/0/active');
+    await flow.expect(200, 'now the item changes', 'PATCH', `/app/invoices/${nina.invoice}`, {
+      items: [{ id: line, offering_id: six, quantity: 1 }],
+    });
+    expect(await packageOf(nina.file, nina.bought)).toBe('6/0/6/0/active');
+  });
+
+  it('B5b: removing the line of a package with cancelled sessions is a 409 — the note keeps its package', async () => {
+    const opal = await soldPack('Opal');
+    await flow.expect(
+      200,
+      'give 1 back',
+      'POST',
+      `/app/invoices/${opal.invoice}/credit-notes`,
+      creditNote(1000, { bought: opal.bought, sessions: 1 }),
+    );
+    const note = flow.last('.data.id');
+    const refund = flow.last('.data.payment_id');
+    const { six } = await lineAndSixPack(opal.invoice);
+    await flow.expect(409, 'replace the line', 'PATCH', `/app/invoices/${opal.invoice}`, {
+      items: [{ offering_id: six, quantity: 1 }],
+    });
+    flow.expectValue('the reason', REASON, 'package_sessions_cancelled');
+    expect(await packageOf(opal.file, opal.bought), 'the package stays').toBe('3/0/3/1/active');
+    await flow.expect(200, 'the notes', 'GET', `/app/invoices/${opal.invoice}/credit-notes`);
+    flow.expectValue(
+      'the note still names it',
+      `.data[] | select(.id == "${note}") | [.patient_offering_id, .sessions_cancelled] | map(tostring) | join(",")`,
+      `${opal.bought},1`,
+    );
+    await flow.expect(204, 'undo the refund', 'DELETE', `/app/payments/${refund}?reason=mistake`);
+    expect(await packageOf(opal.file, opal.bought), 'the undo gives it back').toBe(
+      '4/0/4/0/active',
+    );
+  });
+
+  it('B5b: a quantity change on a kept package line keeps what was cancelled', async () => {
+    const pari = await soldPack('Pari');
+    await flow.expect(
+      200,
+      'give 1 back',
+      'POST',
+      `/app/invoices/${pari.invoice}/credit-notes`,
+      creditNote(1000, { bought: pari.bought, sessions: 1 }),
+    );
+    await flow.expect(200, 'the bill', 'GET', `/app/invoices/${pari.invoice}`);
+    const line = flow.last('.data.items[0].id');
+    await flow.expect(200, 'two units', 'PATCH', `/app/invoices/${pari.invoice}`, {
+      items: [{ id: line, quantity: 2 }],
+    });
+    expect(await packageOf(pari.file, pari.bought)).toBe('7/0/7/1/active');
+  });
+
+  it('B5b: a package keeps sessions_total + sessions_cancelled within 999, so a refund can always be undone', async () => {
+    const rani = await soldPack('Rani');
+    await flow.expect(
+      200,
+      'give 2 back',
+      'POST',
+      `/app/invoices/${rani.invoice}/credit-notes`,
+      creditNote(2000, { bought: rani.bought, sessions: 2 }),
+    );
+    const refund = flow.last('.data.payment_id');
+    const path = `/app/patients/${rani.file}/offerings/${rani.bought}`;
+    await flow.expect(400, 'raise to 999', 'PATCH', path, { sessions_total: 999 });
+    flow.expectValue('on the field', '.error.errors[0].field', 'sessions_total');
+    flow.expectValue(
+      'says the most it can be',
+      '.error.errors[0].message',
+      '2 sessions were cancelled by a refund — the total can be at most 997',
+    );
+    await flow.expect(200, 'raise to 997', 'PATCH', path, { sessions_total: 997 });
+    await flow.expect(204, 'undo the refund', 'DELETE', `/app/payments/${refund}?reason=mistake`);
+    expect(await packageOf(rani.file, rani.bought), 'all back').toBe('999/0/999/0/active');
+  });
+
+  it('B5b: a bill quantity that would pass 999 with the cancelled sessions is a 400', async () => {
+    const sara = await soldPack('Sara');
+    await flow.expect(
+      200,
+      'give 2 back',
+      'POST',
+      `/app/invoices/${sara.invoice}/credit-notes`,
+      creditNote(2000, { bought: sara.bought, sessions: 2 }),
+    );
+    await flow.expect(200, 'the bill', 'GET', `/app/invoices/${sara.invoice}`);
+    const line = flow.last('.data.items[0].id');
+    await flow.expect(400, '250 units', 'PATCH', `/app/invoices/${sara.invoice}`, {
+      items: [{ id: line, quantity: 250 }],
+    });
+    flow.expectValue('on the line', '.error.errors[0].field', 'items/0');
+    expect(await packageOf(sara.file, sara.bought), 'unchanged').toBe('2/0/2/2/active');
+  });
+
+  it('B5b: a give-back past 999 (data from before) is its own 409, not "already used"', async () => {
+    const tara = await soldPack('Tara');
+    await flow.expect(
+      200,
+      'give 2 back',
+      'POST',
+      `/app/invoices/${tara.invoice}/credit-notes`,
+      creditNote(2000, { bought: tara.bought, sessions: 2 }),
+    );
+    const refund = flow.last('.data.payment_id');
+    // Test setup: a package raised to the cap before the rule existed
+    await operatorQuery`
+      UPDATE app.patient_offerings SET sessions_total = 999 WHERE public_id = ${tara.bought}`;
+    await flow.expect(409, 'undo the refund', 'DELETE', `/app/payments/${refund}?reason=mistake`);
+    flow.expectValue('its own reason', REASON, 'sessions_over_limit');
+    flow.expectValue(
+      'its own message',
+      '.error.detail',
+      'Giving back 2 sessions would take this package past 999 — lower its total to 997 first',
+    );
+  });
+
+  it('B5b: two people at once — a raise to 999 and a refund cancelling 2 — the undo still works', async () => {
+    for (const name of ['Uma', 'Veda']) {
+      const sold = await soldPack(name);
+      const answers = await Promise.all([
+        new AppFlow(app, fixture)
+          .as('owner')
+          .call('PATCH', `/app/patients/${sold.file}/offerings/${sold.bought}`, {
+            sessions_total: 999,
+          }),
+        new AppFlow(app, fixture)
+          .as('owner')
+          .call(
+            'POST',
+            `/app/invoices/${sold.invoice}/credit-notes`,
+            creditNote(2000, { bought: sold.bought, sessions: 2 }),
+          ),
+      ]);
+      const [raise, refund] = answers;
+      expect(refund?.status, `${name}: the refund saved`).toBe(200);
+      expect([200, 400], `${name}: the raise`).toContain(raise?.status);
+      const [total, , , cancelled] = (await packageOf(sold.file, sold.bought)).split('/');
+      expect(Number(total) + Number(cancelled), `${name}: within 999`).toBeLessThanOrEqual(999);
+      const payment = jsonQuery(refund?.body as never, '.data.payment_id');
+      await flow.expect(204, 'undo', 'DELETE', `/app/payments/${payment}?reason=mistake`);
+    }
   });
 });

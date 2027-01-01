@@ -51,6 +51,10 @@ Bought only by invoicing it (sub-domain 8); its sessions are spent only by treat
   refund deleted or reversed) gives them back, brought back takes them again
   (`moveCreditNoteSessions`). No status of its own — a package cancelled in full reads 0 left and
   `used_up`; the website reads "Cancelled" from the count. Old packages read `sessions_cancelled` 0.
+  `sessions_total + sessions_cancelled` stays within 999 (a PATCH or a bill's quantity past it is a
+  400, B5b), so the refund can always be undone; a package raised before that rule is a `409
+  sessions_over_limit` on the undo. A bill line whose package has cancelled sessions keeps its item
+  and stays on the bill (`409 package_sessions_cancelled` — undo the refund first).
 - **It follows the person:** opening a patient file, at the desk or at a check-in, and bringing one
   back move everything the person bought on their deleted files to it (`followPerson`), so paid
   sessions are never left on a deleted file; the clinical records stay where they were written.

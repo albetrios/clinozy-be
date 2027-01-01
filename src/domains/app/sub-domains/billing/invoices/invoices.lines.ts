@@ -16,6 +16,7 @@ import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerin
 import { PATIENT_OFFERING_SUGGESTION_STATUS } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.constants.js';
 import { patient_offering_suggestions } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.schema.js';
 import { PatientOfferingSuggestionsRepository } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.repository.js';
+import { PATIENT_OFFERING_SESSIONS_MAX } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.constants.js';
 import { PatientOfferingsRepository } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.repository.js';
 import { PATIENT_TREATMENT_STATUS } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.constants.js';
 import { patient_treatments } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.schema.js';
@@ -498,6 +499,27 @@ async function assertLineChangeAllowed(options: {
   if (spent > 0 && (changesItem || item.quantity !== kept?.quantity)) {
     throw new ConflictError('errors:invoiceOfferingInUse').withReason('offering_in_use');
   }
+  if (changesItem) await assertNoCancelledSessions(kept?.patient_offering_id ?? null);
+}
+
+/**
+ * Bug 145 follow-up (B5b): a package a refund cancelled sessions of keeps its item and its line — a
+ * changed item would size it from the new offering and revive what was given back, and a removed
+ * line would take the package (and the credit note's record of it) away. A 409
+ * `package_sessions_cancelled`: undo the refund first, then change the bill.
+ *
+ * @remarks
+ * - **Algorithm:** one read of the package; the caller holds the bill's lock, which every refund
+ *   of it takes too, so no refund slips in between.
+ * - **Failure modes:** `ConflictError` `package_sessions_cancelled`.
+ */
+async function assertNoCancelledSessions(patientOfferingId: number | null): Promise<void> {
+  if (patientOfferingId === null) return;
+  const held = await patientOfferingsRepository.findById(patientOfferingId);
+  if (Number(held?.sessions_cancelled ?? 0) === 0) return;
+  throw new ConflictError('errors:invoicePackageSessionsCancelled', {
+    cancelled: Number(held?.sessions_cancelled),
+  }).withReason('package_sessions_cancelled');
 }
 
 /**
@@ -790,6 +812,7 @@ export async function planInvoiceLines(options: {
   if (removed.some((row) => (row.sessions_used ?? 0) > 0)) {
     throw new ConflictError('errors:invoiceOfferingInUse').withReason('offering_in_use');
   }
+  for (const row of removed) await assertNoCancelledSessions(row.patient_offering_id);
   const { lines, totals } = withAmounts({ pending, overallDiscount: header.overallDiscount });
   await assertNotBelowLowestPrice({ lines, context });
   return {
@@ -928,6 +951,30 @@ export async function writeInvoiceLines(options: {
 }
 
 /**
+ * B5b (bug 145): a line's new session count leaves room for what refunds cancelled of its package
+ * (`sessions_total + sessions_cancelled` within 999), so those refunds can always be undone — a 400
+ * on `items/<n>` naming the most. The bill is locked, and every refund of it takes that lock too.
+ */
+async function assertRoomForCancelled(options: {
+  id: number;
+  sessionsTotal: number;
+  line: PlannedInvoiceLine;
+}): Promise<void> {
+  const held = await patientOfferingsRepository.findById(options.id);
+  const cancelled = Number(held?.sessions_cancelled ?? 0);
+  if (options.sessionsTotal + cancelled <= PATIENT_OFFERING_SESSIONS_MAX) return;
+  throw fieldValidationError({
+    field: `items/${options.line.index}`,
+    messageKey: 'errors:validation.invoiceSessionsOverCancelled',
+    messageParams: {
+      name: String(options.line.values.name),
+      count: cancelled,
+      most: PATIENT_OFFERING_SESSIONS_MAX - cancelled,
+    },
+  });
+}
+
+/**
  * PK4: a session line's patient offering — created for a new one, kept in step with a changed one
  * (its offering and sessions, while nothing is spent, and another offering's end date), removed when the line no longer sells
  * sessions; returns its id, or null.
@@ -941,10 +988,14 @@ async function syncPatientOffering(options: {
   const { line, context } = options;
   const current = line.existing?.patient_offering_id ?? null;
   if (line.sessionsTotal === null || options.patientId === null) {
+    await assertNoCancelledSessions(current);
     if (current !== null) await patientOfferingsRepository.deleteById(current);
     return null;
   }
   if (current !== null) {
+    if (line.sessionsTotal !== line.existing?.sessions_total) {
+      await assertRoomForCancelled({ id: current, sessionsTotal: line.sessionsTotal, line });
+    }
     await patientOfferingsRepository.update(
       current,
       {
