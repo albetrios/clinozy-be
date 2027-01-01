@@ -82,7 +82,9 @@ no nested sub-domains (`visits/` went).
 - **The booking's messages (D34, D78):** the rules run queues the confirm request (WC-5,
   `confirm_requested`) and the day-before reminder (WC-6, `reminder_queued` → `reminder_sent`, or
   `failed`) when the clinic's WhatsApp is connected; a move, a reinstate and a restore of a
-  scheduled visit start them over (a confirmed one restored keeps its confirmation) (`not_sent`, `is_confirmed_by_reply` false — bug 104); a move, a cancel, a no-show, a reinstate or a delete
+  scheduled visit start them over (`not_sent`, `is_confirmed_by_reply` false — bug 104); a confirmed
+  one restored keeps its confirmation, and a day-before reminder its delete stopped (`reminder_queued`,
+  no reminder left but the stopped one) goes back to `not_sent`, so the next run queues it again; a move, a cancel, a no-show, a reinstate or a delete
   stops the one still waiting (WC-7); a "Yes" on WhatsApp confirms the next asked booking (WC-8,
   `is_confirmed_by_reply`). A booking, a move, a status change (a confirm, a check-in, a cancel, a
   reinstate — D81 T7, WC-48), a delete and a restore ask for the rules run after the commit, so the booking's

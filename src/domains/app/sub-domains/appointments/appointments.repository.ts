@@ -10,6 +10,7 @@ import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js'
 import { contactLinkedSearchCondition } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
 import { contact_activities } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.schema.js';
 import {
+  CONTACT_ACTIVITY_AUTOMATION_KIND,
   CONTACT_ACTIVITY_BOOKING_AUTOMATION_KINDS,
   CONTACT_ACTIVITY_DELIVERY_STATUS,
   CONTACT_ACTIVITY_REMINDER_STOPPED_REASON,
@@ -114,6 +115,29 @@ export class AppointmentsRepository extends BaseRecordRepository {
           eq(contact_activities.delivery_status, CONTACT_ACTIVITY_DELIVERY_STATUS.QUEUED),
         ),
       );
+  }
+
+  /**
+   * Bug 104: whether the visit still has a day-before reminder that was not stopped — queued, sent,
+   * delivered, read, or failed for a reason of its own. A reminder the app stopped (`failed`,
+   * `reminder_stopped`) does not count, so a restore knows the delete took the only one.
+   */
+  async hasUnstoppedBookingReminder(appointmentId: number): Promise<boolean> {
+    const rows = await getRequestDatabase()
+      .select({ id: contact_activities.id })
+      .from(contact_activities)
+      .where(
+        and(
+          eq(contact_activities.appointment_id, appointmentId),
+          eq(contact_activities.automation_kind, CONTACT_ACTIVITY_AUTOMATION_KIND.BOOKING_REMINDER),
+          or(
+            ne(contact_activities.delivery_status, CONTACT_ACTIVITY_DELIVERY_STATUS.FAILED),
+            ne(contact_activities.failure_reason, CONTACT_ACTIVITY_REMINDER_STOPPED_REASON),
+          ),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
   }
 
   /**

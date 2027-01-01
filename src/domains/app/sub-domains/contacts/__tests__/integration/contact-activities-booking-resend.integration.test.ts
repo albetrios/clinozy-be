@@ -624,6 +624,63 @@ describe('Contact activity — resend of a booking message (bug 104)', () => {
     ]);
   });
 
+  it('a confirmed visit whose queued day-before reminder its delete stopped gets a new reminder after the restore (review R3)', async () => {
+    const target = await bookWithMessage('Zara', days[6] ?? '', '13:30');
+    await markSent(target.message);
+    await flow.expect(200, 'confirm', 'POST', `/app/appointments/${target.booking}/confirm`);
+    await makeTomorrow(target.booking);
+    await runRules();
+    let rows = await messageRows(target.booking);
+    expect(rows.map((row) => `${row.automation_kind}:${row.delivery_status}`)).toEqual([
+      'booking_confirm:sent',
+      'booking_reminder:queued',
+    ]);
+    expect(await visitState(target.booking)).toBe('confirmed,reminder_queued,false');
+    await flow.expect(
+      204,
+      'delete',
+      'DELETE',
+      `/app/appointments/${target.booking}?reason=mistake`,
+    );
+    await flow.expect(200, 'restore', 'POST', `/app/appointments/${target.booking}/restore`);
+    flow.expectValue('restored: still confirmed', '.data.status', 'confirmed');
+    flow.expectValue('restored: the reminder owed again', '.data.reminder_status', 'not_sent');
+    await runRules();
+    rows = await messageRows(target.booking);
+    expect(rows.map((row) => `${row.automation_kind}:${row.delivery_status}`)).toEqual([
+      'booking_confirm:sent',
+      'booking_reminder:failed',
+      'booking_reminder:queued',
+    ]);
+    expect(await visitState(target.booking)).toBe('confirmed,reminder_queued,false');
+    const stopped = { contact: target.contact, message: rows[1]?.public_id ?? '' };
+    await expectStoppedRefusal(stopped, 'resend the reminder the delete stopped');
+  });
+
+  it('a confirmed visit whose day-before reminder already went is not reminded twice after a delete and restore (review R3)', async () => {
+    const target = await bookWithMessage('Yamini', days[6] ?? '', '14:00');
+    await markSent(target.message);
+    await flow.expect(200, 'confirm', 'POST', `/app/appointments/${target.booking}/confirm`);
+    await makeTomorrow(target.booking);
+    await runRules();
+    let rows = await messageRows(target.booking);
+    await markSent(rows[1]?.public_id ?? '');
+    await flow.expect(
+      204,
+      'delete',
+      'DELETE',
+      `/app/appointments/${target.booking}?reason=mistake`,
+    );
+    await flow.expect(200, 'restore', 'POST', `/app/appointments/${target.booking}/restore`);
+    flow.expectValue('restored: the reminder kept', '.data.reminder_status', 'reminder_queued');
+    await runRules();
+    rows = await messageRows(target.booking);
+    expect(rows.map((row) => `${row.automation_kind}:${row.delivery_status}`)).toEqual([
+      'booking_confirm:sent',
+      'booking_reminder:sent',
+    ]);
+  });
+
   it('a write that fails after the claim rolls the claim back with the run', async () => {
     flow.as('owner');
     const contact = await person('Farah');

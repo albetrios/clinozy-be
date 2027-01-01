@@ -1,5 +1,5 @@
 import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
-import { type BaseRecordRow, resolveRecordIds } from '@/domains/app/base-record.repository.js';
+import { resolveRecordIds } from '@/domains/app/base-record.repository.js';
 import {
   billedPriceOf,
   categorySellsSessions,
@@ -165,32 +165,32 @@ async function attachBilledPrices({
 
 /**
  * Bug 182 by the other door: an offering a live or scheduled extra-sessions offer names keeps a
- * category that sells sessions — changed to a product or a consultation, the offer's free session
- * would be promised and never given.
+ * category that sells sessions — changed to a product or a consultation, or restored as one, the
+ * offer's free session would be promised and never given.
  *
  * @remarks
- * - **Algorithm:** only when the save changes `category` to one that sells no sessions
- *   ({@link categorySellsSessions}) — the same category sent again is no change; then one read (`OffersRepository.hasRunningExtraOffer`). The
- *   offering row is already locked by the update, and an offer save locks the offerings it names
- *   `FOR SHARE`, so the two cannot interleave: one waits and then sees the other.
+ * - **Algorithm:** only when `category` (the one the save leaves, or the restored row's) sells no
+ *   sessions ({@link categorySellsSessions}); then one read (`OffersRepository.hasRunningExtraOffer`).
+ *   On an update the offering row is already locked, and an offer save locks the offerings it names
+ *   `FOR SHARE`, so the two cannot interleave: one waits and then sees the other. A restore covers
+ *   the offer resumed while the offering was deleted (a deleted offering is skipped by that check).
  * - **Failure modes:** `ConflictError` (409, `offering_in_extra_offer`) — take the offering off
  *   that offer first (a paused or ended offer no longer counts, but it cannot be resumed,
  *   extended or restored while it names the offering).
  */
 async function assertNoRunningExtraOffer({
-  values,
-  existing,
+  category,
+  offeringId,
   context,
 }: {
-  values: Record<string, unknown>;
-  existing: BaseRecordRow;
+  category: unknown;
+  offeringId: number;
   context: BaseRecordWriteContext;
 }): Promise<void> {
-  if (values.category === undefined || values.category === existing.category) return;
-  if (categorySellsSessions(values.category)) return;
+  if (categorySellsSessions(category)) return;
   const named = await offersRepository.hasRunningExtraOffer({
     organizationId: context.organizationId,
-    offeringId: existing.id,
+    offeringId,
   });
   if (named) {
     throw new ConflictError('errors:offeringInExtraOffer').withReason('offering_in_extra_offer');
@@ -208,8 +208,8 @@ async function assertNoRunningExtraOffer({
  *   controller (O15); every response carries `billed_prices` (routes-final §3.10,
  *   {@link attachBilledPrices}) — the floor counted in, `min_price` itself never sent to a member
  *   who may not read it (a billed price equals it when an offer goes below it); a category change
- *   to one that sells no sessions is refused while a running extra-sessions offer names the
- *   offering ({@link assertNoRunningExtraOffer}).
+ *   to one that sells no sessions, and the restore of an offering of such a category, is refused
+ *   while a running extra-sessions offer names the offering ({@link assertNoRunningExtraOffer}).
  */
 export const offeringsRules: BaseRecordRules = {
   prepareCreate: (values) => {
@@ -220,8 +220,21 @@ export const offeringsRules: BaseRecordRules = {
           : PROCEDURE_GST_PERCENT;
     }
   },
-  prepareUpdate: (values, existing, context) =>
-    assertNoRunningExtraOffer({ values, existing, context }),
+  prepareUpdate: async (values, existing, context) => {
+    // The same category sent again is no change.
+    if (values.category === undefined || values.category === existing.category) return;
+    await assertNoRunningExtraOffer({
+      category: values.category,
+      offeringId: Number(existing.id),
+      context,
+    });
+  },
+  prepareRestore: (deleted, context) =>
+    assertNoRunningExtraOffer({
+      category: deleted.category,
+      offeringId: Number(deleted.id),
+      context,
+    }),
   decorate: (outputs, context) =>
     attachBilledPrices({ outputs: outputs as unknown as BilledPriceInput[], context }),
 };

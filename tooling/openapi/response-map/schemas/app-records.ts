@@ -33,7 +33,7 @@ export const recordExportSchema = {
     content: {
       type: 'string',
       description:
-        "The CSV text (RFC 4180, CRLF): a header of the list rows' fields, in their order, then one line per row. A null is an empty cell; an object is its JSON text in one cell (a task's `contact`); a list is its items joined with `|`, an object item as its JSON (a task's `owner_changes`); a cell that starts like a formula (`=`, `+`, `-`, `@`) is prefixed with `'`",
+        "The CSV text (RFC 4180, CRLF): a header of the list rows' fields, in their order, then one line per row. A null is an empty cell; an object is its JSON text in one cell (a task's `contact`); a list is its items joined with `|` (an item that holds `|` or a double quote in double quotes), and a list of objects is one JSON array (a task's `owner_changes`); a cell that starts like a formula (`=`, `+`, `-`, `@`) is prefixed with `'`",
     },
   },
 };

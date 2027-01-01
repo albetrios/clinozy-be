@@ -465,4 +465,43 @@ describe('Offers — extra sessions only where sessions are sold (bug 182)', () 
       '',
     );
   });
+
+  it('a product resumed under an extra offer while deleted is not restored while the offer runs (review R3)', async () => {
+    const mask = await offering('Restored mask', 'treatment');
+    const offer = await extraOffer('Restored mask extra', { offering_ids: [mask] });
+    await flow.expect(200, 'paused', 'PATCH', `/app/offers/${offer}`, { is_active: false });
+    await flow.expect(200, 'made a product', 'PATCH', `/app/offerings/${mask}`, {
+      category: 'product',
+    });
+    await flow.expect(
+      204,
+      'the product deleted',
+      'DELETE',
+      `/app/offerings/${mask}?reason=mistake`,
+    );
+    await flow.expect(
+      200,
+      'resumed — the deleted product skipped',
+      'PATCH',
+      `/app/offers/${offer}`,
+      {
+        is_active: true,
+      },
+    );
+    await flow.expect(409, 'the product restored', 'POST', `/app/offerings/${mask}/restore`);
+    flow.expectValue('restore: the reason', '.error.reason', 'offering_in_extra_offer');
+    await flow.expect(404, 'still deleted', 'GET', `/app/offerings/${mask}`);
+    await flow.expect(200, 'the offer paused', 'PATCH', `/app/offers/${offer}`, {
+      is_active: false,
+    });
+    await flow.expect(200, 'then the product restores', 'POST', `/app/offerings/${mask}/restore`);
+    flow.expectValue('restored as a product', '.data.category', 'product');
+  });
+
+  it('a treatment under a running extra offer restores (review R3)', async () => {
+    const peelAgain = await offering('Restored peel', 'treatment');
+    await extraOffer('Restored peel extra', { offering_ids: [peelAgain] });
+    await flow.expect(204, 'deleted', 'DELETE', `/app/offerings/${peelAgain}?reason=mistake`);
+    await flow.expect(200, 'restored', 'POST', `/app/offerings/${peelAgain}/restore`);
+  });
 });

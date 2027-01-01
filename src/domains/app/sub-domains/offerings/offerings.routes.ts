@@ -130,7 +130,7 @@ export function offeringsRoutes(service: OfferingsService): FastifyPluginAsync {
         schema: {
           summary: 'Restore offering',
           description:
-            "Undoes an offering's delete. A live offering is a 409 `record_not_deleted`; a name taken meanwhile is a 409 `record_restore_conflict`. Requires offering:delete.",
+            "Undoes an offering's delete. A live offering is a 409 `record_not_deleted`; a name taken meanwhile is a 409 `record_restore_conflict`; a product or a consultation that a live or scheduled extra-sessions offer names (the offer resumed while the offering was deleted) is a 409 `offering_in_extra_offer` — take the offering off that offer first. Requires offering:delete.",
           tags: ['Offering'],
           params: offeringsIdParamsDto,
         },

@@ -46,6 +46,7 @@ import {
   APPOINTMENT_DEFAULT_DURATION,
   APPOINTMENT_DURATION_STEP,
   APPOINTMENT_MOVABLE_STATUS_VALUES,
+  APPOINTMENT_REMINDER_STATUS,
   APPOINTMENT_STATUS,
   APPOINTMENT_STATUS_VALUES,
   APPOINTMENT_VISIT_STAGE_VALUES,
@@ -709,12 +710,30 @@ async function dailyCounts({
 
 /**
  * WC-7: the visit's booking messages start over — no confirm asked, no "Yes" kept, the slot set
- * now — so the rules run writes a new confirm request. A move, a reinstate and a restore (bug 104)
- * each fill these into their write.
+ * now — so the rules run writes a new confirm request. A move, a reinstate and a restore of a
+ * scheduled visit (bug 104) each fill these into their write.
  */
 function startBookingMessagesOver(values: Record<string, unknown>): void {
   Object.assign(values, APPOINTMENT_BOOKING_MESSAGES_RESET);
   values.slot_set_at = serverDate();
+}
+
+/**
+ * Bug 104: whether a confirmed visit's day-before reminder was taken by its delete — the visit
+ * stands at `reminder_queued` (the rules run queued it; only `not_sent` and `confirm_requested` are
+ * picked for a reminder) and no reminder of it is left but the one the delete stopped. A reminder
+ * already sent, or failed on its own, is not sent again. `not_sent` and `confirm_requested` are
+ * still picked, and nothing else stands between them and a reminder.
+ */
+async function reminderStoppedByDelete({
+  repository,
+  deleted,
+}: {
+  repository: AppointmentsRepository;
+  deleted: BaseRecordRow;
+}): Promise<boolean> {
+  if (deleted.reminder_status !== APPOINTMENT_REMINDER_STATUS.REMINDER_QUEUED) return false;
+  return !(await repository.hasUnstoppedBookingReminder(Number(deleted.id)));
 }
 
 /**
@@ -813,7 +832,7 @@ function changedStatus({ row, change }: { row: BaseRecordRow; change: BaseRecord
  * WC-5, WC-7 (launch D78): a move, a cancel, a no-show, a reinstate or a delete stops the booking
  * message still waiting in the queue; a booking, a move, a status change (a reinstate among them —
  * D81 T7, WC-48), a delete and a restore (bug 104 — a scheduled visit restored asks for its
- * confirm again) ask for the rules run right after the commit — it sends the confirm
+ * confirm again, a confirmed one gets the reminder its delete stopped) ask for the rules run right after the commit — it sends the confirm
  * request, and a confirm, a check-in or a cancel closes its task at once.
  */
 async function followBookingMessages({
@@ -993,10 +1012,13 @@ export function createAppointmentsRules(repository: AppointmentsRepository): Bas
         return;
       await assertComingVisitBranchOpen({ row: deleted, context });
       // Bug 104: the delete stopped its messages — a scheduled visit asks again; a confirmed one
-      // keeps its confirmation and reminder status (the person already said yes).
-      if (deleted.status !== APPOINTMENT_STATUS.SCHEDULED) return;
+      // keeps its confirmation (the person already said yes), and a day-before reminder the delete
+      // stopped is owed again.
       const values: Record<string, unknown> = {};
-      startBookingMessagesOver(values);
+      if (deleted.status === APPOINTMENT_STATUS.SCHEDULED) startBookingMessagesOver(values);
+      else if (await reminderStoppedByDelete({ repository, deleted })) {
+        values.reminder_status = APPOINTMENT_REMINDER_STATUS.NOT_SENT;
+      } else return;
       await repository.writeRemovedBookingMessagesState({
         appointmentId: Number(deleted.id),
         values,
