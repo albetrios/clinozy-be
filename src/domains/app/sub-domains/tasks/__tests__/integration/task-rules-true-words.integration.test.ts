@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { getOperatorPool, operatorQuery } from '@/tests/helpers/operator-database.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runOrganizationScopedWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
@@ -502,6 +504,69 @@ describe('Task rules — true words, one reminder per bill, the right patients (
       });
       expect(await paidInFullAt(flow.last('.data.id')), 'nothing to pay').not.toBeNull();
     });
+
+    it('the moment is when the payment is written, not when its transaction began (a run in between still counts as before)', async () => {
+      const yara = await patient('Yara');
+      const bill = await unpaidBill(yara);
+      const client = await getOperatorPool().connect();
+      try {
+        await client.query('BEGIN');
+        const began = await client.query<{ at: string }>('SELECT now()::text AS at');
+        await client.query('SELECT pg_sleep(0.3)');
+        const written = await client.query<{ later: boolean }>(
+          `UPDATE app.invoices SET paid_amount = total WHERE public_id = $1
+           RETURNING paid_in_full_at > $2::timestamptz + interval '0.2 seconds' AS later`,
+          [bill, began.rows[0]?.at],
+        );
+        await client.query('ROLLBACK');
+        expect(written.rows[0]?.later, 'stamped at the write, after the transaction began').toBe(
+          true,
+        );
+      } finally {
+        client.release();
+      }
+    });
+
+    it('bills written before the column: the migration fill gives a paid bill its last update, an unpaid or deleted one nothing', async () => {
+      const migration = readFileSync(
+        resolve(process.cwd(), 'migrations/20270101164140_invoices_paid_in_full_at.sql'),
+        'utf8',
+      );
+      const fill = migration.match(/UPDATE app\.invoices[\s\S]*?;/)?.[0];
+      expect(fill, 'the migration keeps one fill statement').toBeDefined();
+      const vera = await patient('Vera');
+      const paidBill = await unpaidBill(vera);
+      const unpaid = await unpaidBill(vera);
+      const deleted = await unpaidBill(vera);
+      flow.as('owner');
+      await flow.expect(
+        200,
+        'Vera pays all',
+        'POST',
+        '/app/payments',
+        payment(vera, paidBill, 500),
+      );
+      // As the bills were before the column existed: empty, last changed at creation; the third one
+      // paid in full and then deleted (the fill skips deleted bills)
+      await operatorQuery`
+        UPDATE app.invoices SET paid_amount = total, deleted_at = now(), delete_reason = 'mistake'
+        WHERE public_id = ${deleted}
+      `;
+      // A write of the new column alone fires no trigger
+      await operatorQuery`
+        UPDATE app.invoices SET paid_in_full_at = null, updated_at = created_at
+        WHERE public_id IN (${paidBill}, ${unpaid}, ${deleted})
+      `;
+      await operatorQuery.unsafe(fill ?? '');
+      const rows = await operatorQuery<{ public_id: string; filled: boolean | null }[]>`
+        SELECT public_id, paid_in_full_at = updated_at AS filled
+        FROM app.invoices WHERE public_id IN (${paidBill}, ${unpaid}, ${deleted})
+      `;
+      const filled = Object.fromEntries(rows.map((row) => [row.public_id, row.filled]));
+      expect(filled[paidBill], 'paid in full: its last update').toBe(true);
+      expect(filled[unpaid], 'still due: nothing').toBeNull();
+      expect(filled[deleted], 'deleted: nothing').toBeNull();
+    });
   });
 
   describe('bug 132 — an old follow-up date no longer stops "Book the next visit"', () => {
@@ -568,6 +633,41 @@ describe('Task rules — true words, one reminder per bill, the right patients (
       `;
       await runTaskRules();
       expect(await tasksOf('next_visit', 'contact_id', zara)).toHaveLength(0);
+    });
+
+    it('a follow-up date early yesterday, closed later that day: once the day has ended the task is back', async () => {
+      const ivan = await patient('Ivan');
+      await visitDaysAgo(ivan, 5);
+      await runTaskRules();
+      const [opened] = await tasksOf('next_visit', 'contact_id', ivan);
+      expect(opened?.status).toBe('open');
+      const timeZone = fixture.organization.timezone;
+      // Yesterday 15:00 clinic time the task was opened, and closed with a follow-up date of that
+      // same day, 00:10 — the stored instant sits before the task, the day's end after it
+      await operatorQuery`
+        UPDATE app.tasks
+        SET created_at = ((now() AT TIME ZONE ${timeZone})::date - 1 + time '15:00') AT TIME ZONE ${timeZone}
+        WHERE public_id = ${opened?.public_id ?? ''}
+      `;
+      flow.as('owner');
+      await flow.expect(
+        200,
+        'closed: a follow-up date',
+        'POST',
+        `/app/tasks/${opened?.public_id}/resolve`,
+        { outcome: 'done', result_text: 'Set follow-up date' },
+      );
+      await operatorQuery`
+        UPDATE app.patients
+        SET follow_up_at = ((now() AT TIME ZONE ${timeZone})::date - 1 + time '00:10') AT TIME ZONE ${timeZone}
+        WHERE contact_id = (SELECT id FROM app.contacts WHERE public_id = ${ivan})
+      `;
+      await runTaskRules();
+      await runTaskRules();
+      expect(
+        (await tasksOf('next_visit', 'contact_id', ivan)).map((task) => task.status),
+        'the follow-up day is over with no visit: the task is back, once',
+      ).toEqual(['done', 'open']);
     });
   });
 

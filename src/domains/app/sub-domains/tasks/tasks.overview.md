@@ -103,8 +103,8 @@ while it runs, so a write committed during a run is picked up by the next.
   record's `updated_at`: any change there may change what is owed or who holds it.
 - **Book the next visit (iteration 16 TR7):** `next_visit` opens when the patient has no follow-up
   date still to come — none, or one before today (clinic time); a date today or later keeps it away.
-  A passed follow-up date is a new occasion (TR16): a task closed with "Set follow-up date" comes back
-  once that date has gone by with no visit.
+  A passed follow-up date is a new occasion (TR16) from the end of that clinic-local day (TR20): a task
+  closed with "Set follow-up date" comes back once that date has gone by with no visit.
 - **A call-back follows its record (TR4):** `call_back` stays open while its check-in or review is live, of
   a live patient, low and without an action (`CALL_BACK_NEEDED`); an edit rewords it, a delete or a
   correction asks for the run that closes it, and the undo of a delete opens the same task again

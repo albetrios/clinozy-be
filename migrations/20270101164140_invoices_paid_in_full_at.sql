@@ -18,6 +18,10 @@
 --   inside the FORCE ROW LEVEL SECURITY bracket the fill needs (the migrator is RLS-subject). The
 --   fill runs before the trigger exists, so it sets the new column and nothing else.
 --
+-- - The moment is the wall clock when the row is written (`clock_timestamp()`), not the start of
+--   the paying transaction (`now()`): a rules run that opened a task while the payment was still in
+--   flight then sits before the moment, so a bill due again later still counts as a new debt.
+--
 -- A re-run changes nothing.
 
 ALTER TABLE app.invoices ADD COLUMN IF NOT EXISTS paid_in_full_at timestamptz;
@@ -43,7 +47,7 @@ AS $$
 BEGIN
   IF NEW.total - NEW.paid_amount - NEW.refunded_amount <= 0
     AND (TG_OP = 'INSERT' OR OLD.total - OLD.paid_amount - OLD.refunded_amount > 0) THEN
-    NEW.paid_in_full_at := now();
+    NEW.paid_in_full_at := clock_timestamp();
   END IF;
   RETURN NEW;
 END;

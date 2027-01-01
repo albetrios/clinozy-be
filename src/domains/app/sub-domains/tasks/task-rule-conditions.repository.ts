@@ -564,8 +564,8 @@ function callBackRule(): TaskRuleSource {
 /**
  * `next_visit`: last visit 1–45 days ago, nothing booked, no follow-up date still to come (today or
  * later, clinic time — a passed one blocks nothing, iteration 16 TR7) — 17:00 the next day. A passed
- * follow-up date is a new occasion (TR16): the task closed with "Set follow-up date" returns once the
- * date has gone by with no visit.
+ * follow-up date is a new occasion (TR16) from the end of that clinic-local day: the task closed
+ * with "Set follow-up date" returns once the date has gone by with no visit.
  */
 function nextVisitRule(scope: TaskRuleScope): TaskRuleSource {
   const lastVisitDate = localDate(scope, sql`last_visit.completed_at`);
@@ -591,9 +591,11 @@ function nextVisitRule(scope: TaskRuleScope): TaskRuleSource {
       title: sql`'Book ' || ${contacts.first_name} || '''s next visit'`,
       why: sql`'Last visit on ' || to_char(${lastVisitDate}, 'DD Mon')`,
       // A passed follow-up date is a new occasion: a task closed with "Set follow-up date" comes
-      // back once that date has gone by with no visit (TR16)
+      // back once that date has gone by with no visit (TR16). The occasion starts when the date
+      // ends in clinic time, not at the stored instant, so a task opened later on that same day
+      // still counts as before it
       anchorAt: sql`greatest(last_visit.completed_at, case when ${followUpDate} < ${today(scope)}
-        then ${patients.follow_up_at} end)`,
+        then ${localAt(scope, sql`${followUpDate} + 1`, '00:00')} end)`,
     },
   };
 }
