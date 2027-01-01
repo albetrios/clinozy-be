@@ -18,10 +18,11 @@ import { requireStrongRecentStepUpPreHandler } from '@/shared/middlewares/core/r
 import { APP_PERMISSIONS, canAny } from '@/domains/app/app.permissions.js';
 import { withOrganizationExportSlot } from '@/domains/app/app-export-gate.js';
 import type { BaseRecordService } from './base-record.service.js';
-import type {
-  BaseRecordBroughtBack,
-  BaseRecordExportOutput,
-  BaseRecordVisibility,
+import {
+  BaseRecordCollectionPage,
+  type BaseRecordBroughtBack,
+  type BaseRecordExportOutput,
+  type BaseRecordVisibility,
 } from './base-record.types.js';
 import { toCsv } from '@/shared/utils/text/csv.util.js';
 import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
@@ -29,6 +30,22 @@ import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 /** The request's path params (every route of a table declares its own param schema). */
 function pathParams(request: FastifyRequest): Record<string, string | undefined> {
   return request.params as Record<string, string | undefined>;
+}
+
+/**
+ * A collection view's or action's answer: its rows as `data`, and a {@link BaseRecordCollectionPage}'s
+ * `meta` fields beside `request_id` (bug 211) — any other result answers exactly as before.
+ */
+export function collectionResponse({
+  result,
+  request_id,
+}: {
+  result: unknown;
+  request_id: string;
+}) {
+  return result instanceof BaseRecordCollectionPage
+    ? successResponse({ data: result.data, request_id, extraMeta: result.meta })
+    : successResponse({ data: result, request_id });
 }
 
 /** The longest filter value an audit row keeps (a list's or an export's query, B1-3). */
@@ -533,7 +550,7 @@ export class BaseRecordController<Output extends { id: string }> {
           visibility: await this.visibility(request),
         },
       });
-      return successResponse({ data, request_id: getRequestIdentifier(request) });
+      return collectionResponse({ result: data, request_id: getRequestIdentifier(request) });
     };
 
   /** `POST /<module>/<name>` — a write on the collection (a table rule), audited. */
@@ -557,7 +574,7 @@ export class BaseRecordController<Output extends { id: string }> {
           changed_fields: listBodyFieldNames(request.body),
         },
       });
-      return successResponse({ data, request_id: getRequestIdentifier(request) });
+      return collectionResponse({ result: data, request_id: getRequestIdentifier(request) });
     };
 
   /**

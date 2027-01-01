@@ -859,8 +859,13 @@ describe('Patients — integration (routes-final §7)', () => {
       '[.data[].prescription_number] | join(",")',
       prescriptionNumber,
     );
-    await flow.expect(400, 'q: not a number', 'GET', '/app/patient-prescriptions?q=tretinoin');
-    flow.expectValue('q: field', FIELDS, 'q');
+    await flow.expect(
+      200,
+      'q: a word — no 400 (bug 211)',
+      'GET',
+      '/app/patient-prescriptions?q=tretinoin',
+    );
+    flow.expectValue('a word: no patient of that name', '.data | length', 0);
     await flow.expect(
       200,
       'the nested list: the path wins (TR3)',
@@ -905,6 +910,135 @@ describe('Patients — integration (routes-final §7)', () => {
     });
     flow.as('front_desk');
     await flow.expect(403, 'the front desk reads no prescriptions', 'GET', prescriptions);
+  });
+
+  it('bug 211: the pharmacy queue searched by patient (SN4, SN5)', async () => {
+    const queue = '/app/patient-prescriptions?status=approved&is_filled=false';
+    const waitingLine = { medicine_name: 'Sunscreen SPF 50', quantity: 1 };
+    /** An approved prescription of `patientFile` on `organizationFlow`; returns its id. */
+    async function approvedPrescription(
+      organizationFlow: AppFlow,
+      patientFile: string,
+      doctorMembership: string,
+    ): Promise<string> {
+      organizationFlow.as('owner');
+      await organizationFlow.expect(
+        200,
+        'a prescription to fill',
+        'POST',
+        `/app/patients/${patientFile}/prescriptions`,
+        { doctor_membership_id: doctorMembership, prescription_date: today, items: [waitingLine] },
+      );
+      const id = organizationFlow.last('.data.id');
+      organizationFlow.as('doctor');
+      await organizationFlow.expect(
+        200,
+        'the doctor approves it',
+        'POST',
+        `/app/patients/${patientFile}/prescriptions/${id}/approve`,
+      );
+      return id;
+    }
+
+    const binaPrescription = await approvedPrescription(flow, binaFile, doctor);
+    const binaNumber = flow.last('.data.prescription_number');
+    const ids = '[.data[].id] | join(",")';
+    flow.as('pharmacist');
+    await flow.expect(200, "q: the patient's first name", 'GET', `${queue}&q=Asha`);
+    flow.expectValue("Asha's only — not Bina's", ids, prescription);
+    await flow.expect(
+      200,
+      "q: the patient's full name",
+      'GET',
+      `${queue}&q=${encodeURIComponent(`bina ${lastName}`)}`,
+    );
+    flow.expectValue("Bina's only", ids, binaPrescription);
+    await flow.expect(
+      200,
+      'q: the mobile typed with +91 and spaces',
+      'GET',
+      `${queue}&q=${encodeURIComponent(`+91 ${digits.slice(0, 5)} ${digits.slice(5)}51`)}`,
+    );
+    flow.expectValue('the mobile: Asha', ids, prescription);
+    await flow.expect(
+      200,
+      'q: the mobile with a leading 0',
+      'GET',
+      `${queue}&q=${encodeURIComponent(`0${digits}52`)}`,
+    );
+    flow.expectValue('the leading 0: Bina', ids, binaPrescription);
+    await flow.expect(200, 'q: the RX number still', 'GET', `${queue}&q=%23${binaNumber}`);
+    flow.expectValue('the number: Bina', ids, binaPrescription);
+    await flow.expect(
+      200,
+      "q on one patient's list (RC-2)",
+      'GET',
+      `/app/patients/${binaFile}/prescriptions?q=Asha`,
+    );
+    flow.expectValue("the path's patient: not Asha's", '.data | length', 0);
+
+    // Another organization's patient of the same name and mobile never shows (RLS, organization scope).
+    const otherFixture = await createAppFixture(app);
+    const otherFlow = new AppFlow(app, otherFixture);
+    otherFlow.as('owner');
+    await otherFlow.expect(200, 'the same person elsewhere', 'POST', '/app/contacts', {
+      first_name: 'Asha',
+      last_name: lastName,
+      phones: [{ phone: `+91${digits}51`, is_primary: true }],
+    });
+    await otherFlow.expect(200, 'their file elsewhere', 'POST', '/app/patients', {
+      contact_id: otherFlow.last('.data.id'),
+      home_branch_id: otherFixture.branches.vesu,
+      doctor_membership_id: otherFixture.members.doctor.membershipPublicId,
+    });
+    const otherFile = otherFlow.last('.data.id');
+    const waiting: string[] = [];
+    for (let count = 0; count < 21; count += 1) {
+      waiting.push(
+        await approvedPrescription(
+          otherFlow,
+          otherFile,
+          otherFixture.members.doctor.membershipPublicId,
+        ),
+      );
+    }
+    await flow.expect(200, 'q: the name, here', 'GET', `${queue}&q=Asha`);
+    flow.expectValue('here: ours only', ids, prescription);
+    await flow.expect(200, 'q: the mobile, here', 'GET', `${queue}&q=${digits}51`);
+    flow.expectValue('the mobile here: ours only', ids, prescription);
+    otherFlow.as('owner');
+    await otherFlow.expect(200, 'q: the name, there', 'GET', `${queue}&q=Asha&limit=100`);
+    flow.expectEqual(
+      'there: theirs only',
+      otherFlow.last('[.data[].id] | sort | join(",")'),
+      [...waiting].sort().join(','),
+    );
+
+    // SN5: the count of what waits is the first page's total, and paging reaches the 21st.
+    await otherFlow.expect(200, 'the first page of 20', 'GET', `${queue}&limit=20`);
+    otherFlow.expectValue(
+      'first page: 20, more, all 21 counted',
+      '[(.data | length), .meta.pagination.has_more, .meta.pagination.estimated_total] | map(tostring) | join(",")',
+      '20,true,21',
+    );
+    const firstPage = otherFlow.last('[.data[].id] | join(",")').split(',');
+    const next = otherFlow.last('.meta.pagination.next');
+    await otherFlow.expect(
+      200,
+      'the next page',
+      'GET',
+      `${queue}&limit=20&after=${encodeURIComponent(next)}`,
+    );
+    otherFlow.expectValue(
+      'next page: the 21st, no more',
+      '[(.data | length), .meta.pagination.has_more] | map(tostring) | join(",")',
+      '1,false',
+    );
+    flow.expectEqual(
+      'both pages: every waiting one once',
+      [...firstPage, ...otherFlow.last('[.data[].id] | join(",")').split(',')].sort().join(','),
+      [...waiting].sort().join(','),
+    );
   });
 
   it('7.D prescription kits (routes 21–26, P17)', async () => {

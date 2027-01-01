@@ -111,7 +111,6 @@
     "patientImageUploadTooLarge": "A photo is at most 15 MB",
     "patientTreatmentOtherPatient": "Pick a treatment of this patient",
     "patientImageTakenOnFuture": "The date taken can't be in the future",
-    "prescriptionNumberQuery": "Search by a prescription number, such as RX-500",
     "patientTreatmentPerformedFuture": "A session can't be in the future",
     "patientOfferingOtherPatient": "Pick a bought offering of this patient",
     "patientOfferingOtherOffering": "The bought offering is for another offering",
