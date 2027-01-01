@@ -524,6 +524,8 @@
   "pendingCreditSettled": "Parte de este crédito pendiente está saldada: no puede cambiar ni eliminarse",
   "pendingCreditInvoicePaid": "Esa factura ya está pagada: no hay nada que cobrar por ella",
   "pendingCreditOwnInvoice": "Este crédito es de esta factura: devuélvelo en su lugar",
+  "pendingCreditAdvanceOtherContact": "Ese anticipo es de otra persona: un crédito de un anticipo es solo para su propia persona",
+  "pendingCreditAdvanceUse": "Este crédito es el uso de un anticipo en una factura: restaura ese uso y el crédito vuelve con él",
   "stockNotEnough": "Solo quedan {{quantity}} {{unit}} en stock: quedaría por debajo de cero",
   "stockChanged": "El stock cambió desde que se contó: {{names}}. Cuéntalo de nuevo",
   "stockVendorHasDues": "Una compra a este proveedor no está pagada del todo: págala o liquídala primero",

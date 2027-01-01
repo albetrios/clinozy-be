@@ -28,6 +28,7 @@ src/
     │   │   │   ├── app-repair.factory.ts
     │   │   │   └── app-route-references.factory.ts
     │   │   ├── integration/
+    │   │   │   ├── app-advance-credit-by-hand.integration.test.ts
     │   │   │   ├── app-advance-on-bill.integration.test.ts
     │   │   │   ├── app-automation.integration.test.ts
     │   │   │   ├── app-branch-access.integration.test.ts

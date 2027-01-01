@@ -53,6 +53,13 @@ routes-final 8.D, B23–B24). Table `app.pending_credits`.
   `409 invoice_paid`, over its due `409 more_than_due` (RC10), the bill locked first; no bill named,
   or a typed party (a supplier), stays `money_back`. Settlements written before the fix stay as they
   were (RC5: listed, not repaired).
+- **A credit from an advance takes only what is left of it (bug 151):** a credit that names a
+  `source_payment_id` — written, changed (source, amount, contact or way) or restored — names a live
+  advance (a receipt with no bill, no credit, paid in money, not reversed; `409 not_advance`) of its
+  own contact (`409 other_contact`), and a `give` one holds at most `advance_left`
+  (`409 more_than_left`, its own hold counted back on a change). The advance is locked first, so a
+  use on a bill at the same moment runs after it. An advance's use credit (use-on-bill) comes back
+  only with its use: restored on its own it is a `409 advance_use_credit`.
 - **A settlement names the party:** the credit's contact, or — a typed party with no contact — its
   `party_name` as the refund's or money back's `payee_name`, so the ledger's FROM / TO, Day-close
   review and `GET /app/payments?q=` show and find it (QA FIN-001).

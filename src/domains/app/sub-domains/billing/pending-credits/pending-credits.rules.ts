@@ -11,6 +11,7 @@ import { invoices } from '@/domains/app/sub-domains/billing/invoices/invoices.sc
 import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.repository.js';
 import { assertCreditNoteRefundable } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.rules.js';
 import {
+  ADVANCE_USE_CREDIT_REASON,
   PAYMENT_DIRECTION,
   PAYMENT_KIND,
 } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
@@ -87,6 +88,67 @@ async function assertNotReturnCredit(options: {
   if (options.changed?.every((field) => RETURN_CREDIT_EDITABLE.has(field))) return;
   if (!(await pendingCreditsRepository.isReturnStoreCredit(options.existing.id))) return;
   throw new ConflictError('errors:pendingCreditOfReturn').withReason('credit_of_return');
+}
+
+/** Bug 151: the fields whose change makes a credit take from its advance afresh. */
+const ADVANCE_SOURCE_FIELDS = ['source_payment_id', 'amount', 'contact_id', 'direction'] as const;
+
+/**
+ * Bug 151: whether a credit is the one an advance's use on a bill wrote (use-on-bill) — its use
+ * payment owns it: the credit comes back only with that payment.
+ */
+function isAdvanceUseCredit(credit: Readonly<Record<string, unknown>>): boolean {
+  return (
+    typeof credit.source_payment_id === 'number' && credit.reason === ADVANCE_USE_CREDIT_REASON
+  );
+}
+
+/**
+ * Bug 151: a credit that names an advance (`source_payment_id`) — written by hand, changed, or
+ * brought back — takes from it what a use on a bill takes: the source is a live advance (a receipt
+ * with no bill, no credit it settles, paid in money, not reversed) of the credit's own contact,
+ * and a `give` credit holds at most what is left of it (the credit's own hold counted back when it
+ * already held it). A 409 `not_advance`, `other_contact` or `more_than_left`.
+ *
+ * @remarks
+ * - **Algorithm:** the advance is read `FOR UPDATE` before what is left of it is summed, so a use
+ *   on a bill or another credit from the same advance at the same moment runs after this one and
+ *   sees what this one holds (payment row first, then the credit — the project order). On a change
+ *   or a restore the credit row itself is already held by the write (the framework's lock); no
+ *   write holds an advance and then waits for a credit drawn from it, so the two never wait in a
+ *   circle.
+ * - **Notes:** a `take` credit holds nothing of the advance (`advance_left` counts `give` credits
+ *   only), so it is checked for the advance and the contact, not the amount.
+ */
+async function assertAdvanceSource(options: {
+  credit: Readonly<Record<string, unknown>>;
+  existing?: BaseRecordRow;
+}): Promise<void> {
+  const { credit, existing } = options;
+  if (typeof credit.source_payment_id !== 'number') return;
+  const advance = await paymentsRepository.findById(credit.source_payment_id, { forUpdate: true });
+  if (
+    !(advance && PaymentsRepository.isAdvanceRow(advance)) ||
+    (await paymentsRepository.hasLiveReversal(advance.id))
+  ) {
+    throw new ConflictError('errors:paymentNotAdvance').withReason('not_advance');
+  }
+  if (typeof credit.contact_id !== 'number' || credit.contact_id !== advance.contact_id) {
+    throw new ConflictError('errors:pendingCreditAdvanceOtherContact').withReason('other_contact');
+  }
+  if (credit.direction !== PENDING_CREDIT_DIRECTION.GIVE) return;
+  const ownHold =
+    existing !== undefined &&
+    existing.deleted_at == null &&
+    existing.direction === PENDING_CREDIT_DIRECTION.GIVE &&
+    existing.source_payment_id === advance.id
+      ? paiseOf(existing.amount)
+      : 0;
+  const left =
+    paiseOf(advance.amount) - paiseOf(await paymentsRepository.advanceUsed(advance.id)) + ownHold;
+  if (paiseOf(credit.amount) > left) {
+    throw new ConflictError('errors:paymentAdvanceMoreThanLeft').withReason('more_than_left');
+  }
 }
 
 /** B24: change and delete only while nothing is settled. */
@@ -455,7 +517,9 @@ export async function recordStoreCredit(options: {
  *   `branch_id`; `ForbiddenError` `missing_permission` (settling a `give` credit without
  *   `payment:delete`, D83 (1)); `ConflictError` `credit_settled`, `credit_of_return`, `credit_closed`, `nothing_due`,
  *   `credit_own_invoice`, `invoice_paid`, `more_than_paid`, `more_than_due`, `day_closed`,
- *   `sessions_in_use`; `ValidationError` on `cancel_sessions` (no named bill, a `take`) and
+ *   `sessions_in_use`, `not_advance`, `other_contact`, `more_than_left` (a credit from an advance —
+ *   written, changed or restored — bug 151), `advance_use_credit` (an advance's use credit restored
+ *   on its own); `ValidationError` on `cancel_sessions` (no named bill, a `take`) and
  *   `cancel_sessions.patient_offering_id` (a package another bill sold).
  */
 export function createPendingCreditsRules(): BaseRecordRules {
@@ -463,15 +527,27 @@ export function createPendingCreditsRules(): BaseRecordRules {
     prepareCreate: async (values) => {
       values.status = PENDING_CREDIT_STATUS.OPEN;
       await assertParty(values);
+      await assertAdvanceSource({ credit: values });
     },
     prepareUpdate: async (values, existing) => {
       assertNothingSettled(existing);
       await assertNotReturnCredit({ existing, changed: Object.keys(values) });
       await assertParty({ ...existing, ...values });
+      if (ADVANCE_SOURCE_FIELDS.some((field) => field in values)) {
+        await assertAdvanceSource({ credit: { ...existing, ...values }, existing });
+      }
     },
     prepareRemove: async (existing) => {
       assertNothingSettled(existing);
       await assertNotReturnCredit({ existing, changed: null });
+    },
+    // Bug 151: an advance's use credit comes back only with its use; one from an advance by hand
+    // takes from the advance again — never more than is left of it
+    prepareRestore: async (deleted) => {
+      if (isAdvanceUseCredit(deleted)) {
+        throw new ConflictError('errors:pendingCreditAdvanceUse').withReason('advance_use_credit');
+      }
+      await assertAdvanceSource({ credit: deleted });
     },
     actions: { settle: settlePendingCredit },
     decorate: async (outputs, context) => {

@@ -524,6 +524,8 @@
   "pendingCreditSettled": "Part of this pending credit is settled — it can't change or be deleted",
   "pendingCreditInvoicePaid": "That invoice is already paid — there is nothing to take for it",
   "pendingCreditOwnInvoice": "This credit is for this invoice — give it back instead",
+  "pendingCreditAdvanceOtherContact": "That advance is another person's — a credit from an advance is only for its own person",
+  "pendingCreditAdvanceUse": "This credit is an advance's use on a bill — restore that use instead, and the credit comes back with it",
   "stockNotEnough": "Only {{quantity}} {{unit}} in stock — that would take it below zero",
   "stockChanged": "The stock changed since it was counted: {{names}}. Count again",
   "stockVendorHasDues": "A purchase from this vendor is not fully paid — pay or settle it first",

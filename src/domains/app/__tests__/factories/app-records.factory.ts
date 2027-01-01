@@ -308,12 +308,26 @@ export async function seedAppRecordOfEveryKind(options: {
   await make('medical_rep_visit_id', 'POST', `/app/medical-reps/${rep}/visits`, {
     samples: 'Brochure',
   });
-  await make('medical_sale_id', 'POST', '/app/medical-sales', {
+  // Two packs, paid in cash, one returned — a live return an undo names (bug 148)
+  const sale = await make('medical_sale_id', 'POST', '/app/medical-sales', {
     branch_id: vesu,
     contact_id: contact,
-    items: [{ medicine_id: medicine, quantity: 1 }],
+    items: [{ medicine_id: medicine, quantity: 2 }],
   });
   ids.invoice_item_id = flow.last('.data.items[0].invoice_item_id');
+  await flow.expect(200, 'the sale paid', 'POST', '/app/payments', {
+    kind: 'receipt',
+    branch_id: vesu,
+    contact_id: contact,
+    invoice_id: flow.last('.data.invoice.id'),
+    splits: [{ mode: 'cash', amount: Number(flow.last('.data.invoice.total')) }],
+  });
+  await flow.expect(200, 'a return', 'POST', `/app/medical-sales/${sale}/returns`, {
+    items: [{ invoice_item_id: ids.invoice_item_id, quantity: 1 }],
+    reason: 'unused',
+    refund_mode: 'cash',
+  });
+  ids.medical_sale_return_id = flow.last('.data.returns[-1].id');
 
   flow.as('front_desk');
   await make('membership_saved_view_id', 'POST', '/app/memberships/me/saved-views', {

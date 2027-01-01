@@ -261,6 +261,9 @@ export function appRouteBody(options: {
       reason: 'unused',
       refund_mode: 'cash',
     },
+    'POST /app/medical-sales/:medical_sale_id/returns/:medical_sale_return_id/undo': {
+      reason: 'mistake',
+    },
     'POST /app/patients/:patient_id/check-ins': { feel: 'better', score: 8 },
     'POST /app/patients/:patient_id/check-ins/:patient_check_in_id/actions': {
       action: 'doctor_called',
