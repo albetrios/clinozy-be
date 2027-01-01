@@ -17,8 +17,10 @@ OpenAPI document and `plans/routes-final.md`. Write sections 1, 2 and 4 by hand.
 | Design operation | Route(s) today | Notes |
 | --- | --- | --- |
 | Edit a person | `PATCH /tenancy/organization/memberships/{membership_id}` | only changed fields; the grant rule stays on the server |
+| Who a manager may manage (Users) | `GET /tenancy/organization/memberships/{membership_id}/permissions` | read when a person is opened and the viewer lacks `role:read`; `membership:read` only |
 | Leave clinic (Settings › Account) | `POST /tenancy/organization/leave` | refused for the owner |
-| Appointments, live | `GET /app/appointments` | read again every 60 s while visible |
+| Leads, Age filter | `GET /app/leads` | unchanged; Age counts as a filter on the screen |
+| Appointments, live | `GET /app/appointments`, `GET /app/appointments/daily-counts` | read again every 60 s while visible |
 | Medical › Payments and its file | `GET /app/medical-payments`, `GET /app/medical-payments/exports` | more rows, same shape |
 
 ## 3. Every available route

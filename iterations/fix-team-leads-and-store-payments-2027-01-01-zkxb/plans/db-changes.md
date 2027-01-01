@@ -8,7 +8,7 @@ Intake hash `bb0506cfcb89` · 2027-01-01.
 | 0 | 0 | 0 |
 
 None. Bug 192 reads existing links ([TL3](decisions.md)): a payment's pending credit, the credit's invoice, the invoice's type —
-by the key of `pending_credits` and `idx_pending_credits_invoice_id`. No backfill; old payments appear as they are.
+the credit and its invoice each by their primary key. No backfill; old payments appear as they are.
 
 ## Overview
 
