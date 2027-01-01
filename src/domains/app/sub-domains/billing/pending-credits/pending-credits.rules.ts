@@ -183,18 +183,24 @@ function typedPartyName(credit: BaseRecordRow): string | null {
 }
 
 /**
- * Bug 150 (RC10): the bill a contact's `take` names, locked, when money got back lands on it — a
- * bill already paid is a 409 `invoice_paid`, more than its due a 409 `more_than_due` (the money is
- * never taken twice); none named (or a typed party's — a receipt needs a contact) is null.
+ * Bug 150 (RC10): the bill a `take` names — a contact's or a typed party's (an insurer paying a
+ * patient's bill) — locked, when money got back lands on it: a bill already paid is a 409
+ * `invoice_paid`, more than its due a 409 `more_than_due` (the money is never taken twice); none
+ * named — or a typed party's on a walk-in medical bill, with no contact for a receipt — is null.
  */
 async function billTakenFor(options: {
   credit: BaseRecordRow;
   amount: number;
 }): Promise<BaseRecordRow | null> {
   const { credit } = options;
-  if (typeof credit.contact_id !== 'number') return null;
   const invoice = await namedInvoiceOf({ credit, forUpdate: true });
-  if (!invoice) return null;
+  // A receipt needs a contact: a walk-in medical bill named by a typed party stays money back
+  if (
+    !invoice ||
+    (typeof credit.contact_id !== 'number' && typeof invoice.contact_id !== 'number')
+  ) {
+    return null;
+  }
   const due = paiseOf(invoice.due_amount);
   if (due <= 0) {
     throw new ConflictError('errors:pendingCreditInvoicePaid').withReason('invoice_paid');
@@ -207,7 +213,8 @@ async function billTakenFor(options: {
 
 /**
  * `take` + money: money coming back to the clinic (B24) — on the bill the credit names, a receipt
- * on it (bug 150: the bill is paid, the credit got back); else `money_back`.
+ * on it (bug 150: the bill is paid, the credit got back) from the bill's own contact, a typed
+ * party kept as its `payee_name` (the ledger shows who paid); else `money_back`.
  */
 async function settleByMoneyBack(options: {
   credit: BaseRecordRow;
@@ -228,7 +235,8 @@ async function settleByMoneyBack(options: {
         kind: PAYMENT_KIND.RECEIPT,
         direction: PAYMENT_DIRECTION.RECEIVED,
         branch_id: branchId,
-        contact_id: credit.contact_id,
+        contact_id: (credit.contact_id as number | null) ?? invoice.contact_id,
+        payee_name: typedPartyName(credit),
         invoice_id: invoice.id,
         pending_credit_id: credit.id,
         paid_at: body.paid_at === undefined ? serverDate() : new Date(body.paid_at),
@@ -262,10 +270,13 @@ async function settleByMoneyBack(options: {
  * (RC8 — its due would drop with no money in).
  *
  * @remarks
- * - **Algorithm:** both bills are locked `FOR UPDATE` in id order before either is read for the
- *   checks, as every write that moves two bills does ({@link applyPaymentEffects}) — so two such
- *   writes never wait in a circle, and a give-back on the named bill at the same moment runs after
- *   this one and finds nothing left. The named bill may be another branch's: nothing is paid there.
+ * - **Algorithm:** the credit is held first (the settle's row lock), then both bills are locked
+ *   `FOR UPDATE` in id order before either is read for the checks. Every write that moves a
+ *   settlement — its delete, restore, edit or reversal — takes the credit right after its payment
+ *   row and before any bill (`lockPendingCreditOf` in the payments ledger), and every write that
+ *   moves two bills locks them in id order — so no two of them wait in a circle, and a give-back on
+ *   the named bill at the same moment runs after this one and finds nothing left. The named bill
+ *   may be another branch's: nothing is paid there.
  */
 async function settleOnBill(options: {
   credit: BaseRecordRow;

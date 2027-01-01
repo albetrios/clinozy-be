@@ -107,7 +107,7 @@ export function medicalSalesRoutes(service: MedicalSalesService): FastifyPluginA
         schema: {
           summary: 'Get a medical sale',
           description:
-            "Returns one sale — the Sale drawer — with its invoice, lines, returns and margin. Another branch's is a 404 without branch:read. Requires medicine:read.",
+            "Returns one sale — the Sale drawer — with its invoice, lines, returns and margin. A return's `refund_mode` and `refund_splits` are read from its refund payment as it is now (a mode changed on the payment shows here; a split refund shows its largest mode), `credit` and `[]` for store credit. Another branch's is a 404 without branch:read. Requires medicine:read.",
           tags: ['Medical store'],
           params: medicalSalesIdParamsDto,
         },

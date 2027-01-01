@@ -27,7 +27,10 @@ export interface MedicalSaleItemOutput {
 export interface MedicalSaleReturnOutput {
   id: string;
   reason: string;
+  /** How the money went back, as its refund payment says now (bug 148) — its largest split when split; `credit` for store credit. */
   refund_mode: string;
+  /** The refund payment's splits — `[]` for store credit or packs given free. */
+  refund_splits: { mode: string; amount: number }[];
   note: string | null;
   amount: number;
   /** Null when the packs were given free: no money moved. */

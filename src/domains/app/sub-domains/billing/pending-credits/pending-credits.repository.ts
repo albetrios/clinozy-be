@@ -70,7 +70,8 @@ export class PendingCreditsRepository extends BaseRecordRepository {
 
   /**
    * RC9 (bug 148): a store credit left by a return that was undone stays deleted — it would give the
-   * customer money the return no longer gives; a 409 `return_undone` ("Undo return" took it back).
+   * customer money the return no longer gives; a 409 `return_undone` ("This store credit belongs to a
+   * return that was undone" — "Undo return" took it back).
    * Any other credit is restored as any record.
    */
   override async restore(
@@ -88,7 +89,7 @@ export class PendingCreditsRepository extends BaseRecordRepository {
       )
       .limit(1);
     if (undone.length > 0) {
-      throw new ConflictError('errors:medicalSaleReturnUndone').withReason('return_undone');
+      throw new ConflictError('errors:pendingCreditOfUndoneReturn').withReason('return_undone');
     }
     return super.restore(id, updated_by_user_id);
   }

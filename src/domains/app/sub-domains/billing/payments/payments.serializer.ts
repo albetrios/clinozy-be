@@ -18,8 +18,8 @@ export function serializePaymentEdit(row: PaymentEditRow): PaymentEditOutput {
 
 /**
  * Shapes an `app.payments` row as the API returns it (routes-final 8.C.6). The billed contact's
- * summary, `is_settled`, the reversal, the edits, who recorded it and the numbers of what it points
- * at are the rules' `decorate`.
+ * summary, `is_settled`, the reversal, the edits, who recorded it, the numbers of what it points
+ * at and the medical sale and return of a return's refund are the rules' `decorate`.
  */
 export function serializePayment({
   row,
@@ -49,6 +49,8 @@ export function serializePayment({
     stock_purchase: null,
     medical_purchase_order_id: references.publicIdOf({ field: 'medical_purchase_order_id', row }),
     medical_purchase_order: null,
+    medical_sale_id: null,
+    medical_sale_return_id: null,
     reverses_payment_id: references.publicIdOf({ field: 'reverses_payment_id', row }),
     reversed_by_payment_id: null,
     payee_name: (row.payee_name as string | null) ?? null,

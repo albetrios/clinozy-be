@@ -24,7 +24,8 @@ export interface PaymentEditOutput {
  *   reversal (B21); `edit_count` / `last_edit`, its recorded changes (B20);
  *   `created_by_membership_id` who recorded it, and `invoice`, `invoice_credit_note_number`,
  *   `pending_credit_number`, `stock_purchase`, `medical_purchase_order` the numbers of what it
- *   points at (D81, the ledger's "By" and sub-line).
+ *   points at (D81, the ledger's "By" and sub-line); `medical_sale_id` / `medical_sale_return_id`
+ *   the medical sale and return a return's refund (or its reversal) belongs to, else null.
  */
 export interface PaymentOutput {
   id: string;
@@ -55,6 +56,10 @@ export interface PaymentOutput {
   medical_purchase_order_id: string | null;
   /** The medical order's number and the supplier's bill number */
   medical_purchase_order: PaymentMedicalPurchaseOrderLink | null;
+  /** The medical sale of a return's refund, or of the reversal of one (bug 148) */
+  medical_sale_id: string | null;
+  /** The medicine return that refund gives back — the same on its reversal (bug 148) */
+  medical_sale_return_id: string | null;
   reverses_payment_id: string | null;
   reversed_by_payment_id: string | null;
   payee_name: string | null;

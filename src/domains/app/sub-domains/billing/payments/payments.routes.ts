@@ -41,7 +41,7 @@ export function paymentsRoutes(service: PaymentsService): FastifyPluginAsync {
         ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
         schema: {
           summary: 'List payments',
-          description: `Returns one page of the ledger — the organization's money in and out — each with its \`splits\`, the \`contact\` and \`patient_id\`, what it points at with the numbers the ledger's sub-line shows (\`invoice\` — \`invoice_sequence\`, \`invoice_number\`, \`type\`, \`due_amount\`; \`invoice_credit_note_number\`; \`pending_credit_number\`; \`stock_purchase\` and \`medical_purchase_order\` — their numbers and bill numbers), \`created_by_membership_id\` (who recorded it), \`is_settled\`, \`reversed_by_payment_id\`, \`edit_count\` and \`last_edit\`. \`meta.covers_every_branch\` says whether the list is over every branch of the clinic, closed ones included — false when the caller sees some branches only, or \`branch_id\` leaves one out, or a filter names no record here. ${LIST_FILTERS} Requires payment:read.`,
+          description: `Returns one page of the ledger — the organization's money in and out — each with its \`splits\`, the \`contact\` and \`patient_id\`, what it points at with the numbers the ledger's sub-line shows (\`invoice\` — \`invoice_sequence\`, \`invoice_number\`, \`type\`, \`due_amount\`; \`invoice_credit_note_number\`; \`pending_credit_number\`; \`stock_purchase\` and \`medical_purchase_order\` — their numbers and bill numbers), \`medical_sale_id\` and \`medical_sale_return_id\` (the medical sale and medicine return a return's refund — or its reversal — belongs to; null for any other payment), \`created_by_membership_id\` (who recorded it), \`is_settled\`, \`reversed_by_payment_id\`, \`edit_count\` and \`last_edit\`. \`meta.covers_every_branch\` says whether the list is over every branch of the clinic, closed ones included — false when the caller sees some branches only, or \`branch_id\` leaves one out, or a filter names no record here. ${LIST_FILTERS} Requires payment:read.`,
           tags: ['Payment'],
           querystring: listPaymentsQueryDto,
         },
@@ -88,7 +88,7 @@ export function paymentsRoutes(service: PaymentsService): FastifyPluginAsync {
         schema: {
           summary: 'Get a payment',
           description:
-            "Returns one payment with its splits, contact, links, `is_settled`, reversal and edits. Another branch's without branch:read is a 404. Requires payment:read.",
+            "Returns one payment with its splits, contact, links (a return's refund or its reversal names its `medical_sale_id` and `medical_sale_return_id`), `is_settled`, reversal and edits. Another branch's without branch:read is a 404. Requires payment:read.",
           tags: ['Payment'],
           params: paymentsIdParamsDto,
         },

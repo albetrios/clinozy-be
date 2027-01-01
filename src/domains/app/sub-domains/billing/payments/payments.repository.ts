@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
+import { alias, type AnyPgColumn, type PgTable } from 'drizzle-orm/pg-core';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
@@ -24,7 +24,10 @@ import { DAY_CLOSE_STATUS } from '@/domains/app/sub-domains/billing/day-closes/d
 import { stock_purchases } from '@/domains/app/sub-domains/stock/stock-purchases/stock-purchases.schema.js';
 import { MEDICAL_PURCHASE_ORDER_STAGE } from '@/domains/app/sub-domains/medical/medical-purchase-orders/medical-purchase-orders.constants.js';
 import { medical_purchase_orders } from '@/domains/app/sub-domains/medical/medical-purchase-orders/medical-purchase-orders.schema.js';
-import { medical_sale_returns } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
+import {
+  medical_sale_returns,
+  medical_sales,
+} from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
 import { INVOICE_TYPE } from '@/domains/app/sub-domains/billing/invoices/invoices.constants.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
@@ -34,6 +37,11 @@ import {
   type SupplierBillPurchaseField,
 } from './payments.constants.js';
 import { payment_edits, payments } from './payments.schema.js';
+import { ConflictError } from '@/shared/errors/index.js';
+import {
+  getPostgresConstraintName,
+  isPostgresUniqueViolation,
+} from '@/shared/utils/infrastructure/postgres-error.util.js';
 
 /**
  * The membership (public id) a user holds in the organization, as SQL — the live one, else the one
@@ -194,6 +202,19 @@ function medicalStorePayment(): SQL {
   return sql`(${payments.medical_purchase_order_id} is not null or ${payments.expense_category} = ${PAYMENT_EXPENSE_CATEGORY.MEDICINES} or exists (select 1 from ${invoices} where ${invoices.id} = ${payments.invoice_id} and ${invoices.type} = ${INVOICE_TYPE.MEDICAL}) or exists (select 1 from ${payments} as reversed where reversed.id = ${payments.reverses_payment_id} and reversed.expense_category = ${PAYMENT_EXPENSE_CATEGORY.MEDICINES}) or exists (select 1 from ${medical_sale_returns} where ${medical_sale_returns.pending_credit_id} = ${payments.pending_credit_id}))`;
 }
 
+/** RC12 (bug 155): the partial unique index that keeps one live reversal per payment. */
+const LIVE_REVERSAL_INDEX = 'idx_payments_live_reverses_payment_id';
+
+/**
+ * Bug 155: the 409 `already_reversed` of a write that clashed with a payment's live reversal — a
+ * new Reverse or a restored old reversal racing another; null for any other error.
+ */
+export function liveReversalConflictOf(error: unknown): ConflictError | null {
+  if (!isPostgresUniqueViolation(error)) return null;
+  if (getPostgresConstraintName(error) !== LIVE_REVERSAL_INDEX) return null;
+  return new ConflictError('errors:paymentAlreadyReversed').withReason('already_reversed');
+}
+
 /**
  * Persistence for `app.payments` and `app.payment_edits` (launch ROUTE #136, routes-final 8.C) —
  * the shared app record reads and writes, plus the ledger's money helpers: the day lock, the
@@ -242,6 +263,21 @@ export class PaymentsRepository extends BaseRecordRepository {
       defaultSort: 'paid_at',
       defaultOrder: 'desc',
     });
+  }
+
+  /**
+   * Bug 155: a restored reversal that meets a live one (a new Reverse at the same moment) is a 409
+   * `already_reversed`, as a second Reverse is — not the generic restore conflict.
+   */
+  override async restore(
+    id: number,
+    updated_by_user_id: number | null,
+  ): Promise<BaseRecordRow | null> {
+    try {
+      return await super.restore(id, updated_by_user_id);
+    } catch (error) {
+      throw liveReversalConflictOf(error) ?? error;
+    }
   }
 
   /**
@@ -477,6 +513,41 @@ export class PaymentsRepository extends BaseRecordRepository {
       .where(and(eq(payments.reverses_payment_id, paymentId), isNull(payments.deleted_at)))
       .limit(1);
     return rows.length > 0;
+  }
+
+  /**
+   * Bug 148: the medical sale and return each payment belongs to — a return's refund, or the
+   * reversal of one (the same ids) — by payment id, in one read for a page; any other payment is
+   * absent.
+   */
+  async findSaleReturnsOfPayments(
+    paymentIds: readonly number[],
+  ): Promise<Map<number, { medicalSaleId: string; medicalSaleReturnId: string }>> {
+    if (paymentIds.length === 0) return new Map();
+    const refunds = alias(payments, 'reversed_refunds');
+    const rows = await getRequestDatabase()
+      .select({
+        id: payments.id,
+        medicalSaleId: medical_sales.public_id,
+        medicalSaleReturnId: medical_sale_returns.public_id,
+      })
+      .from(payments)
+      .leftJoin(refunds, eq(refunds.id, payments.reverses_payment_id))
+      .innerJoin(
+        medical_sale_returns,
+        eq(
+          medical_sale_returns.invoice_credit_note_id,
+          sql`case when ${payments.kind} = ${PAYMENT_KIND.REFUND} then ${payments.invoice_credit_note_id} when ${refunds.kind} = ${PAYMENT_KIND.REFUND} then ${refunds.invoice_credit_note_id} end`,
+        ),
+      )
+      .innerJoin(medical_sales, eq(medical_sales.id, medical_sale_returns.medical_sale_id))
+      .where(inArray(payments.id, [...paymentIds]));
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        { medicalSaleId: row.medicalSaleId, medicalSaleReturnId: row.medicalSaleReturnId },
+      ]),
+    );
   }
 
   /**

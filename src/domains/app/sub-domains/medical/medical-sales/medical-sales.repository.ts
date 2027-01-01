@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { BaseRecordRepository, type BaseRecordRow } from '@/domains/app/base-record.repository.js';
@@ -6,6 +7,8 @@ import { memberships } from '@/domains/tenancy/sub-domains/membership/membership
 import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js';
 import { invoice_credit_notes } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.schema.js';
 import { pending_credits } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.schema.js';
+import { payments } from '@/domains/app/sub-domains/billing/payments/payments.schema.js';
+import { PAYMENT_KIND } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
 import {
   invoice_items,
   invoice_members,
@@ -121,7 +124,13 @@ export interface MedicalSaleReturnRow {
   key: number;
   id: string;
   reason: string;
+  /**
+   * How the money went back — read from the refund payment (bug 148: a mode changed on the
+   * payment shows here), its largest split when it was split; `credit` for store credit.
+   */
   refund_mode: string;
+  /** The refund payment's splits (`[]` for store credit or packs given free). */
+  refund_splits: { mode: string; amount: number }[];
   note: string | null;
   amount: string;
   invoice_credit_note_id: string | null;
@@ -324,13 +333,17 @@ export class MedicalSalesRepository extends BaseRecordRepository {
   }> {
     if (saleIds.length === 0) return { returns: [], items: [] };
     const database = getRequestDatabase();
-    const returns = await database
+    const refunds = alias(payments, 'return_refunds');
+    const rows = await database
       .select({
         medical_sale_id: medical_sale_returns.medical_sale_id,
         key: medical_sale_returns.id,
         id: medical_sale_returns.public_id,
         reason: medical_sale_returns.reason,
         refund_mode: medical_sale_returns.refund_mode,
+        refund_cash: refunds.cash_amount,
+        refund_upi: refunds.upi_amount,
+        refund_card: refunds.card_amount,
         note: medical_sale_returns.note,
         amount: medical_sale_returns.amount,
         invoice_credit_note_id: invoice_credit_notes.public_id,
@@ -348,8 +361,34 @@ export class MedicalSalesRepository extends BaseRecordRepository {
       )
       .leftJoin(pending_credits, eq(pending_credits.id, medical_sale_returns.pending_credit_id))
       .leftJoin(memberships, eq(memberships.id, medical_sale_returns.returned_by_membership_id))
+      // The return's refund payment — the live one, else the one deleted last (an undone return's)
+      .leftJoin(
+        refunds,
+        eq(
+          refunds.id,
+          sql`(select ${payments.id} from ${payments} where ${payments.invoice_credit_note_id} = ${medical_sale_returns.invoice_credit_note_id} and ${payments.kind} = ${PAYMENT_KIND.REFUND} order by ${payments.deleted_at} desc nulls first limit 1)`,
+        ),
+      )
       .where(inArray(medical_sale_returns.medical_sale_id, [...saleIds]))
       .orderBy(asc(medical_sale_returns.created_at), asc(medical_sale_returns.id));
+    const returns: MedicalSaleReturnRow[] = rows.map(
+      ({ refund_cash, refund_upi, refund_card, ...row }) => {
+        const splits = (
+          [
+            ['cash', refund_cash],
+            ['upi', refund_upi],
+            ['card', refund_card],
+          ] as const
+        )
+          .map(([mode, amount]) => ({ mode, amount: Number(amount ?? 0) }))
+          .filter((split) => split.amount > 0);
+        const largest = splits.reduce<(typeof splits)[number] | null>(
+          (best, split) => (best === null || split.amount > best.amount ? split : best),
+          null,
+        );
+        return { ...row, refund_mode: largest?.mode ?? row.refund_mode, refund_splits: splits };
+      },
+    );
     if (returns.length === 0) return { returns, items: [] };
     const items = await database
       .select({

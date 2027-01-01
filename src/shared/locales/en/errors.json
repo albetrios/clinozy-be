@@ -502,6 +502,7 @@
   "paymentMoreThanPaid": "That is more than the bill has paid",
   "pendingCreditClosed": "This pending credit is settled in full",
   "pendingCreditOfReturn": "This credit was left by a medical return — only its note and settle-by date can change, and it can't be deleted",
+  "pendingCreditOfUndoneReturn": "This store credit belongs to a return that was undone — it can't come back",
   "pendingCreditNothingDue": "Nothing due for this party to adjust against on that invoice",
   "pendingCreditSettled": "Part of this pending credit is settled — it can't change or be deleted",
   "pendingCreditInvoicePaid": "That invoice is already paid — there is nothing to take for it",

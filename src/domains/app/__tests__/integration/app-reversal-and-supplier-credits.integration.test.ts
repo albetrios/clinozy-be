@@ -199,6 +199,47 @@ describe('App — reverse again and supplier credits on a bill due again (bugs 1
     });
   });
 
+  describe('bug 155 — restoring an old reversal while a new Reverse runs', () => {
+    it('one wins; the other is a 409 already_reversed — never a restore conflict', async () => {
+      const day = calendarDay(fixture, -4);
+      await flow.expect(200, 'rent', 'POST', '/app/payments', {
+        kind: 'expense',
+        branch_id: adajan,
+        payee_name: `Landlord ${T}`,
+        expense_category: 'rent',
+        splits: [{ mode: 'cash', amount: 400 }],
+        paid_at: `${day}T06:00:00.000Z`,
+      });
+      const payment = flow.last('.data.id');
+      await closeDay(adajan, day);
+      await flow.expect(200, 'reverse', 'POST', `/app/payments/${payment}/reverse`, {
+        reason: 'x',
+      });
+      const old = flow.last('.data.id');
+      await flow.expect(204, 'delete it', 'DELETE', `/app/payments/${old}?reason=mistake`);
+      for (let round = 0; round < 6; round += 1) {
+        const answers = await Promise.all([
+          new AppFlow(app, fixture).as('owner').call('POST', `/app/payments/${old}/restore`),
+          new AppFlow(app, fixture)
+            .as('owner')
+            .call('POST', `/app/payments/${payment}/reverse`, { reason: 'again' }),
+        ]);
+        expect(outcomes(answers), `round ${round}`).toEqual(['200', '409 already_reversed']);
+        const rows = await operatorQuery<{ id: string }[]>`
+          SELECT public_id AS id FROM app.payments
+          WHERE reverses_payment_id = (SELECT id FROM app.payments WHERE public_id = ${payment})
+            AND deleted_at IS NULL`;
+        expect(rows.length, 'one live reversal').toBe(1);
+        await flow.expect(
+          204,
+          'delete the live one',
+          'DELETE',
+          `/app/payments/${rows[0]?.id}?reason=mistake`,
+        );
+      }
+    });
+  });
+
   describe('bug 153 — a bill due again takes the supplier’s open credit', () => {
     let names = 0;
 
@@ -403,6 +444,31 @@ describe('App — reverse again and supplier credits on a bill due again (bugs 1
         '[.data.paid_amount, .data.due_amount] | map(tostring) | join(",")',
         '100,0',
       );
+    });
+
+    it('the newer bill due first, then the older: the credit ends on the oldest', async () => {
+      const { supplier, orders, payments, credit: creditId } = await paidOrderWithCredit(2);
+      await flow.expect(
+        204,
+        'the newer bill',
+        'DELETE',
+        `/app/payments/${payments[1]}?reason=mistake`,
+      );
+      expect(await order(orders[1]!), 'the only bill due takes it').toBe('0,300,700');
+      await flow.expect(
+        204,
+        'the older bill',
+        'DELETE',
+        `/app/payments/${payments[0]}?reason=mistake`,
+      );
+      const dues = [await order(orders[0]!), await order(orders[1]!)];
+      expect(dues, 'laid again from the oldest').toEqual(['0,300,700', '0,0,1000']);
+      expect(await credit(supplier, creditId)).toBe('300,adjusted');
+      await expectBalanced(supplier);
+      await flow.expect(200, 'undo the older', 'POST', `/app/payments/${payments[0]}/restore`);
+      const after = [await order(orders[0]!), await order(orders[1]!)];
+      expect(after, 'the credit moves to the bill still due').toEqual(['1000,0,0', '0,300,700']);
+      await expectBalanced(supplier);
     });
 
     it('two payments of one supplier deleted at once stay consistent', async () => {

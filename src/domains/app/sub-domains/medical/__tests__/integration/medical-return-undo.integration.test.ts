@@ -149,7 +149,25 @@ describe('Medical store — undo a return (bug 148)', () => {
     );
     await flow.expect(200, 'the sale', 'GET', `/app/medical-sales/${sale}`);
     flow.expectValue('the sale did not move', SALE, 'returned,200,2,300,0');
+    flow.expectValue(
+      'the return shows the new mode (bug 148)',
+      '[.data.returns[0].refund_mode, (.data.returns[0].refund_splits | length), .data.returns[0].refund_splits[0].mode, .data.returns[0].refund_splits[0].amount, .data.returns[0].refund_splits[1].mode, .data.returns[0].refund_splits[1].amount] | map(tostring) | join(",")',
+      'upi,1,upi,200,null,null',
+    );
     expect(await stock(id)).toBe('17');
+
+    await flow.expect(200, 'split it: ₹50 cash, ₹150 UPI', 'PATCH', `/app/payments/${refund}`, {
+      splits: [
+        { mode: 'cash', amount: 50 },
+        { mode: 'upi', amount: 150 },
+      ],
+    });
+    await flow.expect(200, 'the sale', 'GET', `/app/medical-sales/${sale}`);
+    flow.expectValue(
+      'split: its largest mode, and both splits',
+      '[.data.returns[0].refund_mode, (.data.returns[0].refund_splits | length), .data.returns[0].refund_splits[0].mode, .data.returns[0].refund_splits[0].amount, .data.returns[0].refund_splits[1].mode, .data.returns[0].refund_splits[1].amount] | map(tostring) | join(",")',
+      'upi,2,cash,50,upi,150',
+    );
   });
 
   it('undo return: stock back, the sale paid, returnable again; twice is a 409', async () => {
@@ -243,6 +261,12 @@ describe('Medical store — undo a return (bug 148)', () => {
     const { sale, line } = await paidSale(id, 5);
     const { returned, credit } = await giveBack({ sale, line, quantity: 2, mode: 'credit' });
     expect(await stock(id)).toBe('17');
+    await flow.expect(200, 'the sale', 'GET', `/app/medical-sales/${sale}`);
+    flow.expectValue(
+      'store credit: mode credit, no refund splits',
+      '[.data.returns[0].refund_mode, (.data.returns[0].refund_splits | length)] | map(tostring) | join(",")',
+      'credit,0',
+    );
     await flow.expect(200, 'undo it', 'POST', undoPath(sale, returned), { reason: 'wrong_mode' });
     flow.expectValue('paid, nothing returned', SALE, 'paid,0,0,500,0');
     expect(await stock(id)).toBe('15');
@@ -254,6 +278,11 @@ describe('Medical store — undo a return (bug 148)', () => {
       `/app/pending-credits/${credit}/restore`,
     );
     flow.expectValue('restore credit: why', REASON, 'return_undone');
+    flow.expectValue(
+      'restore credit: says it is the undone return’s credit',
+      '.error.detail',
+      "This store credit belongs to a return that was undone — it can't come back",
+    );
 
     const used = await giveBack({ sale, line, quantity: 1, mode: 'credit' });
     await flow.expect(
@@ -283,8 +312,31 @@ describe('Medical store — undo a return (bug 148)', () => {
     });
     await flow.expect(200, 'the refunds', 'GET', `/app/payments?invoice_id=${invoice}&kind=refund`);
     const refund = flow.last('.data[0].id');
+    flow.expectValue(
+      'a plain refund names no sale or return',
+      '[.data[0].medical_sale_id, .data[0].medical_sale_return_id] | map(tostring) | join(",")',
+      'null,null',
+    );
     await flow.expect(204, 'delete it', 'DELETE', `/app/payments/${refund}?reason=mistake`);
     await flow.expect(200, 'restore it', 'POST', `/app/payments/${refund}/restore`);
+  });
+
+  it('a deleted refund restored after a store-credit return: never more than paid less held', async () => {
+    const id = await medicine(10);
+    const { sale, line, invoice } = await paidSale(id, 5);
+    await flow.expect(200, 'a plain refund', 'POST', `/app/invoices/${invoice}/credit-notes`, {
+      amount: 300,
+      reason: 'Goodwill',
+      splits: [{ mode: 'cash', amount: 300 }],
+    });
+    await flow.expect(200, 'the refunds', 'GET', `/app/payments?invoice_id=${invoice}&kind=refund`);
+    const refund = flow.last('.data[0].id');
+    await flow.expect(204, 'delete it', 'DELETE', `/app/payments/${refund}?reason=mistake`);
+    await giveBack({ sale, line, quantity: 3, mode: 'credit' });
+    await flow.expect(409, 'restore the refund', 'POST', `/app/payments/${refund}/restore`);
+    flow.expectValue('restore: why', REASON, 'more_than_paid');
+    await flow.expect(200, 'the sale', 'GET', `/app/medical-sales/${sale}`);
+    flow.expectValue('paid stays 500', '.data.invoice.paid_amount', 500);
   });
 
   it('two undos at once: one 200, one 409; an undo and a new return at once stay right', async () => {
@@ -367,7 +419,25 @@ describe('Medical store — undo a return (bug 148)', () => {
       'true,true',
     );
     const reversal = flow.last('.data.reversed_by_payment_id');
+    flow.expectValue(
+      'the refund names its sale and return',
+      '[.data.medical_sale_id, .data.medical_sale_return_id] | join(",")',
+      `${sale},${returned}`,
+    );
+    await flow.expect(200, 'the ledger of the bill', 'GET', `/app/payments?invoice_id=${invoice}`);
+    flow.expectValue(
+      'on the list: the refund and its reversal name them, the receipt does not',
+      '[.data[] | [.kind, .medical_sale_id, .medical_sale_return_id] | map(tostring) | join(":")] | sort | join(",")',
+      [`receipt:null:null`, `refund:${sale}:${returned}`, `reversal:${sale}:${returned}`]
+        .sort()
+        .join(','),
+    );
     await flow.expect(200, 'the reversal', 'GET', `/app/payments/${reversal}`);
+    flow.expectValue(
+      'the reversal Undo wrote names the sale and the return too',
+      '[.data.medical_sale_id, .data.medical_sale_return_id] | join(",")',
+      `${sale},${returned}`,
+    );
     flow.expectValue(
       'today, money back in',
       '[.data.kind, .data.amount, (.data.paid_at | startswith("' +
@@ -388,5 +458,54 @@ describe('Medical store — undo a return (bug 148)', () => {
       `/app/payments/${reversal}?reason=mistake`,
     );
     flow.expectValue('delete reversal: why', REASON, 'refund_of_return');
+
+    // The undone return's credit note no longer counts: not listed, and the sale can be voided
+    await flow.expect(200, 'its credit notes', 'GET', `/app/invoices/${invoice}/credit-notes`);
+    flow.expectValue('no live credit note', '.data | length', 0);
+    await flow.expect(
+      200,
+      'the receipt',
+      'GET',
+      `/app/payments?invoice_id=${invoice}&kind=receipt`,
+    );
+    await flow.expect(
+      200,
+      'reverse the sale’s receipt',
+      'POST',
+      `/app/payments/${flow.last('.data[0].id')}/reverse`,
+      {
+        reason: 'Billed by mistake',
+      },
+    );
+    await flow.expect(200, 'the sale', 'GET', `/app/medical-sales/${sale}`);
+    flow.expectValue('nothing paid', SALE, 'unpaid,0,0,0,500');
+    await flow.expect(
+      204,
+      'void the sale',
+      'DELETE',
+      `/app/medical-sales/${sale}?reason=billed_by_mistake`,
+    );
+    await flow.expect(200, 'yesterday', 'GET', `/app/day-closes/${close}`);
+    flow.expectValue(
+      'yesterday still unchanged',
+      '[.data.status, .data.expected_cash] | map(tostring) | join(",")',
+      `closed,${expected}`,
+    );
+  });
+
+  it('another organization’s member: undo is a 404 and nothing moves', async () => {
+    const id = await medicine(10);
+    const { sale, line } = await paidSale(id, 4);
+    const { returned, refund } = await giveBack({ sale, line, quantity: 2 });
+    const stranger = await createAppFixture(app);
+    const answer = await new AppFlow(app, stranger)
+      .as('owner')
+      .call('POST', undoPath(sale, returned), { reason: 'mistake' });
+    expect(answer.status, 'another clinic’s sale is not found').toBe(404);
+    expect(await stock(id), 'no pack moved').toBe('8');
+    await flow.expect(200, 'the sale', 'GET', `/app/medical-sales/${sale}`);
+    flow.expectValue('still returned', SALE, 'returned,200,2,200,0');
+    flow.expectValue('the return is live', '.data.returns[0].undone_at', 'null');
+    await flow.expect(200, 'the refund stays', 'GET', `/app/payments/${refund}`);
   });
 });
