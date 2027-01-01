@@ -290,7 +290,7 @@ export const offeringsRecordSchema = {
     billed_prices: {
       type: 'array',
       description:
-        "Read-only: the price a bill of today takes (the organization's day, routes-final §3.10, M26) — the best live offer, never below the lowest price, whether or not the caller may see `min_price`. One entry per active branch the offering is offered at (exactly what a bill there takes), led by the `branch_id` null entry: it counts only offers that run at every one of those branches, so it is the price a bill at any of them takes unless an offer of only some branches beats it there. Empty when no bill takes the offering today (switched off, or offered at no active branch).",
+        "Read-only: the price a bill of today takes (the organization's day, routes-final §3.10, M26) — the best live offer, never below the lowest price, whether or not the caller may read `min_price` (never sent to them; a billed price equals it when an offer goes below it). One entry per branch the offering is offered at, switched on or off (exactly what a bill there takes), led by the `branch_id` null entry: it counts only offers that run at every one of those branches, so it is the price a bill at any of them takes unless an offer of only some branches beats it there. Empty when no bill takes the offering today (switched off). In the CSV export the whole list is one cell, one JSON array.",
       items: {
         type: 'object',
         properties: {

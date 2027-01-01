@@ -1,10 +1,14 @@
 /**
  * What an offering bills today at a branch (routes-final §3.10, M26) — the price the invoice takes,
- * worked out by the bill's own rule, so a member who may not see the lowest price still sees the
- * billed one (it-23 bug 178).
+ * worked out by the bill's own rule, so a member who may not read `min_price` still sees the
+ * billed price (it-23 bug 178); `min_price` itself is not sent to them, though a billed price
+ * equals it when an offer goes below it.
  */
 export interface OfferingBilledPrice {
-  /** `brn_…`; null = no single branch picked — every offer naming the offering counts. */
+  /**
+   * `brn_…` — a branch a bill takes the offering at (offered there, switched on or off); null = no
+   * single branch picked: only the offers that run at every one of those branches count.
+   */
   branch_id: string | null;
   /** The rate a bill of today takes (rupees) — the best live offer, never below the lowest price. */
   price: number;
@@ -48,7 +52,7 @@ export interface OfferingOutput {
   description: string | null;
   /**
    * The price billed today (the organization's day): one entry with `branch_id` null, then one
-   * per active branch it is offered at (read-only, filled per response).
+   * per branch it is offered at, switched on or off (read-only, filled per response).
    */
   billed_prices: OfferingBilledPrice[];
   created_at: string;

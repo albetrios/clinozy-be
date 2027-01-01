@@ -1,5 +1,5 @@
 import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
-import { resolveRecordIds } from '@/domains/app/base-record.repository.js';
+import { type BaseRecordRow, resolveRecordIds } from '@/domains/app/base-record.repository.js';
 import {
   billedPriceOf,
   categorySellsSessions,
@@ -86,9 +86,10 @@ interface BilledPriceInput {
 
 /**
  * Fills each offering's `billed_prices` — what a bill of today takes (routes-final §3.10, M26,
- * it-23 bugs 178 and 182): one entry per active branch the offering is offered at (none listed =
- * every active branch, O5), led by the no-branch entry (`branch_id` null) — the price a bill at
- * ANY of those branches takes unless an offer of only some of them beats it there.
+ * it-23 bugs 178 and 182): one entry per branch a bill takes the offering at — every branch it is
+ * offered at (none listed = every branch of the organization, O5), switched on or off, as the bill
+ * accepts either — led by the no-branch entry (`branch_id` null): the price a bill at ANY of those
+ * branches takes unless an offer of only some of them beats it there.
  *
  * @remarks
  * - **Algorithm:** the bill's own rule — {@link billedPriceOf} on the candidates
@@ -96,13 +97,14 @@ interface BilledPriceInput {
  *   organization's today. A branch entry weighs the offers that run at that branch, exactly as a
  *   bill there; the no-branch entry only the offers that run at every branch the offering is
  *   offered at, so an offer of one branch (or of a branch it is not sold at) never lowers it.
- *   Three reads per response whatever the page size: the offerings' ids, their offers, the active
- *   branches.
+ *   Three reads per response whatever the page size: the offerings' ids, their offers, the
+ *   organization's branches.
  * - **Failure modes:** none of its own.
  * - **Notes:** empty for an offering no bill takes today — switched off (the bill refuses an
- *   inactive offering) or offered at no active branch. Runs before the controller hides
- *   `min_price` (O15): the floor raises the price for everybody, while the field itself stays
- *   null for a member without `offering:lower_price:read`.
+ *   inactive offering) or offered at no branch. Runs before the controller hides `min_price`
+ *   (O15): the floor raises the price for everybody; `min_price` itself is never sent to a member
+ *   without `offering:lower_price:read`, though a billed price equals it when an offer goes below
+ *   it.
  */
 async function attachBilledPrices({
   outputs,
@@ -117,7 +119,7 @@ async function attachBilledPrices({
     publicIds: outputs.map((output) => output.id),
   });
   const candidates = await offersRepository.findOfferCandidates([...ids.values()]);
-  const branches = await offeringsRepository.findActiveBranches(context.organizationId);
+  const branches = await offeringsRepository.findBranches(context.organizationId);
   const { timezone } = await context.ports.organizationSettings(context.scope);
   const day = calendarDateInTimeZone({ timeZone: timezone });
   for (const output of outputs) {
@@ -167,12 +169,13 @@ async function attachBilledPrices({
  * would be promised and never given.
  *
  * @remarks
- * - **Algorithm:** only when the save sends a `category` that sells no sessions
- *   ({@link categorySellsSessions}); then one read (`OffersRepository.hasRunningExtraOffer`). The
+ * - **Algorithm:** only when the save changes `category` to one that sells no sessions
+ *   ({@link categorySellsSessions}) — the same category sent again is no change; then one read (`OffersRepository.hasRunningExtraOffer`). The
  *   offering row is already locked by the update, and an offer save locks the offerings it names
  *   `FOR SHARE`, so the two cannot interleave: one waits and then sees the other.
- * - **Failure modes:** `ConflictError` (409, `offering_in_extra_offer`) — pause, end or change the
- *   offer first.
+ * - **Failure modes:** `ConflictError` (409, `offering_in_extra_offer`) — take the offering off
+ *   that offer first (a paused or ended offer no longer counts, but it cannot be resumed,
+ *   extended or restored while it names the offering).
  */
 async function assertNoRunningExtraOffer({
   values,
@@ -180,10 +183,11 @@ async function assertNoRunningExtraOffer({
   context,
 }: {
   values: Record<string, unknown>;
-  existing: { id: number };
+  existing: BaseRecordRow;
   context: BaseRecordWriteContext;
 }): Promise<void> {
-  if (values.category === undefined || categorySellsSessions(values.category)) return;
+  if (values.category === undefined || values.category === existing.category) return;
+  if (categorySellsSessions(values.category)) return;
   const named = await offersRepository.hasRunningExtraOffer({
     organizationId: context.organizationId,
     offeringId: existing.id,
@@ -202,9 +206,10 @@ async function assertNoRunningExtraOffer({
  * - **Notes:** prices need no code of their own — `offering:create` sets them and `offering:update`
  *   changes them (O3); the lowest price is hidden without `offering:lower_price:read` in the
  *   controller (O15); every response carries `billed_prices` (routes-final §3.10,
- *   {@link attachBilledPrices}) — the floor counted in, never shown; a category change to one that
- *   sells no sessions is refused while a running extra-sessions offer names the offering
- *   ({@link assertNoRunningExtraOffer}).
+ *   {@link attachBilledPrices}) — the floor counted in, `min_price` itself never sent to a member
+ *   who may not read it (a billed price equals it when an offer goes below it); a category change
+ *   to one that sells no sessions is refused while a running extra-sessions offer names the
+ *   offering ({@link assertNoRunningExtraOffer}).
  */
 export const offeringsRules: BaseRecordRules = {
   prepareCreate: (values) => {

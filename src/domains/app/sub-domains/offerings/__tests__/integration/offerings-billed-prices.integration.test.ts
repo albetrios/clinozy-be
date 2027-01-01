@@ -353,4 +353,53 @@ describe('Offerings — billed prices (bug 178)', () => {
       items: [{ offering_id: inactive, quantity: 1 }],
     });
   });
+
+  it('the export writes billed_prices as one JSON array in one cell (review 2)', async () => {
+    flow.as('accountant');
+    await flow.expect(200, 'accountant exports', 'GET', `/app/offerings/exports?q=${S}`);
+    const content = flow.last('.data.content');
+    flow.expectEqual(
+      'Carbon billed prices: one JSON array, the no-branch entry first',
+      String(content.includes('"[{""branch_id"":null,""price"":1800,')),
+      'true',
+    );
+    flow.expectEqual('no entries joined with |', String(content.includes('}|{')), 'false');
+  });
+
+  it('a branch switched off still bills, so it keeps its entry (review 2, probe 5)', async () => {
+    flow.as('owner');
+    await flow.expect(200, 'Adajan switched off', 'PATCH', `/app/branches/${adajan}`, {
+      is_active: false,
+    });
+    try {
+      flow.as('front_desk');
+      const one = await flow.expect(
+        200,
+        'front desk reads Carbon',
+        'GET',
+        `/app/offerings/${carbon}`,
+      );
+      flow.expectEqual(
+        'Carbon at Adajan: still the 30%',
+        billed(one, carbon, adajan),
+        `1400/1/${adajanThirty}/${extraOne}`,
+      );
+      flow.expectEqual(
+        'Carbon, no branch picked: still only offers of every branch',
+        billed(one, carbon, null),
+        `1800/1/${tenOff}/${extraOne}`,
+      );
+      flow.as('owner');
+      await flow.expect(200, 'a bill at Adajan', 'POST', '/app/invoices/preview', {
+        branch_id: adajan,
+        items: [{ offering_id: carbon, quantity: 1 }],
+      });
+      flow.expectValue('the bill takes the same rate', '.data.items[0].rate', 1400);
+    } finally {
+      flow.as('owner');
+      await flow.expect(200, 'Adajan switched on', 'PATCH', `/app/branches/${adajan}`, {
+        is_active: true,
+      });
+    }
+  });
 });

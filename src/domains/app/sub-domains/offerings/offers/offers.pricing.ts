@@ -15,7 +15,7 @@ export function categorySellsSessions(category: unknown): boolean {
 /**
  * The candidates that run at every one of `branchIds` (O5): an every-branch offer, or one whose
  * branches cover them all. A bill passes its one branch; the offerings list's no-branch entry
- * passes every active branch the offering is sold at — so an offer of one branch never lowers the
+ * passes every branch the offering is sold at — so an offer of one branch never lowers the
  * price quoted for "any branch". With no branch given, only every-branch offers run.
  */
 export function offersRunningAt({

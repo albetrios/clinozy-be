@@ -145,7 +145,8 @@ export class OffersRepository extends BaseRecordRepository {
   /**
    * The offerings among `offeringIds` (sent ids, or the ones linked to `offerId`) whose category
    * sells no sessions (a product, a consultation — PK4): an extra-sessions offer gives them
-   * nothing (it-23 bug 182). Answers their public ids.
+   * nothing (it-23 bug 182). Answers their public ids; a deleted offering is never billed, so it
+   * never counts.
    *
    * @remarks
    * - **Algorithm:** one read of `app.offerings` — by id within the organization, or
@@ -172,14 +173,11 @@ export class OffersRepository extends BaseRecordRepository {
               .from(offer_offerings)
               .where(eq(offer_offerings.offer_id, options.offerId)),
           )
-        : and(
-            inArray(offerings.id, [...new Set(options.offeringIds)]),
-            isNull(offerings.deleted_at),
-          );
+        : inArray(offerings.id, [...new Set(options.offeringIds)]);
     const named = await database
       .select({ public_id: offerings.public_id, category: offerings.category })
       .from(offerings)
-      .where(and(which, inOrganization))
+      .where(and(which, inOrganization, isNull(offerings.deleted_at)))
       .for('share');
     return named
       .filter(

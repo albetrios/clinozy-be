@@ -446,7 +446,7 @@
   "stockedMedicineNameTaken": "This medicine was deleted and another one now has its name, so its packs have nowhere to go — rename the other one first",
   "offeringGroupHasOfferings": "This group still has offerings — move or ungroup them first",
   "offerCodeInUse": "Another live offer already uses this code",
-  "offeringInExtraOffer": "A running extra-sessions offer names this offering. Only treatments, packages and laser hair removal give sessions: pause or change that offer first",
+  "offeringInExtraOffer": "A running extra-sessions offer names this offering. Only treatments, packages and laser hair removal give sessions: take this offering off that offer first",
   "offeringNameTaken": "Another offering already has this name",
   "contactPhoneExists": "{{phone}} is already on {{name}} (C-{{contact_number}}) in another household — use that contact or add this one to their household",
   "contactPhoneInAnotherHousehold": "One of these numbers is already on a contact in another household",

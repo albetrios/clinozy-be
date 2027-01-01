@@ -8,7 +8,7 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import { OffersRepository } from '@/domains/app/sub-domains/offerings/offers/offers.repository.js';
 
 /**
@@ -134,7 +134,10 @@ describe('Offers — extra sessions only where sessions are sold (bug 182)', () 
       name: `Old renamed ${S}`,
     });
     await flow.expect(200, 'paused', 'PATCH', `/app/offers/${offer}`, { is_active: false });
-    await flow.expect(200, 'resumed', 'PATCH', `/app/offers/${offer}`, { is_active: true });
+    await flow.expect(400, 'resumed with the product', 'PATCH', `/app/offers/${offer}`, {
+      is_active: true,
+    });
+    flow.expectValue('resume: the field', FIELDS, 'offering_ids');
     await flow.expect(400, 'more sessions', 'PATCH', `/app/offers/${offer}`, { value: 2 });
     flow.expectValue('value change: the field', FIELDS, 'offering_ids');
     await flow.expect(400, 'the product kept', 'PATCH', `/app/offers/${offer}`, {
@@ -145,6 +148,7 @@ describe('Offers — extra sessions only where sessions are sold (bug 182)', () 
       offering_ids: [peel],
     });
     flow.expectValue('the peel alone', '.data.offering_ids | join(",")', peel);
+    await flow.expect(200, 'then it resumes', 'PATCH', `/app/offers/${offer}`, { is_active: true });
   });
 
   it('a category change to a product is refused while a running extra offer names the offering (review B)', async () => {
@@ -298,5 +302,167 @@ describe('Offers — extra sessions only where sessions are sold (bug 182)', () 
     const rows = await operatorQuery<{ category: string }[]>`
       SELECT category FROM app.offerings WHERE public_id = ${treatment}`;
     flow.expectEqual('still a treatment', rows.map((row) => row.category).join(','), 'treatment');
+  });
+
+  /** A new extra-sessions offer of one session on `offeringIds`; its id. */
+  async function extraOffer(name: string, body: Record<string, unknown>): Promise<string> {
+    await flow.expect(200, `extra offer ${name}`, 'POST', '/app/offers', {
+      name: `${name} ${S}`,
+      kind: 'extra',
+      value: 1,
+      ...body,
+    });
+    return flow.last('.data.id');
+  }
+
+  it('a paused extra offer whose offering became a product pauses and renames, but does not resume (review 2, probe 1)', async () => {
+    const treatment = await offering('Resume peel', 'treatment');
+    const offer = await extraOffer('Resume extra', { offering_ids: [treatment] });
+    await flow.expect(200, 'paused', 'PATCH', `/app/offers/${offer}`, { is_active: false });
+    await flow.expect(200, 'made a product', 'PATCH', `/app/offerings/${treatment}`, {
+      category: 'product',
+    });
+    await flow.expect(200, 'renamed while paused', 'PATCH', `/app/offers/${offer}`, {
+      name: `Resume renamed ${S}`,
+    });
+    await flow.expect(400, 'resumed', 'PATCH', `/app/offers/${offer}`, { is_active: true });
+    flow.expectValue('resume: the field', FIELDS, 'offering_ids');
+    flow.expectValue('resume: the message', '.error.errors[0].message', MESSAGE);
+    await flow.expect(200, 'still paused', 'GET', `/app/offers/${offer}`);
+    flow.expectValue('the status', '.data.status', 'paused');
+  });
+
+  it('an ended extra offer whose offering became a product is not extended (review 2, probe 2)', async () => {
+    const treatment = await offering('Extend peel', 'treatment');
+    const offer = await extraOffer('Extend extra', {
+      offering_ids: [treatment],
+      starts_on: calendarDay(fixture, -5),
+      ends_on: calendarDay(fixture, -1),
+    });
+    await flow.expect(200, 'made a product', 'PATCH', `/app/offerings/${treatment}`, {
+      category: 'product',
+    });
+    await flow.expect(400, 'extended', 'PATCH', `/app/offers/${offer}`, {
+      ends_on: calendarDay(fixture, 30),
+    });
+    flow.expectValue('extend: the field', FIELDS, 'offering_ids');
+    await flow.expect(400, 'made to end today', 'PATCH', `/app/offers/${offer}`, {
+      ends_on: calendarDay(fixture, 0),
+    });
+    await flow.expect(400, 'moved to start later', 'PATCH', `/app/offers/${offer}`, {
+      starts_on: calendarDay(fixture, 10),
+      ends_on: calendarDay(fixture, 20),
+    });
+    await flow.expect(200, 'an end date still past', 'PATCH', `/app/offers/${offer}`, {
+      ends_on: calendarDay(fixture, -2),
+    });
+    flow.expectValue('still ended', '.data.status', 'ended');
+  });
+
+  it('a deleted extra offer whose offering became a product is not restored running (review 2, probe 3)', async () => {
+    const treatment = await offering('Restore peel', 'treatment');
+    const running = await extraOffer('Restore extra', { offering_ids: [treatment] });
+    const paused = await extraOffer('Restore paused', {
+      offering_ids: [treatment],
+      is_active: false,
+    });
+    await flow.expect(
+      204,
+      'running one deleted',
+      'DELETE',
+      `/app/offers/${running}?reason=duplicate`,
+    );
+    await flow.expect(
+      204,
+      'paused one deleted',
+      'DELETE',
+      `/app/offers/${paused}?reason=duplicate`,
+    );
+    await flow.expect(200, 'made a product', 'PATCH', `/app/offerings/${treatment}`, {
+      category: 'product',
+    });
+    await flow.expect(400, 'the running one restored', 'POST', `/app/offers/${running}/restore`);
+    flow.expectValue('restore: the field', FIELDS, 'offering_ids');
+    await flow.expect(200, 'the paused one restores', 'POST', `/app/offers/${paused}/restore`);
+    flow.expectValue('restored paused', '.data.status', 'paused');
+  });
+
+  it('a category re-sent unchanged is no category change (review 2, probe 9)', async () => {
+    const treatment = await offering('Same category', 'treatment');
+    await extraOffer('Same category extra', { offering_ids: [treatment] });
+    await operatorQuery`UPDATE app.offerings SET category = 'product' WHERE public_id = ${treatment}`;
+    await flow.expect(200, 'a price change', 'PATCH', `/app/offerings/${treatment}`, {
+      price: 900,
+    });
+    await flow.expect(
+      200,
+      'a price change with the same category',
+      'PATCH',
+      `/app/offerings/${treatment}`,
+      {
+        price: 800,
+        category: 'product',
+      },
+    );
+  });
+
+  it('a deleted product still linked to an extra offer does not block it (review 2, probe 10)', async () => {
+    const treatment = await offering('Linked peel', 'treatment');
+    const gone = await offering('Gone product', 'product');
+    const offer = await extraOffer('Linked extra', { offering_ids: [treatment] });
+    await operatorQuery`
+      INSERT INTO app.offer_offerings (offer_id, offering_id, organization_id)
+      SELECT o.id, f.id, o.organization_id FROM app.offers o, app.offerings f
+      WHERE o.public_id = ${offer} AND f.public_id = ${gone}`;
+    await flow.expect(
+      204,
+      'the product deleted',
+      'DELETE',
+      `/app/offerings/${gone}?reason=mistake`,
+    );
+    await flow.expect(200, 'more sessions', 'PATCH', `/app/offers/${offer}`, { value: 2 });
+    await flow.expect(200, 'paused', 'PATCH', `/app/offers/${offer}`, { is_active: false });
+    await flow.expect(200, 'resumed', 'PATCH', `/app/offers/${offer}`, { is_active: true });
+  });
+
+  it('offer saves naming the same offerings in either order, category changes and bills at once never fail (review 2 guard)', async () => {
+    const first = await offering('Crossed peel', 'treatment');
+    const second = await offering('Crossed pack', 'package');
+    const statuses: number[] = [];
+    for (let round = 0; round < 6; round += 1) {
+      const calls = await Promise.all([
+        flow.call('POST', '/app/offers', {
+          name: `Crossed forward ${round} ${S}`,
+          kind: 'extra',
+          value: 1,
+          offering_ids: [first, second],
+        }),
+        flow.call('POST', '/app/offers', {
+          name: `Crossed back ${round} ${S}`,
+          kind: 'extra',
+          value: 1,
+          offering_ids: [second, first],
+        }),
+        flow.call('PATCH', `/app/offerings/${first}`, {
+          category: round % 2 === 0 ? 'lhr' : 'treatment',
+          price: 1000 + round,
+        }),
+        flow.call('PATCH', `/app/offerings/${second}`, { price: 1100 + round }),
+        flow.call('POST', '/app/invoices/preview', {
+          branch_id: fixture.branches.vesu,
+          items: [
+            { offering_id: first, quantity: 1 },
+            { offering_id: second, quantity: 1 },
+          ],
+        }),
+        flow.call('GET', `/app/offerings?q=Crossed`),
+      ]);
+      statuses.push(...calls.map((call) => call.status));
+    }
+    flow.expectEqual(
+      'no 5xx (no deadlock)',
+      statuses.filter((status) => status >= 500).join(','),
+      '',
+    );
   });
 });
