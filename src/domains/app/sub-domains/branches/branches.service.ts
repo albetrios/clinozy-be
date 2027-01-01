@@ -144,8 +144,9 @@ export class BranchesService {
   }
 
   /**
-   * What a printed paper says of a branch — its phone and GSTIN — for any member: the branch they
-   * work at or not, open or closed, so a patient's paper is the same whoever prints it.
+   * What a printed paper says of a branch — its name, address, phone and GSTIN (bug 76) — for any
+   * member: the branch they work at or not, open or closed, so a patient's paper and a bill's print
+   * are the same whoever prints them.
    */
   async getContact({
     scope,

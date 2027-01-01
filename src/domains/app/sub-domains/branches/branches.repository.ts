@@ -270,6 +270,13 @@ export class BranchesRepository {
     const rows = await getRequestDatabase()
       .select({
         public_id: branches.public_id,
+        name: branches.name,
+        address_line_one: branches.address_line_one,
+        address_line_two: branches.address_line_two,
+        area: branches.area,
+        city: branches.city,
+        state: branches.state,
+        postal_code: branches.postal_code,
         phone: branches.phone,
         gst_number: branches.gst_number,
       })

@@ -125,7 +125,7 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
   ],
   'app.contact_phones': ['app.current_organization_public_id'],
   'app.contacts': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
-  'app.day_close_events': ['app.current_organization_public_id'],
+  'app.day_close_events': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
   'app.day_closes': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
   'app.invoice_credit_notes': [
     'app.current_organization_public_id',

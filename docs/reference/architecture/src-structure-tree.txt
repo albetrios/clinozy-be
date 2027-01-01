@@ -32,6 +32,7 @@ src/
     │   │   │   ├── app-branch-access.integration.test.ts
     │   │   │   ├── app-branch-cover.integration.test.ts
     │   │   │   ├── app-branch-edge-cases.integration.test.ts
+    │   │   │   ├── app-day-close-repair.integration.test.ts
     │   │   │   ├── app-exports.integration.test.ts
     │   │   │   ├── app-idempotency-replay.integration.test.ts
     │   │   │   ├── app-member-leaving.integration.test.ts
@@ -95,6 +96,9 @@ src/
     │   │   │   │   │   ├── billing-packages.integration.test.ts
     │   │   │   │   │   ├── billing-races.integration.test.ts
     │   │   │   │   │   ├── billing.integration.test.ts
+    │   │   │   │   │   ├── day-close-figures-and-carry.integration.test.ts
+    │   │   │   │   │   ├── give-back-undo.integration.test.ts
+    │   │   │   │   │   ├── invoice-gst-number.integration.test.ts
     │   │   │   │   │   ├── invoice-numbering.integration.test.ts
     │   │   │   │   │   └── invoices-branch-cover.integration.test.ts
     │   │   │   ├── day-closes/

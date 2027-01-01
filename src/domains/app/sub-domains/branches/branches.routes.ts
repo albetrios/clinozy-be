@@ -76,7 +76,7 @@ export function branchesRoutes(service: BranchesService): FastifyPluginAsync {
         schema: {
           summary: 'Get branch contact',
           description:
-            'Returns what a printed paper says of a branch — its `phone` and `gst_number` — and nothing else of it. Any member reads it for every branch of the active organization, one they do not work at and a closed one too, so a patient’s prescription carries the same footer whoever prints it.',
+            'Returns what a printed paper says of a branch — its `name`, address (`address_line_one`, `address_line_two`, `area`, `city`, `state`, `postal_code`), `phone` and `gst_number` — and nothing else of it. Any member reads it for every branch of the active organization, one they do not work at and a closed one too, so a patient’s prescription and a bill’s print carry the same header and footer whoever prints them (bug 76). A bill prints its own `gst_number`, kept when it was made. Another organization’s or an unknown branch is a 404.',
           tags: ['Branch'],
           params: branchIdParamsDto,
         },

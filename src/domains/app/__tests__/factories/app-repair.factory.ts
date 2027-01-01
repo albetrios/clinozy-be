@@ -102,3 +102,74 @@ export async function erasePackageOfLine(linePublicId: string): Promise<void> {
     await transaction.unsafe(`ALTER TABLE app.patient_offerings ENABLE TRIGGER ${guard}`);
   });
 }
+
+/**
+ * A previous-release trigger (`docs/reference/data/migrations.md` › Previous-release triggers): the
+ * table it is on and its name.
+ */
+export interface PreviousReleaseTrigger {
+  readonly table: string;
+  readonly trigger: string;
+}
+
+/**
+ * The previous-release triggers of iteration fix-day-close-and-bill-form-2026-12-30-xgbp, which a
+ * test turns off to prove this release's own writes.
+ *
+ * @remarks
+ * Each completes a write the previous release leaves short, so while it is on a test of this
+ * release's write passes even when the write is gone: `invoiceGstNumber` fills a bill's GSTIN,
+ * `dayCloseEventFigures` an event's figures, `dayCloseCarry` the carry of a close and a reopen.
+ */
+export const PREVIOUS_RELEASE_TRIGGER = {
+  invoiceGstNumber: {
+    table: 'app.invoices',
+    trigger: 'trg_invoices_gst_number_for_previous_release',
+  },
+  dayCloseEventFigures: {
+    table: 'app.day_close_events',
+    trigger: 'trg_day_close_events_figures_for_previous_release',
+  },
+  dayCloseCarry: {
+    table: 'app.day_closes',
+    trigger: 'trg_day_closes_carry_for_previous_release',
+  },
+} as const satisfies Record<string, PreviousReleaseTrigger>;
+
+/**
+ * Turns previous-release triggers on or off, as their table's owner (a deploy's role).
+ *
+ * @remarks
+ * Global to the worker's database until turned back: a suite turns them back in a `finally` or its
+ * `afterAll`. Tests in one file run one at a time, so none sees another's state.
+ */
+export async function setPreviousReleaseTriggers(options: {
+  triggers: readonly PreviousReleaseTrigger[];
+  enabled: boolean;
+}): Promise<void> {
+  await withOperatorTransaction(async (transaction) => {
+    await transaction.unsafe('SET LOCAL ROLE clinozy_be_owner');
+    for (const { table, trigger } of options.triggers) {
+      await transaction.unsafe(
+        `ALTER TABLE ${table} ${options.enabled ? 'ENABLE' : 'DISABLE'} TRIGGER ${trigger}`,
+      );
+    }
+  });
+}
+
+/**
+ * Runs `work` with previous-release triggers set to `enabled`, then sets them back the other way —
+ * off to prove this release's own write, on to replay the previous release in a suite that keeps them off.
+ */
+export async function withPreviousReleaseTriggers(options: {
+  triggers: readonly PreviousReleaseTrigger[];
+  enabled: boolean;
+  work: () => Promise<void>;
+}): Promise<void> {
+  await setPreviousReleaseTriggers({ triggers: options.triggers, enabled: options.enabled });
+  try {
+    await options.work();
+  } finally {
+    await setPreviousReleaseTriggers({ triggers: options.triggers, enabled: !options.enabled });
+  }
+}
