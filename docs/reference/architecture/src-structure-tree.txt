@@ -36,6 +36,7 @@ src/
     │   │   │   ├── app-branch-edge-cases.integration.test.ts
     │   │   │   ├── app-credit-bill-contact-change.integration.test.ts
     │   │   │   ├── app-credit-names-a-bill.integration.test.ts
+    │   │   │   ├── app-day-close-repair.integration.test.ts
     │   │   │   ├── app-exports.integration.test.ts
     │   │   │   ├── app-idempotency-replay.integration.test.ts
     │   │   │   ├── app-member-leaving.integration.test.ts
@@ -65,6 +66,7 @@ src/
     │   │   │   ├── app-record-purge.policy.unit.test.ts
     │   │   │   ├── app-record-purge.worker.unit.test.ts
     │   │   │   ├── app-role-presets.policy.unit.test.ts
+    │   │   │   ├── base-record-collection-response.unit.test.ts
     │   │   │   └── base-record-organization-filter.unit.test.ts
     │   ├── seed/
     │   │   └── index.ts
@@ -72,6 +74,7 @@ src/
     │   │   ├── appointments/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── appointments-branch-rules.integration.test.ts
     │   │   │   │   │   ├── appointments-lead-follows-bookings.integration.test.ts
     │   │   │   │   │   ├── appointments-lifecycle.integration.test.ts
     │   │   │   │   │   ├── appointments-places.integration.test.ts
@@ -99,9 +102,12 @@ src/
     │   │   │   │   │   ├── billing-packages.integration.test.ts
     │   │   │   │   │   ├── billing-races.integration.test.ts
     │   │   │   │   │   ├── billing.integration.test.ts
+    │   │   │   │   │   ├── day-close-figures-and-carry.integration.test.ts
     │   │   │   │   │   ├── day-close-got-back-take.integration.test.ts
+    │   │   │   │   │   ├── give-back-undo.integration.test.ts
     │   │   │   │   │   ├── invoice-final-amount.integration.test.ts
     │   │   │   │   │   ├── invoice-final-lowest-price.integration.test.ts
+    │   │   │   │   │   ├── invoice-gst-number.integration.test.ts
     │   │   │   │   │   ├── invoice-numbering.integration.test.ts
     │   │   │   │   │   ├── invoices-branch-cover.integration.test.ts
     │   │   │   │   │   └── package-refund-sessions.integration.test.ts
@@ -256,12 +262,15 @@ src/
     │   │   │   │   └── branch-machines.validator.ts
     │   │   │   ├── branch-members/
     │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── branch-members.integration.test.ts
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   └── branch-members.service.unit.test.ts
     │   │   │   │   ├── branch-members.controller.ts
     │   │   │   │   ├── branch-members.dto.ts
     │   │   │   │   ├── branch-members.repository.ts
     │   │   │   │   ├── branch-members.routes.ts
+    │   │   │   │   ├── branch-members.rules.ts
     │   │   │   │   ├── branch-members.schema.ts
     │   │   │   │   ├── branch-members.serializer.ts
     │   │   │   │   ├── branch-members.service.ts
@@ -399,6 +408,7 @@ src/
     │   │   │   │   └── integration/
     │   │   │   │   │   ├── medical-batches.integration.test.ts
     │   │   │   │   │   ├── medical-edge-cases.integration.test.ts
+    │   │   │   │   │   ├── medical-prescription-queue-limits.integration.test.ts
     │   │   │   │   │   ├── medical-purchase-gst.integration.test.ts
     │   │   │   │   │   ├── medical-record-fields.integration.test.ts
     │   │   │   │   │   ├── medical-return-undo.integration.test.ts
@@ -489,6 +499,7 @@ src/
     │   │   │   ├── medical-sales/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── medical-sales-dues.repository.unit.test.ts
     │   │   │   │   │   │   └── medical-sales.service.unit.test.ts
     │   │   │   │   ├── seed/
     │   │   │   │   │   └── medical-sales.seed.ts
@@ -657,6 +668,7 @@ src/
     │   │   │   ├── offerings.repository.ts
     │   │   │   ├── offerings.routes.ts
     │   │   │   ├── offerings.rules.ts
+    │   │   │   ├── offerings.sale.ts
     │   │   │   ├── offerings.schema.ts
     │   │   │   ├── offerings.serializer.ts
     │   │   │   ├── offerings.service.ts

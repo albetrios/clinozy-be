@@ -73,6 +73,10 @@ ROUTE #186–#187). The store's Payments tab moved to [`medical-payments/`](../m
   previous release) reads today's values. The lines' amounts less their cost, net of live returns — the money a
   return gave back leaves the sale, and the cost only of the packs that went back on the shelf (a
   written-off pack stays a cost); an undone return counts for nothing.
+- **Dues totals (bug 211):** the dues answer at most `limit` buyers, but `meta.summary`
+  (`customer_count`, `due_total`) counts every buyer the same filters and branch scope match. It is
+  read in the rows' own statement (window sums before the `limit`), so a sale saved meanwhile is in
+  both or in neither.
 - **Search:** `q` on the Sales tab and on the dues is the sale number, or one phrase of the buyer's
   search text or of the medicines' names; a mobile typed any way matches by its digits, and a
   handle with or without its `@`.

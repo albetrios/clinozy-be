@@ -120,6 +120,18 @@ export interface MedicalSaleDuesRow {
   sales: MedicalSaleDueRow[];
 }
 
+/**
+ * "Send payment reminders" as one read (MD25, bug 211): at most `limit` buyers, with the totals of
+ * every buyer the same filters match — read in the same statement, so they always agree.
+ */
+export interface MedicalSaleDuesPage {
+  rows: MedicalSaleDuesRow[];
+  /** How many buyers owe — all of them, not only the page. */
+  customer_count: number;
+  /** What they owe together (decimal text). */
+  due_total: string;
+}
+
 /** A return as a page reads it (11.H.6). */
 export interface MedicalSaleReturnRow {
   medical_sale_id: number;
@@ -432,7 +444,9 @@ export class MedicalSalesRepository extends BaseRecordRepository {
   /**
    * MD25: who owes on sales — one row per buyer with unpaid sales (live, never returned, still
    * due — the Sales tab's Unpaid) on the branches in scope, matching `q` and the created range, largest due first (then the contact), at most
-   * `limit`; each row's sales oldest first.
+   * `limit`; each row's sales oldest first. Beside the rows, the count and the total of EVERY buyer
+   * that matches (bug 211): window sums over the same grouped rows, computed before the `limit`, in
+   * the same statement — one snapshot, so a sale saved meanwhile is in both or in neither.
    */
   async findDues(options: {
     organizationId: number;
@@ -441,8 +455,10 @@ export class MedicalSalesRepository extends BaseRecordRepository {
     createdTo: Date | undefined;
     branchScope: { column: string; ids: readonly number[] } | undefined;
     limit: number;
-  }): Promise<MedicalSaleDuesRow[]> {
-    if (options.branchScope?.ids.length === 0) return [];
+  }): Promise<MedicalSaleDuesPage> {
+    if (options.branchScope?.ids.length === 0) {
+      return { rows: [], customer_count: 0, due_total: '0' };
+    }
     const dueTotal = sql`sum(${invoices.due_amount})`;
     const conditions = [
       eq(medical_sales.organization_id, options.organizationId),
@@ -457,7 +473,7 @@ export class MedicalSalesRepository extends BaseRecordRepository {
         ? undefined
         : inArray(medical_sales.branch_id, [...options.branchScope.ids]),
     ];
-    return (await getRequestDatabase()
+    const rows = (await getRequestDatabase()
       .select({
         contact_id: contacts.public_id,
         due_total: sql<string>`${dueTotal}`,
@@ -466,6 +482,9 @@ export class MedicalSalesRepository extends BaseRecordRepository {
         sales: sql<
           MedicalSaleDueRow[]
         >`json_agg(json_build_object('id', ${medical_sales.public_id}, 'sale_number', ${medical_sales.sale_number}, 'due_amount', ${invoices.due_amount}, 'sold_at', ${medical_sales.sold_at}) order by ${medical_sales.sold_at}, ${medical_sales.id})`,
+        // Over every grouped buyer, before the limit: the whole answer's count and total.
+        every_customer_count: sql<number>`(count(*) over ())::int`,
+        every_due_total: sql<string>`sum(${dueTotal}) over ()`,
       })
       .from(medical_sales)
       .innerJoin(invoices, eq(invoices.id, medical_sales.invoice_id))
@@ -473,7 +492,17 @@ export class MedicalSalesRepository extends BaseRecordRepository {
       .where(and(...conditions))
       .groupBy(contacts.id, contacts.public_id)
       .orderBy(desc(dueTotal), asc(contacts.id))
-      .limit(options.limit)) as MedicalSaleDuesRow[];
+      .limit(options.limit)) as (MedicalSaleDuesRow & {
+      every_customer_count: number;
+      every_due_total: string;
+    })[];
+    const first = rows[0];
+    return {
+      rows: rows.map(({ every_customer_count: _count, every_due_total: _total, ...row }) => row),
+      // No row on the page means no buyer matched (`limit` is at least 1).
+      customer_count: first?.every_customer_count ?? 0,
+      due_total: first?.every_due_total ?? '0',
+    };
   }
 
   /** MD20: whether a sale has a live return (an undone one no longer counts, RC9). */

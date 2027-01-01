@@ -98,7 +98,7 @@ export function createBranchesController(service: BranchesService) {
         value: request.params.branch_id,
         fieldName: 'branch_id',
       });
-      const data = await service.update({
+      const { branch: data, removedMembers } = await service.update({
         scope,
         branchPublicId: branchId,
         body: request.body,
@@ -132,7 +132,9 @@ export function createBranchesController(service: BranchesService) {
           },
         });
       }
-      return successResponse({ data, request_id: getRequestIdentifier(request) });
+      const response = successResponse({ data, request_id: getRequestIdentifier(request) });
+      // #202: who this save took off the branch, with the visits they still have coming there.
+      return { ...response, meta: { ...response.meta, removed_members: removedMembers } };
     },
   };
 }

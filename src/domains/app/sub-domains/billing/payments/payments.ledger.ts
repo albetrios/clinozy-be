@@ -106,15 +106,32 @@ export async function canWriteInBranch(options: {
   branchId: number;
   context: BaseRecordWriteContext;
 }): Promise<boolean> {
-  const { branchId, context } = options;
-  if (await context.can(APP_PERMISSIONS.BRANCH_READ)) return true;
-  if (context.userId === null) return false;
-  const mine = await listVisibleBranchIds({
-    organizationId: context.organizationId,
-    userId: context.userId,
-    openOnly: true,
-  });
-  return mine.includes(branchId);
+  return createBranchWriteCheck(options.context)(options.branchId);
+}
+
+/**
+ * {@link canWriteInBranch} for many branches of one caller (DC26): `branch:read` and the caller's
+ * open branches are read once, on the first branch asked about; each branch after is a lookup.
+ */
+export function createBranchWriteCheck(
+  context: BaseRecordWriteContext,
+): (branchId: number) => Promise<boolean> {
+  let writable: Promise<ReadonlySet<number> | 'every'> | undefined;
+  const readWritable = async (): Promise<ReadonlySet<number> | 'every'> => {
+    if (await context.can(APP_PERMISSIONS.BRANCH_READ)) return 'every';
+    if (context.userId === null) return new Set();
+    const mine = await listVisibleBranchIds({
+      organizationId: context.organizationId,
+      userId: context.userId,
+      openOnly: true,
+    });
+    return new Set(mine);
+  };
+  return async (branchId) => {
+    writable ??= readWritable();
+    const found = await writable;
+    return found === 'every' || found.has(branchId);
+  };
 }
 
 /**

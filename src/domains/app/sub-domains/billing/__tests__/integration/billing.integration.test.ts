@@ -1616,11 +1616,11 @@ describe('Billing — integration (routes-final §8)', () => {
     flow.expectValue('settled', '.data.status', 'used');
 
     // #167: the counter closes the day (payment:update); reopening is payment:delete.
-    const longBack = calendarDay(fixture, -30);
+    // Yesterday: a day the accountant may still reopen (today and yesterday only, bug 81).
     flow.as('front_desk');
     await flow.expect(200, 'the front desk opens a past day', 'POST', '/app/day-closes', {
       branch_id: vesu,
-      close_date: longBack,
+      close_date: yesterday,
     });
     const pastDay = flow.last('.data.id');
     const opening = Number(flow.last('.data.opening_cash'));

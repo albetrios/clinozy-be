@@ -31,6 +31,7 @@ import {
 import { PENDING_CREDIT_DIRECTION } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.constants.js';
 import { INVOICE_TYPE } from '@/domains/app/sub-domains/billing/invoices/invoices.constants.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
+import { paiseOf } from '@/shared/utils/validation/record-fields.util.js';
 import {
   PAYMENT_EXPENSE_CATEGORY,
   PAYMENT_KIND,
@@ -236,6 +237,23 @@ export function liveReversalConflictOf(error: unknown): ConflictError | null {
   if (!isPostgresUniqueViolation(error)) return null;
   if (getPostgresConstraintName(error) !== LIVE_REVERSAL_INDEX) return null;
   return new ConflictError('errors:paymentAlreadyReversed').withReason('already_reversed');
+}
+
+/**
+ * A pending credit's settlements as its reads show them (B24, bug 79).
+ *
+ * @remarks
+ * - **Notes:** `paymentIds` — every live payment that points at the credit, oldest first;
+ *   `givenBackPaise` — the money given back for it: its live refunds that no live reversal undid,
+ *   in paise; `openDayGivenBackPaise` — the part of it whose refunds sit on a day still open, by
+ *   the refund's branch (internal id): the only part an undo of the give-back can delete (a
+ *   closed day's entry is reversed, never deleted — B6); who may delete which branch's is the
+ *   reader's to decide (DC26). A credit used on a bill, or got back, gives nothing back.
+ */
+export interface PendingCreditSettlements {
+  paymentIds: string[];
+  givenBackPaise: number;
+  openDayGivenBackPaise: Map<number, number>;
 }
 
 /**
@@ -690,11 +708,25 @@ export class PaymentsRepository extends BaseRecordRepository {
     return rows[0] ?? null;
   }
 
-  /** The live payments that point at a pending credit (its settlements, B24). */
-  async findSettlements(pendingCreditIds: readonly number[]): Promise<Map<number, string[]>> {
+  /**
+   * The live payments that point at a pending credit (its settlements, B24), oldest first, what
+   * its standing refunds gave back, and the part of that on a day still open by branch (bug 79,
+   * DC26) — the day status read the ledger's `is_settled` reads ({@link PaymentsRepository.findSettled}).
+   */
+  async findSettlements(
+    pendingCreditIds: readonly number[],
+    organizationId: number,
+  ): Promise<Map<number, PendingCreditSettlements>> {
     if (pendingCreditIds.length === 0) return new Map();
     const rows = await getRequestDatabase()
-      .select({ credit: payments.pending_credit_id, id: payments.public_id })
+      .select({
+        credit: payments.pending_credit_id,
+        id: payments.public_id,
+        internalId: payments.id,
+        branchId: payments.branch_id,
+        kind: payments.kind,
+        amount: payments.amount,
+      })
       .from(payments)
       .where(
         and(
@@ -703,10 +735,28 @@ export class PaymentsRepository extends BaseRecordRepository {
         ),
       )
       .orderBy(payments.id);
-    const settlements = new Map<number, string[]>();
+    const refunds = rows
+      .filter((row) => row.kind === PAYMENT_KIND.REFUND)
+      .map((row) => row.internalId);
+    const reversed = await this.findReversals(refunds);
+    const settled = await this.findSettled(refunds, organizationId);
+    const settlements = new Map<number, PendingCreditSettlements>();
     for (const row of rows) {
       const creditId = row.credit as number;
-      settlements.set(creditId, [...(settlements.get(creditId) ?? []), row.id]);
+      const found = settlements.get(creditId) ?? {
+        paymentIds: [],
+        givenBackPaise: 0,
+        openDayGivenBackPaise: new Map<number, number>(),
+      };
+      found.paymentIds.push(row.id);
+      if (row.kind === PAYMENT_KIND.REFUND && !reversed.has(row.internalId)) {
+        found.givenBackPaise += paiseOf(row.amount);
+        if (!settled.has(row.internalId)) {
+          const open = found.openDayGivenBackPaise;
+          open.set(row.branchId, (open.get(row.branchId) ?? 0) + paiseOf(row.amount));
+        }
+      }
+      settlements.set(creditId, found);
     }
     return settlements;
   }

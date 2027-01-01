@@ -13,6 +13,10 @@ import {
 import { unitSellingRate } from '@/domains/app/sub-domains/medical/medicines/medicines.stock.js';
 import { offerings } from '@/domains/app/sub-domains/offerings/offerings.schema.js';
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
+import {
+  type OfferingSaleRefusal,
+  offeringSaleRefusal,
+} from '@/domains/app/sub-domains/offerings/offerings.sale.js';
 import { PATIENT_OFFERING_SUGGESTION_STATUS } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.constants.js';
 import { patient_offering_suggestions } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.schema.js';
 import { PatientOfferingSuggestionsRepository } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.repository.js';
@@ -147,6 +151,12 @@ async function resolveAll({
   });
 }
 
+/** The message of a line whose offering cannot be sold here (O13, O5). */
+const OFFERING_SALE_REFUSAL_KEYS: Readonly<Record<OfferingSaleRefusal, string>> = {
+  not_active: 'errors:validation.invoiceOfferingNotActive',
+  not_at_branch: 'errors:validation.invoiceOfferingNotAtBranch',
+};
+
 /** B8, O13, O5: a new or changed offering line fits the invoice — active, offered here, the type's kind. */
 async function assertOfferingFits(options: {
   offering: BaseRecordRow;
@@ -155,16 +165,14 @@ async function assertOfferingFits(options: {
   offeredBranches: ReadonlyMap<number, number[]>;
 }): Promise<void> {
   const { offering, header } = options;
-  if (offering.is_active !== true) {
+  const refusal = offeringSaleRefusal({
+    isActive: offering.is_active === true,
+    offeredBranchIds: options.offeredBranches.get(offering.id) ?? [],
+    branchId: header.branchId,
+  });
+  if (refusal !== null) {
     throw itemsError({
-      messageKey: 'errors:validation.invoiceOfferingNotActive',
-      messageParams: { line: options.line },
-    });
-  }
-  const branches = options.offeredBranches.get(offering.id) ?? [];
-  if (branches.length > 0 && !branches.includes(header.branchId)) {
-    throw itemsError({
-      messageKey: 'errors:validation.invoiceOfferingNotAtBranch',
+      messageKey: OFFERING_SALE_REFUSAL_KEYS[refusal],
       messageParams: { line: options.line },
     });
   }

@@ -17,7 +17,7 @@ routes-final 8.D, B23–B24). Table `app.pending_credits`.
 | `pending-credits.constants.ts` | directions, statuses, settle methods |
 | `pending-credits.rules.ts` | who it is with, change and delete only while nothing is settled, the settle action, who recorded each credit |
 | `pending-credits.repository.ts` | the shared reads and writes (`q` by the typed party, the contact — a mobile typed any way — or the number), plus the guarded settled amount |
-| `pending-credits.{dto,validator,serializer,types}.ts` | request shapes, the response with `left_amount`, `payment_ids` and `created_by_membership_id` |
+| `pending-credits.{dto,validator,serializer,types}.ts` | request shapes, the response with `left_amount`, `payment_ids`, `given_back_amount`, `undoable_given_back_amount` and `created_by_membership_id` |
 | `pending-credits.service.ts` / `.controller.ts` / `.routes.ts` | routes 21–27 |
 
 ## Routes
@@ -34,6 +34,14 @@ routes-final 8.D, B23–B24). Table `app.pending_credits`.
 
 ## Key invariants
 
+- **What was given back (bug 79):** every read says `given_back_amount` — the credit's live `refund`
+  payments that no live reversal undid. Its `status` follows the payment that settled the last rupee, so a
+  credit given back in part and then used on a bill reads `used` and still shows what was given back;
+  deleting the refund (the website's Undo give-back) or reversing it brings it to 0.
+  `undoable_given_back_amount` is the part of it the reader can undo: its refunds on a day still
+  open (a closed day's entry is reversed, never deleted — B6), at a branch they may write in, when
+  they hold `payment:delete` — exactly what their delete of the refund would do, so the website
+  offers Undo give-back only while it is above 0 (DC25, DC26).
 - **Settled in parts by payments (B24):** a refund (with a credit note on its invoice — a bill that
   moved to another contact since is no longer its invoice), money
   back, or a receipt paid by `credit_amount` on one of the party's invoices; each points at the
