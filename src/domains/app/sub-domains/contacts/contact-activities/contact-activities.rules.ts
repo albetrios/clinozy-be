@@ -28,11 +28,15 @@ import {
   CONTACT_ACTIVITY_MESSAGE_TYPE_VALUES,
   CONTACT_ACTIVITY_PLACEHOLDER,
   CONTACT_ACTIVITY_REMINDER_STOPPED_REASON,
+  CONTACT_ACTIVITY_RESEND_REPLACED_REASON,
   CONTACT_ACTIVITY_RESEND_STOPPED_REASON,
   CONTACT_ACTIVITY_TYPE,
   type ContactActivityLinkColumn,
 } from './contact-activities.constants.js';
-import type { ContactActivitiesRepository } from './contact-activities.repository.js';
+import type {
+  ContactActivitiesRepository,
+  ContactActivityResendFacts,
+} from './contact-activities.repository.js';
 import { validateContactMessageBatch } from './contact-activities.validator.js';
 
 /**
@@ -133,15 +137,53 @@ const BOOKING_MESSAGE_LIVE_STATUSES: ReadonlySet<unknown> = new Set([
   APPOINTMENT_STATUS.CONFIRMED,
 ]);
 
+/** The 409 of a refused resend (bug 104): its reason and the message that explains it. */
+const RESEND_REFUSALS = {
+  [CONTACT_ACTIVITY_RESEND_STOPPED_REASON]: 'errors:contactActivityMessageStopped',
+  [CONTACT_ACTIVITY_RESEND_REPLACED_REASON]: 'errors:contactActivityMessageReplaced',
+} as const;
+
+/** Why a failed entry may not be queued again (bug 104). */
+type ResendRefusal = keyof typeof RESEND_REFUSALS;
+
 /**
- * Bug 104: a message the app stopped is never queued again — `failure_reason` `reminder_stopped`
- * (WC-7, also one stopped before this check existed), or a booking message that no longer speaks
- * for its visit: the visit is removed or gone, no longer to come (cancelled, missed, checked in …),
- * its messages were started over by a move, reinstate or restore (`reminder_status` `not_sent`), or
- * a newer booking message replaced this one (the new slot's, or the next step's). No timestamps:
- * the visit is read with a share lock in the resend's transaction, after the entry's row lock, and
- * every write that changes those facts updates the visit row — so a cancel saved at the same moment
- * either waits and then stops the queued message, or is seen here. 409 `message_stopped`.
+ * Bug 104: why a failed entry may not be queued again, or `null` when it may — the one rule behind
+ * the resend's 409 and every entry's `can_resend`.
+ *
+ * - `message_stopped`: the app stopped it (`failure_reason` `reminder_stopped` — WC-7, also one
+ *   stopped before this rule existed), or it is a booking message that no longer speaks for its
+ *   visit: the visit removed or gone, not scheduled or confirmed (cancelled, missed, checked in …),
+ *   its start no longer ahead, or its messages started over by a move, reinstate or restore
+ *   (`reminder_status` `not_sent` — no message speaks for the visit until the rules run writes one).
+ * - `message_replaced`: a newer booking message of the same visit was written (the day-before
+ *   reminder after the confirm, the new time's confirm after a move).
+ */
+function resendRefusalOf(facts: ContactActivityResendFacts): ResendRefusal | null {
+  if (facts.failure_reason === CONTACT_ACTIVITY_REMINDER_STOPPED_REASON) {
+    return CONTACT_ACTIVITY_RESEND_STOPPED_REASON;
+  }
+  const isBookingMessage =
+    (CONTACT_ACTIVITY_BOOKING_AUTOMATION_KINDS as readonly unknown[]).includes(
+      facts.automation_kind,
+    ) && facts.appointment_id !== null;
+  if (!isBookingMessage) return null;
+  const { visit } = facts;
+  const speaksForVisit =
+    visit !== null &&
+    visit.deleted_at === null &&
+    BOOKING_MESSAGE_LIVE_STATUSES.has(visit.status) &&
+    visit.reminder_status !== APPOINTMENT_REMINDER_STATUS.NOT_SENT &&
+    visit.starts_in_future;
+  if (!speaksForVisit) return CONTACT_ACTIVITY_RESEND_STOPPED_REASON;
+  return facts.replaced ? CONTACT_ACTIVITY_RESEND_REPLACED_REASON : null;
+}
+
+/**
+ * The resend's check of {@link resendRefusalOf}, inside its transaction: the visit is read with a
+ * share lock after the entry's row lock, and whether a newer booking message exists as its own
+ * statement after that lock — every write that changes these facts updates the visit row, so a
+ * cancel saved at the same moment either waits and then stops the queued message, or is seen here.
+ * 409 with the refusal's reason.
  */
 async function assertResendable({
   repository,
@@ -152,30 +194,65 @@ async function assertResendable({
   existing: BaseRecordRow;
   context: BaseRecordWriteContext;
 }): Promise<void> {
-  const refuse = () =>
-    new ConflictError('errors:contactActivityMessageStopped').withReason(
-      CONTACT_ACTIVITY_RESEND_STOPPED_REASON,
-    );
-  if (existing.failure_reason === CONTACT_ACTIVITY_REMINDER_STOPPED_REASON) throw refuse();
   const isBookingMessage = (
     CONTACT_ACTIVITY_BOOKING_AUTOMATION_KINDS as readonly unknown[]
   ).includes(existing.automation_kind);
-  if (!isBookingMessage || typeof existing.appointment_id !== 'number') return;
-  const visit = await repository.findBookingStateForResend({
+  // Only a booking message's visit is read (and held) — the rule looks at no other link.
+  const appointmentId =
+    isBookingMessage && typeof existing.appointment_id === 'number'
+      ? existing.appointment_id
+      : null;
+  const visit =
+    appointmentId === null
+      ? null
+      : await repository.findBookingStateForResend({
+          organizationId: context.organizationId,
+          appointmentId,
+        });
+  const replaced =
+    appointmentId === null
+      ? false
+      : await repository.hasNewerBookingMessage({
+          appointmentId,
+          contactActivityId: Number(existing.id),
+        });
+  const refusal = resendRefusalOf({
+    failure_reason: (existing.failure_reason as string | null) ?? null,
+    automation_kind: (existing.automation_kind as string | null) ?? null,
+    appointment_id: appointmentId,
+    visit,
+    replaced,
+  });
+  if (refusal !== null) throw new ConflictError(RESEND_REFUSALS[refusal]).withReason(refusal);
+}
+
+/**
+ * `can_resend` on each entry of a read (bug 104): a failed entry {@link resendRefusalOf} lets
+ * through — read in one batch for the page, without locks (advisory: the resend decides again).
+ */
+async function markResendable({
+  repository,
+  outputs,
+  context,
+}: {
+  repository: ContactActivitiesRepository;
+  outputs: Record<string, unknown>[];
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const failed = outputs
+    .filter((output) => output.delivery_status === CONTACT_ACTIVITY_DELIVERY_STATUS.FAILED)
+    .map((output) => String(output.id));
+  const facts = await repository.findResendFacts({
     organizationId: context.organizationId,
-    appointmentId: existing.appointment_id,
+    publicIds: failed,
   });
-  const stillAsBooked =
-    visit !== null &&
-    visit.deleted_at === null &&
-    BOOKING_MESSAGE_LIVE_STATUSES.has(visit.status) &&
-    visit.reminder_status !== APPOINTMENT_REMINDER_STATUS.NOT_SENT;
-  if (!stillAsBooked) throw refuse();
-  const replaced = await repository.hasNewerBookingMessage({
-    appointmentId: existing.appointment_id,
-    contactActivityId: Number(existing.id),
-  });
-  if (replaced) throw refuse();
+  for (const output of outputs) {
+    const entry = facts.get(String(output.id));
+    output.can_resend =
+      output.delivery_status === CONTACT_ACTIVITY_DELIVERY_STATUS.FAILED &&
+      entry !== undefined &&
+      resendRefusalOf(entry) === null;
+  }
 }
 
 /** WC-16 (D79): whoever wrote the entry worked the person — involved in their open lead. */
@@ -310,6 +387,7 @@ export function createContactActivitiesRules(
     prepareTransition: async (action, _values, existing, context) => {
       if (action === 'resend') await assertResendable({ repository, existing, context });
     },
+    decorate: (outputs, context) => markResendable({ repository, outputs, context }),
     afterWrite: async (row, change, context) => {
       if (change.kind === 'create') {
         await touchContact(row);

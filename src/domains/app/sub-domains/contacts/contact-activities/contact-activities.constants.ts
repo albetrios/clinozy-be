@@ -92,6 +92,13 @@ export const CONTACT_ACTIVITY_REMINDER_STOPPED_REASON = 'reminder_stopped';
  */
 export const CONTACT_ACTIVITY_RESEND_STOPPED_REASON = 'message_stopped';
 
+/**
+ * The 409 reason of a resend refused because a newer booking message of the same visit was
+ * written after it — the day-before reminder after a failed confirm, the new time's confirm after a
+ * move (bug 104).
+ */
+export const CONTACT_ACTIVITY_RESEND_REPLACED_REASON = 'message_replaced';
+
 /** The stream's groups (M10): conversation, clinical, money and task entries. */
 export const CONTACT_ACTIVITY_GROUP = {
   MESSAGES: 'messages',

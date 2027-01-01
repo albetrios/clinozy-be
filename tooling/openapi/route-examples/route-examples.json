@@ -4000,6 +4000,7 @@
             "patient_image_id": null,
             "patient_report_id": null,
             "group": "money",
+            "can_resend": false,
             "created_at": "2026-01-01T00:00:00.000Z",
             "updated_at": "2026-01-01T00:00:00.000Z"
           },
@@ -4032,6 +4033,7 @@
             "patient_image_id": null,
             "patient_report_id": null,
             "group": "messages",
+            "can_resend": false,
             "created_at": "2026-01-01T00:00:00.000Z",
             "updated_at": "2026-01-01T00:00:00.000Z"
           }
@@ -4130,6 +4132,7 @@
           "patient_image_id": null,
           "patient_report_id": null,
           "group": "messages",
+          "can_resend": false,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -18979,6 +18982,7 @@
             "patient_image_id": null,
             "patient_report_id": null,
             "group": "messages",
+            "can_resend": false,
             "created_at": "2026-01-01T00:00:00.000Z",
             "updated_at": "2026-01-01T00:00:00.000Z"
           },
@@ -19011,6 +19015,7 @@
             "patient_image_id": null,
             "patient_report_id": null,
             "group": "messages",
+            "can_resend": false,
             "created_at": "2026-01-01T00:00:00.000Z",
             "updated_at": "2026-01-01T00:00:00.000Z"
           }
@@ -19371,6 +19376,7 @@
           "patient_image_id": null,
           "patient_report_id": null,
           "group": "messages",
+          "can_resend": false,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -19460,6 +19466,7 @@
           "patient_image_id": null,
           "patient_report_id": null,
           "group": "messages",
+          "can_resend": false,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -19559,6 +19566,7 @@
           "patient_image_id": null,
           "patient_report_id": null,
           "group": "messages",
+          "can_resend": false,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -19658,6 +19666,7 @@
           "patient_image_id": null,
           "patient_report_id": null,
           "group": "messages",
+          "can_resend": false,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },

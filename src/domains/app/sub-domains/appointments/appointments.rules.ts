@@ -812,8 +812,8 @@ function changedStatus({ row, change }: { row: BaseRecordRow; change: BaseRecord
 /**
  * WC-5, WC-7 (launch D78): a move, a cancel, a no-show, a reinstate or a delete stops the booking
  * message still waiting in the queue; a booking, a move, a status change (a reinstate among them —
- * D81 T7, WC-48), a delete and a restore (bug 104 — a visit still to come asks for its confirm
- * again) ask for the rules run right after the commit — it sends the confirm
+ * D81 T7, WC-48), a delete and a restore (bug 104 — a scheduled visit restored asks for its
+ * confirm again) ask for the rules run right after the commit — it sends the confirm
  * request, and a confirm, a check-in or a cancel closes its task at once.
  */
 async function followBookingMessages({
@@ -992,7 +992,9 @@ export function createAppointmentsRules(repository: AppointmentsRepository): Bas
       if (!(APPOINTMENT_MOVABLE_STATUS_VALUES as readonly unknown[]).includes(deleted.status))
         return;
       await assertComingVisitBranchOpen({ row: deleted, context });
-      // Bug 104: the delete stopped its messages — a visit still to come asks again.
+      // Bug 104: the delete stopped its messages — a scheduled visit asks again; a confirmed one
+      // keeps its confirmation and reminder status (the person already said yes).
+      if (deleted.status !== APPOINTMENT_STATUS.SCHEDULED) return;
       const values: Record<string, unknown> = {};
       startBookingMessagesOver(values);
       await repository.writeRemovedBookingMessagesState({

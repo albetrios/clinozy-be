@@ -164,7 +164,11 @@ describe('Contact activity — resend of a booking message (bug 104)', () => {
     organizationPublicId = fixture.organization.publicId;
     vesu = fixture.branches.vesu;
     doctor = fixture.members.doctor.membershipPublicId;
-    days = workDays(3, 4);
+    days = workDays(3, 7);
+    // The day-before reminder is due from midnight, so a booking made "tomorrow" gets it at once.
+    await flow.expect(200, 'reminder hour 0', 'PATCH', '/tenancy/organization/settings', {
+      reminder_hour: 0,
+    });
   });
 
   afterAll(async () => {
@@ -221,11 +225,9 @@ describe('Contact activity — resend of a booking message (bug 104)', () => {
     await runRules();
     const rows = await messageRows(target.booking);
     expect(rows).toHaveLength(2);
-    // The new time's message replaced it: the old one stays refused.
-    await expectStoppedRefusal(
-      target,
-      'resend the old time’s message after the new one is written',
-    );
+    // The new time's message replaced it: the old one stays refused, now as replaced.
+    await resend(target, 409, 'resend the old time’s message after the new one is written');
+    flow.expectValue('old time after the new message: reason', '.error.reason', 'message_replaced');
     const fresh = { contact: target.contact, message: rows[1]?.public_id ?? '' };
     await failForReal(fresh.message);
     await resend(fresh, 200, 'resend the new time’s message that truly failed');
@@ -513,5 +515,192 @@ describe('Contact activity — resend of a booking message (bug 104)', () => {
     `;
     expect(rows.map((row) => row.delivery_status)).toEqual(['queued']);
     expect(rows[0]?.body).toContain('at 14:30');
+  });
+
+  /** Puts a booking on tomorrow, booked days ago — its day-before reminder is due now. */
+  async function makeTomorrow(booking: string): Promise<void> {
+    await operatorQuery`
+      UPDATE app.appointments
+      SET appointment_date = ((now() AT TIME ZONE ${fixture.organization.timezone})::date + 1),
+        created_at = now() - interval '3 days',
+        updated_at = greatest(updated_at, now() - interval '3 days')
+      WHERE public_id = ${booking}
+    `;
+  }
+
+  /** The messaging service delivered it. */
+  async function markSent(message: string): Promise<void> {
+    await operatorQuery`
+      UPDATE app.contact_activities SET delivery_status = 'sent' WHERE public_id = ${message}
+    `;
+  }
+
+  /** A visit's `deleted,`-prefixed status, reminder status and "Replied Yes". */
+  async function visitState(booking: string): Promise<string> {
+    const rows = await operatorQuery<{ state: string }[]>`
+      SELECT CASE WHEN deleted_at IS NOT NULL THEN 'deleted,' ELSE '' END || status || ','
+        || reminder_status || ',' || is_confirmed_by_reply::text AS state
+      FROM app.appointments WHERE public_id = ${booking}
+    `;
+    return rows[0]?.state ?? 'missing';
+  }
+
+  /** `can_resend` of one entry, as the single read and the stream list answer it. */
+  async function canResend(target: { contact: string; message: string }): Promise<boolean> {
+    await flow.expect(
+      200,
+      `read ${target.message}`,
+      'GET',
+      `/app/contacts/${target.contact}/activities/${target.message}`,
+    );
+    const single = flow.last('.data.can_resend');
+    await flow.expect(200, 'read the stream', 'GET', `/app/contacts/${target.contact}/activities`);
+    const listed = (flow.lastBody() as { data: { id: string; can_resend: boolean }[] }).data.find(
+      (entry) => entry.id === target.message,
+    )?.can_resend;
+    expect(String(listed)).toBe(single);
+    return single === 'true';
+  }
+
+  it('the reminder truly fails while the confirm went out — its resend is allowed', async () => {
+    const target = await bookWithMessage('Bhavna', days[4] ?? '', '10:00');
+    await markSent(target.message);
+    await makeTomorrow(target.booking);
+    await runRules();
+    const rows = await messageRows(target.booking);
+    expect(rows.map((row) => row.automation_kind)).toEqual(['booking_confirm', 'booking_reminder']);
+    const reminder = { contact: target.contact, message: rows[1]?.public_id ?? '' };
+    await failForReal(reminder.message);
+    expect(await canResend(reminder)).toBe(true);
+    await resend(reminder, 200, 'resend the reminder that truly failed');
+  });
+
+  it('a confirm that truly failed and was replaced by the day-before reminder — 409 message_replaced', async () => {
+    const target = await bookWithMessage('Chitra', days[4] ?? '', '10:30');
+    await failForReal(target.message);
+    await makeTomorrow(target.booking);
+    await runRules();
+    const rows = await messageRows(target.booking);
+    expect(rows.map((row) => row.automation_kind)).toEqual(['booking_confirm', 'booking_reminder']);
+    expect(await canResend(target)).toBe(false);
+    await resend(target, 409, 'resend the replaced confirm');
+    flow.expectValue('replaced: reason', '.error.reason', 'message_replaced');
+    expect(await messageState(target.message)).toBe('failed,Number not on WhatsApp');
+  });
+
+  it('a visit whose time has passed while still scheduled — its failed confirm is refused (message_stopped)', async () => {
+    const target = await bookWithMessage('Deepa', days[5] ?? '', '10:00');
+    await failForReal(target.message);
+    expect(await canResend(target)).toBe(true);
+    await operatorQuery`
+      UPDATE app.appointments SET appointment_date = (now() AT TIME ZONE 'UTC')::date - 3
+      WHERE public_id = ${target.booking}
+    `;
+    expect(await canResend(target)).toBe(false);
+    await expectStoppedRefusal(target, 'resend the confirm of a visit already past');
+  });
+
+  it('a confirmed visit deleted then restored keeps its confirmation — no new confirm, its reminder follows', async () => {
+    const target = await bookWithMessage('Esha', days[6] ?? '', '12:30');
+    await flow.expect(200, 'confirm', 'POST', `/app/appointments/${target.booking}/confirm`);
+    const confirmed = await visitState(target.booking);
+    expect(confirmed).toMatch(/^confirmed,/);
+    await flow.expect(
+      204,
+      'delete',
+      'DELETE',
+      `/app/appointments/${target.booking}?reason=mistake`,
+    );
+    await flow.expect(200, 'restore', 'POST', `/app/appointments/${target.booking}/restore`);
+    expect(await visitState(target.booking)).toBe(confirmed);
+    await runRules();
+    expect(await messageRows(target.booking)).toHaveLength(1);
+    await makeTomorrow(target.booking);
+    await runRules();
+    const rows = await messageRows(target.booking);
+    expect(rows.map((row) => `${row.automation_kind}:${row.delivery_status}`)).toEqual([
+      'booking_confirm:failed',
+      'booking_reminder:queued',
+    ]);
+  });
+
+  it('a write that fails after the claim rolls the claim back with the run', async () => {
+    flow.as('owner');
+    const contact = await person('Farah');
+    await flow.expect(200, 'book', 'POST', '/app/appointments', {
+      contact_id: contact,
+      branch_id: vesu,
+      doctor_membership_id: doctor,
+      appointment_date: days[5] ?? '',
+      start_time: '11:00',
+      service_label: 'Consultation',
+    });
+    const booking = flow.last('.data.id');
+    const [visit] = await operatorQuery<{ id: string }[]>`
+      SELECT id::text AS id FROM app.appointments WHERE public_id = ${booking}
+    `;
+    await expect(
+      runOrganizationScopedWorkerJob({
+        job: { organizationPublicId },
+        processor: async (handle) => {
+          const candidates = await createWorkerTaskRuleMessagesRepository(
+            handle,
+          ).findConfirmRequestCandidates({
+            organizationId: fixture.organization.id,
+            timeZone: fixture.organization.timezone,
+          });
+          const plans = candidates
+            .filter((candidate) => candidate.appointmentId === Number(visit?.id))
+            .map((candidate) => ({ booking: candidate, reminder: false }));
+          const repository = createWorkerTaskRulesRepository(handle);
+          repository.queueClinozyMessage = async () => {
+            throw new Error('the write failed');
+          };
+          return queueBookingMessages({
+            repository,
+            organizationId: fixture.organization.id,
+            plans,
+          });
+        },
+      }),
+    ).rejects.toThrow('the write failed');
+    expect(await visitState(booking)).toBe('scheduled,not_sent,false');
+    await runRules();
+    expect(await messageRows(booking)).toHaveLength(1);
+  });
+
+  it('can_resend: true only when a resend would pass — a real failure of a live future visit or of a plain message', async () => {
+    const live = await bookWithMessage('Gita', days[6] ?? '', '11:00');
+    expect(await canResend(live)).toBe(false); // queued, not failed
+    await failForReal(live.message);
+    expect(await canResend(live)).toBe(true);
+
+    const stopped = await bookWithMessage('Hema', days[6] ?? '', '11:30');
+    await operatorQuery`
+      UPDATE app.contact_activities SET delivery_status = 'failed',
+        failure_reason = 'reminder_stopped', failed_at = now()
+      WHERE public_id = ${stopped.message}
+    `;
+    expect(await canResend(stopped)).toBe(false);
+
+    const cancelled = await bookWithMessage('Indu', days[6] ?? '', '12:00');
+    await failForReal(cancelled.message);
+    await flow.expect(200, 'cancel', 'POST', `/app/appointments/${cancelled.booking}/cancel`, {
+      cancel_reason: 'patient_asked',
+    });
+    expect(await canResend(cancelled)).toBe(false);
+
+    flow.as('owner');
+    const plain = await person('Jaya');
+    await flow.expect(200, 'send', 'POST', `/app/contacts/${plain}/activities/send-message`, {
+      type: 'whatsapp',
+      body: 'Hello',
+    });
+    const message = { contact: plain, message: flow.last('.data.id') };
+    expect(await canResend(message)).toBe(false);
+    await failForReal(message.message);
+    expect(await canResend(message)).toBe(true);
+    await resend(message, 200, 'resend a plain message that truly failed');
+    expect(await canResend(message)).toBe(false);
   });
 });

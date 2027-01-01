@@ -77,12 +77,12 @@ no nested sub-domains (`visits/` went).
 - **A moved walk-in is a planned booking:** a move turns `is_walk_in` off, so the busy
   spans and the exclusion constraints hold its time.
 - **When it took its time (`slot_set_at`):** a booking, a move, a reinstate and a restore of a
-  visit still to come stamp it; the
+  scheduled visit stamp it; the
   `confirm`, `arrive` and `rebook` tasks count from it, so any other edit opens no finished one again.
 - **The booking's messages (D34, D78):** the rules run queues the confirm request (WC-5,
   `confirm_requested`) and the day-before reminder (WC-6, `reminder_queued` → `reminder_sent`, or
   `failed`) when the clinic's WhatsApp is connected; a move, a reinstate and a restore of a
-  scheduled or confirmed visit start them over (`not_sent`, `is_confirmed_by_reply` false — bug 104); a move, a cancel, a no-show, a reinstate or a delete
+  scheduled visit start them over (a confirmed one restored keeps its confirmation) (`not_sent`, `is_confirmed_by_reply` false — bug 104); a move, a cancel, a no-show, a reinstate or a delete
   stops the one still waiting (WC-7); a "Yes" on WhatsApp confirms the next asked booking (WC-8,
   `is_confirmed_by_reply`). A booking, a move, a status change (a confirm, a check-in, a cancel, a
   reinstate — D81 T7, WC-48), a delete and a restore ask for the rules run after the commit, so the booking's
