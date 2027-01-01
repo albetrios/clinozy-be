@@ -1,6 +1,7 @@
 import { eq, sql, type SQL } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { BaseRecordRepository, columnOf } from '@/domains/app/base-record.repository.js';
+import { appointments } from '@/domains/app/sub-domains/appointments/appointments.schema.js';
 import { contact_activities } from './contact-activities.schema.js';
 import {
   CONTACT_ACTIVITY_CLINICAL_LINKS,
@@ -30,6 +31,16 @@ const GROUP_EXPRESSION = sql`(case
   when ${linkedTo([CONTACT_ACTIVITY_TASK_LINK])} then ${CONTACT_ACTIVITY_GROUP.TASKS}
   else ${CONTACT_ACTIVITY_GROUP.MESSAGES}
 end)`;
+
+/** The visit a booking message is about, as a resend reads it (bug 104). */
+export interface ContactActivityBookingState {
+  /** The visit's status today (`scheduled`, `confirmed`, `cancelled`, `no_show`, …). */
+  status: string;
+  /** When the visit's slot was last set — its booking, its last move or its reinstate. */
+  slot_set_at: Date;
+  /** Set when the visit was removed. */
+  deleted_at: Date | null;
+}
 
 /**
  * Persistence for `app.contact_activities` (launch ROUTE #130, routes-final 4.C) — the shared app
@@ -68,5 +79,27 @@ export class ContactActivitiesRepository extends BaseRecordRepository {
       .update(contact_activities)
       .set({ is_private_photo: options.isPrivate })
       .where(eq(contact_activities.patient_image_id, options.patientImageId));
+  }
+
+  /**
+   * The visit a booking message is about, read with a share lock (bug 104): a cancel, no-show, move
+   * or delete of the visit waits for the resend's transaction, and the resend waits for one already
+   * saving — so the stop that follows a cancel always sees the message the resend queued.
+   * `null` when no visit row is readable.
+   */
+  async findBookingStateForResend(
+    appointmentId: number,
+  ): Promise<ContactActivityBookingState | null> {
+    const rows = await getRequestDatabase()
+      .select({
+        status: appointments.status,
+        slot_set_at: appointments.slot_set_at,
+        deleted_at: appointments.deleted_at,
+      })
+      .from(appointments)
+      .where(eq(appointments.id, appointmentId))
+      .limit(1)
+      .for('share');
+    return rows[0] ?? null;
   }
 }

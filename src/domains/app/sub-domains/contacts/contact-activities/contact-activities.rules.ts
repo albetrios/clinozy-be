@@ -15,13 +15,17 @@ import { PATIENT_MEDICAL_DETAIL_READERS } from '@/domains/app/sub-domains/patien
 import { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repository.js';
 import { requestTaskRulesRun } from '@/domains/app/sub-domains/tasks/queues/task-rules.queue.js';
 import { runEnqueueAfterCommit } from '@/core/events/event-bus.js';
-import { fieldValidationError } from '@/shared/errors/index.js';
+import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
+import { APPOINTMENT_STATUS } from '@/domains/app/sub-domains/appointments/appointments.constants.js';
 import {
   CONTACT_ACTIVITY_BODY_MAX,
+  CONTACT_ACTIVITY_BOOKING_AUTOMATION_KINDS,
   CONTACT_ACTIVITY_DELIVERY_STATUS,
   CONTACT_ACTIVITY_DIRECTION,
   CONTACT_ACTIVITY_MESSAGE_TYPE_VALUES,
   CONTACT_ACTIVITY_PLACEHOLDER,
+  CONTACT_ACTIVITY_REMINDER_STOPPED_REASON,
+  CONTACT_ACTIVITY_RESEND_STOPPED_REASON,
   CONTACT_ACTIVITY_TYPE,
   type ContactActivityLinkColumn,
 } from './contact-activities.constants.js';
@@ -120,6 +124,46 @@ function assertBatchContacts({
   }
 }
 
+/** The visit statuses a booking message still speaks for — still to come, as booked. */
+const BOOKING_MESSAGE_LIVE_STATUSES: ReadonlySet<unknown> = new Set([
+  APPOINTMENT_STATUS.SCHEDULED,
+  APPOINTMENT_STATUS.CONFIRMED,
+]);
+
+/**
+ * Bug 104: a message the app stopped is never queued again — `failure_reason` `reminder_stopped`
+ * (WC-7, also one stopped before this check existed), or a booking message whose visit is removed,
+ * no longer to come (cancelled, missed, checked in …) or moved after the message was written
+ * (`slot_set_at` later than the entry — a move and a reinstate stamp it, and write a new message).
+ * The visit is read with a share lock in the resend's transaction, after the entry's row lock: a
+ * cancel saved at the same moment either waits and then stops the queued message, or is seen here.
+ * 409 `message_stopped`.
+ */
+async function assertResendable({
+  repository,
+  existing,
+}: {
+  repository: ContactActivitiesRepository;
+  existing: BaseRecordRow;
+}): Promise<void> {
+  const refuse = () =>
+    new ConflictError('errors:contactActivityMessageStopped').withReason(
+      CONTACT_ACTIVITY_RESEND_STOPPED_REASON,
+    );
+  if (existing.failure_reason === CONTACT_ACTIVITY_REMINDER_STOPPED_REASON) throw refuse();
+  const isBookingMessage = (
+    CONTACT_ACTIVITY_BOOKING_AUTOMATION_KINDS as readonly unknown[]
+  ).includes(existing.automation_kind);
+  if (!isBookingMessage || typeof existing.appointment_id !== 'number') return;
+  const visit = await repository.findBookingStateForResend(existing.appointment_id);
+  const stillAsBooked =
+    visit !== null &&
+    visit.deleted_at === null &&
+    BOOKING_MESSAGE_LIVE_STATUSES.has(visit.status) &&
+    visit.slot_set_at.getTime() <= new Date(existing.created_at as Date | string).getTime();
+  if (!stillAsBooked) throw refuse();
+}
+
 /** WC-16 (D79): whoever wrote the entry worked the person — involved in their open lead. */
 async function involveAuthor({
   leads,
@@ -154,8 +198,11 @@ async function involveAuthor({
  *   `message-batches` writes one queued message per contact the same way. A queued message waits
  *   in the outbox for the messaging service; a message or a call (written, batched or resent) asks
  *   for the task rules run, so a reply closes its `reply` task at once (D81 T7, WC-48).
+ *   A resend never queues a message the app stopped: one stopped by its visit's cancel, no-show, move
+ *   or delete, or a booking message whose visit is no longer as booked (bug 104).
  * - **Failure modes:** `ValidationError` (400) on `contact_message_template_id`, `attachment_keys`,
- *   `reply_to_contact_activity_id`, `body` (over 1000 once filled) or `contact_ids`.
+ *   `reply_to_contact_activity_id`, `body` (over 1000 once filled) or `contact_ids`;
+ *   `ConflictError` (409 `message_stopped`) for the resend of a stopped message.
  */
 export function createContactActivitiesRules(
   repository: ContactActivitiesRepository,
@@ -245,6 +292,9 @@ export function createContactActivitiesRules(
       return scope;
     },
     prepareCreate: (values, context) => prepareEntry({ values, context }),
+    prepareTransition: async (action, _values, existing) => {
+      if (action === 'resend') await assertResendable({ repository, existing });
+    },
     afterWrite: async (row, change, context) => {
       if (change.kind === 'create') {
         await touchContact(row);

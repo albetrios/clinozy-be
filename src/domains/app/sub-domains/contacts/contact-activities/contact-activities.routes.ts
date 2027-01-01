@@ -115,7 +115,7 @@ export function contactActivitiesRoutes(service: ContactActivitiesService): Fast
         schema: {
           summary: 'Resend contact message',
           description:
-            'Puts a failed WhatsApp or Instagram message back in the queue (`delivery_status` `queued`, the failure cleared). An entry that has not failed — or is not a message — is a 409 `transition_not_allowed`. Requires contact_activity:update.',
+            'Puts a failed WhatsApp or Instagram message back in the queue (`delivery_status` `queued`, the failure cleared). An entry that has not failed — or is not a message — is a 409 `transition_not_allowed`. A message the app stopped — a booking message whose visit was cancelled, missed, moved or removed (`failure_reason` `reminder_stopped`, or its visit no longer as booked) — is a 409 `message_stopped`: it is never sent again. Requires contact_activity:update.',
           tags: ['Contact activity'],
           params: contactActivitiesIdParamsDto,
         },
