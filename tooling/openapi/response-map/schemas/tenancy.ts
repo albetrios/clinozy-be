@@ -186,6 +186,25 @@ export const notificationPolicyExample = {
 };
 
 // ── Membership ──
+/** `meta.removed_branches` of a member add or edit (#202). */
+export const membershipRemovedBranchesMetaProperty = {
+  type: 'array',
+  description:
+    'Each branch this save took the member off, with the visits they still have coming there; [] when none',
+  items: {
+    type: 'object',
+    properties: {
+      branch_id: { type: 'string' },
+      upcoming_appointments: { type: 'integer', minimum: 0 },
+    },
+    required: ['branch_id', 'upcoming_appointments'],
+  },
+};
+
+export const membershipRemovedBranchesMetaExample = [
+  { branch_id: 'brn_q4w8e2r6t1y5u9i3o7p0a', upcoming_appointments: 3 },
+];
+
 export const membershipSchema = {
   type: 'object',
   properties: {

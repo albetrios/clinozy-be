@@ -110,7 +110,8 @@ type SerializingOrganization = Pick<OrganizationMembershipContext, 'public_id' |
  *   {@link MembershipService.wireBranchAccess} — never a constructor param.
  * - **Failure modes:** `replaceBranchesForMembership` throws a `ValidationError` on `branch_ids`
  *   for an id that is no live branch of the organization.
- * - **Side effects:** a replace deletes and inserts access rows, inside the caller's context.
+ * - **Side effects:** a replace deletes and inserts access rows, inside the caller's context, and
+ *   answers the branches it took the member off with their coming visits there (#202).
  */
 export type MembershipBranchAccessPort = {
   listBranchPublicIdsByMembershipIds(options: {
@@ -121,13 +122,39 @@ export type MembershipBranchAccessPort = {
     organizationId: number;
     branchPublicId: string;
   }): Promise<number[] | null>;
+  /** Replaces the member's branches; answers each branch they were taken off (#202). */
   replaceBranchesForMembership(options: {
     organizationId: number;
     membershipId: number;
     branchPublicIds: readonly string[];
     createdByUserId: number | null;
-  }): Promise<void>;
+  }): Promise<MembershipRemovedBranch[]>;
 };
+
+/**
+ * A branch a member add or edit took the member off, with the visits they still have coming there
+ * (scheduled or confirmed, from the organization's today on) — fix-booking-branches-and-doctors
+ * #202. The visits stay as they are; this only tells.
+ *
+ * @remarks Filled by the app domain's branch access port; shaped for `meta.removed_branches` by
+ * `serializeRemovedBranches`.
+ */
+export interface MembershipRemovedBranch {
+  branch_public_id: string;
+  upcoming_appointments: number;
+}
+
+/**
+ * A member add or edit as the routes answer it: the membership, and the branches the save took
+ * them off (empty when `branch_ids` was not sent or no branch was left) — #202.
+ *
+ * @remarks The controller answers `membership` as `data` and the branches as
+ * `meta.removed_branches`; existing fields and statuses are unchanged.
+ */
+export interface MembershipWriteResult {
+  membership: MembershipOutput;
+  removedBranches: MembershipRemovedBranch[];
+}
 
 /**
  * What ending a membership does in the app (launch K4), satisfied by the app domain.
@@ -543,14 +570,14 @@ export class MembershipService {
     });
   }
 
-  /** Writes the additional roles and, when sent, the branches of a membership just created or edited. */
+  /** Writes the additional roles and, when sent, the branches of a membership just created or edited; answers the branches it was taken off (#202). */
   private async writeMembershipAccess(options: {
     organizationId: number;
     membershipId: number;
     additionalRoles: readonly ResolvedRole[] | undefined;
     branchPublicIds: readonly string[] | undefined;
     actingUserId: number | null;
-  }): Promise<void> {
+  }): Promise<MembershipRemovedBranch[]> {
     if (options.additionalRoles !== undefined) {
       await this.membershipAdditionalRolesRepository.replaceForMembership({
         membership_id: options.membershipId,
@@ -559,19 +586,18 @@ export class MembershipService {
         created_by_user_id: options.actingUserId,
       });
     }
-    if (options.branchPublicIds !== undefined) {
-      if (!this.branchAccess) {
-        throw new ConfigurationError(
-          'The branch access port must be wired on MembershipService (domain-containers.plugin).',
-        );
-      }
-      await this.branchAccess.replaceBranchesForMembership({
-        organizationId: options.organizationId,
-        membershipId: options.membershipId,
-        branchPublicIds: options.branchPublicIds,
-        createdByUserId: options.actingUserId,
-      });
+    if (options.branchPublicIds === undefined) return [];
+    if (!this.branchAccess) {
+      throw new ConfigurationError(
+        'The branch access port must be wired on MembershipService (domain-containers.plugin).',
+      );
     }
+    return this.branchAccess.replaceBranchesForMembership({
+      organizationId: options.organizationId,
+      membershipId: options.membershipId,
+      branchPublicIds: options.branchPublicIds,
+      createdByUserId: options.actingUserId,
+    });
   }
 
   /**
@@ -1129,6 +1155,17 @@ export class MembershipService {
     return { organization, role, additionalRoles };
   }
 
+  /**
+   * Adds a member by email: the checks, the invited membership, its roles and branches, and the
+   * invitation — answering the membership and the branches a revived member was taken off (#202).
+   *
+   * @remarks
+   * - **Algorithm:** the refusable checks in a unit of work of their own (B2-7), the invitee's login
+   *   in its own transaction, then the membership (a revived ended one, K7), its access lists and
+   *   the invitation in the organization's; after commit the permission cache and the seat sync.
+   * - **Failure modes:** `ValidationError` (body, disposable email, roles, `branch_ids`),
+   *   `ConflictError` `membership_already_exists` and `seat_limit_reached`.
+   */
   async create({
     scope,
     body,
@@ -1139,7 +1176,8 @@ export class MembershipService {
     body: unknown;
     invited_by_user_public_id: string | undefined;
     options?: { requestId?: string } | undefined;
-  }): Promise<MembershipOutput> {
+  }): Promise<MembershipWriteResult> {
+    let removedBranches: MembershipRemovedBranch[] = [];
     const organization_public_id = scope.organizationPublicId;
     const parsed = validateCreateMembership(body);
     const userService = this.userService;
@@ -1226,7 +1264,7 @@ export class MembershipService {
           }
           throw error;
         }
-        await this.writeMembershipAccess({
+        removedBranches = await this.writeMembershipAccess({
           organizationId: organization.id,
           membershipId: created.id,
           additionalRoles,
@@ -1267,7 +1305,7 @@ export class MembershipService {
     // REQ-4: the seat count just grew — reconcile the Stripe subscription quantity out-of-band.
     // Enqueued AFTER the organization transaction commits so the worker re-reads the new count. Best-effort.
     this.enqueueSeatQuantitySync(organization_public_id);
-    return result;
+    return { membership: result, removedBranches };
   }
 
   /**
@@ -1286,6 +1324,8 @@ export class MembershipService {
    *   `branch_ids`; `ForbiddenError` (`owner_membership_fixed`) for the owner's status or main role
    *   and for a code the caller does not hold; `ConflictError` `record_changed` and
    *   `seat_limit_reached`.
+   * - **Notes:** answers the membership and, when `branch_ids` was sent, each branch the member was
+   *   taken off with their coming visits there (#202).
    */
   async update({
     scope,
@@ -1299,7 +1339,8 @@ export class MembershipService {
     body: unknown;
     updated_by_user_public_id: string | undefined;
     options?: MembershipActionOptions | undefined;
-  }): Promise<MembershipOutput> {
+  }): Promise<MembershipWriteResult> {
+    let removedBranches: MembershipRemovedBranch[] = [];
     const organization_public_id = scope.organizationPublicId;
     const parsed = validateUpdateMembership(body);
     let affectedUserInternalId: number | undefined;
@@ -1405,7 +1446,7 @@ export class MembershipService {
           userId ?? null,
         );
         if (!updated) throw new NotFoundError('Membership');
-        await this.writeMembershipAccess({
+        removedBranches = await this.writeMembershipAccess({
           organizationId: organization.id,
           membershipId: updated.id,
           additionalRoles,
@@ -1439,7 +1480,7 @@ export class MembershipService {
     if (seatUsageChanged) {
       this.enqueueSeatQuantitySync(organization_public_id);
     }
-    return result;
+    return { membership: result, removedBranches };
   }
 
   /**

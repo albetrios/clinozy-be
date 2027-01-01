@@ -6,6 +6,7 @@ import {
   moneySchema,
   recordIdListSchema,
   recordIdSchema,
+  signedMoneySchema,
 } from '@/shared/utils/validation/record-fields.util.js';
 import {
   DAY_CLOSE_OPENING_SOURCE,
@@ -47,11 +48,17 @@ export const CreateDayCloseDto = z
     }
   });
 
-/** Body of `POST /app/day-closes/{day_close_id}/close` (8.E.8 #31): the count, and why it differs. */
+/**
+ * Body of `POST /app/day-closes/{day_close_id}/close` (8.E.8 #31): the count, and why it differs;
+ * optional `expected_cash` — the expected cash the page showed (bug 80): when the day's is now
+ * another, the close is refused (409 `expected_cash_moved`). Below zero when more cash left than
+ * the drawer held.
+ */
 export const CloseDayCloseDto = z
   .object({
     counted_cash: moneySchema,
     difference_reason: trimmedStringMinMax({ min: 1, max: 280 }).optional(),
+    expected_cash: signedMoneySchema.optional(),
   })
   .strict();
 

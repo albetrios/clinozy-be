@@ -151,8 +151,8 @@ export const UpdatePatientPrescriptionDto = z
   });
 
 /**
- * Query of the prescription lists (7.C.8 #13, #14) — `q` (the prescription number only, `RX-500`
- * or `#500`), `status`, `doctor_membership_id`, `appointment_id`, the prescription-date range, and
+ * Query of the prescription lists (7.C.8 #13, #14) — `q` (the prescription number, `RX-500` or
+ * `#500`, or the patient's name or mobile — bug 211), `status`, `doctor_membership_id`, `appointment_id`, the prescription-date range, and
  * on the pharmacy queue `patient_id` (the nested list's path wins, TR3); sort `created_at` (default,
  * newest first) | `prescription_date`.
  */

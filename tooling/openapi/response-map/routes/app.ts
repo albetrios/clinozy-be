@@ -45,11 +45,37 @@ const contactMessageTemplateResponse: ResponseDefinition = {
   example: null,
 };
 
+/** A branch save with its team also answers who it took off, with their coming visits (#202). */
+const branchUpdateResponse: ResponseDefinition = {
+  statusCode: 200,
+  schema: wrapSuccess(schemas.branchSchema, schemas.branchExample, {
+    properties: { removed_members: schemas.branchRemovedMembersMetaProperty },
+    required: ['removed_members'],
+    example: { removed_members: schemas.branchRemovedMembersMetaExample },
+  }),
+  example: null,
+};
+
 const branchMembersResponse: ResponseDefinition = {
   statusCode: 200,
   schema: wrapSuccess({ type: 'array', items: schemas.branchMemberSchema }, [
     schemas.branchMemberExample,
   ]),
+  example: null,
+};
+
+/** A replace also answers who it took off the branch, with their coming visits (#202). */
+const branchMembersReplaceResponse: ResponseDefinition = {
+  statusCode: 200,
+  schema: wrapSuccess(
+    { type: 'array', items: schemas.branchMemberSchema },
+    [schemas.branchMemberExample],
+    {
+      properties: { removed_members: schemas.branchRemovedMembersMetaProperty },
+      required: ['removed_members'],
+      example: { removed_members: schemas.branchRemovedMembersMetaExample },
+    },
+  ),
   example: null,
 };
 
@@ -95,7 +121,7 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     example: null,
   },
   'POST /api/v1/app/branches': branchResponse,
-  'PATCH /api/v1/app/branches/{branch_id}': branchResponse,
+  'PATCH /api/v1/app/branches/{branch_id}': branchUpdateResponse,
   // ── Onboarding setup (feat-clinic-setup) ──
   'GET /api/v1/app/onboarding-setup': onboardingSetupResponse,
   'PATCH /api/v1/app/onboarding-setup': onboardingSetupResponse,
@@ -110,9 +136,26 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
   // ── Medical store: who owes on sales (MD25 — one answer, no cursor) ──
   'GET /api/v1/app/medical-sales/dues': {
     statusCode: 200,
-    schema: wrapSuccess({ type: 'array', items: schemas.medicalSaleDuesSchema }, [
-      schemas.medicalSaleDuesExample,
-    ]),
+    schema: wrapSuccess(
+      { type: 'array', items: schemas.medicalSaleDuesSchema },
+      [schemas.medicalSaleDuesExample],
+      {
+        properties: {
+          summary: {
+            type: 'object',
+            description:
+              'Every buyer the filters match, beyond `limit` (bug 211): how many owe and what they owe together — read in the same statement as the rows',
+            properties: {
+              customer_count: { type: 'integer', example: 106 },
+              due_total: { type: 'number', example: 10800 },
+            },
+            required: ['customer_count', 'due_total'],
+          },
+        },
+        required: ['summary'],
+        example: { summary: { customer_count: 1, due_total: 1101 } },
+      },
+    ),
     example: null,
   },
   // ── Roles (the role directory, launch D81 (4)) ──
@@ -201,5 +244,5 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     contactMessageTemplateResponse,
   // ── Branch user accesses ──
   'GET /api/v1/app/branches/{branch_id}/members': branchMembersResponse,
-  'PUT /api/v1/app/branches/{branch_id}/members': branchMembersResponse,
+  'PUT /api/v1/app/branches/{branch_id}/members': branchMembersReplaceResponse,
 };
