@@ -365,6 +365,7 @@ src/
     │   │   ├── leads/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── leads-claim-and-team.integration.test.ts
     │   │   │   │   │   └── leads.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── leads-claim.rules.unit.test.ts
@@ -1608,7 +1609,8 @@ src/
     │   │   │   │   │   ├── events/
     │   │   │   │   │       ├── worker/
     │   │   │   │   │       │   └── notification-retention.worker.unit.test.ts
-    │   │   │   │   │       └── membership-invitation.event-handlers.unit.test.ts
+    │   │   │   │   │       ├── membership-invitation.event-handlers.unit.test.ts
+    │   │   │   │   │       └── task.event-handlers.unit.test.ts
     │   │   │   │   │   ├── notification-decision.util.unit.test.ts
     │   │   │   │   │   ├── notification-dispatch.service.unit.test.ts
     │   │   │   │   │   ├── notification-email-content.unit.test.ts

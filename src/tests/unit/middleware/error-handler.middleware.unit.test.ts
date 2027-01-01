@@ -52,6 +52,18 @@ async function createErrorHandlerApp() {
       'membership_already_exists',
     );
   });
+  application.get('/conflict-with-details', async () => {
+    throw new ConflictError('errors:conflict', undefined, 'Conflict')
+      .withReason('lead_held')
+      .withDetails({ lead_id: 'lead_x', held_until: '2027-01-01T10:00:00.000Z' });
+  });
+  application.get('/server-error-with-details', async () => {
+    throw new AppError('INTERNAL_ERROR', 500, 'errors:internal', undefined, 'Internal').withDetails(
+      {
+        secret: 'should_not_leak',
+      },
+    );
+  });
   application.get('/server-error-with-reason', async () => {
     throw new AppError('INTERNAL_ERROR', 500, 'errors:internal', undefined, 'Internal').withReason(
       'should_not_leak',
@@ -181,6 +193,26 @@ describe('error-handler.middleware', () => {
     const response = await application.inject({ method: 'GET', url: '/server-error-with-reason' });
     expect(response.statusCode).toBe(500);
     expect(response.json().error.reason).toBeUndefined();
+  });
+
+  it("passes an error's details through on a 4xx (LT19, LT20), beside its reason", async () => {
+    application = await createErrorHandlerApp();
+    const response = await application.inject({ method: 'GET', url: '/conflict-with-details' });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error).toMatchObject({
+      code: 'conflict',
+      reason: 'lead_held',
+      details: { lead_id: 'lead_x', held_until: '2027-01-01T10:00:00.000Z' },
+    });
+  });
+
+  it('omits details when none are set, and never sends them on a masked 5xx', async () => {
+    application = await createErrorHandlerApp();
+    const plain = await application.inject({ method: 'GET', url: '/conflict-with-reason' });
+    expect(plain.json().error).not.toHaveProperty('details');
+    const masked = await application.inject({ method: 'GET', url: '/server-error-with-details' });
+    expect(masked.statusCode).toBe(500);
+    expect(masked.json().error).not.toHaveProperty('details');
   });
 
   it('translates validation error item messages when messageKey is present', async () => {

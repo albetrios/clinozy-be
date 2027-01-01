@@ -13,16 +13,20 @@ import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.
 import { contactAwaitsReply } from '@/domains/app/sub-domains/contacts/contacts.serializer.js';
 import { ContactMembersRepository } from '@/domains/app/sub-domains/contacts/contact-members/contact-members.repository.js';
 import { TasksRepository } from '@/domains/app/sub-domains/tasks/tasks.repository.js';
-import { ConflictError, ForbiddenError } from '@/shared/errors/index.js';
+import { ConflictError, ForbiddenError, fieldValidationError } from '@/shared/errors/index.js';
+import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
+import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import { toInstant } from '@/shared/utils/validation/record-fields.util.js';
 import {
   LEAD_BOOKED_CLOSING_STATUS_VALUES,
   LEAD_CLOSED_STATUS_VALUES,
+  LEAD_INVOLVED_MEMBERSHIPS_MAX,
   LEAD_OPEN_STATUS_VALUES,
   LEAD_STATUS,
 } from './leads.constants.js';
 import { LEAD_EVENT, type LeadAssignedPayload } from './events/leads.events.js';
 import type { LeadsRepository } from './leads.repository.js';
+import { LeadInvolvedMemberDto } from './leads.dto.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { serverDate, serverNow } from '@/shared/utils/infrastructure/server-clock.util.js';
 
@@ -84,46 +88,230 @@ async function holdEnd(context: BaseRecordWriteContext): Promise<Date> {
   return new Date(serverNow() + holdDays * MILLISECONDS_PER_DAY);
 }
 
-/** The 409 of a lead another member holds, naming when the hold ends. */
-function leadHeldError(heldUntil: Date): ConflictError {
-  return new ConflictError('errors:leadHeld', {
-    held_until: heldUntil.toISOString(),
-  }).withReason('lead_held');
+/**
+ * The 409 of a lead another member holds (LT19): the words name the holder, never a machine time
+ * or an id; `details` carries the lead, the holder and when the hold ends, for the client to show
+ * in the clinic's clock.
+ */
+async function leadHeldError({
+  repository,
+  lead,
+}: {
+  repository: LeadsRepository;
+  lead: BaseRecordRow;
+}): Promise<ConflictError> {
+  const ownerId = lead.owner_membership_id as number | null;
+  const owner =
+    ownerId === null
+      ? null
+      : await repository.findMemberSummary({
+          membershipId: ownerId,
+          organizationId: lead.organization_id as number,
+        });
+  const heldUntil = (lead.held_until as Date | null) ?? null;
+  return new ConflictError('errors:leadHeld', { owner_name: owner?.display_name ?? '' })
+    .withReason('lead_held')
+    .withDetails({
+      lead_id: lead.public_id,
+      owner_membership_id: owner?.public_id ?? null,
+      owner_name: owner?.display_name ?? null,
+      held_until: heldUntil?.toISOString() ?? null,
+    });
 }
 
 /**
- * `claim` (D40, L9): the caller — a member — owns an open lead and holds it for `lead_hold_days`;
- * claiming again extends the hold; another member's running hold is a 409 `lead_held`. The write
- * is the repository's guarded claim, so two members claiming at once cannot both win: the loser's
- * statement finds the lead held and answers the same 409.
+ * Locks a lead (`FOR UPDATE`) for a change of its owner and answers it — a closed lead is a 409
+ * `lead_closed` (LT18); null when the lead is gone.
+ *
+ * @remarks
+ * - **Algorithm:** one `SELECT … FOR UPDATE` of the live lead; the lock holds until the unit of
+ *   work ends, so a claim or a reassign that races it waits and then reads what the first wrote.
+ * - **Failure modes:** `ConflictError` `lead_closed`.
  */
-function createClaimLead(leadsRepository: LeadsRepository) {
-  return async ({ existing, context }: BaseRecordActionInput): Promise<BaseRecordRow> => {
-    if (!isOpen(existing.status)) throw leadClosedError('errors:leadClosed');
-    // Held until the claim commits: a member removed at this moment cannot be left owning the lead.
-    const membershipId = await requireMembership({
-      organizationId: context.organizationId,
-      userId: context.userId,
-      forShare: true,
-    });
-    const heldUntil = existing.held_until as Date | null;
-    const heldByOther =
-      existing.owner_membership_id !== null &&
-      existing.owner_membership_id !== membershipId &&
-      heldUntil !== null &&
-      heldUntil > serverDate();
-    if (heldByOther) throw leadHeldError(heldUntil);
-    const claimed = await leadsRepository.claim({
-      leadId: existing.id,
-      membershipId,
-      heldUntil: await holdEnd(context),
-      userId: context.userId,
-    });
-    if (claimed) return claimed as BaseRecordRow;
+export async function lockOpenLead({
+  repository,
+  leadId,
+}: {
+  repository: LeadsRepository;
+  leadId: number;
+}): Promise<BaseRecordRow | null> {
+  const lead = await repository.findById(leadId, { forUpdate: true });
+  if (lead && !isOpen(lead.status)) throw leadClosedError('errors:leadClosed');
+  return lead;
+}
+
+/**
+ * The lead claim (D40, L9, LT17) — the one function behind "Claim" on the Leads page and "Claim it"
+ * on a lead's task: the caller, a member, owns the open lead and holds it for `lead_hold_days`;
+ * claiming again extends the hold.
+ *
+ * @remarks
+ * - **Algorithm:** the lead is locked first ({@link lockOpenLead}), so two claims at once queue:
+ *   the second reads the first's owner and hold. Another member's running hold is a 409
+ *   `lead_held` with `details`. The write is the repository's guarded claim (a backstop), then the
+ *   team is settled and the new owner told ({@link followLeadOwner}): the owner it replaced stays
+ *   involved, the caller is not also involved.
+ * - **Failure modes:** `ConflictError` `lead_closed` (closed or removed), `lead_held`;
+ *   `ForbiddenError` `not_a_member` (an API key, or a member removed meanwhile).
+ */
+export async function claimLeadForCaller({
+  repository,
+  leadId,
+  context,
+}: {
+  repository: LeadsRepository;
+  leadId: number;
+  context: BaseRecordWriteContext;
+}): Promise<BaseRecordRow> {
+  const before = await lockOpenLead({ repository, leadId });
+  if (!before) throw leadClosedError('errors:leadClosed');
+  // Held until the claim commits: a member removed at this moment cannot be left owning the lead.
+  const membershipId = await requireMembership({
+    organizationId: context.organizationId,
+    userId: context.userId,
+    forShare: true,
+  });
+  const heldUntil = before.held_until as Date | null;
+  const heldByOther =
+    before.owner_membership_id !== null &&
+    before.owner_membership_id !== membershipId &&
+    heldUntil !== null &&
+    heldUntil > serverDate();
+  if (heldByOther) throw await leadHeldError({ repository, lead: before });
+  const claimed = await repository.claim({
+    leadId,
+    membershipId,
+    heldUntil: await holdEnd(context),
+    userId: context.userId,
+  });
+  if (!claimed) {
     // Refused by the guard: closed, removed or claimed by another member meanwhile
-    const now = await leadsRepository.findById(existing.id);
+    const now = await repository.findById(leadId);
     if (!(now && isOpen(now.status))) throw leadClosedError('errors:leadClosed');
-    throw leadHeldError((now.held_until as Date | null) ?? serverDate());
+    throw await leadHeldError({ repository, lead: now });
+  }
+  const row = claimed as BaseRecordRow;
+  await followLeadOwner({ repository, row, before, context });
+  return row;
+}
+
+/** `claim` on the Leads page (D40, L9): {@link claimLeadForCaller}. */
+function createClaimLead(leadsRepository: LeadsRepository) {
+  return ({ existing, context }: BaseRecordActionInput): Promise<BaseRecordRow> =>
+    claimLeadForCaller({ repository: leadsRepository, leadId: existing.id, context });
+}
+
+/**
+ * The member a team change names (LT7): a membership of this organization (else a 400
+ * `membership_id`), and, to be added, live, active and able to read the lead's branch.
+ */
+async function teamMemberOf({
+  repository,
+  existing,
+  context,
+  publicId,
+  toAdd,
+}: {
+  repository: LeadsRepository;
+  existing: BaseRecordRow;
+  context: BaseRecordWriteContext;
+  publicId: string;
+  toAdd: boolean;
+}): Promise<number> {
+  const member = await repository.findTeamMembership({
+    publicId,
+    organizationId: context.organizationId,
+  });
+  if (!member || (toAdd && member.isRemoved)) {
+    throw fieldValidationError({
+      field: 'membership_id',
+      messageKey: 'errors:validation.recordReferenceNotFound',
+      messageParams: { label: 'team member', id: publicId },
+    });
+  }
+  if (!toAdd) return member.id;
+  const branchId = existing.branch_id as number | null;
+  const canWork =
+    member.status === MEMBERSHIP_STATUS.ACTIVE &&
+    (branchId === null ||
+      (await tasksRepository.membershipReadsBranch({
+        organizationId: context.organizationId,
+        membershipId: member.id,
+        branchId,
+      })));
+  if (!canWork) {
+    throw fieldValidationError({
+      field: 'membership_id',
+      messageKey: 'errors:validation.leadTeamMemberCannotWork',
+    });
+  }
+  return member.id;
+}
+
+/**
+ * Adds one member to a lead's team (bug 123, LT5, LT7). The action holds the lead row locked, so
+ * two adds at once both land and the count is exact: at most ten (409 `lead_involved_full`), never
+ * the owner (400 `membership_id`); one already there is a no-op, so a retry is safe.
+ */
+function createAddInvolvedMember(leadsRepository: LeadsRepository) {
+  return async ({ existing, input, context }: BaseRecordActionInput): Promise<BaseRecordRow> => {
+    const body = parseWithSchema({ schema: LeadInvolvedMemberDto, data: input });
+    const membershipId = await teamMemberOf({
+      repository: leadsRepository,
+      existing,
+      context,
+      publicId: body.membership_id,
+      toAdd: true,
+    });
+    if (membershipId === existing.owner_membership_id) {
+      throw fieldValidationError({
+        field: 'membership_id',
+        messageKey: 'errors:validation.ownerNotAlsoInvolved',
+      });
+    }
+    const involved = await leadsRepository.listInvolvedMembershipIds(existing.id);
+    if (involved.includes(membershipId)) return existing;
+    if (involved.length >= LEAD_INVOLVED_MEMBERSHIPS_MAX) {
+      throw new ConflictError('errors:leadInvolvedFull', {
+        max: LEAD_INVOLVED_MEMBERSHIPS_MAX,
+      }).withReason('lead_involved_full');
+    }
+    await leadsRepository.addInvolvedMemberships({
+      organizationId: context.organizationId,
+      leadId: existing.id,
+      membershipIds: [membershipId],
+      userId: context.userId,
+    });
+    await leadsRepository.touch({ leadId: existing.id, userId: context.userId });
+    await contactMembersRepository.addForContact({
+      organizationId: context.organizationId,
+      contactId: existing.contact_id as number,
+      membershipIds: [membershipId],
+      userId: context.userId,
+    });
+    return (await leadsRepository.findById(existing.id)) ?? existing;
+  };
+}
+
+/**
+ * Takes one member off a lead's team (bug 123, LT5) — only that one; one not on it (the owner
+ * included) is a no-op, so a retry is safe.
+ */
+function createRemoveInvolvedMember(leadsRepository: LeadsRepository) {
+  return async ({ existing, input, context }: BaseRecordActionInput): Promise<BaseRecordRow> => {
+    const body = parseWithSchema({ schema: LeadInvolvedMemberDto, data: input });
+    const membershipId = await teamMemberOf({
+      repository: leadsRepository,
+      existing,
+      context,
+      publicId: body.membership_id,
+      toAdd: false,
+    });
+    const involved = await leadsRepository.listInvolvedMembershipIds(existing.id);
+    if (!involved.includes(membershipId)) return existing;
+    await leadsRepository.removeInvolvedMembership({ leadId: existing.id, membershipId });
+    await leadsRepository.touch({ leadId: existing.id, userId: context.userId });
+    return (await leadsRepository.findById(existing.id)) ?? existing;
   };
 }
 
@@ -168,6 +356,27 @@ async function assertBookingAllowsMove({
   if (await repository.hasLiveBooking(existing.contact_id as number)) {
     throw leadStatusByBookingError('errors:leadScheduledUntilBookingEnds');
   }
+}
+
+/**
+ * A closed lead reopened into `follow_up` with no follow-up date (an undo of a Booked lead whose
+ * visit was cancelled meanwhile, bug 167) is dated now — as the visit's cancel dates it — so its
+ * follow-up task opens. A live booking leaves it as it is: the bookings move it to Booked.
+ */
+async function dateReopenedFollowUp({
+  repository,
+  values,
+  existing,
+}: {
+  repository: LeadsRepository;
+  values: Record<string, unknown>;
+  existing: BaseRecordRow;
+}): Promise<void> {
+  if (values.status !== LEAD_STATUS.FOLLOW_UP || isOpen(existing.status)) return;
+  const followUpAt = 'follow_up_at' in values ? values.follow_up_at : existing.follow_up_at;
+  if (followUpAt !== null && followUpAt !== undefined) return;
+  if (await repository.hasLiveBooking(existing.contact_id as number)) return;
+  values.follow_up_at = serverDate();
 }
 
 /**
@@ -351,11 +560,14 @@ export async function followLeadOwner(change: {
  *   or claim replaces stays involved (L9); the owner is never also involved. After every
  *   write the owner and involved members handle the contact (CT11), and a new owner someone else chose
  *   is told ({@link LEAD_EVENT}). `claim` (a member; an open
- *   lead nobody else holds) and `release` (its owner; an open lead) — D40, L9. `decorate` adds the
+ *   lead nobody else holds — {@link claimLeadForCaller}, which settles its own team) and `release`
+ *   (its owner; an open lead) — D40, L9. `add_involved_member` / `remove_involved_member` change one
+ *   team member under the lead's lock (bug 123). A closed lead reopened into `follow_up` with no date
+ *   and no booking to come is dated now (bug 167). `decorate` adds the
  *   contact summary, the contact's activity fields and the patient file — one read each per page.
  * - **Failure modes:** `ConflictError` `lead_open_exists`, `lead_closed`, `lead_held`,
- *   `lead_status_by_booking`, `record_restore_conflict` (the contact was removed); `ForbiddenError` `not_a_member`,
- *   `lead_not_yours`.
+ *   `lead_status_by_booking`, `record_restore_conflict` (the contact was removed), `lead_involved_full`;
+ *   `ValidationError` on `membership_id`; `ForbiddenError` `not_a_member`, `lead_not_yours`.
  */
 export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
   /** Refuses a second open lead for the contact, naming the one it has (L6). */
@@ -372,8 +584,9 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
     throw new ConflictError('errors:leadOpenExists', {
       name: [contact?.first_name, contact?.last_name].filter(Boolean).join(' '),
       lead_number: open.lead_number,
-      lead_id: open.public_id,
-    }).withReason('lead_open_exists');
+    })
+      .withReason('lead_open_exists')
+      .withDetails({ lead_id: open.public_id, lead_number: open.lead_number });
   };
 
   return {
@@ -411,6 +624,7 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
           });
         }
         values.closed_at = closedAtAfter({ status, previous: existing });
+        await dateReopenedFollowUp({ repository, values, existing });
       }
       if (
         'owner_membership_id' in values &&
@@ -432,6 +646,8 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
     },
     afterWrite: async (row, change, context) => {
       if (change.kind === 'delete') return;
+      // The claim settles its own team (claimLeadForCaller); a team action changes no owner.
+      if (change.kind === 'transition' && change.action !== 'release') return;
       const written = { repository, row, before: change.before, context };
       if (change.kind === 'restore') await settleTeam(written);
       else await followLeadOwner(written);
@@ -442,6 +658,11 @@ export function createLeadsRules(repository: LeadsRepository): BaseRecordRules {
       if (statusSet) await followBookings({ repository, row, context });
     },
     decorate: (outputs, context) => decorateLeads({ outputs, context }),
-    actions: { claim: createClaimLead(repository), release: releaseLead },
+    actions: {
+      claim: createClaimLead(repository),
+      release: releaseLead,
+      add_involved_member: createAddInvolvedMember(repository),
+      remove_involved_member: createRemoveInvolvedMember(repository),
+    },
   };
 }

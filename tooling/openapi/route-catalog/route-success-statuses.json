@@ -360,6 +360,8 @@
   "GET /api/v1/app/tasks/exports": 200,
   "POST /api/v1/app/leads/:lead_id/claim": 200,
   "POST /api/v1/app/leads/:lead_id/release": 200,
+  "POST /api/v1/app/leads/:lead_id/involved-members": 200,
+  "DELETE /api/v1/app/leads/:lead_id/involved-members/:membership_id": 204,
   "POST /api/v1/app/appointments/:appointment_id/copy": 200,
   "GET /api/v1/app/appointments/slots": 200,
   "GET /api/v1/app/appointments/daily-counts": 200,

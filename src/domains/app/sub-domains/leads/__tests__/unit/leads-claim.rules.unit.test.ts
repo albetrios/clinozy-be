@@ -11,11 +11,16 @@ const OTHER_MEMBERSHIP_ID = 9;
 vi.mock('@/domains/app/base-record.repository.js', () => ({
   findMembershipIdOfUser: vi.fn(async () => CALLER_MEMBERSHIP_ID),
 }));
+vi.mock('@/infrastructure/database/transaction.js', () => ({
+  withSavepoint: async (callback: () => Promise<unknown>) => callback(),
+}));
 vi.mock('@/domains/app/sub-domains/contacts/contacts.repository.js', () => ({
   ContactsRepository: class {},
 }));
 vi.mock('@/domains/app/sub-domains/contacts/contact-members/contact-members.repository.js', () => ({
-  ContactMembersRepository: class {},
+  ContactMembersRepository: class {
+    addForContact = vi.fn(async () => undefined);
+  },
 }));
 vi.mock('@/domains/app/sub-domains/tasks/tasks.repository.js', () => ({
   TasksRepository: class {},
@@ -28,21 +33,38 @@ function claimOfLeadHeldUntil(heldUntil: Date) {
     status: LEAD_OPEN_STATUS_VALUES[0],
     owner_membership_id: CALLER_MEMBERSHIP_ID,
   };
-  const repository = { claim: vi.fn(async () => claimed) };
+  const existing = {
+    id: 1,
+    public_id: 'lead_aaaaaaaaaaaaaaaaaaaaa',
+    status: LEAD_OPEN_STATUS_VALUES[0],
+    owner_membership_id: OTHER_MEMBERSHIP_ID,
+    held_until: heldUntil,
+  };
+  const repository = {
+    // The claim locks the lead first (FOR UPDATE) and reads it as it stands.
+    findById: vi.fn(async () => existing),
+    findMemberSummary: vi.fn(async () => ({
+      public_id: 'mem_aaaaaaaaaaaaaaaaaaaaa',
+      display_name: 'Dev',
+    })),
+    claim: vi.fn(async () => claimed),
+    // The team the claim settles after it wins.
+    addInvolvedMemberships: vi.fn(async () => undefined),
+    removeInvolvedMembership: vi.fn(async () => undefined),
+    listInvolvedMembershipIds: vi.fn(async () => []),
+  };
   const claim = createLeadsRules(repository as unknown as LeadsRepository).actions?.claim;
   if (!claim) throw new Error('the leads rules have no claim action');
   const input = {
-    existing: {
-      id: 1,
-      status: LEAD_OPEN_STATUS_VALUES[0],
-      owner_membership_id: OTHER_MEMBERSHIP_ID,
-      held_until: heldUntil,
-    },
+    existing,
     context: {
       organizationId: 3,
       userId: 5,
       scope: {},
-      ports: { organizationSettings: async () => ({ lead_hold_days: 3 }) },
+      ports: {
+        organizationSettings: async () => ({ lead_hold_days: 3 }),
+        memberNotice: async () => null,
+      },
     },
   } as unknown as BaseRecordActionInput;
   return { run: () => claim(input), repository };

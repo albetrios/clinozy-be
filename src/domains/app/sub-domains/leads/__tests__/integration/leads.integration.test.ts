@@ -149,8 +149,8 @@ describe('Leads — integration (routes-final §5)', () => {
     });
     flow.expectValue('second open lead: reason', '.error.reason', 'lead_open_exists');
     flow.expectValue(
-      'second open lead: names it',
-      `(.error.detail | contains("#${riyaLeadNumber}")) and (.error.detail | contains("${riyaLead}"))`,
+      'second open lead: names it by its number only, its id in details (bug 175)',
+      `(.error.detail | contains("#${riyaLeadNumber}")) and (.error.detail | contains("${riyaLead}") | not) and .error.details.lead_id == "${riyaLead}"`,
       true,
     );
     await flow.expect(

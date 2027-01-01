@@ -265,7 +265,9 @@ export class LeadsRepository extends BaseRecordRepository {
   /**
    * WC-16 (D79): a member who worked the contact — sent a message, logged a call, wrote a note,
    * booked a visit — joins the involved members of the contact's open lead, unless they own it or
-   * the lead already has its ten (L2).
+   * the lead already has its ten (L2). The lead is locked (`FOR UPDATE`) for the count, as the
+   * add-one route locks it, so the two never pass ten together; a real join bumps `updated_at`
+   * (LT6), so a whole-list save read before it is a stale 409 and never drops the member.
    */
   async involveInOpenLead(options: {
     organizationId: number;
@@ -273,9 +275,8 @@ export class LeadsRepository extends BaseRecordRepository {
     membershipId: number;
     userId: number | null;
   }): Promise<void> {
-    const involvedCount = sql`(select count(*) from ${lead_involved_memberships} where ${lead_involved_memberships.lead_id} = ${leads.id})`;
     const open = await getRequestDatabase()
-      .select({ id: leads.id })
+      .select({ id: leads.id, owner_membership_id: leads.owner_membership_id })
       .from(leads)
       .where(
         and(
@@ -283,19 +284,77 @@ export class LeadsRepository extends BaseRecordRepository {
           eq(leads.contact_id, options.contactId),
           isNull(leads.deleted_at),
           inArray(leads.status, [...LEAD_OPEN_STATUS_VALUES]),
-          sql`${leads.owner_membership_id} is distinct from ${options.membershipId}`,
-          sql`${involvedCount} < ${LEAD_INVOLVED_MEMBERSHIPS_MAX}`,
         ),
       )
-      .limit(1);
+      .limit(1)
+      .for('update');
     const lead = open[0];
-    if (!lead) return;
+    if (!lead || lead.owner_membership_id === options.membershipId) return;
+    const involved = await this.listInvolvedMembershipIds(lead.id);
+    if (involved.includes(options.membershipId)) return;
+    if (involved.length >= LEAD_INVOLVED_MEMBERSHIPS_MAX) return;
     await this.addInvolvedMemberships({
       organizationId: options.organizationId,
       leadId: lead.id,
       membershipIds: [options.membershipId],
       userId: options.userId,
     });
+    await this.touch({ leadId: lead.id, userId: options.userId });
+  }
+
+  /** Marks a lead changed now, by `userId` — a change of its team is a change of the lead (LT6). */
+  async touch(options: { leadId: number; userId: number | null }): Promise<void> {
+    await getRequestDatabase()
+      .update(leads)
+      .set({
+        updated_at: databaseUpdatedAtTimestamp(leads.created_at),
+        updated_by_user_id: options.userId,
+      })
+      .where(eq(leads.id, options.leadId));
+  }
+
+  /**
+   * A membership of the organization by public id, removed ones included (a member who left stays
+   * involved and can still be taken off): its id, status and whether it ended — or null.
+   */
+  async findTeamMembership(options: {
+    publicId: string;
+    organizationId: number;
+  }): Promise<{ id: number; status: string; isRemoved: boolean } | null> {
+    const rows = await getRequestDatabase()
+      .select({
+        id: memberships.id,
+        status: memberships.status,
+        deleted_at: memberships.deleted_at,
+      })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.public_id, options.publicId),
+          eq(memberships.organization_id, options.organizationId),
+        ),
+      )
+      .limit(1);
+    const row = rows[0];
+    return row ? { id: row.id, status: row.status, isRemoved: row.deleted_at !== null } : null;
+  }
+
+  /** A membership's public id and display name — what a refusal names a lead's holder by (LT19). */
+  async findMemberSummary(options: {
+    membershipId: number;
+    organizationId: number;
+  }): Promise<{ public_id: string; display_name: string } | null> {
+    const rows = await getRequestDatabase()
+      .select({ public_id: memberships.public_id, display_name: memberships.display_name })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.id, options.membershipId),
+          eq(memberships.organization_id, options.organizationId),
+        ),
+      )
+      .limit(1);
+    return rows[0] ?? null;
   }
 
   /** The internal membership ids involved in a lead. */

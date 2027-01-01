@@ -61,6 +61,13 @@ export class AppError extends Error {
    * Set via {@link AppError.withRetryAfter}; meaningful on 429 and 503.
    */
   retryAfterSeconds?: number;
+  /**
+   * Structured facts about the refusal the client may show or act on (`lead_held` — the holder and
+   * when the hold ends), so the translated `detail` stays plain words with no ids or machine times.
+   * Set via {@link AppError.withDetails}; the error handler sends it as `error.details` on a 4xx
+   * only — additive, absent when unset.
+   */
+  details?: Record<string, string | number | null>;
 
   constructor(
     code: AppErrorCode,
@@ -103,6 +110,16 @@ export class AppError extends Error {
    */
   withRetryAfter(seconds: number): this {
     this.retryAfterSeconds = seconds;
+    return this;
+  }
+
+  /**
+   * Attaches {@link AppError.details} and returns `this` (fluent), e.g.
+   * `throw new ConflictError('errors:leadHeld', { owner_name }).withReason('lead_held').withDetails({ lead_id, held_until })`;
+   * the error handler sends it as `error.details` on a 4xx.
+   */
+  withDetails(details: Record<string, string | number | null>): this {
+    this.details = details;
     return this;
   }
 }

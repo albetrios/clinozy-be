@@ -21,7 +21,7 @@ contact (launch ROUTE #131 — routes-final §5). The person lives on the [conta
 | `leads.rules.ts` | the open-lead check that names the lead, `appointment_scheduled` (the bookings', L11), `clinic_visited` (check-in's, final), the owner's hold, the replaced owner kept involved, the team added to the contact's members, claim and release, the contact summary |
 | `events/leads.events.ts` | `LEAD_EVENT.ASSIGNED` and its payload |
 | `leads.repository.ts` | the shared app record layers on this table: sorts (`created_at`, `name`, `status`, `source`, `follow_up_at`, `last_activity_at` — empty values last), derived filters (`search`, `interests`, `team_membership_id`, `is_awaiting_reply`, `ownership`), the contact and patient reads, the leave part, the moves the activity stream makes, the bookings' move (`followBookings`, L11), the check-in's win-back (`winBack`, D2) |
-| `leads.service.ts` / `.controller.ts` / `.routes.ts` | routes 1–9 below; an inline `contact` is created through the contacts service in the same transaction |
+| `leads.service.ts` / `.controller.ts` / `.routes.ts` | the routes below (the team routes are rule actions; the controller answers the remove with 204); an inline `contact` is created through the contacts service in the same transaction |
 | `seed/` | `seedLead` and `seedLeadsBulk` (two leads per organization on the contacts seed's people) |
 
 ## Routes
@@ -37,6 +37,8 @@ contact (launch ROUTE #131 — routes-final §5). The person lives on the [conta
 | `POST /app/leads/{lead_id}/restore` | `lead:delete` |
 | `POST /app/leads/{lead_id}/claim` | `lead:update` |
 | `POST /app/leads/{lead_id}/release` | `lead:update` |
+| `POST /app/leads/{lead_id}/involved-members` | `lead:update` |
+| `DELETE /app/leads/{lead_id}/involved-members/{membership_id}` | `lead:update` |
 
 ## Key invariants
 
@@ -46,7 +48,17 @@ contact (launch ROUTE #131 — routes-final §5). The person lives on the [conta
   there; the partial unique index backs it up.
 - **`clinic_visited` is check-in's (L8):** set only when the person checks in at an appointment
   (sub-domain 6) — the open lead, or one closed as `lost` / `not_interested` within 90 days won
-  back (`winBack`, D2) — and final; a 409 `lead_closed` otherwise; claim and release work on open leads only. A claim is one guarded `UPDATE` (`LeadsRepository.claim`): two members claiming at once cannot both win — the loser gets the 409 `lead_held`.
+  back (`winBack`, D2) — and final; a 409 `lead_closed` otherwise; claim and release work on open leads only.
+- **One claim (LT17, bug 168):** `claimLeadForCaller` is the claim of the Leads page and of "Claim
+  it" on a lead's task alike: it locks the lead (`FOR UPDATE`, `lockOpenLead`), refuses a closed
+  lead (409 `lead_closed`) and another member's running hold (409 `lead_held`), writes the guarded
+  `UPDATE` (`LeadsRepository.claim`, a backstop), then settles the team (`followLeadOwner`). Two
+  claims at once queue on the lock: one wins, the other gets the 409. The task closes only after a
+  good claim; reassigning a closed lead's task is the same 409 `lead_closed` (LT18).
+- **Refusals carry details (LT19):** `lead_held` names the holder in its words and carries
+  `error.details` `lead_id`, `owner_membership_id`, `owner_name`, `held_until`; `lead_open_exists`
+  names the open lead by its number and carries `lead_id`, `lead_number`. No ids or machine times in
+  the words.
 - **`appointment_scheduled` follows the bookings (L11):** a scheduled or confirmed appointment of
   the person — booked, reinstated or restored — moves their open lead there; when the last one is
   cancelled, marked no-show or removed it goes back to `follow_up`, its `follow_up_at` now, so the
@@ -75,7 +87,16 @@ contact (launch ROUTE #131 — routes-final §5). The person lives on the [conta
   `contacted`; a message's `<interest>` is the open lead's first interest.
 - **Who worked it (WC-16, D79):** a member who sends the person a message, logs a call, writes a
   note or books their visit joins the open lead's involved members (`involveInOpenLead` — never its
-  owner, at most ten).
+  owner, at most ten, counted under the lead's lock); the join bumps `updated_at` (LT6), so a
+  whole-list `PATCH` with an older `expected_updated_at` is a 409 and never drops them.
+- **The team one at a time (LT5, LT7, bug 123):** `POST …/involved-members` adds one member and
+  `DELETE …/involved-members/{membership_id}` removes one, each under the lead's row lock — so two
+  adds at once both land, and an eleventh is a 409 `lead_involved_full`. The owner is never added
+  (400), a member must be active and see the lead's branch (400); adding one already there or
+  removing one not there is a no-op success. The whole-list `PATCH` stays for a full edit.
+- **An undo into Follow-up is dated (bug 167):** a closed lead reopened into `follow_up` with no
+  `follow_up_at` and no booking to come gets `follow_up_at` now, so its follow-up task opens; with a
+  booking still to happen the bookings move it to `appointment_scheduled`.
 - **Re-target leads (D35, WC-17):** the task rules run opens one (`kind` `retarget`, no owner) for
   each patient whose last visit is `retarget_after_days` ago, with marketing consent and nothing
   booked; staff send the first message.

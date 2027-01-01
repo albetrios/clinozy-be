@@ -10,7 +10,11 @@ import type {
   BaseRecordWriteContext,
 } from '@/domains/app/base-record.types.js';
 import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
-import { followLeadOwner } from '@/domains/app/sub-domains/leads/leads.rules.js';
+import {
+  claimLeadForCaller,
+  followLeadOwner,
+  lockOpenLead,
+} from '@/domains/app/sub-domains/leads/leads.rules.js';
 import { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repository.js';
 import { AppointmentsRepository } from '@/domains/app/sub-domains/appointments/appointments.repository.js';
 import { PatientCheckInsRepository } from '@/domains/app/sub-domains/patients/patient-check-ins/patient-check-ins.repository.js';
@@ -358,7 +362,12 @@ async function openUnhappyCallBack({
   });
 }
 
-/** 10.10 "Claim it": a done `claim` task gives the lead to the caller, with a fresh hold. */
+/**
+ * 10.10 "Claim it": a done `claim` task is the lead's own claim (LT17, bug 168) —
+ * {@link claimLeadForCaller}, the one the Leads page runs: a colleague's running hold is a 409
+ * `lead_held`, a closed lead a 409 `lead_closed`, a caller who is no member a 403, and the team
+ * settles the same way. It runs before the task closes, so a refusal leaves the task open.
+ */
 async function claimLeadOfTask({
   task,
   context,
@@ -367,13 +376,7 @@ async function claimLeadOfTask({
   context: BaseRecordWriteContext;
 }) {
   if (typeof task.lead_id !== 'number') return;
-  const membershipId = await findMembershipIdOfUser({
-    organizationId: context.organizationId,
-    userId: context.userId,
-    forShare: true,
-  });
-  if (membershipId === null) return;
-  await moveLeadOwner({ leadId: task.lead_id, membershipId, context });
+  await claimLeadForCaller({ repository: leadsRepository, leadId: task.lead_id, context });
 }
 
 /**
@@ -500,6 +503,7 @@ async function resolveTask(input: BaseRecordActionInput): Promise<BaseRecordRow>
     existing.rule_key === TASK_RULE.CLAIM &&
     typeof existing.lead_id === 'number';
   if (claimsLead) await assertCanMoveLead(context);
+  if (claimsLead) await claimLeadOfTask({ task: existing, context });
   const patientId =
     typeof existing.contact_id === 'number'
       ? await repository.findPatientIdOfContact(existing.contact_id)
@@ -525,7 +529,6 @@ async function resolveTask(input: BaseRecordActionInput): Promise<BaseRecordRow>
   if (body.outcome === TASK_OUTCOME.UNHAPPY && existing.rule_key === TASK_RULE.FEEDBACK) {
     await openUnhappyCallBack({ task: updated, context });
   }
-  if (claimsLead) await claimLeadOfTask({ task: existing, context });
   if (body.next) await setNextTask({ task: updated, next: body.next, repository, context });
   return updated;
 }
@@ -540,7 +543,11 @@ async function reassignTask(input: BaseRecordActionInput): Promise<BaseRecordRow
   const repository = input.repository as TasksRepository;
   assertNotDone({ existing, action: 'reassign' });
   const body = parseWithSchema({ schema: ReassignTaskDto, data: input.input });
-  if (typeof existing.lead_id === 'number') await assertCanMoveLead(context);
+  if (typeof existing.lead_id === 'number') {
+    await assertCanMoveLead(context);
+    // A closed lead keeps its owner: its task is not given on (LT18, bug 168).
+    await lockOpenLead({ repository: leadsRepository, leadId: existing.lead_id });
+  }
   const memberId = await memberIdOf({
     publicId: body.owner_membership_id,
     context,

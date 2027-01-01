@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Clinozy Backend
-  Total routes: 456
+  Total routes: 458
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 315
+  Routes: 317
 ================================================================================
 
   — Sub Domains —
@@ -109,6 +109,8 @@ Legend:
   PATCH  /api/v1/app/leads/:lead_id                               200  -    both  PERM: lead:update
   DELETE /api/v1/app/leads/:lead_id                               204  -    both  PERM: lead:delete
   POST   /api/v1/app/leads/:lead_id/claim                         200  req  both  PERM: lead:update
+  POST   /api/v1/app/leads/:lead_id/involved-members              200  req  both  PERM: lead:update
+  DELETE /api/v1/app/leads/:lead_id/involved-members/:membership_id  204  -    both  PERM: lead:update
   POST   /api/v1/app/leads/:lead_id/release                       200  req  both  PERM: lead:update
   POST   /api/v1/app/leads/:lead_id/restore                       200  req  both  PERM: lead:delete
   GET    /api/v1/app/leads/exports                                200  -    both  PERM: lead:export
@@ -547,16 +549,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 456
+  Total routes    : 458
   Public          : 16
   Authenticated   : 54
   Role-guarded    : 9
-  Perm-guarded    : 372
+  Perm-guarded    : 374
   Token-guarded   : 5
   Team-only (O)   : 16
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (132) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (133) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -599,6 +601,7 @@ Legend:
     POST /api/v1/app/invoices/:invoice_id/restore
     POST /api/v1/app/leads
     POST /api/v1/app/leads/:lead_id/claim
+    POST /api/v1/app/leads/:lead_id/involved-members
     POST /api/v1/app/leads/:lead_id/release
     POST /api/v1/app/leads/:lead_id/restore
     POST /api/v1/app/manufacturers
