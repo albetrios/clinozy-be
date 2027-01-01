@@ -40,7 +40,7 @@ export function serverNow(): number {
 }
 
 /**
- * A `Date` at {@link serverNow} — the anchored replacement for `new Date()`.
+ * A `Date` built from {@link serverNow} — the anchored replacement for `new Date()`.
  *
  * @remarks
  * Algorithm: `new Date(serverNow())`. Failure modes: none. Side effects: none.
