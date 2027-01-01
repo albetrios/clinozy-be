@@ -304,6 +304,28 @@ export async function recordStoreCredit(options: {
 }
 
 /**
+ * DC26: what of a credit's give-back the reader can undo — its refunds on a day still open, at a
+ * branch they may write in ({@link canWriteInBranch}), when they hold `payment:delete`: exactly
+ * what `DELETE /payments/{payment_id}` would let them delete. One branch check per branch a page
+ * names, however many credits.
+ */
+function createUndoableReader(
+  context: BaseRecordWriteContext,
+): (openDayGivenBackPaise: ReadonlyMap<number, number>) => Promise<number> {
+  const writable = new Map<number, Promise<boolean>>();
+  const canDelete = context.can(APP_PERMISSIONS.PAYMENT_DELETE);
+  return async (openDayGivenBackPaise) => {
+    if (!(await canDelete)) return 0;
+    let paise = 0;
+    for (const [branchId, amount] of openDayGivenBackPaise) {
+      if (!writable.has(branchId)) writable.set(branchId, canWriteInBranch({ branchId, context }));
+      if (await writable.get(branchId)) paise += amount;
+    }
+    return paise;
+  };
+}
+
+/**
  * The pending-credit rules (launch ROUTE #136, routes-final 8.D): who it is with, what a change or
  * a delete may do, the settlement, and what a page reads.
  *
@@ -343,6 +365,7 @@ export function createPendingCreditsRules(): BaseRecordRules {
       });
       const ids = [...idsByPublicId.values()];
       const settlements = await paymentsRepository.findSettlements(ids, context.organizationId);
+      const undoablePaise = createUndoableReader(context);
       const recordedBy = await findRecordedByMemberships({
         table: pending_credits,
         ids,
@@ -353,7 +376,8 @@ export function createPendingCreditsRules(): BaseRecordRules {
         const settled = id === undefined ? undefined : settlements.get(id);
         output.payment_ids = settled?.paymentIds ?? [];
         output.given_back_amount = (settled?.givenBackPaise ?? 0) / 100;
-        output.undoable_given_back_amount = (settled?.undoableGivenBackPaise ?? 0) / 100;
+        output.undoable_given_back_amount =
+          settled === undefined ? 0 : (await undoablePaise(settled.openDayGivenBackPaise)) / 100;
         output.created_by_membership_id = id === undefined ? null : (recordedBy.get(id) ?? null);
       }
       await attachBilledContacts({ outputs, organizationId: context.organizationId });

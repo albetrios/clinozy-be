@@ -38,9 +38,10 @@ routes-final 8.D, B23–B24). Table `app.pending_credits`.
   payments that no live reversal undid. Its `status` follows the payment that settled the last rupee, so a
   credit given back in part and then used on a bill reads `used` and still shows what was given back;
   deleting the refund (the website's Undo give-back) or reversing it brings it to 0.
-  `undoable_given_back_amount` is the part of it whose refunds sit on a day still open: only those
-  can be deleted (a closed day's entry is reversed, never deleted — B6), so the website offers Undo
-  give-back only while it is above 0 (DC25).
+  `undoable_given_back_amount` is the part of it the reader can undo: its refunds on a day still
+  open (a closed day's entry is reversed, never deleted — B6), at a branch they may write in, when
+  they hold `payment:delete` — exactly what their delete of the refund would do, so the website
+  offers Undo give-back only while it is above 0 (DC25, DC26).
 - **Settled in parts by payments (B24):** a refund (with a credit note on its invoice — a bill that
   moved to another contact since is no longer its invoice), money
   back, or a receipt paid by `credit_amount` on one of the party's invoices; each points at the

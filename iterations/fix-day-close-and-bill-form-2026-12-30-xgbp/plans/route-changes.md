@@ -33,4 +33,4 @@ Intake hash `48b4a270e1bd` · 2026-12-30.
 | RC-3, RC-4 | read days | output | events: kind, text, who, when | also counted, expected, reason, opening | DC6 |
 | RC-5 | branch contact | output | phone, GSTIN | also name and address | DC9 |
 | RC-6 – RC-9 | bills | output, behaviour | GSTIN read live from the branch | kept on the bill when made | DC10 |
-| RC-10, RC-11 | credit reads | output | settled amount, status, settlements | also the money given back (DC18) and the part of it still undoable, on a day still open (DC25) | DC18, DC25 |
+| RC-10, RC-11 | credit reads | output | settled amount, status, settlements | also the money given back (DC18) and the part of it the reader can still undo — a day still open (DC25), their branch and `payment:delete` (DC26) | DC18, DC25, DC26 |

@@ -1801,6 +1801,11 @@ export const pendingCreditsRecordSchema = {
       description:
         'The money given back for it — its refunds no reversal undid (bug 79); 0 when none',
     },
+    undoable_given_back_amount: {
+      type: 'number',
+      description:
+        'What of it the caller can undo: its refunds on a day still open, at a branch they may write in, with payment:delete (DC25, DC26); 0 when none',
+    },
     created_by_membership_id: {
       type: 'string',
       nullable: true,
@@ -1830,6 +1835,7 @@ export const pendingCreditsRecordExample = {
   settle_by: '2026-10-15',
   payment_ids: ['pay_k7x9m2pqr4w8n1v3a1b2c'],
   given_back_amount: 200,
+  undoable_given_back_amount: 200,
   created_by_membership_id: 'mem_k7x9m2pqr4w8n1v3a1b2c',
   created_at: '2026-10-08T10:30:00.000Z',
   updated_at: '2026-10-08T11:00:00.000Z',

@@ -187,8 +187,23 @@ describe('Undo a give-back from Pending (bug 79)', () => {
     );
   });
 
-  it('only Owner, Admin and Accountant undo', async () => {
+  it('only Owner, Admin and Accountant undo — and each reads what its own delete would do (DC26)', async () => {
     const ids = await givenBack();
+    for (const [role, expected] of [
+      ['owner', '1000:1000'],
+      ['accountant', '1000:1000'],
+      ['front_desk', '1000:0'],
+    ] as Array<[AppFixtureRole, string]>) {
+      await flow
+        .as(role)
+        .expect(200, `${role} reads it`, 'GET', `/app/pending-credits/${ids.credit}`);
+      expect
+        .soft(
+          flow.last('"\\(.data.given_back_amount):\\(.data.undoable_given_back_amount)"'),
+          `${role}: given back : what they can undo`,
+        )
+        .toBe(expected);
+    }
     for (const role of ['front_desk', 'doctor', 'therapist', 'counsellor', 'pharmacist'] as const) {
       const answer = await flow
         .as(role)
@@ -322,10 +337,103 @@ describe('Undo a give-back from Pending (bug 79)', () => {
       `[.data[] | select(.id == "${credit}") | "\\(.given_back_amount):\\(.undoable_given_back_amount)"] | join(",")`,
       '1000:0',
     );
+    await flow.expect(200, 'reopen yesterday', 'POST', `/app/day-closes/${day}/reopen`, {
+      reason: 'Counted again',
+    });
+    expect
+      .soft(await givenBackOf(credit), 'reopened: it can be undone again')
+      .toBe('given_back:1000:1000');
+    await flow.expect(200, 'its expected cash', 'GET', `/app/day-closes/${day}`);
+    await flow.expect(200, 'close it again', 'POST', `/app/day-closes/${day}/close`, {
+      counted_cash: Number(flow.last('.data.expected_cash')),
+    });
+    expect.soft(await givenBackOf(credit), 'closed again').toBe('given_back:1000:0');
     await flow.expect(200, 'reverse the give-back', 'POST', `/app/payments/${refund}/reverse`, {
       reason: 'Given back by mistake',
     });
     expect.soft(await givenBackOf(credit), 'reversed: nothing given back').toBe('open:0:0');
+  });
+
+  it('a give-back split over a closed day and an open one; another branch reads none of it (DC26)', async () => {
+    flow.as('owner');
+    const adajan = fixture.branches.adajan;
+    const earlier = calendarDay(fixture, -2);
+    const at = `${earlier}T10:00:00+05:30`;
+    await flow.expect(200, 'a bill at Adajan', 'POST', '/app/invoices', {
+      branch_id: adajan,
+      contact_id: contact,
+      items: [{ offering_id: offering, quantity: 1 }],
+    });
+    const bill = flow.last('.data.id');
+    await flow.expect(200, 'paid two days ago', 'POST', '/app/payments', {
+      kind: 'receipt',
+      branch_id: adajan,
+      contact_id: contact,
+      invoice_id: bill,
+      paid_at: at,
+      splits: [{ mode: 'cash', amount: 1000 }],
+    });
+    await flow.expect(200, 'owed back', 'POST', '/app/pending-credits', {
+      direction: 'give',
+      amount: 1000,
+      reason: 'Treatment not done',
+      contact_id: contact,
+      invoice_id: bill,
+      settle_by: calendarDay(fixture, 30),
+    });
+    const credit = flow.last('.data.id');
+    await flow.expect(
+      200,
+      '₹400 given back then',
+      'POST',
+      `/app/pending-credits/${credit}/settle`,
+      {
+        amount: 400,
+        method: 'money',
+        branch_id: adajan,
+        paid_at: at,
+        splits: [{ mode: 'cash', amount: 400 }],
+      },
+    );
+    await flow.expect(
+      200,
+      '₹600 given back today',
+      'POST',
+      `/app/pending-credits/${credit}/settle`,
+      {
+        amount: 600,
+        method: 'money',
+        branch_id: adajan,
+        splits: [{ mode: 'cash', amount: 600 }],
+      },
+    );
+    await flow.expect(200, 'open that day', 'POST', '/app/day-closes', {
+      branch_id: adajan,
+      close_date: earlier,
+    });
+    const day = flow.last('.data.id');
+    await flow.expect(200, 'close that day', 'POST', `/app/day-closes/${day}/close`, {
+      counted_cash: Number(flow.last('.data.expected_cash')),
+    });
+    const read = async (role: AppFixtureRole) => {
+      await flow.as(role).expect(200, `${role} reads it`, 'GET', `/app/pending-credits/${credit}`);
+      return flow.last(
+        '"\\(.data.status):\\(.data.given_back_amount):\\(.data.undoable_given_back_amount)"',
+      );
+    };
+    expect.soft(await read('owner'), "only today's ₹600 can be undone").toBe('given_back:1000:600');
+    expect
+      .soft(await read('accountant'), 'the Accountant works at Vesu: none of it is theirs to undo')
+      .toBe('given_back:1000:0');
+    flow.as('owner');
+    await flow.expect(200, 'its refunds', 'GET', `/app/payments?invoice_id=${bill}&kind=refund`);
+    const today = flow.last('.data[0].id');
+    const answer = await flow
+      .as('accountant')
+      .call('DELETE', `/app/payments/${today}?reason=mistake`);
+    expect
+      .soft([400, 404], 'and their delete is refused, as the field said')
+      .toContain(answer.status);
   });
 
   it('a closed day keeps the give-back', async () => {

@@ -9027,6 +9027,7 @@
             "settle_by": null,
             "payment_ids": [],
             "given_back_amount": 0,
+            "undoable_given_back_amount": 0,
             "created_by_membership_id": "mem_example00000000000000",
             "created_at": "2026-01-01T00:00:00.000Z",
             "updated_at": "2026-01-01T00:00:00.000Z"
@@ -9053,6 +9054,7 @@
             "settle_by": null,
             "payment_ids": [],
             "given_back_amount": 0,
+            "undoable_given_back_amount": 0,
             "created_by_membership_id": "mem_example00000000000000",
             "created_at": "2026-01-01T00:00:00.000Z",
             "updated_at": "2026-01-01T00:00:00.000Z"
@@ -9117,6 +9119,7 @@
           "settle_by": "2027-01-29",
           "payment_ids": ["pay_example00000000000000"],
           "given_back_amount": 1000,
+          "undoable_given_back_amount": 1000,
           "created_by_membership_id": "mem_example00000000000000",
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"

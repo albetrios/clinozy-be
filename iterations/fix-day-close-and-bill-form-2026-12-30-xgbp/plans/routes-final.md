@@ -94,5 +94,6 @@ credit's `status` is set by the payment that settles its last rupee, so a credit
   bill and money got back count nothing. An undo of the give-back (deleting the refund) and a reversal bring it to 0.
 - **Field:** `undoable_given_back_amount` (money, 0 when none; DC25, the website review) — the part of
   `given_back_amount` whose refunds sit on a day still open: only those can be deleted, so the website offers Undo
-  give-back only while it is above 0.
+  give-back only while it is above 0. DC26: and of those, only the ones the reader may delete — a branch they may
+  write in, `payment:delete` — so the field says what the reader's own delete would do.
 - **Tables:** none — read from the payments a credit's reads already load (`payment_ids`).
