@@ -51,7 +51,10 @@ first takes the organization's run lock (`TaskRulesRepository.lockRun` — a tra
 advisory lock in the `TASK_RULES_RUN` space, main's `acquireResourceQuotaLock` on the worker's handle), so a retried or stalled job running beside a fresh
 one waits its turn and then finds the steps taken and the notices queued. Then it:
 wakes the snoozed tasks whose time came; per rule closes the open tasks whose record no longer
-qualifies ("Done by Clinozy"), then — when the rule is on — opens one task for each record that
+qualifies ("Done by Clinozy"), then rewrites the words of the open and snoozed tasks of the rules
+whose words carry money — `payment_due` and `settle_by`, `wordsFollowRecord` — to the amount owed
+now (iteration 16 TR4, `refreshTaskWords`; id, owner, snooze and due stay, a finished task keeps its
+words), then — when the rule is on — opens one task for each record that
 qualifies and has no open one (nor one a person resolved for the same occasion — below); then takes
 the step of the due tasks of the rules set to "Let Clinozy handle" (a queued WhatsApp message for
 `confirm`, `payment_due` and `feedback` — none to a person who replied STOP, D32: their task stays
@@ -63,7 +66,8 @@ tasks per rule per run.
 
 It then opens a re-target lead (launch D35, D79 WC-17 — `kind` `retarget`, no owner) for each
 patient whose last visit — checked in or completed — is the clinic's `retarget_after_days` (default
-90) or more ago, with marketing consent, nothing booked, no open lead and no re-target lead since that
+90) or more ago, with marketing consent, nothing booked from today on (clinic time — the rules' own
+`nothingBooked`; a booking left open on a past day blocks nothing, iteration 16 TR8), no open lead and no re-target lead since that
 visit; staff send the first message.
 
 Then, when the clinic's WhatsApp is connected and delivery is on, it queues Clinozy's notices
@@ -91,9 +95,14 @@ while it runs, so a write committed during a run is picked up by the next.
 - **What an occasion is (fix-lane-six-edge-cases):** a visit's tasks (`confirm`, `arrive`, `rebook`) count
   from when the booking took its time (`appointments.slot_set_at`; `arrive` also from the undo of a
   check-in, `check_in_undone_at`), and an open one of before a move closes for a fresh one; `aftercare` and `medical_rep_visit`
-  from their due moment (`anchorAt` null); a message, a visit or a follow-up date from its own time. Only
-  `claim`, `payment_due` and `settle_by` count from the record's `updated_at`: any change there may
-  change what is owed or who holds it.
+  from their due moment (`anchorAt` null); a message, a visit or a follow-up date from its own time.
+  `payment_due` counts from the bill's creation, or from when its last `payment_due` task closed
+  because the bill was paid in full (closed by Clinozy, not handled) — whichever is later (iteration
+  16 TR5): a part payment or an edit is the same debt, so one task and one reminder per debt; a bill
+  due again after it was paid in full is a new one. Only `claim` and `settle_by` count from the
+  record's `updated_at`: any change there may change what is owed or who holds it.
+- **Book the next visit (iteration 16 TR7):** `next_visit` opens when the patient has no follow-up
+  date still to come — none, or one before today (clinic time); a date today or later keeps it away.
 - **A call-back follows its record (TR4):** `call_back` stays open while its check-in or review is live, of
   a live patient, low and without an action (`CALL_BACK_NEEDED`); an edit rewords it, a delete or a
   correction asks for the run that closes it, and the undo of a delete opens the same task again

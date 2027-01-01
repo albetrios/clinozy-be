@@ -29,13 +29,15 @@ import { paiseOf, rupees } from '@/shared/utils/validation/record-fields.util.js
  *
  * @remarks
  * - **Notes:** `wokenCount` — snoozed tasks open again; `closedCount` — tasks closed as done by
- *   the app because their record changed; `openedCount` — new rule tasks; `handledCount` — steps
+ *   the app because their record changed; `rewordedCount` — open tasks whose words took the
+ *   record's amount as it is now (iteration 16 TR4); `openedCount` — new rule tasks; `handledCount` — steps
  *   "Let the app handle" took; `messageCount` — booking messages and receipts queued (D78);
  *   `retargetCount` — re-target leads opened for lapsed patients (D35, WC-17).
  */
 export interface TaskRulesRunCounts {
   wokenCount: number;
   closedCount: number;
+  rewordedCount: number;
   openedCount: number;
   handledCount: number;
   messageCount: number;
@@ -170,8 +172,9 @@ async function openLapsedPatientLeads({
  * @remarks
  * - **Algorithm:** inside the organization's context (one transaction), holding the organization's
  *   run lock ({@link TaskRulesRepository.lockRun} — two runs at once take turns): per rule (10.A.10, in the
- *   Rules popover's order) close first, then open — so a moved record's task closes and its fresh
- *   one opens in the same run. A rule that is off opens nothing (its open tasks are hidden from
+ *   Rules popover's order) close first, then bring the words of the open tasks whose words carry money
+ *   up to date (TR4 — {@link TaskRulesRepository.refreshTaskWords}), then open — so a moved
+ *   record's task closes and its fresh one opens in the same run. A rule that is off opens nothing (its open tasks are hidden from
  *   the list, TK10) but its tasks still close when their record changes. Then the due tasks of the
  *   rules set to "Let the app handle" (and on) take their step, and the booking messages and
  *   receipts go into the queue (D78, {@link queueClinozyMessages}). At most a batch per rule per
@@ -195,6 +198,7 @@ export async function runTaskRulesJob({
   const counts: TaskRulesRunCounts = {
     wokenCount: 0,
     closedCount: 0,
+    rewordedCount: 0,
     openedCount: 0,
     handledCount: 0,
     messageCount: 0,
@@ -207,6 +211,10 @@ export async function runTaskRulesJob({
   const switches = await repository.findRuleSwitches(organization.id);
   for (const source of taskRuleSources(scope)) {
     counts.closedCount += await repository.closeGoneTasks({
+      organizationId: organization.id,
+      source,
+    });
+    counts.rewordedCount += await repository.refreshTaskWords({
       organizationId: organization.id,
       source,
     });
