@@ -635,24 +635,9 @@ async function handleIdempotencyClaimRace({
     sendCachedIdempotencyResponse({ reply, response: raceEntry });
     return reply;
   }
-  const detail = translateRequestMessage({
-    request,
-    messageKey: 'errors:idempotencyKeyConflict',
-    fallback: 'Concurrent request with same idempotency key',
-  });
-  reply.status(409);
-  reply.send(
-    buildIdempotencyErrorBody({
-      request,
-      error: {
-        type: 'request_error',
-        // The same code as a duplicate seen in flight: a lost race is a request still running, and a
-        // client must never read it as a business conflict (those are plain `conflict`).
-        code: 'conflict_in_flight',
-        detail,
-      },
-    }),
-  );
+  // Still running, as far as this request can tell: the same answer as a duplicate seen in flight
+  // (never a plain `conflict`, which a client reads as a business refusal).
+  sendInFlightConflict(request, reply);
   return reply;
 }
 
