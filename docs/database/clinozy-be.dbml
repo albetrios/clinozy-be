@@ -537,6 +537,7 @@ Table app.invoices {
   invoice_date date [not null]
   invoice_number varchar(30) [not null]
   invoice_sequence int [not null]
+  invoice_series varchar(40) [not null]
   organization_id bigint [not null]
   overall_discount numeric(12, 2) [not null]
   paid_amount numeric(12, 2) [not null]
