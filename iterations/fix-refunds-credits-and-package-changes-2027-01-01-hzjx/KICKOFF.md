@@ -41,7 +41,7 @@
 | 5 | Bug 145: a paid-back package loses the sessions that go with it | feature | 2, 3 | `patients/patient-offerings/*`, `billing/invoice-credit-notes/*`, `billing/pending-credits/*` (dto, rules, routes), `billing/payments/payments.rules.ts`, one migration | `/be-build-requirement`, `be-db-migration-maintainer` | A-1 | Claude | done |
 | 6 | Bug 185: the agreed final amount of a line is kept (bills and medicine sales) | feature | 2, 4 | `billing/invoices/*`, `medical/medical-sales/*` (dto, rules, repository, routes, types), one migration | `be-schema-generator`, `be-db-migration-maintainer` | A-10 | Claude | done |
 | 7 | Bug 151: an advance is read and used on a bill | feature | 5, 6 | `billing/payments/*` (rules, repository, routes, dto, controller), `billing/pending-credits/pending-credits.rules.ts`, `billing/invoices/*` (repository, serializer) | `/be-build-requirement`, `be-idempotency-guard` | A-5 | Claude | done |
-| 8 | The cards' steps on the running app; reviews; Close gates | flow | 1 – 7 | — | `be-kickoff-iteration` › Close | all | Claude | in progress |
+| 8 | The cards' steps on the running app; reviews; Close gates | flow | 1 – 7 | — | `be-kickoff-iteration` › Close | all | Claude | done |
 
 Two rows are dependent only when one needs the other's result or both change the same file ([RC3](plans/decisions.md)). Rows 1 and 2 start at once; 3 and 4 start when 1 is done; 5 when 2 and 3 are; 6 when 2 and 4 are; 7 when 5 and 6 are. The shared registries — `src/shared/locales/*/errors.json`, `docs/routes.txt`, the generated OpenAPI and the overview docs — are written by each row and merged by the main session ([RC4](plans/decisions.md)).
 
