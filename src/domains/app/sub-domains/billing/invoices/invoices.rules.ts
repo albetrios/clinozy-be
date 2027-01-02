@@ -238,7 +238,7 @@ async function assertInvoiceChangeable(options: {
 
 /**
  * B12: re-plans a changed invoice's lines — the sent ones, else the stored ones as they are — and
- * refuses a total under what is paid, or a contact change while a session is spent.
+ * refuses a total under the money the bill has taken in (refunds included), or a contact change while a session is spent.
  */
 async function replanChangedLines(options: {
   repository: InvoicesRepository;
@@ -515,7 +515,7 @@ async function previewInvoice(input: BaseRecordCollectionInput): Promise<Invoice
 /**
  * D81: what `PATCH /app/invoices/{invoice_id}` would write — the lines (the sent ones, else the
  * stored ones) and the totals — nothing written; it refuses what the change would (settled, a
- * sale's, a total under what is paid, a spent session).
+ * sale's, a total under the money taken in with refunds included, a spent session).
  */
 async function previewInvoiceChange({
   repository,
@@ -604,7 +604,7 @@ export async function recordInvoice(options: {
  *   stores the totals on the invoice row; after the row is written the lines, their patient
  *   offerings, plan links and billed treatments follow ({@link writeInvoiceLines}), then "Paid now"
  *   (B13) and a `system` entry (B7) — one transaction. A change is refused once settled (B12), may
- *   not move the date to another financial year (B11) or the total under what is paid; a contact
+ *   not move the date to another financial year (B11) or the total under the money taken in, refunds included; a contact
  *   change (no money came in) moves the patient offerings with it, a date change the end dates nobody
  *   set by hand (PK4). A delete needs nothing paid or
  *   credited and no spent session (B14); its patient offerings go and come back with it. A

@@ -72,7 +72,7 @@ Then, when the clinic's WhatsApp is connected and delivery is on, it queues Clin
 bookings once the clinic's `reminder_hour` has passed (WC-6, `reminder_queued`), the confirm
 request of each scheduled booking not asked yet — more than 2 hours and at most 60 days ahead, no
 walk-in (WC-5, `confirm_requested`) — and the receipt of each `receipt` payment of the last 24 hours
-(WC-9). Reminders go first, so a booking due both gets the reminder alone. A notice moves only the
+(WC-9) — a pending credit used on the bill is named as a credit used, never as money received (#210). Reminders go first, so a booking due both gets the reminder alone. A notice moves only the
 contact's `last_activity_at` (a question the person asked still waits for a person — the `reply`
 rule). `confirm`'s own step sends nothing when the booking was asked already. A booking, a move,
 a status change and a delete ask for the run right after their commit, and so does a message or a
