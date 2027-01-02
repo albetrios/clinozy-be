@@ -48,6 +48,8 @@ export function serializeContactActivity({
     author_membership_id: references.publicIdOf({ field: 'author_membership_id', row }),
     ...links,
     group: contactActivityGroupOf(row),
+    // Filled by the rules' `decorate` for the page (bug 104); false until then
+    can_resend: false,
     created_at: row.created_at.toISOString(),
     updated_at: row.updated_at.toISOString(),
   };

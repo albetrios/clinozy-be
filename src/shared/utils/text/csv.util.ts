@@ -25,13 +25,25 @@ function listItem(value: unknown): string {
   return /[|"]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
+/** Whether every item of a non-empty list is an object (not a date) — a list of records. */
+function isRecordList(value: unknown[]): boolean {
+  return (
+    value.length > 0 &&
+    value.every((item) => typeof item === 'object' && item !== null && !(item instanceof Date))
+  );
+}
+
 /**
- * One CSV cell: arrays joined with `|` (each item through {@link listItem}), objects as JSON, quoted
- * when needed, formulas defused — a phone number and a plain decimal kept as is.
+ * One CSV cell: arrays joined with `|` (each item through {@link listItem}) — a list of records
+ * (every item an object) one JSON array instead — objects as JSON, quoted when needed, formulas
+ * defused — a phone number and a plain decimal kept as is.
  */
 function csvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
-  let text = Array.isArray(value) ? value.map(listItem).join('|') : toText(value);
+  let text: string;
+  if (!Array.isArray(value)) text = toText(value);
+  else if (isRecordList(value)) text = JSON.stringify(value);
+  else text = value.map(listItem).join('|');
   if (FORMULA_START.test(text) && !PHONE_NUMBER.test(text) && !PLAIN_DECIMAL.test(text)) {
     text = `'${text}`;
   }
@@ -42,7 +54,8 @@ function csvCell(value: unknown): string {
  * Rows as RFC 4180 CSV — the header is the union of the rows' keys in first-seen order; cells
  * that start like a formula are prefixed with `'` so a spreadsheet shows them as text — except a
  * cell that is exactly a phone number or a plain decimal, which cannot run as a formula. An array is
- * one cell, its items joined with `|`; an item that holds `|` or a double quote is in double quotes.
+ * one cell, its items joined with `|`; an item that holds `|` or a double quote is in double quotes;
+ * a list of records (every item an object) is one JSON array.
  */
 export function toCsv(rows: readonly Record<string, unknown>[]): string {
   const columns: string[] = [];

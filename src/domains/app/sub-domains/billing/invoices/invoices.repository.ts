@@ -16,14 +16,8 @@ import { patient_treatments } from '@/domains/app/sub-domains/patients/patient-t
 import { pending_credits } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.schema.js';
 import { invoice_credit_notes } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.schema.js';
 import { medical_sales } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
-import {
-  offer_branches,
-  offer_offerings,
-  offers,
-} from '@/domains/app/sub-domains/offerings/offers/offers.schema.js';
 import { contactSearchSql } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
-import type { InvoiceOfferCandidate } from './invoices.pricing.js';
 import { invoice_items, invoice_members, invoices } from './invoices.schema.js';
 
 /** The `member_ids` link of an invoice (`app.invoice_members`, B15). */
@@ -277,46 +271,6 @@ export class InvoicesRepository extends BaseRecordRepository {
       .leftJoin(patient_offerings, eq(patient_offerings.invoice_item_id, invoice_items.id))
       .where(eq(invoice_items.invoice_id, invoiceId))
       .orderBy(asc(invoice_items.line_number));
-  }
-
-  /**
-   * The live offers that name each offering and run at the branch (none = every branch, O5) — the
-   * candidates billing weighs (M26), by offering id, newest first; whether each is live on the
-   * invoice's day is the pricing rule's to decide.
-   */
-  async findOfferCandidates(options: {
-    offeringIds: readonly number[];
-    branchId: number;
-  }): Promise<Map<number, InvoiceOfferCandidate[]>> {
-    const candidates = new Map<number, InvoiceOfferCandidate[]>();
-    if (options.offeringIds.length === 0) return candidates;
-    const rows = await getRequestDatabase()
-      .select({
-        offering_id: offer_offerings.offering_id,
-        id: offers.public_id,
-        kind: offers.kind,
-        value: offers.value,
-        starts_on: offers.starts_on,
-        ends_on: offers.ends_on,
-        is_active: offers.is_active,
-      })
-      .from(offer_offerings)
-      .innerJoin(offers, eq(offers.id, offer_offerings.offer_id))
-      .where(
-        and(
-          inArray(offer_offerings.offering_id, [...new Set(options.offeringIds)]),
-          isNull(offers.deleted_at),
-          sql`(not exists (select 1 from ${offer_branches} where ${offer_branches.offer_id} = ${offers.id}) or exists (select 1 from ${offer_branches} where ${offer_branches.offer_id} = ${offers.id} and ${offer_branches.branch_id} = ${options.branchId}))`,
-        ),
-      )
-      .orderBy(desc(offers.created_at), desc(offers.id));
-    for (const { offering_id, value, ...offer } of rows) {
-      candidates.set(offering_id, [
-        ...(candidates.get(offering_id) ?? []),
-        { ...offer, value: Number(value) },
-      ]);
-    }
-    return candidates;
   }
 
   /** Inserts a line with a fresh public id; returns its id. */
