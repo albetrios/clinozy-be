@@ -569,10 +569,11 @@ describe('Tasks — integration (routes-final §10)', () => {
       .soft(atOnce.map((each) => each.status).sort(), 'two at once: one is kept')
       .toEqual([200, 409]);
     await flow.expect(200, 'the task', 'GET', `/app/tasks/${callLab}`);
+    // A task made by hand has no rule to wake: the answer leaves it a person's close (S3b review).
     flow.expectValue(
       "the member's close, with its words and note",
       '[.data.status, .data.result_text, .data.note, .data.resolved_by_membership_id, .data.is_resolved_automatically] | map(tostring) | join(",")',
-      `done,Rebooked,Prefers mornings,${frontDesk},true`,
+      `done,Rebooked,Prefers mornings,${frontDesk},false`,
     );
     await operatorQuery`
       UPDATE app.tasks SET resolved_by_membership_id = NULL, resolved_at = now() - interval '16 minutes'

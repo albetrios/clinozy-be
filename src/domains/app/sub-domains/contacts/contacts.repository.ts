@@ -5,6 +5,7 @@ import {
   BaseRecordRepository,
   type BaseRecordChildTable,
   type BaseRecordListQuery,
+  inVisibleBranches,
   organizationTodaySql,
 } from '@/domains/app/base-record.repository.js';
 import {
@@ -36,6 +37,61 @@ export interface ContactPhoneClash {
   contact_number: number;
   first_name: string;
   last_name: string | null;
+}
+
+/**
+ * The `is_openable` filter as the service hands it to the repository (#170): the flag the query sent
+ * and what the caller can open — worked out from their permissions and branches
+ * (`contactRecordAccess` in `contacts.rules.ts`), never from the client.
+ */
+export interface ContactOpenableFilter {
+  /** `true` lists the people the caller can open, `false` the rest. */
+  openable: boolean;
+  /** `patient:read` — a live patient file opens the person. */
+  patients: boolean;
+  /** `lead:read` — an open lead in one of {@link ContactOpenableFilter.branchIds} opens the person. */
+  leads: boolean;
+  /** The caller's branches, `null` for every branch (`branch:read`, D9). */
+  branchIds: readonly number[] | null;
+}
+
+/**
+ * The `has_open_lead` filter as the service hands it to the repository (#170): the flag the query
+ * sent and the caller's branches — an open lead in a branch the caller cannot see counts as none,
+ * as `open_lead_id` shows it.
+ */
+export interface ContactOpenLeadFilter {
+  /** `true` lists the contacts with an open lead the caller can see, `false` the rest. */
+  hasOpenLead: boolean;
+  /** The caller's branches, `null` for every branch (`branch:read`, D9). */
+  branchIds: readonly number[] | null;
+}
+
+/** The contact has a live patient file (`is_patient`; a removed file opens nothing). */
+const hasLivePatientFile = sql`exists (select 1 from ${patients} where ${patients.contact_id} = ${contacts.id} and ${patients.deleted_at} is null)`;
+
+/** The contact has a live lead in an open status (L6), only in `branchIds` when not `null`. */
+function hasOpenLead(branchIds: readonly number[] | null): SQL {
+  const inBranches = inVisibleBranches({ column: leads.branch_id, branchIds });
+  const openStatuses = sql.join(
+    LEAD_OPEN_STATUS_VALUES.map((status) => sql`${status}`),
+    sql`, `,
+  );
+  const branchFilter = inBranches ? sql` and ${inBranches}` : sql``;
+  return sql`exists (select 1 from ${leads} where ${leads.contact_id} = ${contacts.id} and ${leads.deleted_at} is null and ${leads.status} in (${openStatuses})${branchFilter})`;
+}
+
+/**
+ * Whether the caller can open the contact (#170): a live patient file with `patient:read`, or an
+ * open lead in one of their branches with `lead:read` — the same rule the page's `patient_id` and
+ * `open_lead_id` follow (B1-5); `false` for a caller with neither.
+ */
+function openableCondition(filter: ContactOpenableFilter): SQL {
+  const ways: SQL[] = [];
+  if (filter.patients) ways.push(hasLivePatientFile);
+  if (filter.leads) ways.push(hasOpenLead(filter.branchIds));
+  const openable = ways.length === 0 ? sql`false` : sql`(${sql.join(ways, OR_SEPARATOR)})`;
+  return filter.openable ? openable : sql`not ${openable}`;
 }
 
 /** Joins a search's alternatives (any one matches). */
@@ -181,8 +237,10 @@ export function contactLinkedSearchCondition(options: {
  *   derived filters read the record numbers `q` names (`record_number` — the live patient file's or
  *   lead's number, `#2371`; `patient_number` — `PT-0412`, SHELL-M1), the numbers (`phone`), the
  *   reply state, the tags (`&&`, the GIN index) — `has_open_lead` (a live lead in an open status,
- *   L6), `is_patient` (a live patient file — opened by a check-in since #132) and `age` (the birth
- *   date against the organization's today, AG4).
+ *   L6, in the caller's branches — {@link ContactOpenLeadFilter}), `is_patient` (a live patient file — opened by a check-in since #132), `is_openable` (a
+ *   live patient file or an open lead in the caller's branches, as far as the caller may read
+ *   each — {@link ContactOpenableFilter}, #170) and `age` (the birth date against the
+ *   organization's today, AG4).
  * - **Failure modes:** a unique or exclusion violation propagates (the service maps it).
  */
 export class ContactsRepository extends BaseRecordRepository {
@@ -235,10 +293,8 @@ export class ContactsRepository extends BaseRecordRepository {
             (value as string[]).map((tag) => sql`${tag}`),
             sql`, `,
           )}]::text[]`,
-        is_patient: (value) => {
-          const file = sql`exists (select 1 from ${patients} where ${patients.contact_id} = ${contacts.id} and ${patients.deleted_at} is null)`;
-          return value === true ? file : sql`not ${file}`;
-        },
+        is_patient: (value) =>
+          value === true ? hasLivePatientFile : sql`not ${hasLivePatientFile}`,
         age: (value, organizationId) =>
           contactAgeCondition({
             range: value as ContactAgeRange,
@@ -246,11 +302,20 @@ export class ContactsRepository extends BaseRecordRepository {
             organizationId,
           }),
         has_open_lead: (value) => {
-          const open = sql`exists (select 1 from ${leads} where ${leads.contact_id} = ${contacts.id} and ${leads.deleted_at} is null and ${leads.status} in (${sql.join(
-            LEAD_OPEN_STATUS_VALUES.map((status) => sql`${status}`),
-            sql`, `,
-          )}))`;
-          return value === true ? open : sql`not ${open}`;
+          if (typeof value !== 'object' || value === null) {
+            // The service puts the caller's branches in; a bare flag would tell of every branch's leads
+            throw new Error('has_open_lead needs the caller branches ContactsService.list adds');
+          }
+          const filter = value as ContactOpenLeadFilter;
+          const open = hasOpenLead(filter.branchIds);
+          return filter.hasOpenLead ? open : sql`not ${open}`;
+        },
+        is_openable: (value) => {
+          if (typeof value !== 'object' || value === null) {
+            // The service puts the caller's access in; a bare flag here would trust no one's
+            throw new Error('is_openable needs the caller access ContactsService.list adds');
+          }
+          return openableCondition(value as ContactOpenableFilter);
         },
       },
       defaultSort: 'name',

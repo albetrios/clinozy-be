@@ -56,6 +56,10 @@ async function registerDomainContainers(application: FastifyInstance): Promise<v
   application.tenancyDomain.membershipService.wireLeaveStep(
     application.appDomain.membershipLeaveStep,
   );
+  // QA #171: a role losing codes hands on its members' open tasks they can no longer open.
+  application.tenancyDomain.memberRolePermissionService.wireAccessRelease(
+    application.appDomain.membershipLeaveStep,
+  );
   // Launch #130 (M6): an activity's attachments must be confirmed uploads of the organization.
   wireAppUploads({
     container: application.appDomain,

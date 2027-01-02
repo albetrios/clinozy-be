@@ -7,6 +7,7 @@ import { membershipHoldsRole } from '@/domains/tenancy/sub-domains/membership/me
 import { roles } from '@/domains/tenancy/sub-domains/member-roles/member-role.schema.js';
 import { role_permissions } from '@/domains/tenancy/sub-domains/member-roles/member-role-permission/member-role-permission.schema.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
+import { branch_members } from '@/domains/app/sub-domains/branches/branch-members/branch-members.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.schema.js';
 import { CONTACT_ACTIVITY_REMINDER_STOPPED_REASON } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.constants.js';
@@ -32,6 +33,9 @@ import { medical_reps } from '@/domains/app/sub-domains/medical/medical-reps/med
 import { TASK_OWNER_ROLE, TASK_RULE, TASK_STATUS, type TaskRule } from './tasks.constants.js';
 import type { TaskRecordLink } from './tasks.rule-tasks.js';
 import { tasks } from './tasks.schema.js';
+
+/** No branch: a task owner checked against the organization alone, not one branch. */
+const NO_BRANCH = sql`null::bigint`;
 
 /** What a rule's SQL is built for: one organization, in its time zone (due times are clinic-local). */
 export interface TaskRuleScope {
@@ -141,26 +145,44 @@ function startOf(scope: TaskRuleScope): SQL {
 }
 
 /**
- * TK6 for the rules: the member, when they are active here and one of their roles holds
- * `task:read` — else null, and the task waits in its queue.
+ * TK6, the one owner check (iteration 21 — QA #136, #171): the member, when they are active here,
+ * a main or extra role of theirs holds `task:read`, and they may open the task's branch — none, or
+ * one they work at (`app.branch_members`) or every branch through `branch:read` — else null, and
+ * the task waits in its queue. The rules, the write-time call-backs
+ * (`TasksRepository.insertRuleTask`), an owner picked by hand
+ * (`TasksRepository.memberCanOwnTask`) and the release of an owner who lost access
+ * (`TasksRepository.releaseUnworkable`) all read it.
  */
-function taskMember(membership: SQL | AnyPgColumn): SQL {
+export function taskMember(membership: SQL | AnyPgColumn, branch: SQL | AnyPgColumn): SQL {
+  const holds = (code: string) => sql`exists (select 1 from ${roles}
+      join ${role_permissions} on ${role_permissions.role_id} = ${roles.id}
+      where ${membershipHoldsRole(roles.id)}
+        and ${roles.deleted_at} is null
+        and ${role_permissions.permission_code} = ${code})`;
   return sql`(select ${memberships.id} from ${memberships}
-    join ${roles} on ${membershipHoldsRole(roles.id)}
-    join ${role_permissions} on ${role_permissions.role_id} = ${roles.id}
     where ${memberships.id} = ${membership}
       and ${memberships.status} = ${MEMBERSHIP_STATUS.ACTIVE}
       and ${memberships.deleted_at} is null
-      and ${roles.deleted_at} is null
-      and ${role_permissions.permission_code} = ${APP_PERMISSIONS.TASK_READ}
+      and ${holds(APP_PERMISSIONS.TASK_READ)}
+      and (${branch} is null
+        or exists (select 1 from ${branch_members}
+          where ${branch_members.organization_id} = ${memberships.organization_id}
+            and ${branch_members.membership_id} = ${memberships.id}
+            and ${branch_members.branch_id} = ${branch})
+        or ${holds(APP_PERMISSIONS.BRANCH_READ)})
     limit 1)`;
 }
 
 /** A lead that is still being worked (L6). */
 const OPEN_LEAD = sql`${leads.deleted_at} is null and ${leads.status} in (${valueList(LEAD_OPEN_STATUS_VALUES)})`;
 
-/** Nothing booked for the person from today on. */
-function nothingBooked(scope: TaskRuleScope, contactId: SQL | AnyPgColumn): SQL {
+/**
+ * Nothing booked for the person from today on — no live visit scheduled, confirmed or checked in
+ * ({@link BOOKED_STATUS_VALUES}) dated the organization's today or later. The rules' one "booked"
+ * test: `rebook`, `next_visit`, `gone_quiet` read it, and so does an answer's "a visit ahead"
+ * (`TasksRepository.hasSomethingBooked`).
+ */
+export function nothingBooked(scope: TaskRuleScope, contactId: SQL | AnyPgColumn): SQL {
   return sql`not exists (select 1 from ${appointments} as booked
     where ${booked.contact_id} = ${contactId}
       and ${booked.deleted_at} is null
@@ -195,7 +217,7 @@ function replyRule(): TaskRuleSource {
     columns: {
       contactId: sql`${leads.contact_id}`,
       branchId: sql`${leads.branch_id}`,
-      ownerMembershipId: taskMember(leads.owner_membership_id),
+      ownerMembershipId: taskMember(leads.owner_membership_id, leads.branch_id),
       title: sql`'Reply to ' || ${contacts.first_name}`,
       why: sql`'Their message is waiting for a reply'`,
       anchorAt: sql`${contacts.last_received_at}`,
@@ -255,7 +277,7 @@ function failedMessageRule(): TaskRuleSource {
     columns: {
       contactId: sql`${contacts.id}`,
       branchId: sql`null::bigint`,
-      ownerMembershipId: sql`coalesce(${taskMember(lastSentAuthor)}, ${taskMember(openLeadOwner)})`,
+      ownerMembershipId: sql`coalesce(${taskMember(lastSentAuthor, NO_BRANCH)}, ${taskMember(openLeadOwner, NO_BRANCH)})`,
       title: sql`'Message to ' || ${contacts.first_name} || ' failed'`,
       why: sql`'Send it again or call them'`,
       anchorAt: sql`last_sent.occurred_at`,
@@ -288,7 +310,7 @@ function followUpRule(scope: TaskRuleScope): TaskRuleSource {
     columns: {
       contactId: sql`${leads.contact_id}`,
       branchId: sql`${leads.branch_id}`,
-      ownerMembershipId: taskMember(leads.owner_membership_id),
+      ownerMembershipId: taskMember(leads.owner_membership_id, leads.branch_id),
       title: sql`'Follow up with ' || ${contacts.first_name}`,
       why: sql`'The follow-up date has come'`,
       anchorAt: sql`${leads.follow_up_at}`,
@@ -354,7 +376,10 @@ function confirmRule(scope: TaskRuleScope): TaskRuleSource {
     columns: {
       contactId: sql`${appointments.contact_id}`,
       branchId: sql`${appointments.branch_id}`,
-      ownerMembershipId: taskMember(branches.default_front_desk_membership_id),
+      ownerMembershipId: taskMember(
+        branches.default_front_desk_membership_id,
+        appointments.branch_id,
+      ),
       title: sql`'Confirm ' || ${contacts.first_name} || '''s visit'`,
       why: sql`'Visit on ' || to_char(${appointments.appointment_date}, 'DD Mon') || ' at ' || to_char(${appointments.start_time}, 'HH24:MI')`,
       anchorAt: sql`${appointments.slot_set_at}`,
@@ -464,6 +489,7 @@ function feedbackRule(scope: TaskRuleScope): TaskRuleSource {
 function aftercareRule(scope: TaskRuleScope): TaskRuleSource {
   const callDate = sql`(${localDate(scope, patient_treatments.performed_at)} + case ${patient_treatments.aftercare_call}
     when 'next_day' then 1 when 'in_two_days' then 2 when 'in_week' then 7 end)`;
+  const treatmentBranch = sql`coalesce(${appointments.branch_id}, ${patients.home_branch_id})`;
   return {
     rule: TASK_RULE.AFTERCARE,
     link: 'patient_treatment_id',
@@ -484,8 +510,8 @@ function aftercareRule(scope: TaskRuleScope): TaskRuleSource {
     tracksDue: true,
     columns: {
       contactId: sql`${patients.contact_id}`,
-      branchId: sql`coalesce(${appointments.branch_id}, ${patients.home_branch_id})`,
-      ownerMembershipId: sql`coalesce(${taskMember(patient_treatments.therapist_membership_id)}, ${taskMember(patient_treatments.doctor_membership_id)})`,
+      branchId: treatmentBranch,
+      ownerMembershipId: sql`coalesce(${taskMember(patient_treatments.therapist_membership_id, treatmentBranch)}, ${taskMember(patient_treatments.doctor_membership_id, treatmentBranch)})`,
       title: sql`'Aftercare call: ' || ${contacts.first_name}`,
       why: sql`${patient_treatments.name} || ' on ' || to_char(${localDate(scope, patient_treatments.performed_at)}, 'DD Mon')`,
       anchorAt: null,
@@ -647,7 +673,7 @@ function paymentDueRule(scope: TaskRuleScope): TaskRuleSource {
     columns: {
       contactId: sql`${invoices.contact_id}`,
       branchId: sql`${invoices.branch_id}`,
-      ownerMembershipId: taskMember(firstMember),
+      ownerMembershipId: taskMember(firstMember, invoices.branch_id),
       title: sql`'Collect the due on ' || ${invoices.invoice_number}`,
       why: sql`'₹' || ${invoices.due_amount}::text || ' due' || coalesce(' from ' || ${contacts.first_name}, '')`,
       anchorAt: sql`${invoices.updated_at}`,
@@ -679,7 +705,7 @@ function settleByRule(scope: TaskRuleScope): TaskRuleSource {
     columns: {
       contactId: sql`${pending_credits.contact_id}`,
       branchId: sql`null::bigint`,
-      ownerMembershipId: taskMember(creator),
+      ownerMembershipId: taskMember(creator, sql`null::bigint`),
       title: sql`case ${pending_credits.direction} when 'give' then 'Give back ₹' || ${left} || ' to ' || ${party}
         else 'Get back ₹' || ${left} || ' from ' || ${party} end`,
       why: sql`${pending_credits.reason}`,

@@ -116,6 +116,12 @@ from the row; other rows have `invitation: null`. Status values are lowercase (T
   login) all end a membership the same way — the guarded soft delete, the person's API keys revoked,
   then the app's part (`MembershipLeavePort`, wired from `src/domains/app/app-membership-leave.ts`) —
   in one organization transaction.
+- **Seeing less hands tasks on (iteration 21, QA #171)**: a member who stays but sees less — a role
+  change, a pause (by hand or the seat check after a downgrade), changed `branch_ids`, an ownership
+  transfer, or a role of theirs losing `task:read` or `branch:read` (`MemberRolePermissionService.wireAccessRelease`) — runs
+  the port's `releaseLostAccess` in the same transaction, after the change is written: the app holds
+  their rows `FOR UPDATE` and moves the open tasks they can no longer open to a role queue (their
+  previous main role's first), with an owner-change row each, and tells the organization's owner.
 - **The organization keeps the name (launch K3)**: `display_name` is copied from the login when the
   membership is created or comes back (`trg_memberships_display_name`, on insert and on restore) and
   follows every profile name change while the membership is live

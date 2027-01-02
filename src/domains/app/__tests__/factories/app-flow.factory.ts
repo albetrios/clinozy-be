@@ -8,6 +8,7 @@ import type {
 import { type JsonValue, jsonQuery } from '@/tests/helpers/json-query.helper.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { injectAuthenticated, injectRoute } from '@/tests/helpers/test-http-inject.helper.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import {
   addDaysToCalendarDate,
   calendarDateInTimeZone,
@@ -164,4 +165,38 @@ export function calendarDay(fixture: AppFixture, offset: number): string {
     date: calendarDateInTimeZone({ timeZone: fixture.organization.timezone }),
     days: offset,
   });
+}
+
+/** The `Etc/GMT` zone of a whole-hour UTC offset (`Etc/GMT-5` is UTC+5 — POSIX's sign). */
+export function zoneOfOffset(offsetHours: number): string {
+  if (offsetHours === 0) return 'Etc/GMT';
+  return `Etc/GMT${offsetHours > 0 ? '-' : '+'}${Math.abs(offsetHours)}`;
+}
+
+/**
+ * The whole-hour UTC offset whose local hour is `hour` right now — kept within −10…+13, so the
+ * offset one hour on (the same instant an hour later on the wall) is a real zone too.
+ */
+export function offsetAtLocalHour(hour: number): number {
+  const offset = (((hour - new Date().getUTCHours()) % 24) + 24) % 24;
+  return offset > 13 ? offset - 24 : offset;
+}
+
+/**
+ * Moves the fixture organization into the fixed-offset zone whose wall clock reads `hour` now, and
+ * the fixture with it ({@link calendarDay} follows) — a suite whose visits are "today, already
+ * started" then passes whatever the real clock reads: run at 12, the clinic's day has begun hours
+ * ago and ends hours ahead (iteration 21: the suites failed just after midnight in Asia/Kolkata).
+ * Answers the zone.
+ */
+export async function moveOrganizationToLocalHour(
+  fixture: AppFixture,
+  hour: number,
+): Promise<string> {
+  const zone = zoneOfOffset(offsetAtLocalHour(hour));
+  await operatorQuery`
+    UPDATE tenancy.organizations SET timezone = ${zone}
+    WHERE public_id = ${fixture.organization.publicId}`;
+  fixture.organization.timezone = zone;
+  return zone;
 }
