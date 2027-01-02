@@ -334,18 +334,17 @@ async function planNewInvoice(options: {
 
 /** Plans a new invoice and keeps the plan for its write: the totals on the row, the lines after (B8–B13). */
 async function prepareInvoiceCreate({
-  repository,
   values,
   context,
 }: {
-  repository: InvoicesRepository;
   values: Record<string, unknown>;
   context: BaseRecordWriteContext;
 }): Promise<void> {
   const { plan, patientId } = await planNewInvoice({ values, context });
   Object.assign(values, plan.totals);
-  // Bug 76: the bill keeps its branch's GSTIN of today — a reprint shows it whatever the branch says later.
-  values.gst_number = await repository.findBranchGstNumber(values.branch_id as number);
+  // Bug 76: the bill keeps its branch's GSTIN of today — set by the numbering trigger
+  // (`trg_invoices_invoice_number`) from the same locked branch read as its number's series, so the
+  // GSTIN printed is the one it is counted under (bug 73, VC25).
   pendingSaves.set(context, {
     plan,
     patientId,
@@ -600,7 +599,7 @@ export async function recordInvoice(options: {
 }): Promise<BaseRecordRow> {
   const { repository, context } = options;
   const { member_ids: memberIds = [], ...values } = options.values;
-  await prepareInvoiceCreate({ repository, values, context });
+  await prepareInvoiceCreate({ values, context });
   const row = await repository.insert({
     ...values,
     organization_id: context.organizationId,
@@ -646,7 +645,7 @@ export function createInvoicesRules(repository: InvoicesRepository): BaseRecordR
   return {
     prepareCreate: (values, context) => {
       refuseStoreSale(values);
-      return prepareInvoiceCreate({ repository, values, context });
+      return prepareInvoiceCreate({ values, context });
     },
     prepareUpdate: (values, existing, context) =>
       prepareInvoiceUpdate({ repository, values, existing, context }),
