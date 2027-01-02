@@ -7,7 +7,7 @@ Tests: **F** = `src/domains/app/sub-domains/tasks/__tests__/integration/task-fai
 
 | Item | Source | Result | Evidence |
 | --- | --- | --- | --- |
-| A-1 Every route that answers a task, and the CSV, names the latest failed message | FM2, FM5 | pass | F "names the latest failed message, on every route that answers a task" — fails before, passes after |
+| A-1 Every route that answers a task, and the CSV, names the latest failed message | FM2, FM5 | pass | F "names the latest failed message, on every route that answers a task", and the restore in "is null on every other task…" — fails before, passes after |
 | A-2 A payment receipt is named to a member without payment:read, whose list shows only an older failed message | FM4 | pass | F "names a payment receipt to a member without payment:read…" — fails before, passes after |
 | A-3 Null once a newer message was delivered, once the message is queued again, and on a done task, also after a later failure | FM5, FM6 | pass | F "is null once a newer message was delivered"; F "refuses the resend…" (its last step); F "names the latest failed message…" (its done steps) |
 | A-4 Null for a reminder the app stopped; null on every other task | FM5 | pass | F "is null when the latest message is a reminder the app stopped", "is null on every other task…"; U |

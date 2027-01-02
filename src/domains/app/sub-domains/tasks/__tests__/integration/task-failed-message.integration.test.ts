@@ -318,21 +318,34 @@ describe('Task — the failed message a Retry resends (bug 104)', () => {
       '[.data[] | [(.rule_key | tostring), (.failed_message_id | tostring)] | join(":")] | sort | join(",")',
       'follow_up:null,null:null',
     );
+    flow.as('owner');
+    await flow.expect(204, 'delete it', 'DELETE', `/app/tasks/${byHand}?reason=not_needed`);
+    await flow.expect(200, 'and undo that', 'POST', `/app/tasks/${byHand}/restore`);
+    flow.expectValue('restore', has, 'true,null');
   });
 
   it('a page reads the messages once, however many tasks it holds', async () => {
     await personWithFailedMessage('Esha');
     await personWithFailedMessage('Farah');
-    await personWithFailedMessage('Gita');
+    const { contact } = await personWithFailedMessage('Gita');
+    await flow.expect(200, 'a task by hand', 'POST', '/app/tasks', {
+      title: 'Call Gita',
+      due_at: new Date(Date.now() + 3_600_000).toISOString(),
+      owner_role: 'front_desk',
+      contact_id: contact,
+    });
     const query = vi.spyOn(pg.Client.prototype, 'query');
-    /** The reads of `app.contact_activities` a list of `limit` failed-message tasks makes. */
-    const messageReads = async (limit: number): Promise<number> => {
+    /** The reads of `app.contact_activities` a list of `limit` tasks of one filter makes. */
+    const messageReads = async (
+      limit: number,
+      filter = 'rule_key=failed_message',
+    ): Promise<number> => {
       query.mockClear();
       await flow.expect(
         200,
         `a page of ${limit}`,
         'GET',
-        `/app/tasks?scope=everyone&rule_key=failed_message&limit=${limit}`,
+        `/app/tasks?scope=everyone&${filter}&limit=${limit}`,
       );
       flow.expectValue('full', '.data | length', limit);
       return query.mock.calls.filter(([config]: unknown[]) => {
@@ -342,6 +355,7 @@ describe('Task — the failed message a Retry resends (bug 104)', () => {
     };
     try {
       expect([await messageReads(1), await messageReads(3)]).toEqual([1, 1]);
+      expect(await messageReads(1, 'kind=manual'), 'a page without such a task').toBe(0);
     } finally {
       query.mockRestore();
     }

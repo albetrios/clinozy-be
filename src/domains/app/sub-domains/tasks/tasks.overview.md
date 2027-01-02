@@ -110,11 +110,11 @@ while it runs, so a write committed during a run is picked up by the next.
   `failed_message_id` — the contact's latest sent message while the rule holds, read with the rule's
   own SQL (`FAILED_LAST_MESSAGE` in `task-rule-conditions.repository.ts`), one read for a page; null
   once it was delivered, queued again or is a stopped reminder, on a done task (a later failure is not
-  what it was about) and on every other task. The id is not
-  narrowed to what the reader may read (a payment receipt without `payment:read` is named): a client
-  that picked the message from the contact's activity list, which hides such an entry, would resend an
-  older one. The resend makes its own checks, never swapping the
-  message: a hidden one is a 404, a booking message whose visit changed or that was replaced a 409.
+  what it was about) and on every other task. The id is not narrowed to what the reader may read (a
+  payment receipt without `payment:read` is named): a client that picked the message from the contact's
+  activity list, which hides such an entry, would resend an older one. The resend makes its own checks,
+  never swapping the message: a hidden one is a 404, a caller without `contact_activity:update` a 403, a
+  booking message whose visit changed or that was replaced a 409.
 - **An owner or a role queue (TK6):** one of the two; an owner is an active member who can see tasks,
   and a queue's role must hold `task:read` here — a queue nobody can see is a 400 `owner_role` (launch
   D83 (5); the rules' own queues are chosen by the rule).
