@@ -534,7 +534,46 @@ describe('idempotency middleware happy paths and conflicts', () => {
     expect(reply.status).toHaveBeenCalledWith(409);
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'conflict' }),
+        error: expect.objectContaining({
+          code: 'conflict_in_flight',
+          // The in-flight answer's words (this request has no translator, so its fallback).
+          detail: 'A request with this idempotency key is still in flight',
+        }),
+      }),
+    );
+  });
+
+  it('answers 422 when the SETNX race re-read finds another body under the key', async () => {
+    mockRedisGet.mockResolvedValueOnce(null);
+    mockRedisSet.mockResolvedValue(null);
+    mockRedisGet.mockResolvedValueOnce(
+      JSON.stringify({
+        state: 'in_flight',
+        fingerprint: 'fingerprint-for-a-different-original-body',
+      }),
+    );
+    const { claimPreHandler } = await registerIdempotencyHooks();
+
+    const request = {
+      method: 'POST',
+      headers: { [IDEMPOTENCY_KEY_HEADER]: IDEMPOTENCY_TEST_KEY },
+      auth: { kind: 'user' as const, userId: TEST_USER_PUBLIC_ID },
+      _idempotencyKey: IDEMPOTENCY_TEST_KEY,
+    } as unknown as FastifyRequest;
+
+    const send = vi.fn();
+    const reply = {
+      sent: false,
+      status: vi.fn().mockReturnThis(),
+      send,
+    } as unknown as FastifyReply;
+
+    await claimPreHandler(request, reply);
+
+    expect(reply.status).toHaveBeenCalledWith(422);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        error: expect.objectContaining({ code: 'idempotency_key_reuse' }),
       }),
     );
   });

@@ -35,7 +35,9 @@ import {
 import {
   CALL_BACK_NEEDED_AGAIN,
   CALL_BACK_REOPENED,
+  nothingBooked,
   ruleStillHolds,
+  taskLinkColumn,
   TASK_SOURCE_KEY_PREFIX,
   type TaskRuleScope,
   type TaskRuleSource,
@@ -290,6 +292,53 @@ export class TaskRulesRepository {
   }
 
   /**
+   * Iteration 16 TR4 (bug 125): an open or snoozed task of a rule whose words carry money takes the
+   * record's words as they are now — "₹300 due", not the ₹1000 it opened with.
+   *
+   * @remarks
+   * - **Algorithm:** one `UPDATE … FROM` over the rule's qualifying records of the organization
+   *   that have an open or snoozed task of the rule (so a run reads no other record), matched on
+   *   the task's link column; only rows whose `title` or `why` differ (cut to 120 / 280,
+   *   as {@link TaskRulesRepository.openTasks} cuts them) are written, so a second run writes none.
+   * - **Side effects:** sets `title`, `why` and `updated_at` only — id, owner, queue, snooze, due and
+   *   status stay; a finished task keeps its words (its history). A rule without
+   *   `wordsFollowRecord` is left alone (answers 0).
+   */
+  async refreshTaskWords(options: {
+    organizationId: number;
+    source: TaskRuleSource;
+  }): Promise<number> {
+    const { organizationId, source } = options;
+    if (source.wordsFollowRecord !== true) return 0;
+    const title = sql`left(record.title, 120)`;
+    const why = sql`left(record.why, 280)`;
+    const rows = await this.databaseHandle.execute<{ id: string | number }>(sql`update ${tasks}
+      set title = ${title}, why = ${why}, updated_at = ${databaseUpdatedAtTimestamp(tasks.created_at)}
+      from (select ${source.recordId} as record_id,
+          ${source.columns.title} as title,
+          ${source.columns.why} as why
+        from ${source.from}
+        where ${source.organizationColumn} = ${organizationId} and ${source.qualifies}
+          -- Only records with a task to reword: a clinic's other unpaid bills are never read
+          and ${source.recordId} in (select ${taskLinkColumn(source)} from ${tasks}
+            where ${tasks.organization_id} = ${organizationId}
+              and ${tasks.kind} = ${TASK_KIND.RULE}
+              and ${tasks.rule_key} = ${source.rule}
+              and ${tasks.status} in (${TASK_STATUS.OPEN}, ${TASK_STATUS.SNOOZED})
+              and ${tasks.deleted_at} is null)) as record
+      where ${tasks.organization_id} = ${organizationId}
+        and ${tasks.kind} = ${TASK_KIND.RULE}
+        and ${tasks.rule_key} = ${source.rule}
+        and ${tasks.status} in (${TASK_STATUS.OPEN}, ${TASK_STATUS.SNOOZED})
+        and ${tasks.deleted_at} is null
+        and ${taskLinkColumn(source)} = record.record_id
+        and record.title is not null
+        and (${tasks.title} is distinct from ${title} or ${tasks.why} is distinct from ${why})
+      returning ${tasks.id}`);
+    return rows.rows.length;
+  }
+
+  /**
    * TR4: opens again the call-backs a run closed although their record's delete was undone — and
    * releases an owner who can no longer own one (iteration 21, QA #136).
    */
@@ -530,8 +579,10 @@ export class TaskRulesRepository {
 
   /**
    * WC-17 (D35, D79): the patients whose last visit — checked in or completed — is at least
-   * `afterDays` ago, who gave marketing consent, have nothing booked, no open lead and no
-   * re-target lead since that visit; oldest visit first, a batch per run.
+   * `afterDays` ago, who gave marketing consent, have nothing booked from today on (clinic time —
+   * a booking left open on a past day blocks nothing, iteration 16 TR8, the rules' own
+   * `nothingBooked`), no open lead and no re-target lead since that visit; oldest visit first, a
+   * batch per run.
    */
   async findLapsedPatients(options: {
     organizationId: number;
@@ -562,9 +613,7 @@ export class TaskRulesRepository {
         and ${contacts.deleted_at} is null
         and ${contacts.has_marketing_consent}
         and last_visit.visited_at <= now() - make_interval(days => ${afterDays})
-        and not exists (select 1 from ${appointments} as booked
-          where booked.contact_id = ${contacts.id} and booked.deleted_at is null
-            and booked.status in ('scheduled', 'confirmed'))
+        and ${nothingBooked({ organizationId, timeZone }, contacts.id)}
         and not exists (select 1 from ${leads} as open_lead
           where open_lead.contact_id = ${contacts.id} and open_lead.deleted_at is null
             and open_lead.status in (${sql.join(

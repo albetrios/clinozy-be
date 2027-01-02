@@ -7,7 +7,11 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  calendarDay,
+  workingCalendarDay,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 /**
  * Launch ROUTE #148 — Flow 1, an enquiry becomes a patient (flow-enquiry-to-patient.1, PRD
@@ -29,18 +33,6 @@ describe('Flow 1 — an enquiry becomes a patient (launch ROUTE #148)', () => {
   let vesu = '';
   let doctor = '';
   let today = '';
-
-  /** The first working date (Monday–Saturday) from today + `from`, in the fixture's time zone. */
-  function workDay(from: number): string {
-    const timeZone = fixture.organization.timezone;
-    for (let offset = from; offset < from + 7; offset += 1) {
-      const at = new Date(Date.now() + offset * 86_400_000);
-      if (new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(at) !== 'Sun') {
-        return new Intl.DateTimeFormat('en-CA', { timeZone }).format(at);
-      }
-    }
-    return calendarDay(fixture, from);
-  }
 
   /** "On the day": the booking moves to today's midnight — a state the rules never book into. */
   async function dueToday(appointment: string): Promise<void> {
@@ -114,7 +106,7 @@ describe('Flow 1 — an enquiry becomes a patient (launch ROUTE #148)', () => {
       contact_id: contact,
       branch_id: vesu,
       doctor_membership_id: doctor,
-      appointment_date: workDay(1),
+      appointment_date: workingCalendarDay(fixture, 1),
       start_time: '11:00',
       service_label: 'Consultation',
     });
@@ -212,7 +204,7 @@ describe('Flow 1 — an enquiry becomes a patient (launch ROUTE #148)', () => {
       contact_id: contact,
       branch_id: vesu,
       doctor_membership_id: doctor,
-      appointment_date: workDay(1),
+      appointment_date: workingCalendarDay(fixture, 1),
       start_time: '12:00',
       service_label: 'Consultation',
     });
@@ -231,7 +223,7 @@ describe('Flow 1 — an enquiry becomes a patient (launch ROUTE #148)', () => {
       contact_id: contact,
       branch_id: vesu,
       doctor_membership_id: doctor,
-      appointment_date: workDay(3),
+      appointment_date: workingCalendarDay(fixture, 3),
       start_time: '12:00',
       service_label: 'Consultation',
     });

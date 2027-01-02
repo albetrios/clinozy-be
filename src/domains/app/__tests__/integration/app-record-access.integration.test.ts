@@ -8,7 +8,7 @@ import {
   type AppFixtureRole,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import { AppFlow, workingCalendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 /**
  * Who reads what about a patient, per role. B1-1: a check-in's text, the activity entry a check-in
@@ -168,15 +168,6 @@ describe('Record access per role — integration (B1-1, B1-5)', () => {
     doctor.expectValue('the remark', '.data.remark', 'Reacted to 30% glycolic');
   });
 
-  /** The first working day (Monday–Saturday) from tomorrow, in the organization's zone. */
-  function nextWorkDay(): string {
-    for (let offset = 1; offset < 8; offset += 1) {
-      const day = calendarDay(fixture, offset);
-      if (new Date(`${day}T12:00:00Z`).getUTCDay() !== 0) return day;
-    }
-    throw new Error('no working day in a week');
-  }
-
   /** A contact with an open lead and a visit on the next working day at `branch`; answers its id. */
   async function personAt(branch: 'vesu' | 'adajan', suffix: string): Promise<string> {
     await owner.expect(200, `a contact at ${branch}`, 'POST', '/app/contacts', {
@@ -195,7 +186,7 @@ describe('Record access per role — integration (B1-1, B1-5)', () => {
       contact_id: id,
       branch_id: fixture.branches.vesu,
       doctor_membership_id: fixture.members.doctor.membershipPublicId,
-      appointment_date: nextWorkDay(),
+      appointment_date: workingCalendarDay(fixture, 1),
       start_time: `1${suffix.slice(-1)}:00`,
       duration_minutes: 15,
       service_label: 'Consultation',

@@ -46,6 +46,10 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
   stored by the save; `paid_amount` and `refunded_amount` move only with payment writes (a refund
   moves its money from one to the other); `due_amount` (total − paid − refunded) and
   `payment_status` are generated, so a refunded invoice owes no more than before it (launch D93).
+  `paid_in_full_at` — the last moment the due reached 0 — is kept by the
+  `trg_invoices_paid_in_full_at` trigger on every write (payments, refunds, edits, the previous
+  release, repairs in SQL); the `payment_due` task rule counts a debt from it (iteration 16 TR15).
+  It is never sent in the API.
 - **Billed at the live offer (M26):** a new or changed offering line's rate is the lowest of its
   live percent, amount-off and fixed-price offers on the offer price (else the list price) at the
   invoice's branch on its date, raised to the lowest price; a session line adds the most free

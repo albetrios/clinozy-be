@@ -74,6 +74,9 @@ export interface TaskRuleColumns {
  *   branch at the same time keeps its task, and the task finished after the move is finished.
  * - **Notes:** `canOpen` false — `call_back` — is opened at write time only (8 TR4, 10.10); a run opens
  *   again one it closed whose record needs it after all ({@link CALL_BACK_NEEDED_AGAIN}).
+ *   `wordsFollowRecord` — the rules whose words carry an amount — has every run rewrite an open or
+ *   snoozed task's `title` and `why` to the record's as they are now (iteration 16 TR4): the task
+ *   keeps its id, owner, snooze and due, and a finished task keeps its words.
  */
 export interface TaskRuleSource {
   rule: TaskRule;
@@ -91,6 +94,8 @@ export interface TaskRuleSource {
   due: (reference: SQL) => SQL;
   tracksDue: boolean;
   tracksAnchor?: boolean;
+  /** The open task's `title` and `why` follow the record at every run — the rules whose words carry money. */
+  wordsFollowRecord?: boolean;
   columns: TaskRuleColumns;
 }
 
@@ -178,9 +183,11 @@ const OPEN_LEAD = sql`${leads.deleted_at} is null and ${leads.status} in (${valu
 
 /**
  * Nothing booked for the person from today on — no live visit scheduled, confirmed or checked in
- * ({@link BOOKED_STATUS_VALUES}) dated the organization's today or later. The rules' one "booked"
- * test: `rebook`, `next_visit`, `gone_quiet` read it, and so does an answer's "a visit ahead"
- * (`TasksRepository.hasSomethingBooked`).
+ * ({@link BOOKED_STATUS_VALUES}) dated the organization's today or later (its time zone); a booking
+ * left open on a past day blocks nothing. The one "booked" test: `rebook`, `next_visit` and
+ * `gone_quiet` read it, and so do an answer's "a visit ahead"
+ * (`TasksRepository.hasSomethingBooked`) and re-targeting
+ * (`TaskRulesRepository.findLapsedPatients`, iteration 16 TR8).
  */
 export function nothingBooked(scope: TaskRuleScope, contactId: SQL | AnyPgColumn): SQL {
   return sql`not exists (select 1 from ${appointments} as booked
@@ -574,9 +581,16 @@ function callBackRule(): TaskRuleSource {
   };
 }
 
-/** `next_visit`: last visit 1–45 days ago, nothing booked, no follow-up date — 17:00 the next day. */
+/**
+ * `next_visit`: last visit 1–45 days ago, nothing booked, no follow-up date still to come (today or
+ * later, clinic time — a passed one blocks nothing, iteration 16 TR7) — 17:00 the next day. A passed
+ * follow-up date is a new occasion (TR16) from the end of that clinic-local day: the task closed
+ * with "Set follow-up date" returns once the date has gone by with no visit.
+ */
 function nextVisitRule(scope: TaskRuleScope): TaskRuleSource {
   const lastVisitDate = localDate(scope, sql`last_visit.completed_at`);
+  const followUpDate = localDate(scope, patients.follow_up_at);
+  const followUpDayEnd = localAt(scope, sql`${followUpDate} + 1`, '00:00');
   return {
     rule: TASK_RULE.NEXT_VISIT,
     link: null,
@@ -587,7 +601,7 @@ function nextVisitRule(scope: TaskRuleScope): TaskRuleSource {
     organizationColumn: patients.organization_id,
     recordId: sql`${patients.contact_id}`,
     qualifies: sql`${patients.deleted_at} is null and ${nothingBooked(scope, patients.contact_id)}`,
-    opens: sql`${patients.follow_up_at} is null
+    opens: sql`(${patients.follow_up_at} is null or ${followUpDate} < ${today(scope)})
       and ${lastVisitDate} between ${today(scope)} - 45 and ${today(scope)} - 1`,
     due: () => localAt(scope, sql`${lastVisitDate} + 1`, '17:00'),
     tracksDue: false,
@@ -597,7 +611,12 @@ function nextVisitRule(scope: TaskRuleScope): TaskRuleSource {
       ownerMembershipId: sql`null::bigint`,
       title: sql`'Book ' || ${contacts.first_name} || '''s next visit'`,
       why: sql`'Last visit on ' || to_char(${lastVisitDate}, 'DD Mon')`,
-      anchorAt: sql`last_visit.completed_at`,
+      // A passed follow-up date is a new occasion: a task closed with "Set follow-up date" comes
+      // back once that date has gone by with no visit (TR16). The occasion starts when the date
+      // ends in clinic time, not at the stored instant, so a task opened later on that same day
+      // still counts as before it
+      anchorAt: sql`greatest(last_visit.completed_at, case when ${followUpDate} < ${today(scope)}
+        then ${followUpDayEnd} end)`,
     },
   };
 }
@@ -634,7 +653,18 @@ function goneQuietRule(scope: TaskRuleScope): TaskRuleSource {
   };
 }
 
-/** `payment_due`: an invoice still has a due the day after its date — that day 11:00. */
+/**
+ * `payment_due`: an invoice still has a due the day after its date — that day 11:00.
+ *
+ * @remarks
+ * - **Algorithm:** the debt began (`anchorAt`) when the bill was made, or when it was last paid in
+ *   full (`invoices.paid_in_full_at`, kept by a database trigger) — whichever is later (iteration 16
+ *   TR15). A part payment or an edit is the same debt: a task handled or resolved for it keeps the
+ *   rule quiet; a bill due again after it was paid in full is a new debt, however its earlier task
+ *   closed.
+ *   The words carry the amount still due, so they follow the bill ({@link TaskRuleSource}
+ *   `wordsFollowRecord`).
+ */
 function paymentDueRule(scope: TaskRuleScope): TaskRuleSource {
   const firstMember = sql`(select ${invoice_members.membership_id} from ${invoice_members}
     where ${invoice_members.invoice_id} = ${invoices.id}
@@ -652,18 +682,22 @@ function paymentDueRule(scope: TaskRuleScope): TaskRuleSource {
     opens: sql`${invoices.invoice_date} < ${today(scope)}`,
     due: () => localAt(scope, sql`${invoices.invoice_date} + 1`, '11:00'),
     tracksDue: false,
+    wordsFollowRecord: true,
     columns: {
       contactId: sql`${invoices.contact_id}`,
       branchId: sql`${invoices.branch_id}`,
       ownerMembershipId: taskMember(firstMember, invoices.branch_id),
       title: sql`'Collect the due on ' || ${invoices.invoice_number}`,
       why: sql`'₹' || ${invoices.due_amount}::text || ' due' || coalesce(' from ' || ${contacts.first_name}, '')`,
-      anchorAt: sql`${invoices.updated_at}`,
+      anchorAt: sql`greatest(${invoices.created_at}, ${invoices.paid_in_full_at})`,
     },
   };
 }
 
-/** `settle_by`: an open pending credit reaches its settle-by date — that day 11:00. */
+/**
+ * `settle_by`: an open pending credit reaches its settle-by date — that day 11:00; the title carries
+ * what is left, so it follows the credit (`wordsFollowRecord`).
+ */
 function settleByRule(scope: TaskRuleScope): TaskRuleSource {
   const creator = sql`(select ${memberships.id} from ${memberships}
     where ${memberships.user_id} = ${pending_credits.created_by_user_id}
@@ -684,6 +718,7 @@ function settleByRule(scope: TaskRuleScope): TaskRuleSource {
     opens: sql`true`,
     due: () => localAt(scope, sql`${pending_credits.settle_by}`, '11:00'),
     tracksDue: true,
+    wordsFollowRecord: true,
     columns: {
       contactId: sql`${pending_credits.contact_id}`,
       branchId: sql`null::bigint`,

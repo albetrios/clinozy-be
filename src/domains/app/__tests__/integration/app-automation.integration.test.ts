@@ -11,7 +11,11 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  calendarDay,
+  workingCalendarDay,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import { runTaskRulesJob } from '@/domains/app/sub-domains/tasks/workers/task-rules.processor.js';
 
 /** The harness's S3 bucket (`harness-provider-env.ts`). */
@@ -57,18 +61,6 @@ describe('App automation — integration (launch D79, ROUTE #143–#147)', () =>
       ...extra,
     });
     return flow.last('.data.id');
-  }
-
-  /** The first working date (Monday–Saturday) from today + `from`, in the fixture's time zone. */
-  function workDay(from: number): string {
-    const timeZone = fixture.organization.timezone;
-    for (let offset = from; offset < from + 7; offset += 1) {
-      const at = new Date(Date.now() + offset * 86_400_000);
-      if (new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(at) !== 'Sun') {
-        return new Intl.DateTimeFormat('en-CA', { timeZone }).format(at);
-      }
-    }
-    return calendarDay(fixture, from);
   }
 
   /** A lead's involved members, as the API answers them. */
@@ -188,7 +180,7 @@ describe('App automation — integration (launch D79, ROUTE #143–#147)', () =>
       contact_id: riya,
       branch_id: vesu,
       doctor_membership_id: doctor,
-      appointment_date: workDay(3),
+      appointment_date: workingCalendarDay(fixture, 3),
       start_time: '11:00',
       service_label: 'Consultation',
     });
@@ -211,7 +203,7 @@ describe('App automation — integration (launch D79, ROUTE #143–#147)', () =>
       contact_id: booked,
       branch_id: vesu,
       doctor_membership_id: doctor,
-      appointment_date: workDay(4),
+      appointment_date: workingCalendarDay(fixture, 4),
       start_time: '12:00',
       service_label: 'Consultation',
     });

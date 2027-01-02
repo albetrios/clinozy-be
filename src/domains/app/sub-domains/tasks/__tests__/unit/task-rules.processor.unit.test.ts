@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
     wakeSnoozed: vi.fn(),
     findRuleSwitches: vi.fn(),
     closeGoneTasks: vi.fn(),
+    refreshTaskWords: vi.fn(),
     openTasks: vi.fn(),
     findDueClinozySteps: vi.fn(),
     queueClinozyMessage: vi.fn(),
@@ -92,6 +93,7 @@ describe('runTaskRulesJob', () => {
     repository.wakeSnoozed.mockResolvedValue(1);
     repository.findRuleSwitches.mockResolvedValue(new Map());
     repository.closeGoneTasks.mockResolvedValue(1);
+    repository.refreshTaskWords.mockResolvedValue(0);
     repository.openTasks.mockResolvedValue(2);
     repository.findDueClinozySteps.mockResolvedValue([]);
     repository.releaseUnworkable.mockResolvedValue(1);
@@ -105,6 +107,7 @@ describe('runTaskRulesJob', () => {
     ).toEqual({
       wokenCount: 1,
       closedCount: 3,
+      rewordedCount: 0,
       openedCount: 6,
       handledCount: 0,
       messageCount: 2,
@@ -280,6 +283,7 @@ describe('runTaskRulesJob', () => {
     ).toEqual({
       wokenCount: 0,
       closedCount: 0,
+      rewordedCount: 0,
       openedCount: 0,
       handledCount: 0,
       messageCount: 0,
