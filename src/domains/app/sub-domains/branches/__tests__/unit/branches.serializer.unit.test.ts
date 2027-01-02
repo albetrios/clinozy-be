@@ -38,7 +38,8 @@ function branchRow(overrides: Record<string, unknown> = {}) {
 
 /**
  * The `GET /app/branches/my` summary is a typed allow-list (launch D81; feat-payment-celebration
- * BR1–BR2): every member reads it, so it carries the review link and nothing else of the full branch.
+ * BR1–BR2; #199): every member reads it, so it carries the review link and the default staff the
+ * booking form preselects, and nothing else of the full branch.
  */
 describe('BranchesSerializer.summaries', () => {
   it("returns the summary's fields, the Google review link included, and nothing else", () => {
@@ -61,6 +62,28 @@ describe('BranchesSerializer.summaries', () => {
       closes_at: '20:00',
       working_days: ['mon', 'tue'],
       review_link: 'https://g.page/r/CQadajanbranchEAE/review',
+      default_doctor_membership_id: 'mem_a1s2d3f4g5h6j7k8l9z0x',
+      default_front_desk_membership_id: null,
+      default_therapist_membership_id: null,
+      default_pharmacist_membership_id: null,
+    });
+  });
+
+  it("gives the branch's default staff as membership public ids — what the booking form preselects (#199)", () => {
+    const [summary] = BranchesSerializer.summaries([
+      branchRow({
+        default_doctor_membership_public_id: 'mem_doctordoctordoctor01',
+        default_front_desk_membership_public_id: 'mem_frontdeskfrontdesk1',
+        default_therapist_membership_public_id: 'mem_therapisttherapist1',
+        default_pharmacist_membership_public_id: 'mem_pharmacistpharmacis',
+      }),
+    ]);
+
+    expect(summary).toMatchObject({
+      default_doctor_membership_id: 'mem_doctordoctordoctor01',
+      default_front_desk_membership_id: 'mem_frontdeskfrontdesk1',
+      default_therapist_membership_id: 'mem_therapisttherapist1',
+      default_pharmacist_membership_id: 'mem_pharmacistpharmacis',
     });
   });
 
@@ -70,20 +93,10 @@ describe('BranchesSerializer.summaries', () => {
     expect(summary).toHaveProperty('review_link', null);
   });
 
-  it('keeps the email, default staff, maps link, status and audit times out of the summary', () => {
+  it('keeps the email, maps link, status and audit times out of the summary', () => {
     const [summary] = BranchesSerializer.summaries([branchRow()]);
 
-    for (const field of [
-      'email',
-      'default_doctor_membership_id',
-      'default_front_desk_membership_id',
-      'default_therapist_membership_id',
-      'default_pharmacist_membership_id',
-      'maps_link',
-      'is_active',
-      'created_at',
-      'updated_at',
-    ]) {
+    for (const field of ['email', 'maps_link', 'is_active', 'created_at', 'updated_at']) {
       expect(summary).not.toHaveProperty(field);
     }
   });

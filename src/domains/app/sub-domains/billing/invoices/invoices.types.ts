@@ -53,6 +53,8 @@ export interface InvoiceOutput {
   financial_year: string;
   type: string;
   branch_id: string;
+  /** The branch's GSTIN when the bill was made, kept for every reprint (bug 76); null when it had none. */
+  gst_number: string | null;
   contact: BilledContactOutput | null;
   patient_id: string | null;
   member_ids: string[];

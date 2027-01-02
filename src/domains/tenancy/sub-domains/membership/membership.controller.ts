@@ -15,7 +15,8 @@ import {
   recordScopedAuditEvent,
 } from '@/shared/utils/infrastructure/audit-request-context.util.js';
 import type { AuthContext } from '@/shared/types/index.js';
-import type { MembershipService } from './membership.service.js';
+import type { MembershipRemovedBranch, MembershipService } from './membership.service.js';
+import { serializeRemovedBranches } from './membership.serializer.js';
 import type { MembershipActionOptions } from './membership.types.js';
 
 /**
@@ -66,6 +67,23 @@ function createMembershipReadHandlers(service: MembershipService) {
   };
 }
 
+/**
+ * A member add or edit answer with `meta.removed_branches` (#202): each branch the save took the
+ * member off, with the visits they still have coming there — `[]` when none.
+ */
+function withRemovedBranches<Response extends { meta: { request_id: string } }>({
+  response,
+  removedBranches,
+}: {
+  response: Response;
+  removedBranches: readonly MembershipRemovedBranch[];
+}) {
+  return {
+    ...response,
+    meta: { ...response.meta, removed_branches: serializeRemovedBranches(removedBranches) },
+  };
+}
+
 /** The write handlers — each records a scoped audit event in the organization's log. */
 function createMembershipWriteHandlers(service: MembershipService) {
   return {
@@ -76,7 +94,7 @@ function createMembershipWriteHandlers(service: MembershipService) {
       // REQ-1: "Add member" — the raw invitation token is delivered ONLY via email, never returned
       // (bar the dev-only `invitation.debug_invitation_token` echo, ROUTE #164); the response
       // carries the created INVITED membership (with its embedded invitation ref).
-      const data = await service.create({
+      const { membership: data, removedBranches } = await service.create({
         scope,
         body: request.body,
         invited_by_user_public_id: getActingUserPublicId(auth),
@@ -99,14 +117,17 @@ function createMembershipWriteHandlers(service: MembershipService) {
           },
         },
       });
-      return successResponse({ data, request_id: getRequestIdentifier(request) });
+      return withRemovedBranches({
+        response: successResponse({ data, request_id: getRequestIdentifier(request) }),
+        removedBranches,
+      });
     },
     updateMembership: async (request: FastifyRequest, _reply: FastifyReply) => {
       const auth = requirePrincipal(request);
       const scope = requireOrganizationScope(request);
       const _organizationId = scope.organizationPublicId;
       const membershipId = readMembershipIdParam(request);
-      const data = await service.update({
+      const { membership: data, removedBranches } = await service.update({
         scope,
         membership_public_id: membershipId,
         body: request.body,
@@ -128,7 +149,10 @@ function createMembershipWriteHandlers(service: MembershipService) {
           },
         },
       });
-      return successResponse({ data, request_id: getRequestIdentifier(request) });
+      return withRemovedBranches({
+        response: successResponse({ data, request_id: getRequestIdentifier(request) }),
+        removedBranches,
+      });
     },
     deleteMembership: async (request: FastifyRequest, reply: FastifyReply) => {
       const auth = requirePrincipal(request);

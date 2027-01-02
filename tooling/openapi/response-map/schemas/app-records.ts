@@ -1155,6 +1155,12 @@ export const invoicesRecordSchema = {
     financial_year: { type: 'string', example: '2026-27' },
     type: { type: 'string', enum: ['clinic', 'consultation', 'medical'] },
     branch_id: { type: 'string' },
+    gst_number: {
+      type: 'string',
+      nullable: true,
+      description:
+        "The branch's GSTIN when the bill was made — print this one: a branch edited or closed later changes no bill (bug 76). Null when the branch had none",
+    },
     contact: {
       type: 'object',
       nullable: true,
@@ -1234,6 +1240,7 @@ export const invoicesRecordExample = {
   financial_year: '2026-27',
   type: 'clinic',
   branch_id: 'brn_k7x9m2pqr4w8n1v3a1b2c',
+  gst_number: '24ABCDE1234F1Z5',
   contact: { id: 'con_k7x9m2pqr4w8n1v3a1b2c', name: 'Asha Mehta', primary_phone: '+919876543210' },
   patient_id: 'pat_k7x9m2pqr4w8n1v3a1b2c',
   member_ids: ['mem_k7x9m2pqr4w8n1v3a1b2c'],
@@ -1789,6 +1796,16 @@ export const pendingCreditsRecordSchema = {
     source_payment_id: { type: 'string', nullable: true },
     settle_by: { type: 'string', format: 'date', nullable: true },
     payment_ids: { type: 'array', items: { type: 'string' }, description: 'Its settlements' },
+    given_back_amount: {
+      type: 'number',
+      description:
+        'The money given back for it — its refunds no reversal undid (bug 79); 0 when none',
+    },
+    undoable_given_back_amount: {
+      type: 'number',
+      description:
+        'What of it the caller can undo: its refunds on a day still open, at a branch they may write in, with payment:delete (DC25, DC26); 0 when none',
+    },
     created_by_membership_id: {
       type: 'string',
       nullable: true,
@@ -1817,6 +1834,8 @@ export const pendingCreditsRecordExample = {
   source_payment_id: null,
   settle_by: '2026-10-15',
   payment_ids: ['pay_k7x9m2pqr4w8n1v3a1b2c'],
+  given_back_amount: 200,
+  undoable_given_back_amount: 200,
   created_by_membership_id: 'mem_k7x9m2pqr4w8n1v3a1b2c',
   created_at: '2026-10-08T10:30:00.000Z',
   updated_at: '2026-10-08T11:00:00.000Z',
@@ -1867,20 +1886,44 @@ export const dayClosesRecordSchema = {
     events: {
       type: 'array',
       description:
-        "What happened to the day, oldest first. Render each by its `kind` and the day's figures, not by `text` (PAY-M4): `opened` — `opening_cash` (`opening_source`); `recounted` — `opening_cash` (the carried figure it replaced is only in the text); `closed` — `counted_cash`, `expected_cash`, `difference` and `difference_reason`; `auto_closed` — `expected_cash` (counted as expected); `reopened` — `text` is the reason as typed. After a reopen the figures are the latest close's (a reopen clears them, the next close stores its own): an earlier close's count is only in its event's text.",
+        'What happened to the day, oldest first. Render each by its `kind` and the figures the event kept, not by `text` (PAY-M4, bug 81): `opened` — `opening_cash`; `recounted` — `opening_cash` (the carried figure it replaced is only in the text); `carried` — `opening_cash`, the new opening a close of an earlier day carried to this still-open day (bug 77); `closed` — `counted_cash`, `expected_cash` and `difference_reason` (the difference is counted − expected); `auto_closed` — the same, counted as expected or as nothing with its reason when the expected cash was below zero; `reopened` — `text` is the reason as typed. Each close keeps its own figures, so a reopened and closed-again day shows both counts. A kind a client does not know yet is shown as a plain line with its `text` (new kinds may be added).',
       items: {
         type: 'object',
         properties: {
           id: { type: 'string' },
           kind: {
             type: 'string',
-            enum: ['opened', 'recounted', 'closed', 'auto_closed', 'reopened'],
+            enum: ['opened', 'recounted', 'carried', 'closed', 'auto_closed', 'reopened'],
           },
           text: {
             type: 'string',
             nullable: true,
             description:
-              'On `reopened`, the reason as typed. On the other kinds the server\'s English line, written when the step happened, with rupees formatted in it ("Opening cash ₹2,000.00", "Counted ₹5,950.00, expected ₹6,000.00", "Auto-closed: counted as expected ₹6000.00") — a log line, not for display in another language',
+              'On `reopened`, the reason as typed. On the other kinds the server\'s English line, written when the step happened, with rupees formatted in it ("Opening cash ₹2,000.00", "Counted ₹5,950.00, expected ₹6,000.00", "Auto-closed: counted as expected ₹6,000.00", "Opening ₹5,000.00, carried from 2026-12-29 (was ₹2,000.00)") — a log line, not for display in another language',
+          },
+          counted_cash: {
+            type: 'number',
+            nullable: true,
+            description:
+              "A `closed` or `auto_closed` event's count, as it was then; null on the other kinds",
+          },
+          expected_cash: {
+            type: 'number',
+            nullable: true,
+            description:
+              "A `closed` or `auto_closed` event's expected cash, as it was then (below zero when more cash left than the drawer held); null on the other kinds",
+          },
+          difference_reason: {
+            type: 'string',
+            nullable: true,
+            description:
+              "A `closed` or `auto_closed` event's reason for a difference, as it was then; null when the count matched and on the other kinds",
+          },
+          opening_cash: {
+            type: 'number',
+            nullable: true,
+            description:
+              "An `opened`, `recounted` or `carried` event's opening cash; null on the other kinds",
           },
           membership_id: {
             type: 'string',
@@ -1924,8 +1967,23 @@ export const dayClosesRecordExample = {
       id: 'dce_k7x9m2pqr4w8n1v3a1b2c',
       kind: 'opened',
       text: 'Opening cash ₹2,000.00',
+      counted_cash: null,
+      expected_cash: null,
+      difference_reason: null,
+      opening_cash: 2000,
       membership_id: 'mem_k7x9m2pqr4w8n1v3a1b2c',
       occurred_at: '2026-10-08T03:30:00.000Z',
+    },
+    {
+      id: 'dce_m3x9m2pqr4w8n1v3a1b2d',
+      kind: 'closed',
+      text: 'Counted ₹5,950.00, expected ₹6,000.00',
+      counted_cash: 5950,
+      expected_cash: 6000,
+      difference_reason: 'Short by 50',
+      opening_cash: null,
+      membership_id: 'mem_k7x9m2pqr4w8n1v3a1b2c',
+      occurred_at: '2026-10-08T14:30:00.000Z',
     },
   ],
   created_at: '2026-10-08T03:30:00.000Z',

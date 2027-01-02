@@ -20,6 +20,7 @@ import {
   resolveMembershipIds,
 } from '@/domains/app/sub-domains/memberships/memberships.rules.js';
 import type { BranchesRepository } from './branches.repository.js';
+import { describeRemovedMembers } from '@/domains/app/sub-domains/branches/branch-members/branch-members.rules.js';
 import { BranchesSerializer } from './branches.serializer.js';
 import type { BranchCreateData, BranchUpdateData } from './branches.types.js';
 import type { CreateBranchInput, UpdateBranchInput } from './branches.dto.js';
@@ -143,8 +144,9 @@ export class BranchesService {
   }
 
   /**
-   * What a printed paper says of a branch — its phone and GSTIN — for any member: the branch they
-   * work at or not, open or closed, so a patient's paper is the same whoever prints it.
+   * What a printed paper says of a branch — its name, address, phone and GSTIN (bug 76) — for any
+   * member: the branch they work at or not, open or closed, so a patient's paper and a bill's print
+   * are the same whoever prints them.
    */
   async getContact({
     scope,
@@ -245,6 +247,20 @@ export class BranchesService {
     });
   }
 
+  /**
+   * Changes a branch, and with `membership_ids` its team in the same save (LS11) — answering the
+   * branch and the members the save took off, with their coming visits there (#202).
+   *
+   * @remarks
+   * - **Algorithm:** with a team: the members resolved, the branch's team lock, the branch row, who
+   *   worked there (read inside both locks), then the team; the stale-save check, hours, default
+   *   staff, the close check, the write; a default who left is cleared; a close or reopen clears
+   *   the saved filters.
+   * - **Failure modes:** `NotFoundError('Branch')`; `ValidationError` (body, members, hours,
+   *   default staff); `ConflictError` `record_changed`, a taken name, `branch_has_coming_visits`.
+   * - **Side effects:** the branch row, `app.branch_members`, the saved filters — no appointment
+   *   changes; `removedMembers` is `[]` without `membership_ids` or when no one left.
+   */
   async update({
     scope,
     branchPublicId,
@@ -277,14 +293,26 @@ export class BranchesService {
           membership_ids: membershipPublicIds,
           ...fields
         } = parsed;
-        // LS11: the team and the branch in one save. The team is written before the branch is held —
-        // the order a member's own save takes the two in, so the two never wait for each other; a
-        // refusal below undoes it with everything else.
-        if (membershipPublicIds !== undefined) {
-          const memberIds = await this.resolveMemberIds({
-            organizationId: organization.id,
-            membershipPublicIds,
-          });
+        // LS11: the team and the branch in one save; a refusal below undoes both. Lock order, as
+        // every team save takes it (#202): the branch's team, then the branch row, and only then its
+        // member rows — a booking holds the branch row before the doctor's member row, so taking
+        // them the same way round, the two never deadlock.
+        const memberIds =
+          membershipPublicIds === undefined
+            ? undefined
+            : await this.resolveMemberIds({
+                organizationId: organization.id,
+                membershipPublicIds,
+              });
+        if (memberIds !== undefined) await this.branchesRepository.holdTeams([found.id]);
+        const existing = await this.holdForSave({ organizationId: organization.id, branch: found });
+        // #202: who worked here, read inside those locks — so two saves at once each report exactly
+        // the members they removed.
+        const before =
+          membershipPublicIds === undefined
+            ? []
+            : await this.branchMembersRepository.listForBranch(found.id);
+        if (memberIds !== undefined) {
           await this.branchMembersRepository.replaceForBranch({
             branch_id: found.id,
             organization_id: organization.id,
@@ -292,7 +320,6 @@ export class BranchesService {
             created_by_user_id: userId,
           });
         }
-        const existing = await this.holdForSave({ organizationId: organization.id, branch: found });
         // C12 / D43: a save based on an older version is refused with who and when.
         await assertRecordNotChangedSince({
           row: existing,
@@ -334,7 +361,19 @@ export class BranchesService {
           branchPublicId,
           organization.id,
         );
-        return BranchesSerializer.one(branch!);
+        const kept = new Set(membershipPublicIds ?? []);
+        return {
+          branch: BranchesSerializer.one(branch!),
+          removedMembers: await describeRemovedMembers({
+            membershipService: this.membershipService,
+            appointmentsRepository: this.appointmentsRepository,
+            organizationId: organization.id,
+            branchId: existing.id,
+            removedPublicIds: before
+              .map((row) => row.membership_public_id)
+              .filter((publicId) => !kept.has(publicId)),
+          }),
+        };
       },
     });
   }

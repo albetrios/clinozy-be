@@ -313,8 +313,8 @@ describe('Appointments — integration (routes-final §6)', () => {
     );
     flow.expectValue(
       'closed day: reason and why',
-      '[.error.reason, (.error.detail | test("closed_day"))] | map(tostring) | join(",")',
-      'slot_closed,true',
+      '[.error.reason, (.error.detail | test("closed on this day")), (.error.detail | test("_") | not)] | map(tostring) | join(",")',
+      'slot_closed,true,true',
     );
     await flow.expect(
       409,
@@ -323,7 +323,7 @@ describe('Appointments — integration (routes-final §6)', () => {
       '/app/appointments',
       booking(bela, holiday, '11:00'),
     );
-    flow.expectValue('holiday: why', '.error.detail | test("holiday")', true);
+    flow.expectValue('holiday: why, by its name', '.error.detail | test("Festival")', true);
     await flow.expect(
       409,
       'after the branch closes',
@@ -341,8 +341,8 @@ describe('Appointments — integration (routes-final §6)', () => {
     );
     flow.expectValue(
       "doctor's hours: why",
-      '[.error.reason, (.error.detail | test("doctor_off"))] | map(tostring) | join(",")',
-      'slot_closed,true',
+      '[.error.reason, .error.detail] | map(tostring) | join(",")',
+      'slot_closed,The doctor works 10:00–19:00 on this day. Pick a time that fits.',
     );
     await flow.expect(200, 'Chirag walks in (A6)', 'POST', '/app/appointments', walkIn(chirag));
     flow.expectValue(
@@ -942,7 +942,11 @@ describe('Appointments — integration (routes-final §6)', () => {
       'a booking at Adajan',
       'POST',
       '/app/appointments',
-      booking(chirag, laterDay, '18:00', { branch_id: adajan }),
+      // The admin reads every branch, so works at Adajan too (bug 202)
+      booking(chirag, laterDay, '18:00', {
+        branch_id: adajan,
+        doctor_membership_id: fixture.members.admin.membershipPublicId,
+      }),
     );
     const elsewhere = flow.last('.data.id');
     await flow.expect(
