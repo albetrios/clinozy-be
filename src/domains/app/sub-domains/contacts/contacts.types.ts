@@ -58,6 +58,8 @@ export interface ContactOutput {
   open_lead_status: string | null;
   last_visit_on: string | null;
   next_visit_on: string | null;
+  /** What is left of the person's advances (receipts with no bill) to use on a bill — null without payment:read (bug 151). */
+  advance_total: number | null;
   last_activity_at: string | null;
   last_sent_at: string | null;
   last_received_at: string | null;

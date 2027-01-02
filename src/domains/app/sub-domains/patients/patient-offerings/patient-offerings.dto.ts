@@ -29,19 +29,32 @@ export const patientOfferingsParentParamsDto = z
 
 /**
  * Body of `PATCH …/offerings/{patient_offering_id}` (routes-final 7.L.8 #67): `valid_until` (a
- * date, or null for no expiry) and `sessions_total` (1–999, never below what was spent — PK6);
+ * date, or null for no expiry) and `sessions_total` (0–999, never below what was spent — PK6;
+ * 0 when none was used, bug 145);
  * `expected_updated_at` refuses a stale save (D43). Bought only by invoicing (PK4) — no create.
  */
 export const UpdatePatientOfferingDto = z
   .object({
     valid_until: calendarDateSchema.nullable().optional(),
-    sessions_total: z.number().int().min(1).max(PATIENT_OFFERING_SESSIONS_MAX).optional(),
+    sessions_total: z.number().int().min(0).max(PATIENT_OFFERING_SESSIONS_MAX).optional(),
     expected_updated_at: expectedUpdatedAtSchema,
   })
   .strict()
   .refine((value) => Object.keys(value).some((key) => key !== 'expected_updated_at'), {
     message: 'errors:validation.sendAtLeastOneField',
   });
+
+/**
+ * Bug 145 (RC7): the sessions a refund cancels — `patient_offering_id*` (a package the refunded bill
+ * sold) and `sessions*` (1–999, at most what is left). Optional on the refund bodies: without it
+ * the sessions are kept.
+ */
+export const cancelSessionsDto = z
+  .object({
+    patient_offering_id: recordIdSchema,
+    sessions: z.number().int().min(1).max(PATIENT_OFFERING_SESSIONS_MAX),
+  })
+  .strict();
 
 /**
  * Query of a patient's bought offerings (7.L.8 #65): `status` (several — `active`, `used_up`,

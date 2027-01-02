@@ -26,6 +26,7 @@ import { LeadsRepository } from '@/domains/app/sub-domains/leads/leads.repositor
 import { AppointmentsRepository } from '@/domains/app/sub-domains/appointments/appointments.repository.js';
 import { PatientOfferingsRepository } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.repository.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { PaymentsRepository } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
 
 /** One number of a write's `phones` (the DTO's defaults applied). */
 interface ContactPhoneInput {
@@ -88,6 +89,7 @@ function primaryPhoneOf(phones: readonly ContactPhoneInput[]): string {
 const leadsRepository = new LeadsRepository();
 const appointmentsRepository = new AppointmentsRepository();
 const patientOfferingsRepository = new PatientOfferingsRepository();
+const paymentsRepository = new PaymentsRepository();
 
 /** One appointment of a contact as its last or next visit. */
 type ContactVisit = {
@@ -168,6 +170,8 @@ export interface ContactRecordAccess {
   patients: boolean;
   /** `appointment:read` — the last and next visit. */
   visits: boolean;
+  /** `payment:read` — the advances left (bug 151). */
+  payments: boolean;
   /** The caller's branches (D9), `null` for every branch — the lead and the visits are a branch's. */
   branchIds: readonly number[] | null;
 }
@@ -201,11 +205,12 @@ export function readContactRecordAccessOnce(
 
 /**
  * B1-5: a contact is every member's (CT5), the records about it are not — its open lead needs
- * `lead:read`, its patient file `patient:read`, its visits `appointment:read`, and the lead and the
- * visits must be in one of the caller's branches unless they hold `branch:read` (D9).
+ * `lead:read`, its patient file `patient:read`, its visits `appointment:read`, its advances
+ * `payment:read` (bug 151), and the lead, the visits and the advances must be in one of the caller's
+ * branches unless they hold `branch:read` (D9).
  *
  * @remarks
- * - **Algorithm:** asks the caller's four permissions at once; without `branch:read` reads the
+ * - **Algorithm:** asks the caller's five permissions at once; without `branch:read` reads the
  *   branches the caller's membership holds (none for an API key).
  *   The access {@link readContactRecordAccessOnce} kept for this `can` answers without a read.
  * - **Notes:** the decoration of a page and the `is_openable` / `has_open_lead` list filters (#170)
@@ -219,10 +224,11 @@ export function contactRecordAccess(context: ContactAccessContext): Promise<Cont
 async function readContactRecordAccess(
   context: ContactAccessContext,
 ): Promise<ContactRecordAccess> {
-  const [leads, patients, visits, everyBranch] = await Promise.all([
+  const [leads, patients, visits, payments, everyBranch] = await Promise.all([
     context.can(APP_PERMISSIONS.LEAD_READ),
     context.can(APP_PERMISSIONS.PATIENT_READ),
     context.can(APP_PERMISSIONS.APPOINTMENT_READ),
+    context.can(APP_PERMISSIONS.PAYMENT_READ),
     context.can(APP_PERMISSIONS.BRANCH_READ),
   ]);
   let branchIds: readonly number[] | null = null;
@@ -235,7 +241,7 @@ async function readContactRecordAccess(
             userId: context.userId,
           });
   }
-  return { leads, patients, visits, branchIds };
+  return { leads, patients, visits, payments, branchIds };
 }
 
 /** Each contact's open lead in the caller's branches — none without `lead:read` (B1-5). */
@@ -282,8 +288,9 @@ function readVisits({
 
 /**
  * Adds what a contact reads of the records about it to a page (4.A.6): its open lead (#131), its
- * patient file (or the one removed last) and its last and next visit (#132) — one read each, each only as far as the caller
- * may read it (B1-5) — and its `age` on the organization's today (AG3).
+ * patient file (or the one removed last), its last and next visit (#132) and what is left of its
+ * advances (`advance_total`, bug 151) — one read each, each only as far as the caller may read it
+ * (B1-5) — and its `age` on the organization's today (AG3).
  */
 async function decorateContacts({
   repository,
@@ -308,6 +315,14 @@ async function decorateContacts({
     : new Map<string, { id: string; patient_number: number }>();
   const today = await organizationToday(context);
   const visits = await readVisits({ ids, access, context, today });
+  // Bug 151: what is left of the contact's advances — null without payment:read
+  const advances = access.payments
+    ? await paymentsRepository.sumAdvanceLeftOfContacts({
+        organizationId: context.organizationId,
+        contactPublicIds: ids,
+        branchIds: access.branchIds,
+      })
+    : null;
   for (const output of outputs) {
     const id = String(output.id);
     const lead = openLeads.get(id);
@@ -320,6 +335,7 @@ async function decorateContacts({
     output.removed_patient_number = removedFiles.get(id)?.patient_number ?? null;
     output.last_visit_on = visits.last.get(id)?.appointment_date ?? null;
     output.next_visit_on = visits.next.get(id)?.appointment_date ?? null;
+    output.advance_total = advances === null ? null : (advances.get(id) ?? 0);
     output.age =
       typeof output.date_of_birth === 'string'
         ? wholeYearsBetweenCalendarDates({ from: output.date_of_birth, to: today })

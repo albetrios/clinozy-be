@@ -28,11 +28,15 @@ src/
     │   │   │   ├── app-repair.factory.ts
     │   │   │   └── app-route-references.factory.ts
     │   │   ├── integration/
+    │   │   │   ├── app-advance-credit-by-hand.integration.test.ts
+    │   │   │   ├── app-advance-on-bill.integration.test.ts
     │   │   │   ├── app-automation.integration.test.ts
     │   │   │   ├── app-booking-lock-order.integration.test.ts
     │   │   │   ├── app-branch-access.integration.test.ts
     │   │   │   ├── app-branch-cover.integration.test.ts
     │   │   │   ├── app-branch-edge-cases.integration.test.ts
+    │   │   │   ├── app-credit-bill-contact-change.integration.test.ts
+    │   │   │   ├── app-credit-names-a-bill.integration.test.ts
     │   │   │   ├── app-day-close-repair.integration.test.ts
     │   │   │   ├── app-exports.integration.test.ts
     │   │   │   ├── app-idempotency-replay.integration.test.ts
@@ -50,6 +54,7 @@ src/
     │   │   │   ├── app-record-access.integration.test.ts
     │   │   │   ├── app-record-lifecycle.integration.test.ts
     │   │   │   ├── app-record-purge.integration.test.ts
+    │   │   │   ├── app-reversal-and-supplier-credits.integration.test.ts
     │   │   │   ├── app-route-smoke.integration.test.ts
     │   │   │   ├── app-stock-edge-cases.integration.test.ts
     │   │   │   ├── app-stock-repair.integration.test.ts
@@ -105,12 +110,16 @@ src/
     │   │   │   │   │   ├── billing-races.integration.test.ts
     │   │   │   │   │   ├── billing.integration.test.ts
     │   │   │   │   │   ├── day-close-figures-and-carry.integration.test.ts
+    │   │   │   │   │   ├── day-close-got-back-take.integration.test.ts
     │   │   │   │   │   ├── give-back-undo.integration.test.ts
     │   │   │   │   │   ├── invoice-branch-phone.integration.test.ts
+    │   │   │   │   │   ├── invoice-final-amount.integration.test.ts
+    │   │   │   │   │   ├── invoice-final-lowest-price.integration.test.ts
     │   │   │   │   │   ├── invoice-gst-number.integration.test.ts
     │   │   │   │   │   ├── invoice-numbering.integration.test.ts
     │   │   │   │   │   ├── invoices-branch-cover.integration.test.ts
-    │   │   │   │   │   └── invoices-extra-sessions.integration.test.ts
+    │   │   │   │   │   ├── invoices-extra-sessions.integration.test.ts
+    │   │   │   │   │   └── package-refund-sessions.integration.test.ts
     │   │   │   ├── day-closes/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
@@ -419,6 +428,9 @@ src/
     │   │   │   │   │   ├── medical-prescription-queue-limits.integration.test.ts
     │   │   │   │   │   ├── medical-purchase-gst.integration.test.ts
     │   │   │   │   │   ├── medical-record-fields.integration.test.ts
+    │   │   │   │   │   ├── medical-return-undo.integration.test.ts
+    │   │   │   │   │   ├── medical-sale-cost-bill.integration.test.ts
+    │   │   │   │   │   ├── medical-sale-margin.integration.test.ts
     │   │   │   │   │   ├── medical-short-delivery.integration.test.ts
     │   │   │   │   │   ├── medical-stock-repair.integration.test.ts
     │   │   │   │   │   ├── medical-stock-returns.integration.test.ts
@@ -702,6 +714,7 @@ src/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
     │   │   │   │   │   ├── patient-allergies.integration.test.ts
+    │   │   │   │   │   ├── patient-package-refunded-before.integration.test.ts
     │   │   │   │   │   ├── patient-packages.integration.test.ts
     │   │   │   │   │   └── patients.integration.test.ts
     │   │   │   │   └── unit/
@@ -846,6 +859,7 @@ src/
     │   │   │   │   ├── patient-offerings.schema.ts
     │   │   │   │   ├── patient-offerings.serializer.ts
     │   │   │   │   ├── patient-offerings.service.ts
+    │   │   │   │   ├── patient-offerings.sessions.ts
     │   │   │   │   ├── patient-offerings.types.ts
     │   │   │   │   └── patient-offerings.validator.ts
     │   │   │   ├── patient-prescriptions/

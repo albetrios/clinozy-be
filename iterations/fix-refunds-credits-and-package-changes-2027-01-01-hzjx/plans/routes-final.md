@@ -1,0 +1,21 @@
+# Route review — fix-refunds-credits-and-package-changes-2027-01-01-hzjx
+
+Brief from scratch: no schema-routes drop. The review covers only the routes this iteration adds or changes (detail and before → after in [route-changes.md](route-changes.md)). Every sub-domain below is confirmed under the user's standing answer ([RC19](decisions.md)). Rows 10 – 13 and the refusals marked "added in the build" were added during the build and recorded at Close against `docs/routes.txt` ([AS-BUILT.md](../AS-BUILT.md)).
+
+| # | Sub-domain | Route | Change | Confirmed |
+| --- | --- | --- | --- | --- |
+| 1 | billing/payments | `POST /app/payments/{payment_id}/reverse` | a new reversal after a deleted one (RC12); a medicine return's refund refused, 409 `refund_of_return` (RC9); added in the build: a refund's cancelled sessions come back (409 `sessions_over_limit`), a used advance is a 409 `advance_used` | ✓ |
+| 2 | billing/payments | `DELETE /app/payments/{payment_id}`, `POST /app/payments/{payment_id}/restore` | a return's refund refused, 409 `refund_of_return` (RC9); a supplier bill due again uses open credits (RC18); a package's cancelled sessions follow (RC7); added in the build: 409 `sessions_in_use`, `sessions_over_limit`, `advance_used`, `more_than_left`; a restored reversal of a payment reversed again since, 409 `already_reversed` | ✓ |
+| 3 | billing/payments | `POST /app/payments/{payment_id}/use-on-bill` (new, `X-Idempotency-Key` required, payment:create) | an advance used on a bill in one request, idempotent (RC11); 409 `not_advance`, `other_contact`, `nothing_due`, `more_than_left`, `more_than_due`, `day_closed` | ✓ |
+| 4 | medical/medical-sales | `POST /app/medical-sales/{medical_sale_id}/returns/{medical_sale_return_id}/undo` (new, `X-Idempotency-Key` required, payment:delete) | Undo return: money, stock and the sale mark together, idempotent (RC9); 409 `return_undone`, `not_enough_stock`, `day_closed`, `credit_settled` | ✓ |
+| 5 | billing/pending-credits | `POST /app/pending-credits/{pending_credit_id}/settle` | use on another bill moves the named bill (147), 409 `credit_own_invoice` (RC8); Got it back pays the named bill (150), 409 `invoice_paid` / `more_than_due` (RC10); optional `cancel_sessions` (145) | ✓ |
+| 6 | billing/invoice-credit-notes | `POST /app/invoices/{invoice_id}/credit-notes` | optional `cancel_sessions` (145); 409 `sessions_in_use` | ✓ |
+| 7 | billing/invoices | `POST /app/invoices`, `PATCH /app/invoices/{invoice_id}` and both previews | an item's optional `final_amount` (185), 400 `final_above_full_price`; added in the build: a package line with cancelled sessions, 409 `package_sessions_cancelled` | ✓ |
+| 8 | medical/medical-sales | `POST /app/medical-sales`; `GET /app/medical-sales/{medical_sale_id}` | a line's optional `final_amount` (185); read: each line's frozen cost (207). The plan's `PATCH /app/medical-sales` does not exist — a sale is never edited | ✓ |
+| 9 | patients/patient-offerings | `GET /app/patients/{patient_id}/offerings` (list, read), `PATCH …/offerings/{patient_offering_id}` | the sold name (130); sessions 0 allowed, `sessions_cancelled` read (145) | ✓ |
+| 10 | billing/payments | `GET /app/payments`, `GET /app/payments/{payment_id}`, `PATCH /app/payments/{payment_id}` (added in the build) | read: `medical_sale_id`, `medical_sale_return_id`, `advance_left`, `advance_payment_id`, filter `is_advance=true`; change: a used advance, 409 `advance_used` | ✓ |
+| 11 | billing/pending-credits | `POST /app/pending-credits`, `PATCH …/{pending_credit_id}`, `POST …/{pending_credit_id}/restore` (added in the build) | a credit from an advance checked: 409 `not_advance`, `other_contact`, `more_than_left`, `advance_use_credit` | ✓ |
+| 12 | contacts; patients/patient-offering-suggestions | `GET /app/contacts` (list, read); `GET /app/patients/{patient_id}/offering-suggestions` (list, read) (added in the build) | `advance_total` (151); an invoiced plan row's sold name (130) | ✓ |
+| 13 | every idempotent write (added in the build) | the idempotency middleware | a retry that loses the claim race is a 409 `conflict_in_flight` | ✓ |
+
+**Route review final** — 2027-01-01, every sub-domain confirmed (standing answer); rows 10 – 13 recorded at Close under the same answer.

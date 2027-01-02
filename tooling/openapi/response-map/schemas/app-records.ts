@@ -5,6 +5,7 @@ import {
   PAYMENT_MODE_VALUES,
 } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
 import { LEAD_STATUS_VALUES } from '@/domains/app/sub-domains/leads/leads.constants.js';
+import { MEDICAL_SALE_RETURN_UNDO_REASON_VALUES } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.constants.js';
 import {
   TASK_DONE_BY_CLINOZY,
   TASK_NO_ANSWER_SNOOZE_HOURS,
@@ -1252,6 +1253,12 @@ export const invoicesRecordSchema = {
           quantity: { type: 'integer' },
           rate: { type: 'number' },
           discount_percent: { type: 'number' },
+          final_amount: {
+            type: 'number',
+            nullable: true,
+            description:
+              'The amount agreed for the line, GST included, kept to the paisa (bug 185) — null when priced by its percent',
+          },
           discount_amount: { type: 'number' },
           gst_percent: { type: 'integer', enum: [0, 5, 12, 18, 28] },
           is_gst_inclusive: { type: 'boolean' },
@@ -1317,6 +1324,7 @@ export const invoicesRecordExample = {
       quantity: 1,
       rate: 1000,
       discount_percent: 0,
+      final_amount: null,
       discount_amount: 0,
       gst_percent: 18,
       is_gst_inclusive: false,
@@ -1384,6 +1392,12 @@ export const invoicePreviewSchema = {
             description: "The server's rate — the best live offer, never below the lowest price",
           },
           discount_percent: { type: 'number' },
+          final_amount: {
+            type: 'number',
+            nullable: true,
+            description:
+              'The amount agreed for the line, GST included, kept to the paisa (bug 185) — null when priced by its percent',
+          },
           discount_amount: { type: 'number' },
           gst_percent: { type: 'integer', enum: [0, 5, 12, 18, 28] },
           is_gst_inclusive: { type: 'boolean' },
@@ -1436,6 +1450,7 @@ export const invoicePreviewExample = {
       quantity: 1,
       rate: 900,
       discount_percent: 0,
+      final_amount: null,
       discount_amount: 0,
       gst_percent: 18,
       is_gst_inclusive: false,
@@ -1473,9 +1488,22 @@ export const patientOfferingsRecordSchema = {
       nullable: true,
       description: 'Its invoice line (sub-domain 8)',
     },
-    sessions_total: { type: 'integer', minimum: 1, maximum: 999 },
+    sessions_total: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 999,
+      description:
+        'What it holds now — 0 once every session was cancelled or lowered (bug 145, PK6)',
+    },
     sessions_used: { type: 'integer', minimum: 0 },
     sessions_left: { type: 'integer', minimum: 0 },
+    sessions_cancelled: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 999,
+      description:
+        'What refunds took off sessions_total — back when the refund is undone (bug 145)',
+    },
     is_package: {
       type: 'boolean',
       description: 'Sold with more than one session, or has more than one',
@@ -1503,6 +1531,7 @@ export const patientOfferingsRecordExample = {
   sessions_total: 7,
   sessions_used: 2,
   sessions_left: 5,
+  sessions_cancelled: 0,
   is_package: true,
   valid_until: '2027-04-08',
   status: 'active',
@@ -1728,8 +1757,30 @@ export const paymentsRecordSchema = {
         supplier_bill_number: { type: 'string', nullable: true },
       },
     },
+    medical_sale_id: {
+      type: 'string',
+      nullable: true,
+      description: "The medical sale of a return's refund, or of the reversal of one (bug 148)",
+    },
+    medical_sale_return_id: {
+      type: 'string',
+      nullable: true,
+      description:
+        'The medicine return that refund gives back — the same on its reversal (bug 148)',
+    },
     reverses_payment_id: { type: 'string', nullable: true },
     reversed_by_payment_id: { type: 'string', nullable: true },
+    advance_payment_id: {
+      type: 'string',
+      nullable: true,
+      description: 'The advance a use-on-bill receipt (or its reversal) draws from (bug 151)',
+    },
+    advance_left: {
+      type: 'number',
+      nullable: true,
+      description:
+        'What is left of an advance (a receipt with no bill) to use on a bill, rupees — null for any other payment (bug 151)',
+    },
     payee_name: {
       type: 'string',
       nullable: true,
@@ -1786,8 +1837,12 @@ export const paymentsRecordExample = {
   stock_purchase: null,
   medical_purchase_order_id: null,
   medical_purchase_order: null,
+  medical_sale_id: null,
+  medical_sale_return_id: null,
   reverses_payment_id: null,
   reversed_by_payment_id: null,
+  advance_payment_id: null,
+  advance_left: null,
   payee_name: null,
   expense_category: null,
   reference: 'UPI 4412',
@@ -1811,6 +1866,18 @@ export const invoiceCreditNotesRecordSchema = {
     amount: { type: 'number' },
     reason: { type: 'string' },
     payment_id: { type: 'string', nullable: true, description: 'Its refund payment' },
+    patient_offering_id: {
+      type: 'string',
+      nullable: true,
+      description:
+        'The package whose sessions it cancelled (`cancel_sessions`, bug 145); null for none',
+    },
+    sessions_cancelled: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 999,
+      description: "How many of the package's sessions it cancelled; 0 for none (bug 145)",
+    },
     created_at: { type: 'string', format: 'date-time' },
     updated_at: { type: 'string', format: 'date-time' },
   },
@@ -1824,6 +1891,8 @@ export const invoiceCreditNotesRecordExample = {
   amount: 200,
   reason: 'Unhappy with the result',
   payment_id: 'pay_k7x9m2pqr4w8n1v3a1b2c',
+  patient_offering_id: 'poff_k7x9m2pqr4w8n1v3a1b2c',
+  sessions_cancelled: 2,
   created_at: '2026-10-08T10:30:00.000Z',
   updated_at: '2026-10-08T10:30:00.000Z',
 };
@@ -2863,6 +2932,12 @@ export const medicalSalesRecordSchema = {
           quantity: { type: 'integer' },
           rate: { type: 'number' },
           discount_percent: { type: 'number' },
+          final_amount: {
+            type: 'number',
+            nullable: true,
+            description:
+              "The line's share of the agreed final amount, GST included (bug 185) — null when priced by its percent",
+          },
           amount: { type: 'number' },
           returned_quantity: { type: 'integer' },
         },
@@ -2887,7 +2962,20 @@ export const medicalSalesRecordSchema = {
           refund_mode: {
             type: 'string',
             enum: ['cash', 'upi', 'card', 'credit'],
-            description: '`credit` — kept as store credit, no money moved (MD33)',
+            description:
+              'How the money went back, as its refund payment says now — its largest split when split (bug 148); `credit` — kept as store credit, no money moved (MD33)',
+          },
+          refund_splits: {
+            type: 'array',
+            description: "The refund payment's splits — `[]` for store credit or packs given free",
+            items: {
+              type: 'object',
+              properties: {
+                mode: { type: 'string', enum: [...PAYMENT_MODE_VALUES] },
+                amount: { type: 'number' },
+              },
+              required: ['mode', 'amount'],
+            },
           },
           note: { type: 'string', nullable: true },
           amount: { type: 'number' },
@@ -2911,6 +2999,20 @@ export const medicalSalesRecordSchema = {
           },
           returned_by_membership_id: { type: 'string', nullable: true },
           created_at: { type: 'string', format: 'date-time' },
+          undone_at: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description:
+              'When it was undone (RC9) — null while it is live; an undone return counts in no total',
+          },
+          undo_reason: {
+            type: 'string',
+            nullable: true,
+            enum: [...MEDICAL_SALE_RETURN_UNDO_REASON_VALUES],
+            description: 'Why it was undone — null while it is live',
+          },
+          undo_note: { type: 'string', nullable: true, description: "The undo's note" },
         },
       },
     },
@@ -2954,6 +3056,7 @@ export const medicalSalesRecordExample = {
       quantity: 1,
       rate: 369,
       discount_percent: 0,
+      final_amount: null,
       amount: 369,
       returned_quantity: 0,
     },

@@ -32,6 +32,7 @@ import { patient_prescriptions } from '@/domains/app/sub-domains/patients/patien
 import {
   MEDICAL_SALE_REFUND_MODE_VALUES,
   MEDICAL_SALE_RETURN_REASON_VALUES,
+  MEDICAL_SALE_RETURN_UNDO_REASON_VALUES,
   MEDICAL_SALE_VOID_REASON_VALUES,
 } from './medical-sales.constants.js';
 
@@ -151,7 +152,8 @@ export const medical_sales = appSchema
  * ROUTE #153, MD21); no routes of its own (K1) — written by the sale's return route.
  *
  * @remarks
- * - **Notes:** append-only; its credit note (8, B16) carries the refund (unique; none when packs
+ * - **Notes:** never edited — only undone (RC9: `deleted_at`, who, why and a note; its refund, stock
+ *   and the sale's returned mark go back with it, and every reader skips it); its credit note (8, B16) carries the refund (unique; none when packs
  *   given free came back alone — the amount is 0) — or, as store
  *   credit (`refund_mode` `credit`, MD33), no refund and the `give` pending credit it left
  *   (`pending_credit_id`, unique; a purged credit sets it null); who took it back is K8's composite
@@ -189,6 +191,14 @@ export const medical_sale_returns = appSchema
         () => users.id,
         { onDelete: 'set null' },
       ),
+      // RC9: "Undo return" — when, who, why
+      deleted_at: timestamp('deleted_at', { withTimezone: true }),
+      deleted_by_user_id: bigint('deleted_by_user_id', { mode: 'number' }).references(
+        () => users.id,
+        { onDelete: 'set null' },
+      ),
+      delete_reason: varchar('delete_reason', { length: 14 }),
+      delete_note: varchar('delete_note', { length: 280 }),
     },
     (table) => [
       uniqueIndex('idx_medical_sale_returns_public_id').on(table.public_id),
@@ -210,6 +220,12 @@ export const medical_sale_returns = appSchema
       index('idx_medical_sale_returns_created_by_user_id')
         .on(table.created_by_user_id)
         .where(sql`${table.created_by_user_id} IS NOT NULL`),
+      index('idx_medical_sale_returns_deleted_at')
+        .on(table.deleted_at)
+        .where(sql`${table.deleted_at} IS NOT NULL`),
+      index('idx_medical_sale_returns_deleted_by_user_id')
+        .on(table.deleted_by_user_id)
+        .where(sql`${table.deleted_by_user_id} IS NOT NULL`),
       check(
         'chk_medical_sale_returns_reason',
         sql`${table.reason} IN (${sqlLiteralList(MEDICAL_SALE_RETURN_REASON_VALUES)})`,
@@ -225,6 +241,18 @@ export const medical_sale_returns = appSchema
       check(
         'chk_medical_sale_returns_pending_credit',
         sql`${table.pending_credit_id} IS NULL OR ${table.refund_mode} = 'credit'`,
+      ),
+      check(
+        'chk_medical_sale_returns_delete_reason',
+        sql`${table.delete_reason} IN (${sqlLiteralList(MEDICAL_SALE_RETURN_UNDO_REASON_VALUES)})`,
+      ),
+      check(
+        'chk_medical_sale_returns_delete_reason_when_deleted',
+        sql`(${table.deleted_at} IS NULL) = (${table.delete_reason} IS NULL)`,
+      ),
+      check(
+        'chk_medical_sale_returns_delete_note_when_other',
+        sql`${table.delete_reason} IS DISTINCT FROM 'other' OR ${table.delete_note} IS NOT NULL`,
       ),
       foreignKey({
         name: 'medical_sale_returns_returned_by_membership_fk',

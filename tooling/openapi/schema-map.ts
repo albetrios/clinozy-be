@@ -98,6 +98,7 @@ import {
   CreatePaymentDto as appCreatePaymentDto,
   ReversePaymentDto as appReversePaymentDto,
   UpdatePaymentDto as appUpdatePaymentDto,
+  UseAdvanceOnBillDto as appUseAdvanceOnBillDto,
 } from '@/domains/app/sub-domains/billing/payments/payments.dto.js';
 import {
   CreatePendingCreditDto as appCreatePendingCreditDto,
@@ -150,6 +151,7 @@ import {
 import {
   CreateMedicalSaleDto as appCreateMedicalSaleDto,
   ReturnMedicalSaleDto as appReturnMedicalSaleDto,
+  UndoMedicalSaleReturnDto as appUndoMedicalSaleReturnDto,
 } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.dto.js';
 import { CreateSupplierCreditDto as appCreateSupplierCreditDto } from '@/domains/app/sub-domains/medical/suppliers/supplier-credits/supplier-credits.dto.js';
 import {
@@ -394,6 +396,8 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/app/suppliers/{supplier_id}/credits': appCreateSupplierCreditDto,
   'POST /api/v1/app/medical-sales': appCreateMedicalSaleDto,
   'POST /api/v1/app/medical-sales/{medical_sale_id}/returns': appReturnMedicalSaleDto,
+  'POST /api/v1/app/medical-sales/{medical_sale_id}/returns/{medical_sale_return_id}/undo':
+    appUndoMedicalSaleReturnDto,
   'POST /api/v1/app/medical-purchase-orders/{medical_purchase_order_id}/receive':
     appReceiveMedicalPurchaseOrderDto,
   'PATCH /api/v1/app/medical-purchase-orders/{medical_purchase_order_id}':
@@ -431,6 +435,7 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'PATCH /api/v1/app/pending-credits/{pending_credit_id}': appUpdatePendingCreditDto,
   'POST /api/v1/app/pending-credits': appCreatePendingCreditDto,
   'POST /api/v1/app/payments/{payment_id}/reverse': appReversePaymentDto,
+  'POST /api/v1/app/payments/{payment_id}/use-on-bill': appUseAdvanceOnBillDto,
   'PATCH /api/v1/app/payments/{payment_id}': appUpdatePaymentDto,
   'POST /api/v1/app/payments': appCreatePaymentDto,
   'POST /api/v1/app/invoices/{invoice_id}/credit-notes': appCreateInvoiceCreditNoteDto,

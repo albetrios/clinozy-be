@@ -988,6 +988,10 @@
     "model": "organization",
     "verifyNoMutation": true
   },
+  "POST /api/v1/app/payments/:payment_id/use-on-bill": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
   "POST /api/v1/app/pending-credits/:pending_credit_id/settle": {
     "model": "organization",
     "verifyNoMutation": true
@@ -1022,6 +1026,10 @@
     "verifyNoMutation": true
   },
   "POST /api/v1/app/medical-sales/:medical_sale_id/returns": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/medical-sales/:medical_sale_id/returns/:medical_sale_return_id/undo": {
     "model": "organization",
     "verifyNoMutation": true
   },

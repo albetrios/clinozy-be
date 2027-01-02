@@ -30,6 +30,7 @@ import {
 import { PATIENT_OFFERING_SUGGESTION_STATUS } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.constants.js';
 import { patient_offering_suggestions } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.schema.js';
 import { PatientOfferingSuggestionsRepository } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.repository.js';
+import { PATIENT_OFFERING_SESSIONS_MAX } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.constants.js';
 import { PatientOfferingsRepository } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.repository.js';
 import { PATIENT_TREATMENT_STATUS } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.constants.js';
 import { patient_treatments } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.schema.js';
@@ -38,9 +39,15 @@ import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import {
   addDaysToCalendarDate,
   paiseOf,
+  rupees,
   toAmount,
 } from '@/shared/utils/validation/record-fields.util.js';
-import { computeInvoiceAmounts, type InvoiceLineAmounts } from './invoices.amounts.js';
+import {
+  computeInvoiceAmounts,
+  fullLineAmountOf,
+  type InvoiceLineAmounts,
+  type InvoiceLinePricing,
+} from './invoices.amounts.js';
 import { INVOICE_TYPE } from './invoices.constants.js';
 import type { InvoiceItemInput } from './invoices.dto.js';
 import type { InvoiceItemWriteRow, InvoicesRepository } from './invoices.repository.js';
@@ -506,6 +513,28 @@ async function assertLineChangeAllowed(options: {
   if (spent > 0 && (changesItem || item.quantity !== kept?.quantity)) {
     throw new ConflictError('errors:invoiceOfferingInUse').withReason('offering_in_use');
   }
+  if (changesItem) await assertNoCancelledSessions(kept?.patient_offering_id ?? null);
+}
+
+/**
+ * Bug 145 follow-up (B5b): a package a refund cancelled sessions of keeps its item and its line — a
+ * changed item would size it from the new offering and revive what was given back, and a removed
+ * line would take the package (and the credit note's record of it) away. A 409
+ * `package_sessions_cancelled`: undo the refund first, then change the bill — or sell the right
+ * offering as a new line.
+ *
+ * @remarks
+ * - **Algorithm:** one read of the package; the caller holds the bill's lock, which every refund
+ *   of it takes too, so no refund slips in between.
+ * - **Failure modes:** `ConflictError` `package_sessions_cancelled`.
+ */
+async function assertNoCancelledSessions(patientOfferingId: number | null): Promise<void> {
+  if (patientOfferingId === null) return;
+  const held = await patientOfferingsRepository.findById(patientOfferingId);
+  if (Number(held?.sessions_cancelled ?? 0) === 0) return;
+  throw new ConflictError('errors:invoicePackageSessionsCancelled', {
+    count: Number(held?.sessions_cancelled),
+  }).withReason('package_sessions_cancelled');
 }
 
 /**
@@ -541,6 +570,30 @@ function validityOf({
   const days = Number(offering?.validity_days ?? 0);
   if (days <= 0) return { validUntil: null, validityDays: null };
   return { validUntil: addDaysToCalendarDate({ date: invoiceDate, days }), validityDays: days };
+}
+
+/**
+ * Bug 185 (RC14): the agreed final amount a line is saved with — the one sent (`null` clears it);
+ * none once another percent is sent; else a kept line keeps its own while its item and quantity
+ * stay (its rate is its snapshot then), and drops to the percent it came to otherwise. A kept line
+ * sent with the very percent it stores — the derived one an older tab or the previous release sends
+ * back for every line — keeps its final: only a different percent clears it.
+ */
+function finalAmountOf({
+  item,
+  kept,
+  keepsItem,
+}: {
+  item: InvoiceLineInput;
+  kept: InvoiceItemWriteRow | undefined;
+  keepsItem: boolean;
+}): number | null {
+  if (item.final_amount !== undefined) return item.final_amount;
+  if (!(keepsItem && kept) || item.quantity !== kept.quantity) return null;
+  const sendsOtherPercent =
+    item.discount_percent !== undefined &&
+    paiseOf(item.discount_percent) !== paiseOf(toAmount(kept.discount_percent) ?? 0);
+  return sendsOtherPercent ? null : (toAmount(kept.final_amount) ?? null);
 }
 
 /**
@@ -589,6 +642,13 @@ async function planLine(options: {
     extraSessions: billed?.extraSessions ?? 0,
   });
   assertSessionsLeft({ sessionsTotal, index: options.index, name: snapshot.name });
+  await assertRoomForCancelled({
+    kept,
+    sessionsTotal,
+    patientId: header.patientId,
+    index: options.index,
+    name: snapshot.name,
+  });
   return {
     index: options.index,
     existing: kept,
@@ -610,7 +670,9 @@ async function planLine(options: {
       ...snapshot,
       line_number: line,
       quantity: item.quantity,
+      // With a final the percent is the one it comes to, set with the amounts (bug 185)
       discount_percent: item.discount_percent ?? toAmount(kept?.discount_percent) ?? 0,
+      final_amount: finalAmountOf({ item, kept, keepsItem }),
       description: item.description === undefined ? (kept?.description ?? null) : item.description,
       batch_number:
         item.batch_number === undefined ? (kept?.batch_number ?? null) : item.batch_number,
@@ -628,6 +690,29 @@ async function planLine(options: {
   };
 }
 
+/**
+ * Bug 185: an agreed final amount is at most what the line comes to with no discount — a 400 on
+ * the line (`items/<n>`) naming that full price.
+ */
+function assertFinalWithinFullPrice({
+  line,
+  index,
+  name,
+}: {
+  line: InvoiceLinePricing;
+  index: number;
+  name: unknown;
+}): void {
+  if (line.finalAmount === null || line.finalAmount === undefined) return;
+  const full = fullLineAmountOf(line);
+  if (paiseOf(line.finalAmount) <= paiseOf(full)) return;
+  throw fieldValidationError({
+    field: `items/${index}`,
+    messageKey: 'errors:validation.invoiceFinalAboveFullPrice',
+    messageParams: { name: String(name), full: rupees(full) },
+  }).withReason('final_above_full_price');
+}
+
 /** B9: the planned lines with their amounts, and the invoice's totals — the overall discount at most what the lines come to. */
 function withAmounts({
   pending,
@@ -636,16 +721,24 @@ function withAmounts({
   pending: readonly Omit<PlannedInvoiceLine, 'amounts'>[];
   overallDiscount: number;
 }): { lines: PlannedInvoiceLine[]; totals: InvoiceLinePlan['totals'] } {
-  const computed = computeInvoiceAmounts({
-    lines: pending.map((line) => ({
+  const pricing = pending.map(
+    (line): InvoiceLinePricing => ({
       quantity: Number(line.values.quantity),
       rate: Number(line.values.rate),
       discountPercent: Number(line.values.discount_percent),
       gstPercent: Number(line.values.gst_percent),
       isGstInclusive: line.values.is_gst_inclusive === true,
-    })),
-    overallDiscount,
-  });
+      finalAmount: (line.values.final_amount as number | null | undefined) ?? null,
+    }),
+  );
+  for (const [index, line] of pricing.entries()) {
+    assertFinalWithinFullPrice({
+      line,
+      index: pending[index]!.index,
+      name: pending[index]!.values.name,
+    });
+  }
+  const computed = computeInvoiceAmounts({ lines: pricing, overallDiscount });
   if (overallDiscount > computed.afterLineDiscounts) {
     throw fieldValidationError({
       field: 'overall_discount',
@@ -653,7 +746,14 @@ function withAmounts({
     });
   }
   return {
-    lines: pending.map((line, index) => ({ ...line, amounts: computed.lines[index]! })),
+    lines: pending.map((line, index) => {
+      const amounts = computed.lines[index]!;
+      return {
+        ...line,
+        values: { ...line.values, discount_percent: amounts.discountPercent },
+        amounts,
+      };
+    }),
     totals: {
       subtotal: computed.subtotal,
       discount_total: computed.discountTotal,
@@ -680,7 +780,8 @@ function withAmounts({
  * - **Failure modes:** `ValidationError` on `items` (a line of another invoice, the wrong kind for
  *   the type, an inactive offering or one not offered here, another patient's plan row),
  *   `patient_treatment_ids`, `overall_discount` (more than the lines come to), and
- *   `below_lowest_price` (B10) and `sessions_already_taken_off` (BF21), both on `items/<n>` — the line; `ConflictError` `offering_in_use` (a
+ *   `below_lowest_price` (B10), `sessions_already_taken_off` (BF21) and a kept package line past 999
+ *   with what refunds cancelled (B5b), all on `items/<n>` — the line; `ConflictError` `offering_in_use` (a
  *   line whose patient offering has a spent session removed, or its offering or quantity changed).
  */
 export async function planInvoiceLines(options: {
@@ -731,6 +832,7 @@ export async function planInvoiceLines(options: {
   if (removed.some((row) => (row.sessions_used ?? 0) > 0)) {
     throw new ConflictError('errors:invoiceOfferingInUse').withReason('offering_in_use');
   }
+  for (const row of removed) await assertNoCancelledSessions(row.patient_offering_id);
   const { lines, totals } = withAmounts({ pending, overallDiscount: header.overallDiscount });
   await assertNotBelowLowestPrice({ lines, context });
   return {
@@ -869,6 +971,38 @@ export async function writeInvoiceLines(options: {
 }
 
 /**
+ * B5b (bug 145): a kept package line's new session count leaves room for what refunds cancelled of
+ * its package (`sessions_total + sessions_cancelled` within 999), so those refunds can always be
+ * undone — a 400 on `items/<n>` naming the most. Planned for a save and a change preview alike
+ * (B5c), so the preview refuses what the save would; a save holds the bill's lock, which every
+ * refund of it takes too.
+ */
+async function assertRoomForCancelled(options: {
+  kept: InvoiceItemWriteRow | undefined;
+  sessionsTotal: number | null;
+  patientId: number | null;
+  index: number;
+  name: unknown;
+}): Promise<void> {
+  const { kept, sessionsTotal } = options;
+  const id = kept?.patient_offering_id ?? null;
+  if (id === null || sessionsTotal === null || options.patientId === null) return;
+  if (sessionsTotal === kept?.sessions_total) return;
+  const held = await patientOfferingsRepository.findById(id);
+  const cancelled = Number(held?.sessions_cancelled ?? 0);
+  if (sessionsTotal + cancelled <= PATIENT_OFFERING_SESSIONS_MAX) return;
+  throw fieldValidationError({
+    field: `items/${options.index}`,
+    messageKey: 'errors:validation.invoiceSessionsOverCancelled',
+    messageParams: {
+      name: String(options.name),
+      count: cancelled,
+      most: PATIENT_OFFERING_SESSIONS_MAX - cancelled,
+    },
+  });
+}
+
+/**
  * PK4: a session line's patient offering — created for a new one, kept in step with a changed one
  * (its offering and sessions, while nothing is spent, and another offering's end date), removed when the line no longer sells
  * sessions; returns its id, or null.
@@ -882,6 +1016,7 @@ async function syncPatientOffering(options: {
   const { line, context } = options;
   const current = line.existing?.patient_offering_id ?? null;
   if (line.sessionsTotal === null || options.patientId === null) {
+    await assertNoCancelledSessions(current);
     if (current !== null) await patientOfferingsRepository.deleteById(current);
     return null;
   }

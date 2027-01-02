@@ -461,8 +461,10 @@ Table app.invoice_credit_notes {
   id bigint [pk, increment, not null]
   invoice_id bigint [not null]
   organization_id bigint [not null]
+  patient_offering_id bigint
   public_id varchar(28) [not null]
   reason varchar(280) [not null]
+  sessions_cancelled smallint [not null]
   updated_at timestamptz [not null]
   updated_by_user_id bigint
 }
@@ -479,6 +481,7 @@ Table app.invoice_items {
   description varchar(280)
   discount_amount numeric(12, 2) [not null]
   discount_percent numeric(5, 2) [not null]
+  final_amount numeric(12, 2)
   gst_amount numeric(12, 2) [not null]
   gst_percent smallint [not null]
   hsn_code varchar(8)
@@ -494,9 +497,11 @@ Table app.invoice_items {
   pack_size varchar(30)
   patient_offering_suggestion_id bigint
   public_id varchar(28) [not null]
+  purchase_rate numeric(12, 2)
   quantity smallint [not null]
   rate numeric(12, 2) [not null]
   taxable_amount numeric(12, 2) [not null]
+  units_per_pack smallint
   updated_at timestamptz [not null]
   updated_by_user_id bigint
 }
@@ -764,6 +769,10 @@ Table app.medical_sale_returns {
   amount numeric(12, 2) [not null]
   created_at timestamptz [not null]
   created_by_user_id bigint
+  delete_note varchar(280)
+  delete_reason varchar(14)
+  deleted_at timestamptz
+  deleted_by_user_id bigint
   id bigint [pk, increment, not null]
   invoice_credit_note_id bigint
   medical_sale_id bigint [not null]
@@ -1206,6 +1215,7 @@ Table app.patient_offerings {
   organization_id bigint [not null]
   patient_id bigint [not null]
   public_id varchar(28) [not null]
+  sessions_cancelled smallint [not null]
   sessions_per_unit smallint
   sessions_total smallint [not null]
   sessions_used smallint [not null]
@@ -1377,6 +1387,7 @@ Note app.payment_edits {
 }
 
 Table app.payments {
+  advance_payment_id bigint
   amount numeric(12, 2) [not null]
   attachment_keys text [not null]
   branch_id bigint [not null]
@@ -2566,6 +2577,7 @@ Ref: app.medical_sale_return_items.invoice_item_id > app.invoice_items.id [delet
 Ref: app.medical_sale_return_items.medical_sale_return_id > app.medical_sale_returns.id [delete: cascade]
 Ref: app.medical_sale_return_items.organization_id > tenancy.organizations.id [delete: cascade]
 Ref: app.medical_sale_returns.created_by_user_id > auth.users.id [delete: no action]
+Ref: app.medical_sale_returns.deleted_by_user_id > auth.users.id [delete: set null]
 Ref: app.medical_sale_returns.invoice_credit_note_id > app.invoice_credit_notes.id [delete: restrict]
 Ref: app.medical_sale_returns.medical_sale_id > app.medical_sales.id [delete: restrict]
 Ref: app.medical_sale_returns.organization_id > tenancy.organizations.id [delete: cascade]
@@ -2689,6 +2701,7 @@ Ref: app.patients.updated_by_user_id > auth.users.id [delete: no action]
 Ref: app.payment_edits.created_by_user_id > auth.users.id [delete: no action]
 Ref: app.payment_edits.organization_id > tenancy.organizations.id [delete: cascade]
 Ref: app.payment_edits.payment_id > app.payments.id [delete: cascade]
+Ref: app.payments.advance_payment_id > app.payments.id [delete: restrict]
 Ref: app.payments.branch_id > app.branches.id [delete: restrict]
 Ref: app.payments.contact_id > app.contacts.id [delete: restrict]
 Ref: app.payments.created_by_user_id > auth.users.id [delete: no action]

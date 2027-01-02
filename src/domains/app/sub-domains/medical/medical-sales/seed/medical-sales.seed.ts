@@ -3,6 +3,7 @@ import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { INVOICE_TYPE } from '@/domains/app/sub-domains/billing/invoices/invoices.constants.js';
 import { seedInvoice } from '@/domains/app/sub-domains/billing/invoices/seed/invoices.seed.js';
 import { medical_sales } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
+import { MedicalSalesRepository } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.repository.js';
 
 /** One line of a seeded sale: packs of a medicine from one batch, at its MRP (GST inside). */
 export interface SeedMedicalSaleLine {
@@ -57,6 +58,8 @@ export async function seedMedicalSale(
       : { created_by_user_id: payload.created_by_user_id }),
     created_at: payload.sold_at,
   });
+  // Its lines keep their cost as a real sale's do (bug 207)
+  await new MedicalSalesRepository().freezeLineCosts(invoice.id);
   const [sale] = await getRequestDatabase()
     .insert(medical_sales)
     .values({

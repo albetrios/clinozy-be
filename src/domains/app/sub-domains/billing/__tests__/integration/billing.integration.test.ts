@@ -1070,10 +1070,33 @@ describe('Billing — integration (routes-final §8)', () => {
       'DELETE',
       `/app/pending-credits/${pendingCreditAsha}?reason=mistake`,
     );
-    await flow.expect(200, 'use the rest on her bill', 'POST', settle, {
+    await flow.expect(409, 'use it on the bill it is for (RC8)', 'POST', settle, {
       amount: 300,
       method: 'use_on_bill',
       invoice_id: invoiceAsha,
+    });
+    flow.expectValue('its own bill: why', REASON, 'credit_own_invoice');
+    await flow.expect(
+      200,
+      'bill Asha again',
+      'POST',
+      '/app/invoices',
+      invoiceBody(vesu, asha, facial),
+    );
+    const nextAsha = flow.last('.data.id');
+    // Bug 147: the part used elsewhere is given back on the bill it is for — so that bill is paid
+    await flow.expect(200, 'her first bill', 'GET', `/app/invoices/${invoiceAsha}`);
+    await flow.expect(200, 'she pays it in full', 'POST', '/app/payments', {
+      kind: 'receipt',
+      branch_id: vesu,
+      contact_id: asha,
+      invoice_id: invoiceAsha,
+      splits: [{ mode: 'cash', amount: Number(flow.last('.data.due_amount')) }],
+    });
+    await flow.expect(200, 'use the rest on her next bill', 'POST', settle, {
+      amount: 300,
+      method: 'use_on_bill',
+      invoice_id: nextAsha,
     });
     flow.expectValue(
       'used up',
@@ -1084,7 +1107,7 @@ describe('Billing — integration (routes-final §8)', () => {
       200,
       'the bill took the credit',
       'GET',
-      `/app/payments?invoice_id=${invoiceAsha}&mode=credit`,
+      `/app/payments?invoice_id=${nextAsha}&mode=credit`,
     );
     flow.expectValue(
       'a receipt paid by credit',
@@ -1094,7 +1117,7 @@ describe('Billing — integration (routes-final §8)', () => {
     await flow.expect(409, 'settled in full', 'POST', settle, {
       amount: 1,
       method: 'use_on_bill',
-      invoice_id: invoiceAsha,
+      invoice_id: nextAsha,
     });
     flow.expectValue('closed: why', REASON, 'credit_closed');
     await flow.expect(200, 'a supplier owes the clinic 400', 'POST', '/app/pending-credits', {

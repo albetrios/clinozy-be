@@ -441,6 +441,12 @@ export const contactSchema = {
     open_lead_status: nullableString,
     last_visit_on: { type: 'string', format: 'date', nullable: true },
     next_visit_on: { type: 'string', format: 'date', nullable: true },
+    advance_total: {
+      type: 'number',
+      nullable: true,
+      description:
+        "What is left of the person's advances (receipts with no bill) to use on a bill, rupees — null without payment:read (bug 151)",
+    },
     last_activity_at: nullableInstant,
     last_sent_at: nullableInstant,
     last_received_at: nullableInstant,
@@ -481,6 +487,7 @@ export const contactExample = {
   open_lead_status: null,
   last_visit_on: null,
   next_visit_on: null,
+  advance_total: null,
   last_activity_at: null,
   last_sent_at: null,
   last_received_at: null,

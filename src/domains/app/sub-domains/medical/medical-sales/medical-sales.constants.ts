@@ -65,6 +65,14 @@ export const MEDICAL_SALE_REFUND_MODE_VALUES = [
   MEDICAL_SALE_REFUND_MODE.CREDIT,
 ] as const;
 
+/** Why a return was undone (RC9) — the refund went back wrong, or the wrong packs were counted. */
+export const MEDICAL_SALE_RETURN_UNDO_REASON_VALUES = [
+  'mistake',
+  'wrong_mode',
+  'wrong_items',
+  RECORD_DELETE_REASON.OTHER,
+] as const;
+
 /** Most lines a sale carries (MD19). */
 export const MEDICAL_SALE_ITEMS_MAX = 50;
 

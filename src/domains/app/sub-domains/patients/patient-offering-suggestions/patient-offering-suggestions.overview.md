@@ -50,3 +50,7 @@ ROUTE #135 — routes-final 7.M, PK7–PK10). Table `app.patient_offering_sugges
 - **Price (PK9):** none = the offering's billed price × quantity; below its lowest price is flagged,
   not refused; `meta.plan_total` sums the planned and accepted rows. What was invoiced comes from
   sub-domain 8's invoice lines (#136).
+- **Its name (bug 130):** a row invoiced at all reads `offering_name` from the live invoice line that
+  billed it (the latest, `InvoicesRepository.findInvoicedNames`), so a price-list rename leaves it
+  beside its bill and package; a row not yet invoiced reads today's price-list name — it offers the
+  current item.

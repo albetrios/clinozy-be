@@ -41,6 +41,7 @@ export function serializeInvoiceItem({
     quantity: row.quantity,
     rate: money(row.rate),
     discount_percent: money(row.discount_percent),
+    final_amount: row.final_amount === null ? null : money(row.final_amount),
     discount_amount: money(row.discount_amount),
     gst_percent: row.gst_percent,
     is_gst_inclusive: row.is_gst_inclusive,
@@ -138,6 +139,10 @@ function serializeInvoicePreviewItem({
     quantity: Number(values.quantity),
     rate: money(values.rate),
     discount_percent: money(values.discount_percent),
+    final_amount:
+      values.final_amount === null || values.final_amount === undefined
+        ? null
+        : money(values.final_amount),
     discount_amount: amounts.discountAmount,
     gst_percent: Number(values.gst_percent),
     is_gst_inclusive: values.is_gst_inclusive === true,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   columnsToSplits,
+  creditNoteInvoiceEffect,
   invoiceEffect,
   paymentActivityBody,
   pendingCreditEffect,
@@ -234,7 +235,32 @@ describe('paymentActivityBody (B7)', () => {
 describe('settledStatusOf (B23)', () => {
   it('names how the money settled the credit', () => {
     expect(settledStatusOf({ kind: 'money_back' })).toBe('got_back');
-    expect(settledStatusOf({ kind: 'receipt' })).toBe('used');
+    expect(settledStatusOf({ kind: 'receipt', credit_amount: '300.00' })).toBe('used');
     expect(settledStatusOf({ kind: 'refund' })).toBe('given_back');
+  });
+
+  it('bug 150: money received on the bill a take names is got back, not used', () => {
+    expect(settledStatusOf({ kind: 'receipt', credit_amount: '0.00', cash_amount: '200' })).toBe(
+      'got_back',
+    );
+  });
+});
+
+describe('creditNoteInvoiceEffect (bug 147)', () => {
+  it("a credit used on another bill moves its own bill's money from paid to refunded", () => {
+    const used = payment({ kind: 'receipt', amount: '400.00', invoice_credit_note_id: 9 });
+    expect(creditNoteInvoiceEffect({ row: used })).toEqual({ paid: -400, refunded: 400 });
+  });
+
+  it('a reversal of that receipt moves it back; nothing else moves a second bill', () => {
+    const used = payment({ kind: 'receipt', amount: '400.00', invoice_credit_note_id: 9 });
+    expect(creditNoteInvoiceEffect({ row: payment({ kind: 'reversal' }), reversed: used })).toEqual(
+      { paid: 400, refunded: -400 },
+    );
+    const plain = payment({ kind: 'receipt', amount: '400.00' });
+    const refund = payment({ kind: 'refund', amount: '400.00', invoice_credit_note_id: 9 });
+    for (const row of [plain, refund]) {
+      expect(creditNoteInvoiceEffect({ row })).toEqual({ paid: 0, refunded: 0 });
+    }
   });
 });

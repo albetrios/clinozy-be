@@ -44,3 +44,32 @@ describe("invoices.validator — a line's description", () => {
     }
   });
 });
+
+/**
+ * Bug 185 (RC14): a line may be sent as its agreed `final_amount` — money, never negative — but not
+ * together with a `discount_percent`; on a change `null` clears it.
+ */
+describe("invoices.validator — a line's final amount (bug 185)", () => {
+  it('takes a final amount alone, and null on a change', () => {
+    expect(validateCreateInvoice(bill({ final_amount: 4000 })).items[0]?.final_amount).toBe(4000);
+    const change = validateUpdateInvoice({
+      items: [{ id: LINE, quantity: 1, final_amount: null, discount_percent: 5 }],
+    });
+    expect(change.items?.[0]?.final_amount).toBeNull();
+  });
+
+  it('refuses it with a discount_percent, negative, or past the paisa', () => {
+    for (const line of [
+      { final_amount: 4000, discount_percent: 3.15 },
+      { final_amount: -1 },
+      { final_amount: 4000.001 },
+    ]) {
+      expect(() => validateCreateInvoice(bill(line))).toThrow(ValidationError);
+    }
+    expect(() =>
+      validateUpdateInvoice({
+        items: [{ id: LINE, quantity: 1, final_amount: 4000, discount_percent: 0 }],
+      }),
+    ).toThrow(ValidationError);
+  });
+});

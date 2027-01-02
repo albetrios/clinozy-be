@@ -412,6 +412,7 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
   'POST /api/v1/app/invoices/:invoice_id/preview': 'app-cross-organization: invoices',
   'GET /api/v1/app/payments/:payment_id/edits': 'app-cross-organization: payments',
   'POST /api/v1/app/payments/:payment_id/reverse': 'app-cross-organization: payments',
+  'POST /api/v1/app/payments/:payment_id/use-on-bill': 'app-cross-organization: payments',
   'POST /api/v1/app/pending-credits/:pending_credit_id/settle':
     'app-cross-organization: pending-credits',
   'GET /api/v1/app/stock-items/:stock_item_id/movements': 'app-cross-organization: stock-items',
@@ -428,6 +429,8 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
   'POST /api/v1/app/medical-reps/:medical_rep_id/visits/:medical_rep_visit_id/restore':
     'app-cross-organization: medical-reps',
   'POST /api/v1/app/medical-sales/:medical_sale_id/returns':
+    'app-cross-organization: medical-sales',
+  'POST /api/v1/app/medical-sales/:medical_sale_id/returns/:medical_sale_return_id/undo':
     'app-cross-organization: medical-sales',
   'POST /api/v1/app/suppliers/:supplier_id/payments': 'app-cross-organization: suppliers',
 };

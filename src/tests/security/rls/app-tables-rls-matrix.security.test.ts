@@ -109,17 +109,7 @@ describe('Security: the app tables’ rows stay inside their organization (appli
       splits: [{ mode: 'upi', amount: 450 }],
     });
     const references = appRouteReferencesOf({ fixture: victim, ids });
-    // A sale's return needs the sale paid.
-    await flow.expect(200, 'victim: the sale', 'GET', `/app/medical-sales/${ids.medical_sale_id}`);
-    const saleInvoice = flow.last('.data.invoice.id');
-    const saleTotal = Number(flow.last('.data.invoice.total'));
-    await flow.expect(200, 'victim: the sale paid', 'POST', '/app/payments', {
-      kind: 'receipt',
-      branch_id: victim.branches.vesu,
-      contact_id: ids.contact_id,
-      invoice_id: saleInvoice,
-      splits: [{ mode: 'cash', amount: saleTotal }],
-    });
+    // The seeded sale is paid and has one return (bug 148); the second pack is returned below.
     // The link tables and the records only a change or an action writes.
     const doctor = victim.members.doctor.membershipPublicId;
     const changes: [AppFlowMethod, string, unknown][] = [

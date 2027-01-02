@@ -17,7 +17,13 @@ import { stock_purchases } from '@/domains/app/sub-domains/stock/stock-purchases
 import { medical_purchase_orders } from '@/domains/app/sub-domains/medical/medical-purchase-orders/medical-purchase-orders.schema.js';
 import { InvoicesRepository } from '@/domains/app/sub-domains/billing/invoices/invoices.repository.js';
 import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.repository.js';
+import { assertCreditNoteRefundable } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.rules.js';
+import { moveCreditNoteSessions } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.sessions.js';
 import { PendingCreditsRepository } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.repository.js';
+import {
+  PENDING_CREDIT_DIRECTION,
+  PENDING_CREDIT_STATUS,
+} from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.constants.js';
 import { DAY_CLOSE_STATUS } from '@/domains/app/sub-domains/billing/day-closes/day-closes.constants.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
@@ -30,26 +36,31 @@ import {
   PAYMENT_PAYEE_KIND_VALUES,
   PAYMENT_RECEIVED_KIND_VALUES,
   SUPPLIER_BILL_PURCHASE_FIELDS,
+  ADVANCE_USE_CREDIT_REASON,
 } from './payments.constants.js';
-import { ReversePaymentDto } from './payments.dto.js';
+import { ReversePaymentDto, UseAdvanceOnBillDto } from './payments.dto.js';
 import {
   applyInvoicePaid,
   applyPaymentEffects,
   applyPurchasePaid,
   assertMoneyBranch,
   assertPaymentDayOpen,
+  canWriteInBranch,
   columnsToSplits,
+  creditNoteInvoiceIdOf,
   invoiceEffect,
+  lockPendingCreditOf,
   organizationDayOf,
   type PaymentSplit,
   purchaseEffect,
   recordPayment,
+  recordReversal,
   scaleInvoiceMove,
   splitsToColumns,
   writePaymentActivity,
 } from './payments.ledger.js';
 import { payments } from './payments.schema.js';
-import { findRecordedByMemberships, type PaymentsRepository } from './payments.repository.js';
+import { findRecordedByMemberships, PaymentsRepository } from './payments.repository.js';
 import { serializePaymentEdit } from './payments.serializer.js';
 import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
@@ -238,6 +249,51 @@ async function assertNotReversed({
   }
 }
 
+/**
+ * RC9 (bug 148): a medicine return's refund counts exactly while its return is live — so the refund
+ * alone is never deleted, reversed or restored, nor its reversal deleted or restored, against its
+ * return: a 409 `refund_of_return` ("Undo return" on the sale moves both). `counts` is whether the
+ * refund's money counts once this write is done. A plain refund (no return) is not touched.
+ */
+async function assertRefundFollowsReturn(options: {
+  repository: PaymentsRepository;
+  payment: BaseRecordRow;
+  counts: boolean;
+}): Promise<void> {
+  const { repository, payment } = options;
+  const refund =
+    payment.kind === PAYMENT_KIND.REVERSAL && typeof payment.reverses_payment_id === 'number'
+      ? await repository.findById(payment.reverses_payment_id, { includeDeleted: true })
+      : payment;
+  if (refund?.kind !== PAYMENT_KIND.REFUND || typeof refund.invoice_credit_note_id !== 'number') {
+    return;
+  }
+  const returned = await repository.findReturnOfCreditNote(refund.invoice_credit_note_id);
+  if (returned && options.counts === returned.isUndone) {
+    throw new ConflictError('errors:paymentRefundOfReturn').withReason('refund_of_return');
+  }
+}
+
+/**
+ * Bug 147 on money coming back: a restored refund or credit used on another bill gives its note's
+ * bill money back again — at most what that bill has paid, less what its live store-credit notes
+ * hold (MD33: a store-credit return written meanwhile), as a new credit note would be; a 409
+ * `more_than_paid` otherwise.
+ */
+async function assertNoteStillRefundable({
+  repository,
+  payment,
+}: {
+  repository: PaymentsRepository;
+  payment: BaseRecordRow;
+}): Promise<void> {
+  if (typeof payment.invoice_credit_note_id !== 'number') return;
+  const invoiceId = await repository.findInvoiceIdOfCreditNote(payment.invoice_credit_note_id);
+  const invoice = invoiceId === null ? null : await invoicesRepository.findById(invoiceId);
+  if (!invoice) return;
+  await assertCreditNoteRefundable({ invoice, amount: payment.amount });
+}
+
 /** The 409 of money that can no longer go back where it was (LO5, LO6). */
 function paymentRestoreConflict(messageKey: string): ConflictError {
   return new ConflictError(messageKey).withReason('record_restore_conflict');
@@ -270,6 +326,29 @@ async function assertInvoiceStillPayers(payment: BaseRecordRow): Promise<void> {
   }
 }
 
+/**
+ * Bug 147 on money coming back: a credit used on another bill gives its own bill's money back too,
+ * so restoring that receipt (or deleting its reversal) needs that bill live and still the payment's
+ * contact's — a 409 `record_restore_conflict` otherwise. Both bills are locked first, in id order,
+ * as every write that moves two bills does.
+ */
+async function assertNoteInvoiceStillPayers(options: {
+  repository: PaymentsRepository;
+  payment: BaseRecordRow;
+}): Promise<void> {
+  const { repository, payment } = options;
+  const reversed = await reversedOf({ repository, row: payment });
+  const noteInvoiceId = await creditNoteInvoiceIdOf({ row: payment, reversed });
+  if (noteInvoiceId === null) return;
+  await repository.lockInvoices(
+    typeof payment.invoice_id === 'number' ? [payment.invoice_id, noteInvoiceId] : [noteInvoiceId],
+  );
+  const invoice = await invoicesRepository.findById(noteInvoiceId);
+  if (!(invoice && (await isStillPayers({ payment, invoice })))) {
+    throw paymentRestoreConflict('errors:paymentInvoiceMoved');
+  }
+}
+
 /** What a payment and its reversal must share to cancel out: the money and what it points at. */
 const REVERSED_FIELDS = [
   'contact_id',
@@ -278,7 +357,10 @@ const REVERSED_FIELDS = [
   ...SUPPLIER_BILL_PURCHASE_FIELDS,
 ] as const;
 
-/** LO5: a reversal comes back only onto the payment it undid — live, with the same money and links. */
+/**
+ * LO5: a reversal comes back only onto the payment it undid — live, with the same money and links,
+ * and not reversed again since (RC12: one live reversal — a 409 `already_reversed`).
+ */
 async function assertReversalStillFits({
   repository,
   reversal,
@@ -294,6 +376,9 @@ async function assertReversalStillFits({
     REVERSED_FIELDS.some((field) => payment[field] !== reversal[field])
   ) {
     throw paymentRestoreConflict('errors:paymentReversalOutdated');
+  }
+  if (await repository.hasLiveReversal(payment.id)) {
+    throw new ConflictError('errors:paymentReversedAgain').withReason('already_reversed');
   }
 }
 
@@ -414,8 +499,9 @@ async function moveLinkedPaid(options: {
         row: Readonly<Record<string, unknown>>;
         reversed?: BaseRecordRow | undefined;
       }) => purchaseEffect({ row, field, reversed: reversedRow }),
+      // An edit moves an existing payment's money: the credits that took its room go back (RC18)
       apply: (id: unknown, delta: number) =>
-        applyPurchasePaid({ context, field, purchaseId: id, delta }),
+        applyPurchasePaid({ context, field, purchaseId: id, delta, releaseCredits: true }),
     })),
   ];
   for (const link of links) {
@@ -432,13 +518,19 @@ async function moveLinkedPaid(options: {
 
 /**
  * B21: undoes a settled payment — a `reversal` entry on an open day, opposite to it, pointing at
- * it (once), with the same splits and links; the reason is its note.
+ * it, with the same splits and links; the reason is its note. One live reversal at a time: once it
+ * is deleted the payment may be reversed again (RC12). The payment is locked (the action's row
+ * lock), so two reverses at once run one after the other — the second a 409 `already_reversed`.
  */
 async function reversePayment(input: BaseRecordActionInput): Promise<BaseRecordRow> {
   const { existing, context } = input;
   const body = parseWithSchema({ schema: ReversePaymentDto, data: input.input });
   const repository = input.repository as PaymentsRepository;
-  if (existing.kind === PAYMENT_KIND.REVERSAL || (await repository.hasReversal(existing.id))) {
+  // The settled credit right after the payment row, before any bill (the order a settle takes)
+  await lockPendingCreditOf(existing);
+  await assertRefundFollowsReturn({ repository, payment: existing, counts: false });
+  await assertAdvanceUnused({ repository, payment: existing });
+  if (existing.kind === PAYMENT_KIND.REVERSAL || (await repository.hasLiveReversal(existing.id))) {
     throw new ConflictError('errors:paymentAlreadyReversed').withReason('already_reversed');
   }
   const branchId = existing.branch_id as number;
@@ -452,31 +544,151 @@ async function reversePayment(input: BaseRecordActionInput): Promise<BaseRecordR
   if (day?.status !== DAY_CLOSE_STATUS.CLOSED) {
     throw new ConflictError('errors:paymentDayOpen').withReason('day_open');
   }
+  return recordReversal({
+    context,
+    payment: existing,
+    paidAt,
+    note: body.reason,
+  });
+}
+
+/**
+ * Bug 151: an advance that is used — a live credit holds some of it (a use on a bill, or a credit
+ * from it to give back) — keeps its contact, stays with no bill, is neither deleted nor reversed,
+ * and its amount never drops below what is used: a 409 `advance_used` (take the use back first).
+ */
+async function assertAdvanceUnused(options: {
+  repository: PaymentsRepository;
+  payment: BaseRecordRow;
+  values?: Readonly<Record<string, unknown>>;
+}): Promise<void> {
+  const { repository, payment, values } = options;
+  if (!PaymentsRepository.isAdvanceRow(payment)) return;
+  const used = await repository.advanceUsed(payment.id);
+  if (used <= 0) return;
+  const stays =
+    values !== undefined &&
+    (!('invoice_id' in values) || values.invoice_id === null) &&
+    (!('contact_id' in values) || values.contact_id === payment.contact_id) &&
+    (!('amount' in values) || paiseOf(values.amount) >= paiseOf(used));
+  if (!stays) throw new ConflictError('errors:paymentAdvanceUsed').withReason('advance_used');
+}
+
+/**
+ * Bug 151 (RC11): uses an advance on a bill in one request — a `give` credit from the advance
+ * (`source_payment_id`), used on the bill at once by a receipt paid by `credit` that names the
+ * advance (`advance_payment_id`). No money moves: the day's cash stays, and the advance's own day
+ * — closed or not — never changes; the receipt lands on today at the bill's branch.
+ *
+ * @remarks
+ * - **Algorithm:** the advance is held first (the action's row lock), then the bill `FOR UPDATE`
+ *   (a new credit no one else can hold comes between them) — so two uses of one advance at the
+ *   same moment run one after the other, and the second sees what the first used. Payment row,
+ *   then pending credit, then bills, as every money write.
+ * - **Failure modes:** `ConflictError` `not_advance` (not a live advance — a bill's receipt, a
+ *   credit's, deleted or reversed), `other_contact` (the bill is another contact's, or gone),
+ *   `nothing_due` (nothing due on it, or at a branch the caller cannot write in), `more_than_left`,
+ *   `more_than_due`, `day_closed` (today, at the bill's branch).
+ */
+async function useAdvanceOnBill(input: BaseRecordActionInput): Promise<BaseRecordRow> {
+  const { existing, context } = input;
+  const body = parseWithSchema({ schema: UseAdvanceOnBillDto, data: input.input });
+  const repository = input.repository as PaymentsRepository;
+  if (
+    !PaymentsRepository.isAdvanceRow(existing) ||
+    typeof existing.contact_id !== 'number' ||
+    (await repository.hasLiveReversal(existing.id))
+  ) {
+    throw new ConflictError('errors:paymentNotAdvance').withReason('not_advance');
+  }
+  const ids = await resolveRecordIds({
+    table: invoices,
+    organizationId: context.organizationId,
+    publicIds: [body.invoice_id],
+  });
+  const invoiceId = ids.get(body.invoice_id);
+  const invoice =
+    invoiceId === undefined
+      ? null
+      : await invoicesRepository.findById(invoiceId, { forUpdate: true });
+  if (invoice?.contact_id !== existing.contact_id) {
+    throw new ConflictError('errors:paymentAdvanceOtherContact').withReason('other_contact');
+  }
+  if (
+    paiseOf(invoice.due_amount) <= 0 ||
+    !(await canWriteInBranch({ branchId: invoice.branch_id as number, context }))
+  ) {
+    throw new ConflictError('errors:pendingCreditNothingDue').withReason('nothing_due');
+  }
+  const left = (await repository.findAdvanceLeft([existing.id])).get(existing.id) ?? 0;
+  if (paiseOf(body.amount) > paiseOf(left)) {
+    throw new ConflictError('errors:paymentAdvanceMoreThanLeft').withReason('more_than_left');
+  }
+  if (paiseOf(body.amount) > paiseOf(invoice.due_amount)) {
+    throw new ConflictError('errors:paymentMoreThanDue').withReason('more_than_due');
+  }
+  const credit = await pendingCreditsRepository.insert({
+    organization_id: context.organizationId,
+    direction: PENDING_CREDIT_DIRECTION.GIVE,
+    contact_id: existing.contact_id,
+    amount: body.amount.toFixed(2),
+    status: PENDING_CREDIT_STATUS.OPEN,
+    reason: ADVANCE_USE_CREDIT_REASON,
+    source_payment_id: existing.id,
+    created_by_user_id: context.userId,
+    updated_by_user_id: context.userId,
+  });
   return recordPayment({
     context,
     values: {
-      kind: PAYMENT_KIND.REVERSAL,
-      direction:
-        existing.direction === PAYMENT_DIRECTION.RECEIVED
-          ? PAYMENT_DIRECTION.PAID
-          : PAYMENT_DIRECTION.RECEIVED,
-      branch_id: branchId,
-      paid_at: paidAt,
-      amount: existing.amount,
-      cash_amount: existing.cash_amount,
-      upi_amount: existing.upi_amount,
-      card_amount: existing.card_amount,
-      credit_amount: existing.credit_amount,
+      kind: PAYMENT_KIND.RECEIPT,
+      direction: PAYMENT_DIRECTION.RECEIVED,
+      branch_id: invoice.branch_id as number,
       contact_id: existing.contact_id,
-      invoice_id: existing.invoice_id,
-      pending_credit_id: existing.pending_credit_id,
-      stock_purchase_id: existing.stock_purchase_id,
-      medical_purchase_order_id: existing.medical_purchase_order_id,
-      reverses_payment_id: existing.id,
-      note: body.reason,
+      invoice_id: invoice.id,
+      pending_credit_id: credit.id,
+      advance_payment_id: existing.id,
+      paid_at: serverDate(),
+      ...splitsToColumns([{ mode: 'credit', amount: body.amount }]),
     },
-    reversed: existing,
   });
+}
+
+/**
+ * A payment deleted or restored: its money leaves or comes back (an existing payment's money coming
+ * back takes back the supplier credits laid meanwhile, RC18), and a refund's credit note goes with it
+ * — and the package sessions it cancelled come back, or go again (bug 145).
+ */
+async function moveRemovedPayment(options: {
+  row: BaseRecordRow;
+  reversed: BaseRecordRow | undefined;
+  restored: boolean;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const { row, reversed, restored, context } = options;
+  await applyPaymentEffects({
+    context,
+    row,
+    reversed,
+    sign: restored ? 1 : -1,
+    releaseCredits: true,
+  });
+  if (typeof row.invoice_credit_note_id !== 'number') return;
+  if (restored) {
+    await creditNotesRepository.restore(row.invoice_credit_note_id, context.userId);
+    // Bug 145: its cancelled sessions go again — a 409 `sessions_in_use` if used meanwhile
+    await moveCreditNoteSessions({ creditNoteId: row.invoice_credit_note_id, sign: 1, context });
+    return;
+  }
+  await moveCreditNoteSessions({ creditNoteId: row.invoice_credit_note_id, sign: -1, context });
+  await creditNotesRepository.softDelete(
+    row.invoice_credit_note_id,
+    {
+      delete_reason: String(row.delete_reason),
+      delete_note: row.delete_note ?? null,
+    },
+    context.userId,
+  );
 }
 
 /** The public ids a page's ledger rows name in `field` (none for a row that names none). */
@@ -547,6 +759,55 @@ async function attachLinkNumbers({
 }
 
 /**
+ * What a page of payments reads besides the rows (D81, bug 148): `is_settled`, the live reversal,
+ * the edits, who recorded each, the medical sale and return of a return's refund (or its
+ * reversal), what is left of an advance (bug 151), the numbers of what each points at and the
+ * billed contact — one read per kind.
+ */
+async function decoratePayments({
+  repository,
+  outputs,
+  context,
+}: {
+  repository: PaymentsRepository;
+  outputs: Record<string, unknown>[];
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const idsByPublicId = await resolveRecordIds({
+    table: payments,
+    organizationId: context.organizationId,
+    publicIds: outputs.map((output) => String(output.id)),
+  });
+  const ids = [...idsByPublicId.values()];
+  const settled = await repository.findSettled(ids, context.organizationId);
+  const reversals = await repository.findReversals(ids);
+  const edits = await repository.findEditSummaries(ids);
+  const recordedBy = await findRecordedByMemberships({
+    table: payments,
+    ids,
+    organizationId: context.organizationId,
+  });
+  const saleReturns = await repository.findSaleReturnsOfPayments(ids);
+  const advancesLeft = await repository.findAdvanceLeft(ids);
+  for (const output of outputs) {
+    const id = idsByPublicId.get(String(output.id));
+    if (id === undefined) continue;
+    const summary = edits.get(id);
+    const saleReturn = saleReturns.get(id);
+    output.medical_sale_id = saleReturn?.medicalSaleId ?? null;
+    output.medical_sale_return_id = saleReturn?.medicalSaleReturnId ?? null;
+    output.is_settled = settled.has(id);
+    output.reversed_by_payment_id = reversals.get(id) ?? null;
+    output.edit_count = summary?.count ?? 0;
+    output.last_edit = summary ? serializePaymentEdit(summary.last) : null;
+    output.created_by_membership_id = recordedBy.get(id) ?? null;
+    output.advance_left = advancesLeft.get(id) ?? null;
+  }
+  await attachLinkNumbers({ repository, outputs, organizationId: context.organizationId });
+  await attachBilledContacts({ outputs, organizationId: context.organizationId });
+}
+
+/**
  * The payment rules (launch ROUTE #136, routes-final 8.C): what each kind needs, the day lock,
  * the money a payment moves on its invoice and pending credit, the recorded changes, the
  * reversal, and what a page reads.
@@ -562,12 +823,18 @@ async function attachLinkNumbers({
  *   (B20). A delete or restore (open day) takes the money out or
  *   puts it back — a refund's credit note goes and comes back with it (B16) — onto an invoice that
  *   is still its contact's. The reverse action undoes a settled payment (B21); while its reversal
- *   is live the payment is neither changed nor deleted. A page reads who recorded each row and the numbers of what it
+ *   is live the payment is neither changed nor deleted, and once it is deleted the payment may be
+ *   reversed again (RC12). A medicine return's refund moves only with its return (RC9 — "Undo return"
+ *   on the sale); its modes still change. A medical order due again takes its supplier's open credits
+ *   at once, and a payment coming back takes them back first (RC18). A page reads who recorded each row and the numbers of what it
  *   points at (D81).
  * - **Failure modes:** `ValidationError` on `branch_id` (a closed branch's payment, without
  *   `branch:read` — LS20), `splits`, `contact_id`, `invoice_id`, `payee_name`,
  *   `expense_category`, `attachment_keys`; `ConflictError` `day_closed`, `more_than_due`,
- *   `more_than_paid`, `credit_closed`, `day_open`, `already_reversed`, `record_restore_conflict`.
+ *   `more_than_paid`, `credit_closed`, `day_open`, `already_reversed`, `record_restore_conflict`,
+ *   `refund_of_return`, `sessions_in_use` (a refund brought back whose cancelled sessions were used
+ *   meanwhile, bug 145), `advance_used`, `more_than_left`, `not_advance`, `other_contact`,
+ *   `nothing_due` (bug 151 — an advance used on a bill, the use_on_bill action).
  */
 export function createPaymentsRules(repository: PaymentsRepository): BaseRecordRules {
   return {
@@ -589,6 +856,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       });
     },
     prepareUpdate: async (values, existing, context) => {
+      await lockPendingCreditOf(existing);
       await assertMoneyBranch({ branchId: existing.branch_id as number, context });
       // Its day and, when it moves, its new day — taken in date order, like every day lock, so a
       // move cannot deadlock with a close carrying its count forward (bug 77, DC13).
@@ -601,6 +869,7 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       await assertNotReversed({ repository, payment: existing });
       applySplits({ values, existing });
       assertLinksKept({ values, existing });
+      await assertAdvanceUnused({ repository, payment: existing, values });
       await assertKindFields({ ...existing, ...values });
       if ('attachment_keys' in values) {
         await requireConfirmedUploads({
@@ -611,25 +880,50 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
       }
     },
     prepareRemove: async (existing, context) => {
+      await lockPendingCreditOf(existing);
       await assertMoneyBranch({ branchId: existing.branch_id as number, context });
+      // Before the day: a closed day's refund of a return is refused for the right reason
+      await assertRefundFollowsReturn({
+        repository,
+        payment: existing,
+        counts: existing.kind === PAYMENT_KIND.REVERSAL,
+      });
       await assertPaymentDayOpen({
         context,
         branchId: existing.branch_id as number,
         paidAt: existing.paid_at as Date,
       });
       await assertNotReversed({ repository, payment: existing });
+      await assertAdvanceUnused({ repository, payment: existing });
       // Deleting a reversal puts the payment's money back on its invoice (LO6)
-      if (existing.kind === PAYMENT_KIND.REVERSAL) await assertInvoiceStillPayers(existing);
+      if (existing.kind === PAYMENT_KIND.REVERSAL) {
+        await assertNoteInvoiceStillPayers({ repository, payment: existing });
+        await assertInvoiceStillPayers(existing);
+        // …and the note of what it undid comes back with it: held store credit counts (bug 147)
+        const undone =
+          typeof existing.reverses_payment_id === 'number'
+            ? await repository.findById(existing.reverses_payment_id)
+            : null;
+        if (undone) await assertNoteStillRefundable({ repository, payment: undone });
+      }
     },
     prepareRestore: async (deleted, context) => {
+      await lockPendingCreditOf(deleted);
       await assertMoneyBranch({ branchId: deleted.branch_id as number, context });
+      await assertRefundFollowsReturn({
+        repository,
+        payment: deleted,
+        counts: deleted.kind !== PAYMENT_KIND.REVERSAL,
+      });
       await assertPaymentDayOpen({
         context,
         branchId: deleted.branch_id as number,
         paidAt: deleted.paid_at as Date,
       });
       await assertReversalStillFits({ repository, reversal: deleted });
+      await assertNoteInvoiceStillPayers({ repository, payment: deleted });
       await assertInvoiceStillPayers(deleted);
+      await assertNoteStillRefundable({ repository, payment: deleted });
     },
     afterWrite: async (row, change, context) => {
       if (change.kind === 'transition') return;
@@ -644,50 +938,9 @@ export function createPaymentsRules(repository: PaymentsRepository): BaseRecordR
         await recordEdit({ repository, before: change.before, after: row, context });
         return;
       }
-      const restored = change.kind === 'restore';
-      await applyPaymentEffects({ context, row, reversed, sign: restored ? 1 : -1 });
-      if (typeof row.invoice_credit_note_id !== 'number') return;
-      if (restored) {
-        await creditNotesRepository.restore(row.invoice_credit_note_id, context.userId);
-        return;
-      }
-      await creditNotesRepository.softDelete(
-        row.invoice_credit_note_id,
-        {
-          delete_reason: String(row.delete_reason),
-          delete_note: row.delete_note ?? null,
-        },
-        context.userId,
-      );
+      await moveRemovedPayment({ row, reversed, restored: change.kind === 'restore', context });
     },
-    actions: { reverse: reversePayment },
-    decorate: async (outputs, context) => {
-      const idsByPublicId = await resolveRecordIds({
-        table: payments,
-        organizationId: context.organizationId,
-        publicIds: outputs.map((output) => String(output.id)),
-      });
-      const ids = [...idsByPublicId.values()];
-      const settled = await repository.findSettled(ids, context.organizationId);
-      const reversals = await repository.findReversals(ids);
-      const edits = await repository.findEditSummaries(ids);
-      const recordedBy = await findRecordedByMemberships({
-        table: payments,
-        ids,
-        organizationId: context.organizationId,
-      });
-      for (const output of outputs) {
-        const id = idsByPublicId.get(String(output.id));
-        if (id === undefined) continue;
-        const summary = edits.get(id);
-        output.is_settled = settled.has(id);
-        output.reversed_by_payment_id = reversals.get(id) ?? null;
-        output.edit_count = summary?.count ?? 0;
-        output.last_edit = summary ? serializePaymentEdit(summary.last) : null;
-        output.created_by_membership_id = recordedBy.get(id) ?? null;
-      }
-      await attachLinkNumbers({ repository, outputs, organizationId: context.organizationId });
-      await attachBilledContacts({ outputs, organizationId: context.organizationId });
-    },
+    actions: { reverse: reversePayment, use_on_bill: useAdvanceOnBill },
+    decorate: (outputs, context) => decoratePayments({ repository, outputs, context }),
   };
 }
