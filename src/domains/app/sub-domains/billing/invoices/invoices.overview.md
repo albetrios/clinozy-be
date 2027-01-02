@@ -68,7 +68,9 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
 - **A bill keeps its GSTIN (bug 76):** a new bill — `POST /app/invoices` and a medical sale's —
   takes its branch's `gst_number` as it is then, once; the branch of a bill never changes, and a branch
   edited or closed later changes no bill, so a reprint shows what the first print did. Bills made
-  before it were filled once from their branch (`20261230081818_invoices_gst_number`).
+  before it were filled once from their branch (`20261230081818_invoices_gst_number`). The numbering
+  trigger sets it, from the same locked branch read as the number's series, so a bill prints the
+  GSTIN it is counted under; `chk_invoices_invoice_series` holds the two together (bug 73, VC25).
 - **A bill prints its branch's phone (bug 76, fix-bill-print-branch-phone):** every invoice answer
   carries `branch_phone`, its own branch's phone today, read live — unlike the GSTIN it is not kept —
   for a closed branch and one the reader does not work at too, so a print needs no second read. The

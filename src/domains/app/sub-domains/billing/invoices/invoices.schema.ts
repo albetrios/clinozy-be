@@ -52,8 +52,9 @@ import {
  *
  * @remarks
  * - **Notes:** two numbers from triggers, never reused (B11) — `invoice_sequence` ("#1042",
- *   organization-wide) and the statutory `invoice_number` per branch and financial year
- *   ("2026-27/0412", `trg_invoices_invoice_number`); the amounts are computed and stored by the
+ *   organization-wide) and the statutory `invoice_number`, one series per GSTIN (a branch without
+ *   one: per branch) and financial year ("2026-27/0412", `trg_invoices_invoice_number`, D23 — the
+ *   series in `invoice_series`, never sent out); the amounts are computed and stored by the
  *   server (B5, B9), `paid_amount` and `refunded_amount` kept by the payment writes (a refund
  *   moves its money from one to the other), `due_amount` (total − paid − refunded) and
  *   `payment_status` generated, `paid_in_full_at` (the last moment the due reached 0) kept by
@@ -75,6 +76,9 @@ export const invoices = appSchema
       // Set by `trg_invoices_invoice_number` (B11)
       invoice_number: varchar('invoice_number', { length: 30 }).notNull().default(''),
       financial_year: varchar('financial_year', { length: 9 }).notNull().default(''),
+      // The number's series, `invoices:gstin:<GSTIN>` or `invoices:<branch_id>` — set by
+      // `trg_invoices_invoice_number` (D23); '' on bills numbered before the series existed
+      invoice_series: varchar('invoice_series', { length: 40 }).notNull().default(''),
       type: varchar('type', { length: 12 }).notNull().default('clinic'),
       branch_id: bigint('branch_id', { mode: 'number' })
         .notNull()
@@ -140,12 +144,10 @@ export const invoices = appSchema
         table.organization_id,
         table.invoice_sequence,
       ),
-      uniqueIndex('idx_invoices_branch_financial_year_number').on(
-        table.organization_id,
-        table.branch_id,
-        table.financial_year,
-        table.invoice_number,
-      ),
+      // One number per series and financial year (D23); bills numbered before the series left out
+      uniqueIndex('idx_invoices_series_financial_year_number')
+        .on(table.organization_id, table.invoice_series, table.financial_year, table.invoice_number)
+        .where(sql`${table.invoice_series} <> ''`),
       // The list, newest first
       index('idx_invoices_organization_invoice_date')
         .on(table.organization_id, table.invoice_date, table.id)
@@ -171,6 +173,12 @@ export const invoices = appSchema
         .where(sql`${table.updated_by_user_id} IS NOT NULL`),
       check('chk_invoices_invoice_sequence', sql`${table.invoice_sequence} > 0`),
       check('chk_invoices_financial_year', sql`${table.financial_year} ~ '^\\d{4}-\\d{2}$'`),
+      // The series a number was taken from: the bill's own GSTIN, else its branch, or '' (numbered
+      // before the series) — the GSTIN printed is the one counted under (VC25)
+      check(
+        'chk_invoices_invoice_series',
+        sql`${table.invoice_series} = '' OR (${table.gst_number} IS NOT NULL AND ${table.invoice_series} = 'invoices:gstin:' || ${table.gst_number}) OR (${table.gst_number} IS NULL AND ${table.invoice_series} = 'invoices:' || ${table.branch_id}::text)`,
+      ),
       check('chk_invoices_type', sql`${table.type} IN (${sqlLiteralList(INVOICE_TYPE_VALUES)})`),
       check(
         'chk_invoices_gst_number',

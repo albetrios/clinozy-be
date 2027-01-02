@@ -2098,6 +2098,31 @@ describe('Patients — integration (routes-final §7)', () => {
       'GET',
       `/app/patients/${chetanFile}/check-ins`,
     );
+    // Bug 165 (B1-1): Marketing never reads a check-in's notes — they come back null; the feel
+    // and the score stay, as the server intends (only the four clinical text fields are hidden)
+    flow.expectValue(
+      'no check-in note reaches marketing',
+      '[.data[] | .context, .followed_note, .current_state, .next_plan] | map(select(. != null)) | length',
+      0,
+    );
+    flow.expectValue(
+      'the worse check-in keeps its feel and score for marketing',
+      `[.data[] | select(.id == "${worseCheckIn}") | .feel, .score] | map(tostring) | join(",")`,
+      'worse,3',
+    );
+    flow.as('owner');
+    await flow.expect(
+      200,
+      'the owner reads the same check-ins',
+      'GET',
+      `/app/patients/${chetanFile}/check-ins`,
+    );
+    flow.expectValue(
+      'the owner reads its note (the notes exist to hide)',
+      `[.data[] | select(.id == "${worseCheckIn}") | .followed_note, .next_plan] | join(",")`,
+      'Skipped the sunscreen,Calm the skin',
+    );
+    flow.as('marketing');
     await flow.expect(200, 'marketing reads reviews', 'GET', reviews);
     // D83 (4): Marketing logs reviews on their own codes — without changing the file.
     await flow.expect(200, 'marketing logs a review', 'POST', reviews, {

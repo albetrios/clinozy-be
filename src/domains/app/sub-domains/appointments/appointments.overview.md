@@ -18,7 +18,7 @@ no nested sub-domains (`visits/` went).
 | --- | --- |
 | `appointments.schema.ts` | `app.appointments` — the generated `time_range`, the CHECKs (status stamps, the floor stage only while checked in), indexes, RLS; the three `EXCLUDE` constraints live in the baseline migration only |
 | `appointments.constants.ts` | types, statuses (slot-holding, movable), floor stages in order, cancel reasons, the length rules, the constraint → resource map |
-| `appointments.{dto,validator,serializer,types}.ts` | request shapes (a booking or a walk-in; the copy's internal create), the list's `q` and inclusive day range, the response (`end_time`, the contact summary) |
+| `appointments.{dto,validator,serializer,types}.ts` | request shapes (a booking or a walk-in; the copy's internal create), the list's `q` and inclusive day range, the response (`end_time`, the contact summary; the one read's `has_prescription_to_fill`) |
 | `appointments.rules.ts` | the slot rules (past, closed day, branch hours, doctor's days and hours), a room or machine of the same branch, the service label from the offering, walk-ins, moves, the lifecycle's own checks, the check-in conversion, the lead that follows the bookings (L11), the team on the contact, the `slots` and `daily-counts` reads |
 | `appointments.repository.ts` | the shared app record layers on this table: sorts (`appointment_date`, `visit_stage_changed_at`, `created_at`), the `search` filter, a contact's last and next visit, the busy spans, the in-use read |
 | `appointments.service.ts` / `.controller.ts` / `.routes.ts` | routes 1–20 below: the transitions, the `slot_taken` mapping, copy through the create path |
@@ -101,6 +101,13 @@ no nested sub-domains (`visits/` went).
   `follow_up` (dated now) once the last one is cancelled, marked no-show or removed — a `system`
   line in its stream when it moves (`LeadsRepository.followBookings`). A move (a reschedule) keeps
   the booking, so the lead stays; a check-in still ends it in `clinic_visited`.
+- **A prescription to fill (VC20, bug 189):** the one-appointment read answers
+  `has_prescription_to_fill` — true when the visit is in progress (`checked_in`) and a live,
+  approved prescription of it (its patient file live) is not yet filled by a live medical sale (`PatientPrescriptionsRepository.hasPrescriptionToFill`,
+  the pharmacy queue's rule). Only a visit in progress says it: any other status answers false
+  without asking, so Front desk learns no more than Today's Pharmacy stage shows. A yes or no
+  only, so `appointment:read` is enough (Front desk takes the payment without
+  `patient_prescription:read`): the checkout moves a paid visit to Pharmacy, else completes it. Only that read asks — the list, the writes and the copy keep their shape.
 - **The contact (A1, CT7, CT11):** `ON DELETE RESTRICT` and a live booking blocks the contact's
   delete; the doctor and therapist handle the contact.
 - **Tenant isolation:** ENABLE + FORCE RLS on the organization GUC with the retention-cleanup arm;
