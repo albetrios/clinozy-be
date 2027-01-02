@@ -5,8 +5,8 @@ import { TASK_AUTOMATIC_RULE_VALUES } from './tasks.constants.js';
 import type { TaskOutput } from './tasks.types.js';
 
 /**
- * Shapes an `app.tasks` row as the API returns it (routes-final 10.A.6). The person's summary and
- * the owner changes are the rules' `decorate`, which also hides a clinical reason.
+ * Shapes an `app.tasks` row as the API returns it (routes-final 10.A.6). The person's summary, the
+ * owner changes and the failed message are the rules' `decorate`, which also hides a clinical reason.
  */
 export function serializeTask({
   row,
@@ -52,6 +52,7 @@ export function serializeTask({
     owner_changes: [],
     can_clinozy_handle: (TASK_AUTOMATIC_RULE_VALUES as readonly unknown[]).includes(row.rule_key),
     next_task_id: null,
+    failed_message_id: null,
     created_at: row.created_at.toISOString(),
     updated_at: row.updated_at.toISOString(),
   };

@@ -923,8 +923,9 @@ async function wordsHiddenFrom(options: {
 }
 
 /**
- * Every read: the person's summary, the latest owner changes, the follow-up a resolve set — and a
- * clinical reason hidden from a caller who may not read it.
+ * Every read: the person's summary, the latest owner changes, the follow-up a resolve set, the
+ * message a `failed_message` task is about — and a clinical reason hidden from a caller who may not
+ * read it.
  */
 async function decorateTasks(options: {
   outputs: Record<string, unknown>[];
@@ -948,6 +949,14 @@ async function decorateTasks(options: {
     publicIds: outputs.map((output) => String(output.id)),
   });
   const changes = await repository.findOwnerChanges([...idsByPublicId.values()]);
+  const failedMessages = await repository.findFailedMessageIds({
+    organizationId: context.organizationId,
+    taskIds: outputs.flatMap((output) =>
+      output.rule_key === TASK_RULE.FAILED_MESSAGE
+        ? (idsByPublicId.get(String(output.id)) ?? [])
+        : [],
+    ),
+  });
   const next = nextTasks.get(context) ?? null;
   const hiddenLinks = await hiddenReasonLinks(context.can);
   for (const output of outputs) {
@@ -969,6 +978,7 @@ async function decorateTasks(options: {
       }),
     );
     output.next_task_id = next;
+    output.failed_message_id = (id === undefined ? undefined : failedMessages.get(id)) ?? null;
   }
 }
 

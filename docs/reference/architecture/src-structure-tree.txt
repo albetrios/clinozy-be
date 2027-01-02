@@ -1073,6 +1073,7 @@ src/
     │   │   │       │   ├── task-answer-review.integration.test.ts
     │   │   │       │   ├── task-answers-and-timeline.integration.test.ts
     │   │   │       │   ├── task-claim-lead.integration.test.ts
+    │   │   │       │   ├── task-failed-message.integration.test.ts
     │   │   │       │   ├── task-rules-clock.integration.test.ts
     │   │   │       │   ├── task-rules-receipts.integration.test.ts
     │   │   │       │   ├── task-rules-requested.integration.test.ts
@@ -1085,6 +1086,7 @@ src/
     │   │   │       │   ├── task-rules.processor.unit.test.ts
     │   │   │       │   ├── task-rules.queue.unit.test.ts
     │   │   │       │   ├── task-rules.worker.unit.test.ts
+    │   │   │       │   ├── tasks-failed-message.rules.unit.test.ts
     │   │   │       │   ├── tasks.action-hold.unit.test.ts
     │   │   │       │   ├── tasks.organization-clock.unit.test.ts
     │   │   │       │   ├── tasks.owner-check.unit.test.ts

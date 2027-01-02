@@ -232,18 +232,21 @@ function replyRule(): TaskRuleSource {
   };
 }
 
-/** `failed_message`: the last message sent to a person failed. */
-function failedMessageRule(): TaskRuleSource {
-  const openLeadOwner = sql`(select ${leads.owner_membership_id} from ${leads} where ${leads.contact_id} = ${contacts.id} and ${OPEN_LEAD} limit 1)`;
-  const lastSentAuthor = sql`last_sent.author_membership_id`;
-  return {
-    rule: TASK_RULE.FAILED_MESSAGE,
-    link: null,
-    ownerRole: TASK_OWNER_ROLE.FRONT_DESK,
-    priority: 'high',
-    canOpen: true,
-    from: sql`${contacts} cross join lateral (
-      select ${contact_activities.delivery_status} as delivery_status,
+/**
+ * The latest message sent to a person, while it is a failed one somebody should send again — the
+ * one definition behind the `failed_message` rule and a task's `failed_message_id` (bug 104).
+ *
+ * @remarks
+ * - **Algorithm:** `from` joins each `app.contacts` row to its latest sent WhatsApp or Instagram
+ *   entry as `last_sent`; `qualifies` holds while that entry failed and was not stopped by the app;
+ *   `publicId` names it.
+ * - **Notes:** whoever asks, it is the same entry — one linked to a record the reader may not read
+ *   counts too, so an older message is never taken for the latest.
+ */
+export const FAILED_LAST_MESSAGE = {
+  from: sql`${contacts} cross join lateral (
+      select ${contact_activities.public_id} as public_id,
+        ${contact_activities.delivery_status} as delivery_status,
         ${contact_activities.author_membership_id} as author_membership_id,
         coalesce(${contact_activities.failed_at}, ${contact_activities.occurred_at}) as failed_at,
         ${contact_activities.failure_reason} as failure_reason,
@@ -255,11 +258,26 @@ function failedMessageRule(): TaskRuleSource {
       order by ${contact_activities.occurred_at} desc, ${contact_activities.id} desc
       limit 1
     ) as last_sent`,
+  // A booking message stopped before it went (WC-7, D78) is no failure to chase
+  qualifies: sql`${contacts.deleted_at} is null and last_sent.delivery_status = 'failed'
+      and last_sent.failure_reason is distinct from ${CONTACT_ACTIVITY_REMINDER_STOPPED_REASON}`,
+  publicId: sql<string>`last_sent.public_id`,
+} as const;
+
+/** `failed_message`: the last message sent to a person failed ({@link FAILED_LAST_MESSAGE}). */
+function failedMessageRule(): TaskRuleSource {
+  const openLeadOwner = sql`(select ${leads.owner_membership_id} from ${leads} where ${leads.contact_id} = ${contacts.id} and ${OPEN_LEAD} limit 1)`;
+  const lastSentAuthor = sql`last_sent.author_membership_id`;
+  return {
+    rule: TASK_RULE.FAILED_MESSAGE,
+    link: null,
+    ownerRole: TASK_OWNER_ROLE.FRONT_DESK,
+    priority: 'high',
+    canOpen: true,
+    from: FAILED_LAST_MESSAGE.from,
     organizationColumn: contacts.organization_id,
     recordId: sql`${contacts.id}`,
-    // A booking message stopped before it went (WC-7, D78) is no failure to chase
-    qualifies: sql`${contacts.deleted_at} is null and last_sent.delivery_status = 'failed'
-      and last_sent.failure_reason is distinct from ${CONTACT_ACTIVITY_REMINDER_STOPPED_REASON}`,
+    qualifies: FAILED_LAST_MESSAGE.qualifies,
     opens: sql`last_sent.occurred_at >= now() - interval '30 days'`,
     due: () => sql`last_sent.failed_at`,
     tracksDue: false,
