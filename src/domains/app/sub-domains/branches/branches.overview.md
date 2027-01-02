@@ -64,17 +64,26 @@ so every invoice carries its own branch's phone (bug 76, fix-bill-print-branch-p
   `memberships (organization_id, id)` (K8), `ON DELETE SET NULL` on the staff column only.
 - **A branch and its team save together (LS11):** `PATCH` with `membership_ids` writes both in one
   transaction; a taken name, a stale save, a default who is not on the new team or a close with
-  coming visits leaves the team, the defaults and every field as they were.
+  coming visits leaves the team, the defaults and every field as they were. The default staff it names
+  are held with the team, `FOR NO KEY UPDATE` in one id-ordered pass (S3d review): held `FOR SHARE`
+  first, two saves naming the same member each waited for the other's share (40P01).
 - **A branch with coming visits does not close (LS5, LS6):** `is_active: false` on an open branch
   with live scheduled or confirmed visits from the organization's today on is a 409
   `branch_has_coming_visits` naming the branch and the number. The save holds the branch row while
-  it counts and a booking holds it shared, so neither slips past the other (LS9). Lock order: a
-  booking holds the branch, then the named people's `branch_members` rows (#202); every team save —
-  a members `PUT`, a `PATCH` with `membership_ids`, a member's own branch edit — holds the team lock
-  (`BRANCH_TEAM`, by branch id; a member edit holds every team of the organization), then the
-  branch rows in id order, and only then touches `branch_members` — the booking's order, so the two
-  never deadlock — reading who worked there after those locks (so two saves at once each report
-  exactly whom they removed); memberships come before all of these, the saved filters after.
+  it counts and a booking holds it shared, so neither slips past the other (LS9).
+- **One lock order for every team save (iteration 21, #202):** a members `PUT`, a `PATCH` with
+  `membership_ids` and a member's own branch edit all take member rows `FOR NO KEY UPDATE` (a team
+  save: the team, the new members and the default staff named, in one id-ordered pass; a member
+  edit: their own row, by its `UPDATE`), then the team lock (`BRANCH_TEAM`, by branch id; a member
+  edit holds every team of the organization), then the branch rows in id order, and only then
+  `branch_members`; the saved filters after (`holdBranchTeamForSave`). Who worked there is read
+  under the team lock, so two saves at once each report exactly whom they removed and hand on the
+  open tasks of exactly those (QA #171); someone who joined between the member hold and the team
+  lock rolls the hold back and starts it again with them in it, so a member row is never taken
+  after a team lock or a branch row. A booking holds the branch row `FOR SHARE`, then the named
+  people's `branch_members` rows `FOR SHARE`, and references the people only by foreign key
+  (`FOR KEY SHARE`, which `FOR NO KEY UPDATE` never blocks): it waits for nothing a team save holds
+  before the branch row, so the two never deadlock (40P01).
 - **A closed branch leaves every saved choice (LS10):** a close or a reopen deletes the branch from
   every member's preferences filter.
 - **Members are memberships of this organization (K8):** `app.branch_members` keys

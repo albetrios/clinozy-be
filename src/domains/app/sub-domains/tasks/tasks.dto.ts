@@ -106,7 +106,8 @@ const nextTaskDto = z
 /**
  * Body of `POST …/resolve` (10.A.8 #7): `outcome*`; optional `result_text` (the outcome's label),
  * `note`, `next` (`title*`, `due_at*`, an owner or a role queue, `note`), `record_saved` (the
- * answer's own record was saved just before).
+ * answer's own record step wrote just before — "Rebooked", "Retry send", "Checked in", "Confirmed
+ * on call", "No show": a close the rules made because of it then takes the person's answer).
  */
 export const ResolveTaskDto = z
   .object({

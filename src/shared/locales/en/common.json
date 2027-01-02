@@ -19,7 +19,23 @@
     "invitationDeclinedTitle": "Invitation declined",
     "invitationDeclinedMessage": "{{inviteeName}} declined your invitation to join {{organizationName}}.",
     "leadAssignedTitle": "New lead for you",
-    "leadAssignedMessage": "{{personName}} (lead #{{leadNumber}}) is now assigned to you."
+    "leadAssignedMessage": "{{personName}} (lead #{{leadNumber}}) is now assigned to you.",
+    "taskReleasedTitle": "Tasks handed on",
+    "taskReleasedMessage_one": "{{memberName}} can no longer open {{count}} open task — it went to {{lists}}.",
+    "taskReleasedMessage_other": "{{memberName}} can no longer open {{count}} open tasks — they went to {{lists}}.",
+    "taskReleasedLists_one": "the {{queues}} list",
+    "taskReleasedLists_other": "the {{queues}} lists",
+    "taskQueues": {
+      "owner": "Owner",
+      "admin": "Admin",
+      "doctor": "Doctor",
+      "therapist": "Therapist",
+      "front_desk": "Front desk",
+      "counsellor": "Counsellor",
+      "pharmacist": "Pharmacist",
+      "accountant": "Accountant",
+      "marketing": "Marketing"
+    }
   },
   "teamAlerts": {
     "deadLetterJobsSubject": "{{count}} background jobs reached the dead-letter queue",

@@ -157,8 +157,11 @@ async function isInUse({
   );
 }
 
-/** What a caller may read of the records about a contact (B1-5). */
-interface ContactRecordAccess {
+/** What a contact-access read needs from the caller's write context. */
+type ContactAccessContext = Pick<BaseRecordWriteContext, 'can' | 'organizationId' | 'userId'>;
+
+/** What a caller may read of the records about a contact (B1-5) — also what they can open (#170). */
+export interface ContactRecordAccess {
   /** `lead:read` — the open lead. */
   leads: boolean;
   /** `patient:read` — the patient file. */
@@ -170,11 +173,52 @@ interface ContactRecordAccess {
 }
 
 /**
+ * The access a list already read for its filters (#170), by the `can` of the one request it was
+ * read for — so the page's decoration reuses it instead of asking the rights again.
+ */
+const accessReadForRequest = new WeakMap<
+  BaseRecordWriteContext['can'],
+  Promise<ContactRecordAccess>
+>();
+
+/**
+ * Reads the caller's {@link contactRecordAccess} once for a request and keeps it under `context.can`,
+ * so every later {@link contactRecordAccess} with that same `can` — the page's decoration — answers
+ * with it (#170).
+ *
+ * @remarks
+ * - **Algorithm:** the caller passes a `can` made for this one request (`ContactsService.list`
+ *   wraps the visibility's), so the kept access never outlives the request it was read for.
+ * - **Notes:** only a `can` kept here is answered from memory; any other context reads afresh.
+ */
+export function readContactRecordAccessOnce(
+  context: ContactAccessContext,
+): Promise<ContactRecordAccess> {
+  const access = readContactRecordAccess(context);
+  accessReadForRequest.set(context.can, access);
+  return access;
+}
+
+/**
  * B1-5: a contact is every member's (CT5), the records about it are not — its open lead needs
  * `lead:read`, its patient file `patient:read`, its visits `appointment:read`, and the lead and the
  * visits must be in one of the caller's branches unless they hold `branch:read` (D9).
+ *
+ * @remarks
+ * - **Algorithm:** asks the caller's four permissions at once; without `branch:read` reads the
+ *   branches the caller's membership holds (none for an API key).
+ *   The access {@link readContactRecordAccessOnce} kept for this `can` answers without a read.
+ * - **Notes:** the decoration of a page and the `is_openable` / `has_open_lead` list filters (#170)
+ *   all read it — once per request — so what a row shows and what the search lists follow one rule.
  */
-async function contactRecordAccess(context: BaseRecordWriteContext): Promise<ContactRecordAccess> {
+export function contactRecordAccess(context: ContactAccessContext): Promise<ContactRecordAccess> {
+  return accessReadForRequest.get(context.can) ?? readContactRecordAccess(context);
+}
+
+/** Asks the caller's rights and branches ({@link contactRecordAccess}) — no memory. */
+async function readContactRecordAccess(
+  context: ContactAccessContext,
+): Promise<ContactRecordAccess> {
   const [leads, patients, visits, everyBranch] = await Promise.all([
     context.can(APP_PERMISSIONS.LEAD_READ),
     context.can(APP_PERMISSIONS.PATIENT_READ),

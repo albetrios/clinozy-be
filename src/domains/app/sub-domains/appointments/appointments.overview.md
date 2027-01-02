@@ -56,7 +56,10 @@ no nested sub-domains (`visits/` went).
   still to come does not close (`countComingAtBranch`), and every write that leaves one there — a
   create, a move, a reinstate, a copy, a restore, an undone check-in — holds the branch row
   `FOR SHARE` until it commits, so a close and a booking wait for each other. The slots read holds
-  nothing.
+  nothing. A branch-team save holds its members `FOR NO KEY UPDATE`, then the branch (iteration 21,
+  S1d): the visit's foreign key on its doctor or therapist (`FOR KEY SHARE`) never waits for that
+  hold, so a booking that already holds the branch and a team save never wait for each other in a
+  circle (40P01).
 - **The slots read leaves out only the booking being moved (6.8 #3):** `GET /app/appointments/slots`
   drops every start that overlaps a slot-holding booking of the named doctor, room or machine;
   `exclude_appointment_id` (Edit, Reschedule) leaves that one booking out of the busy spans

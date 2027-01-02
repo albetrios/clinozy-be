@@ -12,6 +12,7 @@ import { createTestOrganization } from '@/tests/factories/organization.factory.j
 import { createTestBranch, grantTestBranchMember } from '@/tests/factories/branches.factory.js';
 import { generateTestToken } from '@/tests/helpers/test-auth.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
+import { operatorQuery, withOperatorTransaction } from '@/tests/helpers/operator-database.js';
 import {
   seedPermissions,
   createRoleWithPermissions,
@@ -646,5 +647,59 @@ describe('Branches — Integration', () => {
       });
       expect(response.statusCode).toBe(404);
     });
+
+    /** How many backends of this database wait on a lock in a statement on `tenancy.memberships`. */
+    async function membershipLockWaiters(): Promise<number> {
+      const [row] = await operatorQuery<Array<{ waiting: number }>>`
+        SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+          AND query LIKE '%memberships%'`;
+      return Number(row?.waiting ?? 0);
+    }
+
+    // S3d review: each save used to hold its default staff `FOR SHARE`, then its team `FOR NO KEY
+    // UPDATE` — two saves naming the same member both held SHARE and waited for each other (40P01).
+    it.each([1, 2, 3, 4, 5])(
+      'two saves at once naming the same default staff on the team: both 200, never a deadlock (run %i)',
+      async () => {
+        const { organization, token } = await adminContext();
+        // The lower id is the one held below: both saves queue on it, already holding what came before.
+        const first = await memberWith([APP_PERMISSIONS.BRANCH_READ], organization);
+        const staff = await memberWith([APP_PERMISSIONS.BRANCH_READ], organization);
+        expect(first.membership.id).toBeLessThan(staff.membership.id);
+        const branch = await createTestBranch({ organizationId: organization.id });
+        const save = () =>
+          injectAuthenticated(app, {
+            method: 'PATCH',
+            url: testApiPath(`/app/branches/${branch.public_id}`),
+            token,
+            payload: {
+              membership_ids: [first.membership.public_id, staff.membership.public_id],
+              default_doctor_membership_id: staff.membership.public_id,
+            },
+          });
+        let saves: Promise<Awaited<ReturnType<typeof save>>[]> | undefined;
+        await withOperatorTransaction(async (holder) => {
+          await holder`
+            SELECT id FROM tenancy.memberships WHERE id = ${first.membership.id} FOR NO KEY UPDATE`;
+          saves = Promise.all([save(), save()]);
+          const deadline = Date.now() + 10_000;
+          while ((await membershipLockWaiters()) < 2) {
+            if (Date.now() > deadline) throw new Error('the two saves never both waited');
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+        });
+        const responses = (await saves) ?? [];
+        expect(
+          responses.map((response) => response.statusCode),
+          responses.map((response) => response.body).join('\n'),
+        ).toEqual([200, 200]);
+        for (const response of responses) {
+          expect((response.json() as BranchBody).data.default_doctor_membership_id).toBe(
+            staff.membership.public_id,
+          );
+        }
+      },
+    );
   });
 });

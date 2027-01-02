@@ -101,6 +101,12 @@ const errorResponseSchema = {
           },
           description: 'Per-field validation errors (400 validation_error responses only)',
         },
+        details: {
+          type: 'object',
+          additionalProperties: true,
+          description:
+            'Structured facts on select 4xx errors, for the client to format itself — e.g. `lead_held` carries `lead_id`, `owner_membership_id`, `owner_name`, `held_until`; `lead_open_exists` carries `lead_id`, `lead_number` (docs/reference/api/response-codes.md). Absent on 5xx.',
+        },
       },
       required: ['type', 'code', 'detail'],
     },

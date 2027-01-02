@@ -180,8 +180,9 @@ export const UpdateContactDto = z
  * `#2371`, a patient number such as `PT-0412` — SHELL-M1), sort `name` (default; best match
  * first while `q` is set) | `created_at` | `last_activity_at`, and the filters: `phone` (every
  * contact with that number), `ids` (up to 100, CT12), `is_patient`, `has_open_lead`,
- * `is_awaiting_reply`, `member_membership_id`, `household_contact_id`, `preference_tags` (several,
- * comma-separated — any of), `age_from` / `age_to` (whole years, inclusive — AG4).
+ * `is_openable` (the people the caller can open — #170), `is_awaiting_reply`,
+ * `member_membership_id`, `household_contact_id`, `preference_tags` (several, comma-separated —
+ * any of), `age_from` / `age_to` (whole years, inclusive — AG4).
  */
 export const listContactsQueryDto = listSearchSortSchema([
   'name',
@@ -195,6 +196,13 @@ export const listContactsQueryDto = listSearchSortSchema([
       .optional(),
     is_patient: z.enum(['true', 'false']).optional(),
     has_open_lead: z.enum(['true', 'false']).optional(),
+    is_openable: z
+      .enum(['true', 'false'])
+      .meta({
+        description:
+          'true: only the people the caller can open — a live patient file (with patient:read) or an open lead in one of their branches (with lead:read); false: the rest. Worked out from the caller, never from the client.',
+      })
+      .optional(),
     is_awaiting_reply: z.enum(['true', 'false']).optional(),
     member_membership_id: recordIdSchema.optional(),
     household_contact_id: recordIdSchema.optional(),

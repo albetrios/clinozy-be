@@ -16,6 +16,7 @@ import { auth_methods } from '@/domains/auth/sub-domains/auth-method/auth-method
 import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import { mail_outbox } from '@/infrastructure/mail/mail-outbox.schema.js';
 import { PROVISIONAL_FACTOR_PERIOD_SECONDS } from '@/shared/constants/security.constants.js';
+import { TOTP_STEP_SECONDS } from '@/shared/constants/ttl.constants.js';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { sessions } from '@/domains/auth/sub-domains/auth-session/auth-session.schema.js';
@@ -29,6 +30,9 @@ async function sessionMfaVerifiedAt(sessionPublicId: string): Promise<Date | nul
   return row?.mfa_verified_at;
 }
 
+/** Seconds the previous window's code must still have before the boundary for the helper to use it. */
+const PREVIOUS_CODE_MARGIN_SECONDS = 5;
+
 /** Codes each TOTP secret has already spent in this file — the server refuses a replayed code. */
 const spentTotpCodesBySecret = new Map<string, Set<string>>();
 
@@ -38,12 +42,21 @@ const spentTotpCodesBySecret = new Map<string, Set<string>>();
  * @remarks Consumed codes are replay-protected, and a 30 s boundary can pass mid-test, so a fixed
  * offset from "now" can land on a code an earlier request spent. The current window is tried
  * first, then the next (safe if a boundary passes before the request lands), then the previous.
+ * The previous window's code stops being accepted at the next boundary, so it is used only with
+ * {@link PREVIOUS_CODE_MARGIN_SECONDS} left before it; closer than that, the helper waits for the
+ * boundary and picks again (the previous code, taken 2 s before a boundary, reached the server
+ * after it — two steps back — and was refused: a PR CI flake).
  */
 async function unspentTotpCode(secret: string): Promise<string> {
   const spentCodes = spentTotpCodesBySecret.get(secret) ?? new Set<string>();
   spentTotpCodesBySecret.set(secret, spentCodes);
   const nowSeconds = Math.floor(Date.now() / 1000);
-  for (const offsetSeconds of [0, 30, -30]) {
+  const secondsLeftInWindow = TOTP_STEP_SECONDS - (nowSeconds % TOTP_STEP_SECONDS);
+  for (const offsetSeconds of [0, TOTP_STEP_SECONDS, -TOTP_STEP_SECONDS]) {
+    if (offsetSeconds < 0 && secondsLeftInWindow < PREVIOUS_CODE_MARGIN_SECONDS) {
+      await new Promise((resolve) => setTimeout(resolve, secondsLeftInWindow * 1000 + 100));
+      return unspentTotpCode(secret);
+    }
     // otplib `epoch` is in SECONDS.
     const candidate = await generateTotpCode({ secret, epoch: nowSeconds + offsetSeconds });
     if (!spentCodes.has(candidate)) {

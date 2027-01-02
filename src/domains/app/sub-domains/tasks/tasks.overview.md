@@ -18,7 +18,8 @@ task is resolved, and the tasks the rules open and close by themselves. Tables `
 | `tasks.schema.ts` | `app.tasks` (kind, rule key, owner or role queue, the person, one record link, the generated `source_key`, the one-open-task-per-rule-per-record index) and `app.task_owner_changes` (append-only), RLS |
 | `tasks.constants.ts` | kinds, the 15 rules, the role queues, statuses, outcomes and the ones each rule offers (`TASK_RULE_OUTCOMES`), tabs, scopes |
 | `tasks.{dto,validator,serializer,types}.ts` | request shapes, parsing (the tab → status, the type filter, the rules-on filter), the response (the person's summary, owner changes, `can_clinozy_handle`, `next_task_id`) |
-| `tasks.repository.ts` | the shared app record layer plus Mine, the type filter, the rules-on filter, owner checks, owner-change rows, the record's person and branch, the leave step's release, `insertRuleTask` |
+| `tasks.repository.ts` | the shared app record layer plus Mine, the type filter, the rules-on filter, owner checks (`memberCanOwnTask`), owner-change rows, the record's person and branch, the leave step's release and `releaseUnworkable`, `insertRuleTask` |
+| `tasks.access-release.ts` | `releaseLostTaskAccess` — after a change that takes access away: hold the members, release their tasks, tell the owner (`events/tasks.events.ts`, `TASK_EVENT.RELEASED`) |
 | `tasks.rules.ts` | owner and record checks, rule tasks never edited, the actions `resolve` (the outcomes the task offers and their effects, what's next) and `reassign` (the lead moves too), the drawer's decoration |
 | `tasks.rule-tasks.ts` | `openRuleTask` / `openCallBackTask` — the write-time rule tasks (a check-in or review needing action, an `unhappy` outcome) |
 | `tasks.service.ts` / `.controller.ts` / `.routes.ts` | the routes below |
@@ -128,13 +129,90 @@ while it runs, so a write committed during a run is picked up by the next.
 - **An owner or a role queue (TK6):** one of the two; an owner is an active member who can see tasks,
   and a queue's role must hold `task:read` here — a queue nobody can see is a 400 `owner_role` (launch
   D83 (5); the rules' own queues are chosen by the rule).
+- **One owner check, everywhere (iteration 21 — QA #136, #171):** an owner is active, not removed, a
+  main or extra role of theirs holds `task:read`, and they may open the task's branch (none, one they
+  work at, or every branch through `branch:read`) — `taskMember` in SQL, `memberCanOwnTask` in code.
+  The rules and the write-time call-backs (a worse check-in, a 1-star review, "Unhappy") give the task
+  to the record's member only when it holds, else the rule's queue — urgent and due as before; the
+  visit keeps its doctor. A create, a reassign and "What's next" to a member who cannot see the
+  task's branch are a 400 `owner_membership_id` (`taskOwnerCannotSeeBranch`; one who cannot work
+  tasks at all is `taskOwnerCannotWork` — the check holds the member's row `FOR SHARE` before it
+  reads them, so a pause landing at that moment is read as a pause); a restored open task, or a
+  call-back opened again, leaves an owner who no longer passes, and the owner is told
+  (`tellTaskReleases`).
+- **Seeing less hands tasks on (QA #171):** a role change, a pause (by hand or the seat check after a
+  downgrade), a lost branch (the member's `branch_ids`, a branch's members `PUT`, a branch edit's
+  `membership_ids`), an ownership transfer or a role losing `task:read` or `branch:read` (no other
+  code) runs `releaseLostTaskAccess` in that change's transaction: the members' rows held
+  `FOR NO KEY UPDATE` in id order (an assignment in flight holds them `FOR SHARE`, so one waits for the
+  other), then `releaseUnworkable` — each open task they can no longer open goes to the first queue
+  whose role sees tasks: their previous main role's, the rule's, their main role's now, else Admin's,
+  with an owner-change row by the server ("Was …", one insert per sweep; the roles read once per
+  sweep) — and one `app.task.released` event per member (`tellTaskReleases`): the organization's
+  owner gets an in-app `task.released` notice naming the lists in their language. The leave step uses
+  the same queue order. Every rules run holds the members `FOR SHARE` first (an owner it picks
+  cannot lose access before it commits), heals a task already stuck this way and tells the owner
+  once per member at its end; a second run moves nothing and tells nobody.
+- **Lock order (iteration 21):** memberships, then `branch_members`, then tasks. A member's own edit
+  writes their row first; a branch-team replace holds its team and new members first, then its
+  team lock and branch row (`holdMembersBeforeAccessChange` with `holdAfterMembers`, one savepoint
+  that starts again if the team grew meanwhile); the seat check holds its candidates in id order. Those member
+  holds (a team save, a sweep's `lockMemberships`, the seat check) are `FOR NO KEY UPDATE`, never
+  `FOR UPDATE` (S1d): an insert that only points at a member (its foreign key's `FOR KEY SHARE`)
+  never waits for them, while an owner check's `FOR SHARE` still does. A sweep takes
+  the tasks `FOR UPDATE SKIP LOCKED` and reads them again under the lock: a task another writer holds
+  (a reassign) is left to it — its owner check of a swept member waits for the sweep and refuses,
+  and anything left stuck is healed by the next rules run — so the two never deadlock. A reassign
+  and a resolve hold their members `FOR SHARE` in id order before the task row (`holdBeforeAction`:
+  the caller, the new owner of the reassign or of "What's next", the task's owner and its lead's
+  owner), the order a sweep and a membership leave (membership, leads, tasks) take — so a team change
+  dropping the new owner waits for the reassign and then sweeps what it gave. The owners are read
+  before any lock, so they can change first (S3b review): the action holds its members `FOR SHARE`
+  in one statement (`lockMembershipsForShare`), then the task's visit, then its lead `FOR UPDATE`,
+  then the task (`lockActionTarget`) — a leave's order — and reads both owners again under the task's
+  lock. An owner it does not hold (the task or its lead given to someone else meanwhile) is a `409`
+  `record_changed` the client retries, never a member locked out of order, which could deadlock with
+  that member's leave (40P01). One exception (bug 168): when only the lead's owner changed, the
+  action is the caller's own claim (`isCallersClaim` — "Claim it", or a `claim` task given to
+  oneself) and the lead now refuses it (`leadRefusesClaim` — another member's running hold, or
+  closed), the hold lets the action run its own checks in their order — the task's visibility,
+  `transition_not_allowed`, the outcome, `lead:update` (403) — and the claim then answers as the
+  Leads page's does: a lead moved to a branch the caller cannot see is its `404`, else `409`
+  `lead_held` naming the new holder, or `lead_closed`. Nothing about the holder is told before
+  those checks pass (S3d review), and the claim runs `refuseOnly`: a hold that ran out in between is
+  `record_changed`, never a claim with the new holder unlocked.
 - **Rule tasks are the server's (TK7, TK9):** never changed or deleted by hand (`409 rule_task`).
-- **Who had it (TK8):** every reassign and every leave writes an owner-change row.
+- **Who had it (TK8):** every reassign, every leave and every release writes an owner-change row.
+- **A claim task given to oneself is the lead's claim (S3 review of LT17):** a reassign of a `claim`
+  task to the caller runs the lead's own claim (`claimLeadForCaller`) — a colleague's running hold
+  is a 409 `lead_held`, a closed lead a 409 `lead_closed`. Given to another member it is a manager's
+  override of the lead's owner, as a `PATCH` of `owner_membership_id` on the lead is. The claim
+  task of a removed or closed lead is closed by the next rules run (its record no longer qualifies).
+- **The person's timeline (LT25, QA #143):** a task a person closes — any outcome but `no_answer` —
+  writes one `system` entry on its person's timeline, linked to the task (`task_id`, the `tasks`
+  group): `Task done: <title> · <answer>` (`TASK_DONE_ACTIVITY_LABEL`). A task linked to a
+  check-in or a session writes its title alone — the answer is kept from those who may not read that
+  record (iteration 16 TR29). Only holders of `task:read`
+  read it (the entry's link gate); the rules' own closes, a snooze and a task about nobody write
+  none, and a second resolve of a done task is a 409 that writes nothing.
 - **An answer after its own record (`record_saved`):** an answer whose form was saved first ("Rebooked" and
   its booking) may find the task just closed by the rules because of that record. It then completes the
-  close with its words, its note and who gave it; a person's close, or a step Clinozy took, stays. Where the
-  record ends the rule's condition the close stays automatic (`is_resolved_automatically`, with a resolver),
-  whichever came first: the new visit cancelled, the rule asks again.
+  close with its words, its note and who gave it; a person's close, or a step the app took, stays.
+  `record_saved` is checked, not trusted (S3b review): the caller must have written, since the task
+  opened, a record that ends its rule (`TASK_RULE_CAUSE_RECORDS` — the resent message, the visit
+  confirmed or checked in, the booking, the follow-up date, the check-in or review). A stale page
+  whose record another member wrote keeps the system's close and is refused like any answer to a
+  done task. `call_back`, `payment_due`, `settle_by` and `medical_rep_visit` have no record an answer
+  saves and keep the 15-minute window alone. Whether the close leaves the rule awake
+  (`is_resolved_automatically`, with a resolver) is the rule's alone (`RULES_ENDED_BY_A_RECORD`:
+  `rebook`, `next_visit`, `feedback`, `aftercare`), so the same answer leaves the same rule whichever
+  came first: the new visit cancelled, the rule asks again. A `next_visit` answer stays awake only
+  when the person has a visit booked ahead — the rule's own "booked" (scheduled, confirmed or checked
+  in, from today; `hasSomethingBooked`); a follow-up date is the person's own plan, and clearing it
+  later does not ask again. The website sends `record_saved` for every answer whose record step
+  wrote — "Rebooked", "Retry send", "Checked in", "Confirmed on call", "No show" (QA #137) — so the
+  answer, its note and who gave it are kept, never the words of an automatic close; the record step
+  (the message sent again) runs once, and the answer writes no record of its own.
 - **Each task its own outcomes (D81 TASKS-M2):** a resolve takes only an outcome its rule offers
   (`TASK_RULE_OUTCOMES`) — a task made by hand `done` or `no_answer` — else a 400 `outcome`.
 - **A lead moves only with `lead:update` (D81 TASKS-M3):** the claim of a `claim` task and the

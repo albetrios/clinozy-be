@@ -160,6 +160,7 @@ describe('MembershipService — the invitation endings and a departing login (la
 
   const leaveStep: MembershipLeavePort = {
     releaseEndedMembership: vi.fn().mockResolvedValue(undefined),
+    releaseLostAccess: vi.fn().mockResolvedValue(undefined),
   };
   const enqueueSeatQuantitySync = vi.fn();
 

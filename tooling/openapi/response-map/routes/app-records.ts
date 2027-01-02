@@ -261,6 +261,16 @@ export const appRecordRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapSuccess(schemas.leadsRecordSchema, schemas.leadsRecordExample),
     example: null,
   },
+  'POST /api/v1/app/leads/{lead_id}/involved-members': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.leadsRecordSchema, schemas.leadsRecordExample),
+    example: null,
+  },
+  'DELETE /api/v1/app/leads/{lead_id}/involved-members/{membership_id}': {
+    statusCode: 204,
+    schema: null,
+    example: null,
+  },
   'DELETE /api/v1/app/leads/{lead_id}': { statusCode: 204, schema: null, example: null },
   'POST /api/v1/app/leads/{lead_id}/restore': {
     statusCode: 200,

@@ -26,6 +26,7 @@ import {
 import { queueClinozyMessages } from './task-rules-messages.processor.js';
 import { TASK_RULES_GONE_QUIET_REASON } from './task-rules.constants.js';
 import { paiseOf, rupees } from '@/shared/utils/validation/record-fields.util.js';
+import { tellTaskReleases } from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
 
 /**
  * What one organization's run did (the job's return value, logged as `task-rules.completed`).
@@ -35,7 +36,8 @@ import { paiseOf, rupees } from '@/shared/utils/validation/record-fields.util.js
  *   the app because their record changed; `rewordedCount` — open tasks whose words took the
  *   record's amount as it is now (iteration 16 TR4); `openedCount` — new rule tasks; `handledCount` — steps
  *   "Let the app handle" took; `messageCount` — booking messages and receipts queued (D78);
- *   `retargetCount` — re-target leads opened for lapsed patients (D35, WC-17).
+ *   `retargetCount` — re-target leads opened for lapsed patients (D35, WC-17); `releasedCount` —
+ *   open tasks taken from an owner who can no longer own them (iteration 21, QA #171).
  */
 export interface TaskRulesRunCounts {
   wokenCount: number;
@@ -45,6 +47,7 @@ export interface TaskRulesRunCounts {
   handledCount: number;
   messageCount: number;
   retargetCount: number;
+  releasedCount: number;
 }
 
 /** A rule with no saved switch is on, by hand (TK10). */
@@ -183,14 +186,18 @@ async function openLapsedPatientLeads({
  *
  * @remarks
  * - **Algorithm:** inside the organization's context (one transaction), holding the organization's
- *   run lock ({@link TaskRulesRepository.lockRun} — two runs at once take turns): per rule (10.A.10, in the
- *   Rules popover's order) close first, then bring the words of the open tasks whose words carry money
- *   up to date (TR4 — {@link TaskRulesRepository.refreshTaskWords}), then open — so a moved
- *   record's task closes and its fresh one opens in the same run. A rule that is off opens nothing (its open tasks are hidden from
+ *   run lock ({@link TaskRulesRepository.lockRun} — two runs at once take turns) and its active members'
+ *   rows `FOR SHARE` ({@link TaskRulesRepository.holdMembers} — an owner it picks cannot lose access
+ *   before the run commits): first the open tasks whose owner can no longer own them go back to a
+ *   queue ({@link TaskRulesRepository.releaseUnworkable}); then per rule (10.A.10, in the
+ *   Rules popover's order) close first, then bring the words of the open tasks whose words carry
+ *   money up to date (iteration 16 TR4 — {@link TaskRulesRepository.refreshTaskWords}), then open —
+ *   so a moved record's task closes and its fresh one opens in the same run. A rule that is off opens nothing (its open tasks are hidden from
  *   the list, TK10) but its tasks still close when their record changes. Then the due tasks of the
  *   rules set to "Let the app handle" (and on) take their step, and the booking messages and
  *   receipts go into the queue (D78, {@link queueClinozyMessages}). At most a batch per rule per
- *   run — the next run picks up the rest.
+ *   run — the next run picks up the rest. Last, the organization's owner is told of the tasks the
+ *   run handed on, once per member ({@link tellTaskReleases}).
  * - **Failure modes:** a database error rolls the whole run back and propagates, so BullMQ retries;
  *   running it twice opens nothing twice (one open task per rule per record, TK4), and two runs at
  *   once take each step and queue each notice once (the run lock).
@@ -215,9 +222,14 @@ export async function runTaskRulesJob({
     handledCount: 0,
     messageCount: 0,
     retargetCount: 0,
+    releasedCount: 0,
   };
   if (organization === null) return counts;
   await repository.lockRun(organization.id);
+  // Iteration 21 (QA #171): the members held for the run, so every owner it picks stays one; a
+  // task stuck with someone who cannot open it goes back to a queue.
+  await repository.holdMembers(organization.id);
+  counts.releasedCount = await repository.releaseUnworkable(organization.id);
   const scope = { organizationId: organization.id, timeZone: organization.timeZone };
   counts.wokenCount = await repository.wakeSnoozed(organization.id);
   const switches = await repository.findRuleSwitches(organization.id);
@@ -249,6 +261,8 @@ export async function runTaskRulesJob({
     messages: createWorkerTaskRuleMessagesRepository(databaseHandle),
     organization,
   });
+  // One notice per member whose tasks the run handed on, however many steps moved them.
+  await tellTaskReleases({ organizationId: organization.id, released: repository.takeReleases() });
   logger.info({ organizationPublicId, ...counts }, 'task-rules.completed');
   return counts;
 }

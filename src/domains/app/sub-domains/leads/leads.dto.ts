@@ -63,6 +63,24 @@ export const leadsIdParamsDto = z
   })
   .strict();
 
+/** Path params of `DELETE /app/leads/{lead_id}/involved-members/{membership_id}` (bug 123). */
+export const leadInvolvedMemberParamsDto = z
+  .object({
+    lead_id: recordIdSchema,
+    membership_id: recordIdSchema,
+  })
+  .strict();
+
+/**
+ * Body of `POST /app/leads/{lead_id}/involved-members` (bug 123, LT5): the one team member to add —
+ * the same shape names the one `DELETE …/involved-members/{membership_id}` takes off.
+ */
+export const LeadInvolvedMemberDto = z
+  .object({
+    membership_id: recordIdSchema,
+  })
+  .strict();
+
 /**
  * Body of `POST /app/leads` (routes-final 5.8 #3): a lead for a contact — `contact_id`, **or** a
  * new `contact` (the Contact create body, 4.A route 2) written in the same transaction (L1).

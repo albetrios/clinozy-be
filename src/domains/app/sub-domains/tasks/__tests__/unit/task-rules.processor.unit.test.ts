@@ -15,8 +15,16 @@ const mocks = vi.hoisted(() => ({
     openRetargetLead: vi.fn(),
     closeTaskByClinozy: vi.fn(),
     findLapsedPatients: vi.fn(),
+    releaseUnworkable: vi.fn(),
+    holdMembers: vi.fn(),
+    takeReleases: vi.fn(),
   },
   queueClinozyMessages: vi.fn(),
+  tellTaskReleases: vi.fn(),
+}));
+
+vi.mock('@/domains/app/sub-domains/tasks/tasks.access-release.js', () => ({
+  tellTaskReleases: mocks.tellTaskReleases,
 }));
 
 vi.mock('@/domains/app/sub-domains/tasks/task-rules.repository.js', () => ({
@@ -88,6 +96,9 @@ describe('runTaskRulesJob', () => {
     repository.refreshTaskWords.mockResolvedValue(0);
     repository.openTasks.mockResolvedValue(2);
     repository.findDueClinozySteps.mockResolvedValue([]);
+    repository.releaseUnworkable.mockResolvedValue(1);
+    repository.takeReleases.mockReturnValue([]);
+    mocks.tellTaskReleases.mockReset().mockResolvedValue(undefined);
   });
 
   it('wakes, closes and opens per rule, then queues the booking messages and receipts', async () => {
@@ -101,6 +112,7 @@ describe('runTaskRulesJob', () => {
       handledCount: 0,
       messageCount: 2,
       retargetCount: 0,
+      releasedCount: 1,
     });
     expect(mocks.queueClinozyMessages).toHaveBeenCalledOnce();
   });
@@ -111,6 +123,32 @@ describe('runTaskRulesJob', () => {
     expect(repository.lockRun).toHaveBeenCalledWith(7);
     expect(repository.lockRun.mock.invocationCallOrder[0]).toBeLessThan(
       repository.wakeSnoozed.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('first hands back the tasks stuck with someone who cannot own them (iteration 21, QA #171)', async () => {
+    await runTaskRulesJob({ databaseHandle: {} as never, organizationPublicId: ORGANIZATION });
+
+    expect(repository.releaseUnworkable).toHaveBeenCalledWith(7);
+    expect(repository.lockRun.mock.invocationCallOrder[0]).toBeLessThan(
+      repository.releaseUnworkable.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('holds the members before the heal and tells the owner once, at the end (iteration 21)', async () => {
+    const released = [{ membershipId: 3, taskCount: 2, queues: ['front_desk'] }];
+    repository.takeReleases.mockReturnValue(released);
+
+    await runTaskRulesJob({ databaseHandle: {} as never, organizationPublicId: ORGANIZATION });
+
+    expect(repository.holdMembers).toHaveBeenCalledWith(7);
+    expect(repository.holdMembers.mock.invocationCallOrder[0]).toBeLessThan(
+      repository.releaseUnworkable.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(mocks.tellTaskReleases).toHaveBeenCalledOnce();
+    expect(mocks.tellTaskReleases).toHaveBeenCalledWith({ organizationId: 7, released });
+    expect(mocks.tellTaskReleases.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.queueClinozyMessages.mock.invocationCallOrder[0] ?? 0,
     );
   });
 
@@ -250,6 +288,7 @@ describe('runTaskRulesJob', () => {
       handledCount: 0,
       messageCount: 0,
       retargetCount: 0,
+      releasedCount: 0,
     });
     expect(repository.wakeSnoozed).not.toHaveBeenCalled();
     expect(repository.lockRun).not.toHaveBeenCalled();

@@ -384,8 +384,20 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     const plain = flow.last('.data.id');
     await flow.expect(200, 'closed with a note', 'POST', `/app/tasks/${plain}/resolve`, {
       outcome: 'done',
+      result_text: 'Printed',
       note: 'Printed ten copies',
     });
+
+    // The person's timeline is one line for every reader (TR29): the title alone on the session's
+    // task, the words too on the plain one
+    const lines = await operatorQuery<{ body: string }[]>`
+      SELECT a.body FROM app.contact_activities a JOIN app.tasks t ON t.id = a.task_id
+      WHERE t.public_id IN (${aftercare}, ${followUp}, ${plain}) ORDER BY a.id`;
+    expect(lines.map((line) => line.body)).toEqual([
+      'Task done: Aftercare call: Tara',
+      'Task done: Check on Tara',
+      'Task done: Print the price list · Printed',
+    ]);
 
     for (const role of ['owner', 'doctor'] as const) {
       flow.as(role);

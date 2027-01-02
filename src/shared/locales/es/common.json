@@ -19,7 +19,23 @@
     "invitationDeclinedTitle": "Invitación rechazada",
     "invitationDeclinedMessage": "{{inviteeName}} rechazó tu invitación para unirse a {{organizationName}}.",
     "leadAssignedTitle": "Nuevo cliente potencial para ti",
-    "leadAssignedMessage": "{{personName}} (cliente potencial n.º {{leadNumber}}) ahora está a tu cargo."
+    "leadAssignedMessage": "{{personName}} (cliente potencial n.º {{leadNumber}}) ahora está a tu cargo.",
+    "taskReleasedTitle": "Tareas reasignadas",
+    "taskReleasedMessage_one": "{{memberName}} ya no puede abrir {{count}} tarea abierta; pasó a {{lists}}.",
+    "taskReleasedMessage_other": "{{memberName}} ya no puede abrir {{count}} tareas abiertas; pasaron a {{lists}}.",
+    "taskReleasedLists_one": "la lista de {{queues}}",
+    "taskReleasedLists_other": "las listas de {{queues}}",
+    "taskQueues": {
+      "owner": "Propietario",
+      "admin": "Administración",
+      "doctor": "Médico",
+      "therapist": "Terapeuta",
+      "front_desk": "Recepción",
+      "counsellor": "Consejero",
+      "pharmacist": "Farmacéutico",
+      "accountant": "Contador",
+      "marketing": "Marketing"
+    }
   },
   "teamAlerts": {
     "deadLetterJobsSubject": "{{count}} tareas en segundo plano llegaron a la cola de mensajes fallidos",
