@@ -169,9 +169,21 @@ export interface MembershipWriteResult {
  * - **Failure modes:** an error rolls the whole leave back — the membership is not ended.
  * - **Notes:** late-wired via {@link MembershipService.wireLeaveStep}, like the branch access, so
  *   tenancy does not import the app domain; a minimal harness without it ends the membership only.
+ *   `releaseLostAccess` is the same hand-over for a member who stays but sees less (QA #171).
  */
 export type MembershipLeavePort = {
   releaseEndedMembership(options: { organizationId: number; membershipId: number }): Promise<void>;
+  /**
+   * Iteration 21 (QA #171): after a change that may take away what members see — a role change, a
+   * pause, lost branches, a role losing a permission — the app hands on what they can no longer
+   * open (their open tasks go back to a role queue). Called in the same transaction, after the
+   * change is written; `previousMainRoleIds` names each member's main role before it.
+   */
+  releaseLostAccess(options: {
+    organizationId: number;
+    change: { membershipIds: readonly number[] } | { roleId: number };
+    previousMainRoleIds?: ReadonlyMap<number, number>;
+  }): Promise<void>;
 };
 
 /**
@@ -570,13 +582,18 @@ export class MembershipService {
     });
   }
 
-  /** Writes the additional roles and, when sent, the branches of a membership just created or edited; answers the branches it was taken off (#202). */
+  /**
+   * Writes the additional roles and, when sent, the branches of a membership just created or edited,
+   * and answers the branches it was taken off (#202); for an edit (`edited` — the member before it
+   * and the body), then hands on what they can no longer open (`releaseLostAccessAfterEdit`, QA #171).
+   */
   private async writeMembershipAccess(options: {
     organizationId: number;
     membershipId: number;
     additionalRoles: readonly ResolvedRole[] | undefined;
     branchPublicIds: readonly string[] | undefined;
     actingUserId: number | null;
+    edited?: { membership: MembershipRow; parsed: UpdateMembershipInput };
   }): Promise<MembershipRemovedBranch[]> {
     if (options.additionalRoles !== undefined) {
       await this.membershipAdditionalRolesRepository.replaceForMembership({
@@ -586,18 +603,27 @@ export class MembershipService {
         created_by_user_id: options.actingUserId,
       });
     }
-    if (options.branchPublicIds === undefined) return [];
-    if (!this.branchAccess) {
-      throw new ConfigurationError(
-        'The branch access port must be wired on MembershipService (domain-containers.plugin).',
-      );
+    let removedBranches: MembershipRemovedBranch[] = [];
+    if (options.branchPublicIds !== undefined) {
+      if (!this.branchAccess) {
+        throw new ConfigurationError(
+          'The branch access port must be wired on MembershipService (domain-containers.plugin).',
+        );
+      }
+      removedBranches = await this.branchAccess.replaceBranchesForMembership({
+        organizationId: options.organizationId,
+        membershipId: options.membershipId,
+        branchPublicIds: options.branchPublicIds,
+        createdByUserId: options.actingUserId,
+      });
     }
-    return this.branchAccess.replaceBranchesForMembership({
-      organizationId: options.organizationId,
-      membershipId: options.membershipId,
-      branchPublicIds: options.branchPublicIds,
-      createdByUserId: options.actingUserId,
-    });
+    if (options.edited !== undefined) {
+      await this.releaseLostAccessAfterEdit({
+        organizationId: options.organizationId,
+        ...options.edited,
+      });
+    }
+    return removedBranches;
   }
 
   /**
@@ -1316,8 +1342,9 @@ export class MembershipService {
    * - **Algorithm:** inside the organization context — the member (live or ended, 404 otherwise);
    *   `expected_updated_at` (T14); an ended member → rename; a live one → the owner guard (status;
    *   the owner may hold extra roles, but their main role stays first — D81 (4)), the status move,
-   *   the seat check on reactivation, the role grant guard, then the write and the access lists.
-   *   After commit: the permission cache and, when a seat changed, the Stripe quantity.
+   *   the seat check on reactivation, the role grant guard, then the write and the access lists,
+   *   then — when the status, roles or branches changed — the app hands on the open tasks the
+   *   member can no longer open ({@link MembershipLeavePort.releaseLostAccess}, QA #171). After commit: the permission cache and, when a seat changed, the Stripe quantity.
    * - **Failure modes:** `NotFoundError('Membership')`; `ValidationError` on `display_name` (a live
    *   member's name follows the profile), `membership_ended` (anything but a rename on an ended
    *   member), `status` (a move other than `active` ↔ `suspended`), `work_ends_at`, `role_ids`,
@@ -1452,6 +1479,7 @@ export class MembershipService {
           additionalRoles,
           branchPublicIds: parsed.branch_ids,
           actingUserId: userId ?? null,
+          edited: { membership, parsed },
         });
         affectedUserInternalId = updated.user_id;
         // REQ-4: suspended does not occupy a seat, so crossing that line in either direction moves
@@ -1481,6 +1509,29 @@ export class MembershipService {
       this.enqueueSeatQuantitySync(organization_public_id);
     }
     return { membership: result, removedBranches };
+  }
+
+  /**
+   * QA #171: after a live member's edit that may take away what they see — the status, the roles or
+   * the branches — the app hands on the open tasks they can no longer open, their main role before
+   * the edit first ({@link MembershipLeavePort.releaseLostAccess}). In the edit's transaction.
+   */
+  private async releaseLostAccessAfterEdit(options: {
+    organizationId: number;
+    membership: MembershipRow;
+    parsed: UpdateMembershipInput;
+  }): Promise<void> {
+    const { organizationId, membership, parsed } = options;
+    const accessChanged =
+      parsed.status !== undefined ||
+      parsed.role_ids !== undefined ||
+      parsed.branch_ids !== undefined;
+    if (!accessChanged) return;
+    await this.leaveStep?.releaseLostAccess({
+      organizationId,
+      change: { membershipIds: [membership.id] },
+      previousMainRoleIds: new Map([[membership.id, membership.role_id]]),
+    });
   }
 
   /**
@@ -2137,8 +2188,12 @@ export class MembershipService {
    *   role. Then the guarded `owner_user_id` flip
    *   ({@link OrganizationService.transferOrganizationOwnership}), the new owner's main role (their
    *   previous main role stays as an extra role) and the former owner's (the Owner role leaves their
-   *   extra roles too), and one `membership.updated` each. After commit, both people's cached
+   *   extra roles too), the open tasks either can no longer open handed to a queue
+   *   ({@link MembershipLeavePort.releaseLostAccess}, QA #171), and one `membership.updated` each. After commit, both people's cached
    *   permissions are purged.
+   * - **Lock order:** the organization's row, then the two memberships lowest id first (both are
+   *   written in id order), then their tasks — the order the rules run and a branch-team save hold
+   *   members in, so a transfer at the same time never deadlocks with them (iteration 21).
    * - **Failure modes:** `ForbiddenError('errors:onlyOwnerCanTransfer')` for a non-owner;
    *   `NotFoundError('User' | 'Membership')`; `ValidationError` on `former_owner_role_id` (no live
    *   role here, or the Owner role itself); `ConflictError` when the new owner stopped being
@@ -2228,21 +2283,46 @@ export class MembershipService {
             organization: transferred,
           });
         }
-        const newOwnerUpdated = await this.moveMainRole({
+        // Iteration 21 (S1 review, lock order): the two rows are written lowest id first — the
+        // order the rules run (`FOR SHARE`), a branch-team save and the task hand-over
+        // (`FOR NO KEY UPDATE`) hold members in — so none of them waits for the other in a circle
+        // (40P01). Their first membership lock in this transaction is this write: the
+        // organization's row is the only lock taken before it, and those writers never wait for it.
+        const moves = [
+          {
+            membership: newOwnerMembership,
+            mainRoleId: ownerRoleId,
+            keepPreviousMainRole: true,
+            dropRoleIds: [] as number[],
+          },
+          {
+            membership: formerOwnerMembership,
+            mainRoleId: formerOwnerRoleId,
+            keepPreviousMainRole: false,
+            dropRoleIds: [ownerRoleId],
+          },
+        ].sort((left, right) => left.membership.id - right.membership.id);
+        const updatedById = new Map<number, MembershipRow>();
+        for (const move of moves) {
+          updatedById.set(
+            move.membership.id,
+            await this.moveMainRole({
+              organizationId: organization.id,
+              actingUserId: currentUserId,
+              ...move,
+            }),
+          );
+        }
+        const newOwnerUpdated = updatedById.get(newOwnerMembership.id)!;
+        const formerOwnerUpdated = updatedById.get(formerOwnerMembership.id)!;
+        // QA #171: the former owner's new roles may not see what they owned.
+        await this.leaveStep?.releaseLostAccess({
           organizationId: organization.id,
-          membership: newOwnerMembership,
-          mainRoleId: ownerRoleId,
-          keepPreviousMainRole: true,
-          dropRoleIds: [],
-          actingUserId: currentUserId,
-        });
-        const formerOwnerUpdated = await this.moveMainRole({
-          organizationId: organization.id,
-          membership: formerOwnerMembership,
-          mainRoleId: formerOwnerRoleId,
-          keepPreviousMainRole: false,
-          dropRoleIds: [ownerRoleId],
-          actingUserId: currentUserId,
+          change: { membershipIds: [newOwnerMembership.id, formerOwnerMembership.id] },
+          previousMainRoleIds: new Map([
+            [newOwnerMembership.id, newOwnerMembership.role_id],
+            [formerOwnerMembership.id, formerOwnerMembership.role_id],
+          ]),
         });
         // Serialized against the new owner, so the answer reads `is_owner: true`.
         const [output] = await this.emitMembershipEvents({
@@ -2438,7 +2518,8 @@ export class MembershipService {
    *   underlying queries. Runs in the organization DB context + transaction so the count and suspend are
    *   consistent and RLS-scoped.
    * - **Side effects:** flips excess memberships to `SUSPENDED` (one `membership.updated` event
-   *   each); invalidates permission caches.
+   *   each) and hands their open tasks to a queue ({@link MembershipLeavePort.releaseLostAccess});
+   *   invalidates permission caches.
    */
   async suspendExcessActiveMembersToFitCeiling(options: {
     organizationPublicId: string;
@@ -2461,6 +2542,14 @@ export class MembershipService {
           organization_id: organization.id,
           owner_user_id: organization.owner_user_id,
           suspend_count: excess,
+        });
+        // QA #171: a suspended member's open tasks go back to their role's queue.
+        await this.leaveStep?.releaseLostAccess({
+          organizationId: organization.id,
+          change: { membershipIds: suspendedMemberships.map((membership) => membership.id) },
+          previousMainRoleIds: new Map(
+            suspendedMemberships.map((membership) => [membership.id, membership.role_id]),
+          ),
         });
         await this.emitMembershipEvents({
           type: MEMBERSHIP_EVENT.UPDATED,

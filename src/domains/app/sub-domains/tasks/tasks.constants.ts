@@ -206,3 +206,64 @@ export const TASK_OWNER_CHANGES_SHOWN = 5;
 
 /** The label a task closed by the server carries ("Done by" and the brand name, TK4). */
 export const TASK_DONE_BY_CLINOZY = `Done by ${PROJECT_BRAND_NAME}`;
+
+/**
+ * The words that open the timeline line a task closed by a person writes (LT25, QA #143) —
+ * `Task done: <title> · <answer>`; a system entry, stored as written like every other one.
+ */
+export const TASK_DONE_ACTIVITY_LABEL = 'Task done';
+
+/**
+ * The records whose write can end a rule's condition, as a task's person or link reaches them —
+ * the causes a person's answer may have saved (S3b review of QA #137).
+ */
+export const TASK_CAUSE_RECORD = {
+  /** A message or call of the task's person (sent, resent, logged). */
+  CONTACT_ACTIVITY: 'contact_activity',
+  /** The visit the task points at (confirmed, checked in, marked no-show). */
+  LINKED_APPOINTMENT: 'linked_appointment',
+  /** Any visit of the task's person (a booking). */
+  PERSON_APPOINTMENT: 'person_appointment',
+  /** The person's patient file (its follow-up date). */
+  PATIENT_FILE: 'patient_file',
+  /** The lead the task points at (its status or follow-up). */
+  LINKED_LEAD: 'linked_lead',
+  /** A check-in of the person's patient file. */
+  CHECK_IN: 'check_in',
+  /** A review of the person's patient file. */
+  REVIEW: 'review',
+} as const;
+
+/** A record kind of {@link TASK_CAUSE_RECORD}. */
+export type TaskCauseRecord = (typeof TASK_CAUSE_RECORD)[keyof typeof TASK_CAUSE_RECORD];
+
+/**
+ * Per rule, the records whose write ends its condition, each with the author column it carries
+ * (`created_by_user_id`, `updated_by_user_id`): a person's answer completes the rules' close of a
+ * task only when the caller wrote one of them since the task opened (S3b review of QA #137). A rule
+ * missing here has no record a person's answer saves — `call_back` (closed by a check-in or review
+ * being corrected, not by the call), `payment_due`, `settle_by` and `medical_rep_visit` (closed by a
+ * balance or a date that several writes move) — and keeps the time window alone.
+ */
+export const TASK_RULE_CAUSE_RECORDS: Readonly<
+  Partial<Record<TaskRule, readonly TaskCauseRecord[]>>
+> = {
+  [TASK_RULE.REPLY]: [
+    TASK_CAUSE_RECORD.CONTACT_ACTIVITY,
+    TASK_CAUSE_RECORD.PERSON_APPOINTMENT,
+    TASK_CAUSE_RECORD.LINKED_LEAD,
+  ],
+  [TASK_RULE.FAILED_MESSAGE]: [TASK_CAUSE_RECORD.CONTACT_ACTIVITY],
+  [TASK_RULE.FOLLOW_UP]: [TASK_CAUSE_RECORD.LINKED_LEAD, TASK_CAUSE_RECORD.PERSON_APPOINTMENT],
+  [TASK_RULE.CONFIRM]: [TASK_CAUSE_RECORD.LINKED_APPOINTMENT],
+  [TASK_RULE.ARRIVE]: [TASK_CAUSE_RECORD.LINKED_APPOINTMENT],
+  [TASK_RULE.REBOOK]: [TASK_CAUSE_RECORD.PERSON_APPOINTMENT],
+  [TASK_RULE.NEXT_VISIT]: [TASK_CAUSE_RECORD.PERSON_APPOINTMENT, TASK_CAUSE_RECORD.PATIENT_FILE],
+  [TASK_RULE.GONE_QUIET]: [TASK_CAUSE_RECORD.PERSON_APPOINTMENT],
+  [TASK_RULE.FEEDBACK]: [
+    TASK_CAUSE_RECORD.CHECK_IN,
+    TASK_CAUSE_RECORD.REVIEW,
+    TASK_CAUSE_RECORD.LINKED_APPOINTMENT,
+  ],
+  [TASK_RULE.AFTERCARE]: [TASK_CAUSE_RECORD.CHECK_IN],
+};

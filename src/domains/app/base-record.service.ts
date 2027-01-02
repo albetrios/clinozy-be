@@ -616,7 +616,13 @@ export class BaseRecordService<Output> {
       callback: async () => {
         const organizationId = await this.organizationId(scope);
         const userId = await this.userId(options.actingUserPublicId);
-        await this.descriptor.holdBeforeAction?.({ organizationId, publicId: options.publicId });
+        await this.descriptor.holdBeforeAction?.({
+          organizationId,
+          publicId: options.publicId,
+          action: options.action,
+          body: options.body,
+          userId,
+        });
         const existing = await this.requireRow({
           organizationId,
           publicId: options.publicId,

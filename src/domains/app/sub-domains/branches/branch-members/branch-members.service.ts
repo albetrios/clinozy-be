@@ -15,6 +15,8 @@ import type { BranchMembersRepository } from './branch-members.repository.js';
 import { BranchMembersSerializer } from './branch-members.serializer.js';
 import { resolveMembershipIds } from '@/domains/app/sub-domains/memberships/memberships.rules.js';
 import { validateReplaceBranchMembers } from './branch-members.validator.js';
+import { releaseLostTaskAccess } from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
+import { holdBranchTeamForSave } from '@/domains/app/sub-domains/branches/branches.service.js';
 import { describeRemovedMembers } from './branch-members.rules.js';
 
 /**
@@ -28,7 +30,8 @@ import { describeRemovedMembers } from './branch-members.rules.js';
  * - **Failure modes:** `NotFoundError('Branch')`; `ValidationError` for a bad body or an id that is
  *   no live member of this organization.
  * - **Side effects:** a replace deletes and inserts `app.branch_members` rows (an ended member's
- *   row stays, D57) and clears a default-staff field naming someone no longer working there (C15).
+ *   row stays, D57), clears a default-staff field naming someone no longer working there (C15) and
+ *   hands a dropped member's open tasks of the branch to a queue (QA #171, `releaseLostTaskAccess`).
  *   It changes no appointment: a member taken off keeps their visits there, which the branch's desk
  *   still reads; the replace answers how many are still to come, per member it removed (#202).
  */
@@ -83,12 +86,18 @@ export class BranchMembersService implements MembershipBranchAccessPort {
         const userId =
           (await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId)) ??
           undefined;
-        // #202: hold the branch's team before reading who works there, so two saves at once take
-        // turns and each reports exactly the members it removed (the later one reads the earlier's).
-        await this.branchesRepository.holdTeams([ids.branch]);
-        // The branch row next, before any member row is touched: a booking holds the branch row,
-        // then the doctor's member row — taking them in that same order, the two never deadlock.
-        await this.branchesRepository.lockForSave(ids.branch, ids.organization);
+        // The one lock order of every team save (holdBranchTeamForSave): the members, then the team
+        // lock and the branch row, then `branch_members` — a member's own edit's order and a
+        // booking's (the branch row before the `branch_members` rows).
+        const teamBefore = await holdBranchTeamForSave({
+          organizationId: ids.organization,
+          branchId: ids.branch,
+          membershipIds: [...resolved.values()],
+          branchesRepository: this.branchesRepository,
+          branchMembersRepository: this.branchMembersRepository,
+        });
+        // #202: who works here, read inside the team lock — two saves at once take turns and each
+        // reports exactly the members it removed (the later one reads the earlier's).
         const before = await this.branchMembersRepository.listForBranch(ids.branch);
         await this.branchMembersRepository.replaceForBranch({
           branch_id: ids.branch,
@@ -100,6 +109,11 @@ export class BranchMembersService implements MembershipBranchAccessPort {
         await this.branchesRepository.clearDefaultStaffNotWorkingThere({
           organization_id: ids.organization,
           branch_id: ids.branch,
+        });
+        // QA #171: who no longer works here hands on their open tasks of this branch.
+        await releaseLostTaskAccess({
+          organizationId: ids.organization,
+          change: { membershipIds: teamBefore },
         });
         return {
           members: BranchMembersSerializer.many(
@@ -155,12 +169,12 @@ export class BranchMembersService implements MembershipBranchAccessPort {
    *
    * @remarks
    * - **Algorithm:** in the caller's context, resolve every `brn_` id to a live branch of the
-   *   organization; hold every team of the organization (the lock each team save takes first, by
-   *   branch id, so no save waits on another in a circle and none changes where they work
-   *   meanwhile), read where they work, then hold the rows of the branches left and joined (a
-   *   booking's order: the branch row before the member rows); then make the set the
-   *   membership's branch list and count, per branch left, their scheduled or confirmed visits
-   *   from today on.
+   *   organization; with their membership row already held by the caller's write, hold every team
+   *   of the organization (by branch id, so no save waits on another in a circle and none changes
+   *   where they work meanwhile), read where they work, then hold the rows of the branches left
+   *   and joined, in id order — the one order of every team save (member rows, team locks, branch
+   *   rows, then `branch_members`; `holdBranchTeamForSave`); then make the set the membership's
+   *   branch list and count, per branch left, their scheduled or confirmed visits from today on.
    * - **Failure modes:** `ValidationError` on `branch_ids` for an id that is no live branch here.
    * - **Side effects:** deletes and inserts `app.branch_members` rows and clears a default-staff
    *   field naming them at a branch they left (C15); changes no appointment.
@@ -186,9 +200,10 @@ export class BranchMembersService implements MembershipBranchAccessPort {
         },
       ]);
     }
-    // Every team of the organization first, by branch id: no team save can change where they work
-    // while this one reads it, and no lock is ever taken out of order (#202). Then the rows of the
-    // branches this save touches, in id order, before any member row — a booking's order.
+    // Their membership row is held by the caller's write; then every team of the organization, by
+    // branch id: no team save can change where they work while this one reads it (#202). Then the
+    // rows of the branches this save touches, in id order, before `branch_members` — the one order
+    // of every team save (holdBranchTeamForSave) and a booking's (the branch row first).
     await this.branchesRepository.holdTeams(
       await this.branchesRepository.listIdsByOrganization(options.organizationId),
     );

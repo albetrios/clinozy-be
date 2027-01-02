@@ -25,6 +25,10 @@ import { BranchesSerializer } from './branches.serializer.js';
 import type { BranchCreateData, BranchUpdateData } from './branches.types.js';
 import type { CreateBranchInput, UpdateBranchInput } from './branches.dto.js';
 import { validateCreateBranch, validateUpdateBranch } from './branches.validator.js';
+import {
+  holdMembersBeforeAccessChange,
+  releaseLostTaskAccess,
+} from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
 
 /** The four default-staff fields: API field (a `mem_` id) → column (the membership's id). */
 const DEFAULT_STAFF_FIELDS = [
@@ -35,6 +39,58 @@ const DEFAULT_STAFF_FIELDS = [
 ] as const;
 
 type DefaultStaffField = (typeof DEFAULT_STAFF_FIELDS)[number];
+
+/** The default staff a body names by public id, with their fields (a `null` clears, names none). */
+function requestedDefaultStaff(
+  input: Partial<Record<DefaultStaffField, string | null | undefined>>,
+): { field: DefaultStaffField; publicId: string }[] {
+  return DEFAULT_STAFF_FIELDS.flatMap((field) => {
+    const value = input[field];
+    return typeof value === 'string' ? [{ field, publicId: value }] : [];
+  });
+}
+
+/**
+ * Holds what a save of a branch's team changes, in the one lock order every team save takes (the
+ * branch `PATCH` with `membership_ids`, the members `PUT`) — iteration 21 and #202 together — and
+ * answers the team as it stands under those locks.
+ *
+ * @remarks
+ * - **Algorithm:** {@link holdMembersBeforeAccessChange} with the branch's team lock
+ *   ({@link BranchesRepository.holdTeams}) and its row `FOR NO KEY UPDATE` as the locks after the
+ *   members: the members — the team, `membershipIds` — in one id-ordered pass, then those two,
+ *   then the team read again; someone who joined before the team lock rolls every lock back and
+ *   the hold starts again with them in it, so a member row is never taken after the team lock or
+ *   the branch row.
+ * - **Lock order:** members → team → branch row → `branch_members`. A member's own edit takes
+ *   the same: their row (the `UPDATE`), every team of the organization, the branch rows, then
+ *   `branch_members`. A booking holds the branch row `FOR SHARE`, then the people's
+ *   `branch_members` rows `FOR SHARE`, and references the people only by foreign key
+ *   (`FOR KEY SHARE`), which a `FOR NO KEY UPDATE` never blocks — so the booking waits for nothing
+ *   this holds before the branch row, and neither waits for the other in a circle (40P01). Two team
+ *   saves naming one member take them in one id-ordered pass, so they take turns.
+ * - **Failure modes:** `ConflictError('errors:conflict')` (409, retryable) when the team keeps
+ *   growing under the hold (the hold's own try limit); a query error propagates.
+ * - **Side effects:** the locks stay held until the caller's transaction ends; nothing is written.
+ */
+export function holdBranchTeamForSave(options: {
+  organizationId: number;
+  branchId: number;
+  membershipIds: readonly number[];
+  branchesRepository: BranchesRepository;
+  branchMembersRepository: BranchMembersRepository;
+}): Promise<number[]> {
+  const { organizationId, branchId, branchesRepository } = options;
+  return holdMembersBeforeAccessChange({
+    organizationId,
+    membershipIds: options.membershipIds,
+    readTeam: () => options.branchMembersRepository.listMembershipIdsForBranch(branchId),
+    holdAfterMembers: async () => {
+      await branchesRepository.holdTeams([branchId]);
+      await branchesRepository.lockForSave(branchId, organizationId);
+    },
+  });
+}
 
 /** D10: a default-staff member who does not work at the branch. */
 const DEFAULT_STAFF_NOT_MEMBER_KEY = 'errors:validation.defaultStaffNotBranchMember';
@@ -64,7 +120,8 @@ const UNIQUE_CONFLICT_KEYS: Record<string, string> = {
  *   at or before the opening time; `ConflictError` for a taken name, a second main branch, a stale
  *   save (`record_changed`) or a close with visits still to come (`branch_has_coming_visits`).
  * - **Side effects:** a create gives its creator access to the new branch; a new team clears a
- *   default who is not on it (LS12); a close or a reopen takes the branch out of every member's saved
+ *   default who is not on it (LS12) and hands a dropped member's open tasks of the branch to a
+ *   queue (QA #171); a close or a reopen takes the branch out of every member's saved
  *   branch filter (LS10).
  */
 export class BranchesService {
@@ -275,10 +332,12 @@ export class BranchesService {
    * branch and the members the save took off, with their coming visits there (#202).
    *
    * @remarks
-   * - **Algorithm:** with a team: the members resolved, the branch's team lock, the branch row, who
-   *   worked there (read inside both locks), then the team; the stale-save check, hours, default
-   *   staff, the close check, the write; a default who left is cleared; a close or reopen clears
-   *   the saved filters.
+   * - **Algorithm:** with a team: the members resolved, then {@link holdBranchTeamForSave} (the
+   *   members and the default staff named, the team lock, the branch row), who worked there (read
+   *   under those locks), the default staff, then the team and the hand-over of the open tasks of
+   *   whoever left (QA #171); without one, the default staff `FOR SHARE`, then the branch row. Then
+   *   the stale-save check, hours, default staff, the close check, the write; a default who left is
+   *   cleared; a close or reopen clears the saved filters.
    * - **Failure modes:** `NotFoundError('Branch')`; `ValidationError` (body, members, hours,
    *   default staff); `ConflictError` `record_changed`, a taken name, `branch_has_coming_visits`.
    * - **Side effects:** the branch row, `app.branch_members`, the saved filters — no appointment
@@ -307,19 +366,15 @@ export class BranchesService {
         const userId =
           (await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId)) ??
           undefined;
-        const defaultStaff = await this.resolveDefaultStaff({
-          organizationId: organization.id,
-          input: parsed,
-        });
         const {
           expected_updated_at: expectedUpdatedAt,
           membership_ids: membershipPublicIds,
           ...fields
         } = parsed;
-        // LS11: the team and the branch in one save; a refusal below undoes both. Lock order, as
-        // every team save takes it (#202): the branch's team, then the branch row, and only then its
-        // member rows — a booking holds the branch row before the doctor's member row, so taking
-        // them the same way round, the two never deadlock.
+        // LS11: the team and the branch in one save; a refusal below undoes both. The one lock order
+        // of every team save ({@link holdBranchTeamForSave}): the members — the team, the new ones and
+        // the default staff named, in ONE id-ordered pass (S3d review) — then the team lock and the
+        // branch row, and only then its `branch_members` rows.
         const memberIds =
           membershipPublicIds === undefined
             ? undefined
@@ -327,20 +382,42 @@ export class BranchesService {
                 organizationId: organization.id,
                 membershipPublicIds,
               });
-        if (memberIds !== undefined) await this.branchesRepository.holdTeams([found.id]);
+        let teamBefore: number[] = [];
+        let before: { membership_public_id: string }[] = [];
+        if (memberIds !== undefined) {
+          const defaultStaffIds = await this.branchesRepository.findMembershipIds(
+            organization.id,
+            requestedDefaultStaff(parsed).map((entry) => entry.publicId),
+          );
+          teamBefore = await holdBranchTeamForSave({
+            organizationId: organization.id,
+            branchId: found.id,
+            membershipIds: [...memberIds, ...defaultStaffIds],
+            branchesRepository: this.branchesRepository,
+            branchMembersRepository: this.branchMembersRepository,
+          });
+          // #202: who worked here, read inside the team lock — so two saves at once each report
+          // exactly the members they removed.
+          before = await this.branchMembersRepository.listForBranch(found.id);
+        }
+        // With a team, the default staff are already held by this save; without one, they are held
+        // `FOR SHARE` here, before the branch row — still members before the branch.
+        const defaultStaff = await this.resolveDefaultStaff({
+          organizationId: organization.id,
+          input: parsed,
+        });
         const existing = await this.holdForSave({ organizationId: organization.id, branch: found });
-        // #202: who worked here, read inside those locks — so two saves at once each report exactly
-        // the members they removed.
-        const before =
-          membershipPublicIds === undefined
-            ? []
-            : await this.branchMembersRepository.listForBranch(found.id);
         if (memberIds !== undefined) {
           await this.branchMembersRepository.replaceForBranch({
             branch_id: found.id,
             organization_id: organization.id,
             membership_ids: [...memberIds],
             created_by_user_id: userId,
+          });
+          // QA #171: who no longer works here hands on their open tasks of this branch.
+          await releaseLostTaskAccess({
+            organizationId: organization.id,
+            change: { membershipIds: teamBefore },
           });
         }
         // C12 / D43: a save based on an older version is refused with who and when.
@@ -448,10 +525,7 @@ export class BranchesService {
     organizationId: number;
     input: Partial<Record<DefaultStaffField, string | null | undefined>>;
   }): Promise<Partial<Record<DefaultStaffField, number | null>>> {
-    const requested = DEFAULT_STAFF_FIELDS.flatMap((field) => {
-      const value = input[field];
-      return typeof value === 'string' ? [{ field, publicId: value }] : [];
-    });
+    const requested = requestedDefaultStaff(input);
     // Held until the write commits, so a member who is leaving at this moment is refused below or has
     // the field cleared by the leave step.
     await this.branchesRepository.lockDefaultStaff(

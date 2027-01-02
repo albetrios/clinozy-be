@@ -291,6 +291,9 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
   'POST /api/v1/app/tasks/:task_id/restore': 'app-cross-organization: tasks',
   'POST /api/v1/app/leads/:lead_id/claim': 'app-cross-organization: leads',
   'POST /api/v1/app/leads/:lead_id/release': 'app-cross-organization: leads',
+  'POST /api/v1/app/leads/:lead_id/involved-members': 'app-cross-organization: leads',
+  'DELETE /api/v1/app/leads/:lead_id/involved-members/:membership_id':
+    'app-cross-organization: leads',
   'POST /api/v1/app/appointments/:appointment_id/copy': 'app-cross-organization: appointments',
   'GET /api/v1/app/contact-message-templates/:contact_message_template_id':
     'app-cross-organization: contact-message-templates',

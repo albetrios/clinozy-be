@@ -48,12 +48,14 @@ function buildErrorPayload({
   detail,
   errors,
   reason,
+  details,
 }: {
   type: 'request_error' | 'validation_error';
   code: string;
   detail: string;
   errors?: { field: string; message: string }[] | undefined;
   reason?: string | undefined;
+  details?: Record<string, string | number | null> | undefined;
 }) {
   const docsBaseUrl = getDocsBaseUrl();
   const payload: {
@@ -63,6 +65,7 @@ function buildErrorPayload({
     detail: string;
     documentation_url?: string;
     errors?: { field: string; message: string }[];
+    details?: Record<string, string | number | null>;
   } = {
     type,
     code,
@@ -72,6 +75,8 @@ function buildErrorPayload({
     ...(docsBaseUrl ? { documentation_url: `${docsBaseUrl}/${code}` } : {}),
   };
   if (errors?.length) payload.errors = errors;
+  // Optional structured facts of the refusal (LT19, LT20) — additive; the words stay in `detail`.
+  if (details) payload.details = details;
   return payload;
 }
 
@@ -372,6 +377,8 @@ function handleAppErrorResponse({
       detail,
       errors,
       reason: isServerError ? undefined : error.reason,
+      // `details` is a 4xx's only (AppError's contract): never on any 5xx, a 503 included.
+      details: error.statusCode >= 500 ? undefined : error.details,
     }),
     meta: { request_id: requestId },
   };

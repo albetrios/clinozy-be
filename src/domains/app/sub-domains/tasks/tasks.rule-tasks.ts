@@ -37,7 +37,10 @@ export interface RuleTaskInput {
   rule: TaskRule;
   title: string;
   why: string | null;
-  /** The owner; the role queue is kept only when there is none (TK6). */
+  /**
+   * The owner asked for — kept only when they can own the task (TK6: active, sees tasks and the
+   * task's branch); else, as when there is none, the role queue.
+   */
   ownerMembershipId: number | null;
   ownerRole: string | null;
   contactId: number | null;
@@ -54,7 +57,9 @@ export interface RuleTaskInput {
  *
  * @remarks
  * - **Algorithm:** {@link TasksRepository.insertRuleTask} on the caller's unit of work (a write's
- *   transaction — a check-in, a review, a task's outcome).
+ *   transaction — a check-in, a review, a task's outcome), which resolves the owner through the one
+ *   owner check ({@link TasksRepository.memberCanOwnTask}, QA #136): an owner who left, is paused,
+ *   sees no tasks or not the task's branch gives way to the queue; the priority and due stay.
  * - **Failure modes:** none beyond the insert.
  */
 export async function openRuleTask(input: RuleTaskInput): Promise<boolean> {
@@ -81,7 +86,8 @@ export function organizationClock(options: {
 
 /**
  * TR4 through the task rules (TK4): a doctor call-back for a check-in or review that needs action —
- * the visit's doctor, else the doctor queue; due in three hours for a check-in, four for a review.
+ * the visit's doctor while they can own it (QA #136), else the doctor queue; urgent, due in three
+ * hours for a check-in, four for a review. The visit keeps its doctor.
  */
 export async function openCallBackTask(options: {
   organizationId: number;

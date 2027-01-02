@@ -110,6 +110,22 @@ export class BranchesRepository {
     });
   }
 
+  /**
+   * The internal ids of the live members named, read without a lock — for a team save that holds
+   * them itself, with the team, in one id-ordered pass (S3d review). An unknown id is left out.
+   */
+  async findMembershipIds(
+    organizationId: number,
+    membershipPublicIds: readonly string[],
+  ): Promise<number[]> {
+    const resolved = await resolveRecordIds({
+      table: memberships,
+      organizationId,
+      publicIds: membershipPublicIds,
+    });
+    return [...resolved.values()];
+  }
+
   /** Branch rows with the default staff resolved to membership public ids (joins only). */
   private selectRecords() {
     return getRequestDatabase()
@@ -151,9 +167,9 @@ export class BranchesRepository {
 
   /**
    * Holds the teams of `branchIds` until the transaction ends — the lock every save of a branch's
-   * team takes first (the members `PUT`, a `PATCH` with `membership_ids`, a member's own branch
-   * edit), taken by branch id so saves of several teams never wait on each other in a circle.
-   * Taking one already held is a no-op (#202).
+   * team takes after its member rows and before the branch rows (the members `PUT`, a `PATCH` with
+   * `membership_ids`, a member's own branch edit), taken by branch id so saves of several teams
+   * never wait on each other in a circle. Taking one already held is a no-op (#202).
    */
   async holdTeams(branchIds: Iterable<number>): Promise<void> {
     for (const branchId of [...new Set(branchIds)].sort((first, second) => first - second)) {
@@ -304,7 +320,9 @@ export class BranchesRepository {
 
   /**
    * The live branches of the organization among `public_ids`, as `public_id → id`. `forShare` holds
-   * them until the transaction ends, so one that is closing is waited for (LS10).
+   * them until the transaction ends, so one that is closing is waited for (LS10). The rows are
+   * locked in internal id order — the order `lockManyForSave` takes them in — so two saves naming
+   * the same branches never deadlock (iteration 21, S3e).
    */
   async findIdsByPublicIds(
     organization_id: number,
@@ -315,7 +333,8 @@ export class BranchesRepository {
     const query = getRequestDatabase()
       .select({ id: branches.id, public_id: branches.public_id })
       .from(branches)
-      .where(and(inOrganization(organization_id), inArray(branches.public_id, [...public_ids])));
+      .where(and(inOrganization(organization_id), inArray(branches.public_id, [...public_ids])))
+      .orderBy(asc(branches.id));
     const rows = await (options.forShare ? query.for('share') : query);
     return new Map(rows.map((row) => [row.public_id, row.id]));
   }
