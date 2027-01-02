@@ -1564,6 +1564,9 @@ const UNWIRED_PORTS: BaseRecordPorts = {
   bindUploadKeys: () => {
     throw new Error('BaseRecordService ports are not wired (app.container.ts → usePorts)');
   },
+  branchPhones: () => {
+    throw new Error('BaseRecordService ports are not wired (app.container.ts → usePorts)');
+  },
 };
 
 /** The upload keys a field holds: a list of keys, one key, or nothing. */

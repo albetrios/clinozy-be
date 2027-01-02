@@ -1161,6 +1161,13 @@ export const invoicesRecordSchema = {
       description:
         "The branch's GSTIN when the bill was made — print this one: a branch edited or closed later changes no bill (bug 76). Null when the branch had none",
     },
+    branch_phone: {
+      type: 'string',
+      nullable: true,
+      example: '+919876543210',
+      description:
+        "The bill's own branch's phone today (E.164), read live — a closed branch and one the reader does not work at included, so the print needs no second read (bug 76). Null when none is read",
+    },
     contact: {
       type: 'object',
       nullable: true,
@@ -1241,6 +1248,7 @@ export const invoicesRecordExample = {
   type: 'clinic',
   branch_id: 'brn_k7x9m2pqr4w8n1v3a1b2c',
   gst_number: '24ABCDE1234F1Z5',
+  branch_phone: '+919876543210',
   contact: { id: 'con_k7x9m2pqr4w8n1v3a1b2c', name: 'Asha Mehta', primary_phone: '+919876543210' },
   patient_id: 'pat_k7x9m2pqr4w8n1v3a1b2c',
   member_ids: ['mem_k7x9m2pqr4w8n1v3a1b2c'],
