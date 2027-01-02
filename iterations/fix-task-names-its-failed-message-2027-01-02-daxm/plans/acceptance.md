@@ -14,4 +14,4 @@ Tests: **F** = `src/domains/app/sub-domains/tasks/__tests__/integration/task-fai
 | A-5 One read of the messages per page, none without such a task | FM3 | pass | F "a page reads the messages once, however many tasks it holds" — counted on the SQL |
 | A-6 The resend of a message the member may not read is a 404, and no other message is queued | FM4 | pass | F "refuses the resend of a message the member may not read, and queues no other one" |
 | A-7 Another organization's message is never answered | FM3 | pass | F "never answers another organization's message"; the file also passes as the application role (`pnpm test:rls-role`) |
-| A-8 The Close gates green | be-kickoff-iteration › Close | pending | — |
+| A-8 The Close gates green | be-kickoff-iteration › Close | pass | `ci:local --selected`, `test:rls-role:changed` (927 tests) and `sonar:scan` green on `dd811db5`; AS-BUILT row 2 |

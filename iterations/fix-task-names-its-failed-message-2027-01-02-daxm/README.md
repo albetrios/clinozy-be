@@ -9,7 +9,7 @@
 | Opened | 2027-01-02 |
 | Branch | fix/task-names-its-failed-message |
 | Baseline | none |
-| Status | implementing |
+| Status | frozen |
 | Summary | Bug 104 (Retry send): a `failed_message` task names the message to send again, `failed_message_id`, the very one the rule picked — so Retry never resends an older message |
 | Drop placed | — |
 | Drop source | — |
@@ -21,3 +21,5 @@
 ## History
 
 - 2027-01-02 · planning → implementing · — · Claude
+- 2027-01-02 · implementing → done · — · Claude
+- 2027-01-02 · done → frozen · — · Claude
