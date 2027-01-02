@@ -78,6 +78,8 @@ src/
     │   │   │   │   │   ├── appointments-lead-follows-bookings.integration.test.ts
     │   │   │   │   │   ├── appointments-lifecycle.integration.test.ts
     │   │   │   │   │   ├── appointments-places.integration.test.ts
+    │   │   │   │   │   ├── appointments-prescription-to-fill.integration.test.ts
+    │   │   │   │   │   ├── appointments-stage-concurrency.integration.test.ts
     │   │   │   │   │   └── appointments.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   └── appointments.service.unit.test.ts
@@ -105,6 +107,7 @@ src/
     │   │   │   │   │   ├── day-close-figures-and-carry.integration.test.ts
     │   │   │   │   │   ├── day-close-got-back-take.integration.test.ts
     │   │   │   │   │   ├── give-back-undo.integration.test.ts
+    │   │   │   │   │   ├── invoice-branch-phone.integration.test.ts
     │   │   │   │   │   ├── invoice-final-amount.integration.test.ts
     │   │   │   │   │   ├── invoice-final-lowest-price.integration.test.ts
     │   │   │   │   │   ├── invoice-gst-number.integration.test.ts
@@ -162,6 +165,7 @@ src/
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── invoices.amounts.property.unit.test.ts
     │   │   │   │   │   │   ├── invoices.amounts.unit.test.ts
+    │   │   │   │   │   │   ├── invoices.branch-phone.unit.test.ts
     │   │   │   │   │   │   ├── invoices.lines.unit.test.ts
     │   │   │   │   │   │   ├── invoices.pricing.unit.test.ts
     │   │   │   │   │   │   ├── invoices.service.unit.test.ts
@@ -843,7 +847,12 @@ src/
     │   │   │   │   └── patient-offerings.validator.ts
     │   │   │   ├── patient-prescriptions/
     │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   ├── patient-prescriptions-deleted-medicine.integration.test.ts
+    │   │   │   │   │   │   └── patient-prescriptions-follow-up-date.integration.test.ts
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── patient-prescriptions-follow-up-date.rules.unit.test.ts
+    │   │   │   │   │   │   ├── patient-prescriptions-line-medicines.rules.unit.test.ts
     │   │   │   │   │   │   └── patient-prescriptions.service.unit.test.ts
     │   │   │   │   ├── patient-prescriptions.constants.ts
     │   │   │   │   ├── patient-prescriptions.controller.ts
@@ -1044,6 +1053,7 @@ src/
     │   │   │       ├── integration/
     │   │   │       │   ├── task-answer-after-record.integration.test.ts
     │   │   │       │   ├── task-rules-clock.integration.test.ts
+    │   │   │       │   ├── task-rules-receipts.integration.test.ts
     │   │   │       │   ├── task-rules-requested.integration.test.ts
     │   │   │       │   ├── task-rules.worker.integration.test.ts
     │   │   │       │   └── tasks.integration.test.ts

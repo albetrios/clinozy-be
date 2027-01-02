@@ -5,7 +5,10 @@ import { patients } from '@/domains/app/sub-domains/patients/patients.schema.js'
 import { memberReference } from '@/domains/app/app-member-reference.js';
 import { PATIENT_PRESCRIPTION_STATUS } from './patient-prescriptions.constants.js';
 import type { PatientPrescriptionsRepository } from './patient-prescriptions.repository.js';
-import { patientPrescriptionsRules } from './patient-prescriptions.rules.js';
+import {
+  assertFollowUpNotBeforeDate,
+  patientPrescriptionsRules,
+} from './patient-prescriptions.rules.js';
 import { serializePatientPrescription } from './patient-prescriptions.serializer.js';
 import type { PatientPrescriptionOutput } from './patient-prescriptions.types.js';
 import {
@@ -55,6 +58,12 @@ export class PatientPrescriptionsService extends BaseRecordService<PatientPrescr
         },
       },
       ...patientPrescriptionsRules,
+      // The values a write leaves never hold a follow-up before the date (bug 190).
+      checkValues: (values) =>
+        assertFollowUpNotBeforeDate({
+          prescriptionDate: values.prescription_date,
+          followUpDate: values.follow_up_date,
+        }),
     });
   }
 }

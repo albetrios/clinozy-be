@@ -56,15 +56,19 @@
       "mcp__github__pull_request_read",
       "mcp__github__issue_read",
       "mcp__github__actions_get",
-      "mcp__github__actions_list"
-    ],
-    "ask": [
+      "mcp__github__actions_list",
+      "Bash(git fetch*)",
+      "Bash(git merge-base*)",
+      "Bash(pnpm -s agent-os*)",
       "Bash(git push)",
       "Bash(git push *)",
       "Bash(gh pr merge*)",
       "mcp__github__merge_pull_request"
     ],
     "deny": [
+      "Bash(git push * main)",
+      "Bash(git push * main *)",
+      "Bash(git push *:main*)",
       "Bash(git push --force *)",
       "Bash(git push -f *)",
       "Bash(git push * --force*)",
