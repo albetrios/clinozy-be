@@ -67,6 +67,11 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
   before it were filled once from their branch (`20261230081818_invoices_gst_number`). The numbering
   trigger sets it, from the same locked branch read as the number's series, so a bill prints the
   GSTIN it is counted under; `chk_invoices_invoice_series` holds the two together (bug 73, VC25).
+- **A bill prints its branch's phone (bug 76, fix-bill-print-branch-phone):** every invoice answer
+  carries `branch_phone`, its own branch's phone today, read live — unlike the GSTIN it is not kept —
+  for a closed branch and one the reader does not work at too, so a print needs no second read. The
+  rules' `decorate` reads it once per page through the branches service (the `branchPhones` port);
+  null when none is read. Nothing else of the branch is answered.
 - **Editable until settled (B12):** a payment on a closed day freezes it (`409 invoice_settled`);
   the total never goes under the money the bill has taken in, refunds included; the date stays in its financial year.
 - **What moves with a change:** a new date moves the end date of its packages, except one set by

@@ -101,6 +101,7 @@ src/
     │   │   │   │   │   ├── billing.integration.test.ts
     │   │   │   │   │   ├── day-close-figures-and-carry.integration.test.ts
     │   │   │   │   │   ├── give-back-undo.integration.test.ts
+    │   │   │   │   │   ├── invoice-branch-phone.integration.test.ts
     │   │   │   │   │   ├── invoice-gst-number.integration.test.ts
     │   │   │   │   │   ├── invoice-numbering.integration.test.ts
     │   │   │   │   │   └── invoices-branch-cover.integration.test.ts
@@ -155,6 +156,7 @@ src/
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── invoices.amounts.property.unit.test.ts
     │   │   │   │   │   │   ├── invoices.amounts.unit.test.ts
+    │   │   │   │   │   │   ├── invoices.branch-phone.unit.test.ts
     │   │   │   │   │   │   ├── invoices.lines.unit.test.ts
     │   │   │   │   │   │   ├── invoices.pricing.unit.test.ts
     │   │   │   │   │   │   ├── invoices.service.unit.test.ts
