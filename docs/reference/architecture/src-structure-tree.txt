@@ -1042,6 +1042,7 @@ src/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
     │   │   │       │   ├── task-answer-after-record.integration.test.ts
+    │   │   │       │   ├── task-failed-message.integration.test.ts
     │   │   │       │   ├── task-rules-clock.integration.test.ts
     │   │   │       │   ├── task-rules-receipts.integration.test.ts
     │   │   │       │   ├── task-rules-requested.integration.test.ts
@@ -1053,6 +1054,7 @@ src/
     │   │   │       │   ├── task-rules.processor.unit.test.ts
     │   │   │       │   ├── task-rules.queue.unit.test.ts
     │   │   │       │   ├── task-rules.worker.unit.test.ts
+    │   │   │       │   ├── tasks-failed-message.rules.unit.test.ts
     │   │   │       │   ├── tasks.organization-clock.unit.test.ts
     │   │   │       │   ├── tasks.serializer.unit.test.ts
     │   │   │       │   ├── tasks.service.unit.test.ts

@@ -40,7 +40,8 @@ export interface TaskOwnerChangeOutput {
  * @remarks
  * - **Notes:** an owner or a role queue (TK6); the person and at most one record (TK5); its
  *   lifecycle and outcome (TK7); the latest owner changes (TK8); `can_clinozy_handle` — its rule has
- *   a step the server can take (TK10); `next_task_id` the follow-up a resolve just set.
+ *   a step the server can take (TK10); `next_task_id` the follow-up a resolve just set;
+ *   `failed_message_id` the message a `failed_message` task's Retry resends (bug 104).
  */
 export interface TaskOutput {
   id: string;
@@ -76,6 +77,11 @@ export interface TaskOutput {
   owner_changes: TaskOwnerChangeOutput[];
   can_clinozy_handle: boolean;
   next_task_id: string | null;
+  /**
+   * The message a `failed_message` task is about — its contact's latest sent one, as the rule reads
+   * it; null once that is no failed message, and for every other task (bug 104).
+   */
+  failed_message_id: string | null;
   created_at: string;
   updated_at: string;
 }

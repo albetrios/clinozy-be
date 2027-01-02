@@ -34,7 +34,11 @@ import {
 import type { RuleTaskInput, TaskRecordLink } from './tasks.rule-tasks.js';
 import { task_owner_changes, tasks } from './tasks.schema.js';
 import type { TaskSearch, TaskTypeFilter } from './tasks.types.js';
-import { CALL_BACK_NEEDED_AGAIN, CALL_BACK_REOPENED } from './task-rule-conditions.repository.js';
+import {
+  CALL_BACK_NEEDED_AGAIN,
+  CALL_BACK_REOPENED,
+  FAILED_LAST_MESSAGE,
+} from './task-rule-conditions.repository.js';
 
 /** The person and branch a task's record carries (TK3, TK5). */
 export interface TaskRecordContext {
@@ -475,6 +479,33 @@ export class TasksRepository extends BaseRecordRepository {
       byTask.set(row.task_id, list);
     }
     return byTask;
+  }
+
+  /**
+   * Bug 104: the failed message each `failed_message` task is about — its contact's latest sent
+   * message as the rule reads it ({@link FAILED_LAST_MESSAGE}), by task id, in one read for a page.
+   * A task whose person's latest message no longer qualifies has no entry. Not narrowed to what the
+   * reader may read: the id alone leaves here, and the resend checks the message itself.
+   */
+  async findFailedMessageIds(options: {
+    organizationId: number;
+    taskIds: readonly number[];
+  }): Promise<Map<number, string>> {
+    if (options.taskIds.length === 0) return new Map();
+    const rows = await getRequestDatabase()
+      .select({ task_id: tasks.id, failed_message_id: FAILED_LAST_MESSAGE.publicId })
+      .from(tasks)
+      .innerJoin(sql`(${FAILED_LAST_MESSAGE.from})`, eq(contacts.id, tasks.contact_id))
+      .where(
+        and(
+          eq(tasks.organization_id, options.organizationId),
+          eq(contacts.organization_id, options.organizationId),
+          eq(tasks.rule_key, TASK_RULE.FAILED_MESSAGE),
+          inArray(tasks.id, [...options.taskIds]),
+          FAILED_LAST_MESSAGE.qualifies,
+        ),
+      );
+    return new Map(rows.map((row) => [row.task_id, row.failed_message_id]));
   }
 
   /**

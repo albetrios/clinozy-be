@@ -10520,6 +10520,7 @@
             "owner_changes": [],
             "can_clinozy_handle": true,
             "next_task_id": null,
+            "failed_message_id": null,
             "created_at": "2026-01-01T00:00:00.000Z",
             "updated_at": "2026-01-01T00:00:00.000Z"
           }
@@ -10615,6 +10616,7 @@
           "owner_changes": [],
           "can_clinozy_handle": false,
           "next_task_id": null,
+          "failed_message_id": null,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -10665,7 +10667,7 @@
           "content_type": "text/csv",
           "row_count": 2,
           "is_truncated": false,
-          "content": "id,kind,rule_key,title,why,owner_membership_id,owner_role,contact,lead_id,appointment_id,patient_treatment_id,patient_check_in_id,patient_review_id,invoice_id,pending_credit_id,medical_rep_id,branch_id,due_at,status,snoozed_until,snooze_label,outcome,result_text,note,resolved_at,is_resolved_automatically,resolved_by_membership_id,priority,owner_changes,can_clinozy_handle,next_task_id,created_at,updated_at\r\ntask_m16jh7d9q3yh6upul98zn,manual,,Send the price list k1791617751628,,mem_l7kc7urg04nrz3v2c2j33,,\"{\"\"id\"\":\"\"con_jaryuxbbd1kmw3j8ddtg0\"\",\"\"name\"\":\"\"Bela k1791617751628\"\",\"\"primary_phone\"\":\"\"+917775162882\"\",\"\"preference_tags\"\":[]}\",,,,,,,,,,2026-10-10T09:35:54.393Z,open,,,,,,,false,,normal,\"{\"\"from_membership_id\"\":\"\"mem_l7kc7urg04nrz3v2c2j33\"\",\"\"from_role\"\":null,\"\"to_membership_id\"\":\"\"mem_l7kc7urg04nrz3v2c2j33\"\",\"\"to_role\"\":null,\"\"changed_by_membership_id\"\":\"\"mem_ex5te62xylpg5chi41guj\"\",\"\"created_at\"\":\"\"2026-10-10T07:35:55.289Z\"\"}\",false,,2026-10-10T07:35:54.398Z,2026-10-10T07:35:55.289Z\r\ntask_yyn2ki5wsk8n7it70wkv1,follow_up,,Collect the report k1791617751628,Ask for the PDF,,front_desk,\"{\"\"id\"\":\"\"con_5yfu7fgeai0topzmqm7kj\"\",\"\"name\"\":\"\"Asha k1791617751628\"\",\"\"primary_phone\"\":\"\"+917775162881\"\",\"\"preference_tags\"\":[]}\",lead_ml3vq6d4yf6ysjaw22s8i,,,,,,,,brn_doo0tncnwpzg8yfgzyghv,2026-10-11T07:35:55.677Z,open,,,,,,,false,,normal,,false,,2026-10-10T07:35:55.682Z,2026-10-10T07:35:55.839Z\r\n"
+          "content": "id,kind,rule_key,title,why,owner_membership_id,owner_role,contact,lead_id,appointment_id,patient_treatment_id,patient_check_in_id,patient_review_id,invoice_id,pending_credit_id,medical_rep_id,branch_id,due_at,status,snoozed_until,snooze_label,outcome,result_text,note,resolved_at,is_resolved_automatically,resolved_by_membership_id,priority,owner_changes,can_clinozy_handle,next_task_id,failed_message_id,created_at,updated_at\r\ntask_m16jh7d9q3yh6upul98zn,manual,,Send the price list k1791617751628,,mem_l7kc7urg04nrz3v2c2j33,,\"{\"\"id\"\":\"\"con_jaryuxbbd1kmw3j8ddtg0\"\",\"\"name\"\":\"\"Bela k1791617751628\"\",\"\"primary_phone\"\":\"\"+917775162882\"\",\"\"preference_tags\"\":[]}\",,,,,,,,,,2026-10-10T09:35:54.393Z,open,,,,,,,false,,normal,\"{\"\"from_membership_id\"\":\"\"mem_l7kc7urg04nrz3v2c2j33\"\",\"\"from_role\"\":null,\"\"to_membership_id\"\":\"\"mem_l7kc7urg04nrz3v2c2j33\"\",\"\"to_role\"\":null,\"\"changed_by_membership_id\"\":\"\"mem_ex5te62xylpg5chi41guj\"\",\"\"created_at\"\":\"\"2026-10-10T07:35:55.289Z\"\"}\",false,,,2026-10-10T07:35:54.398Z,2026-10-10T07:35:55.289Z\r\ntask_yyn2ki5wsk8n7it70wkv1,follow_up,,Collect the report k1791617751628,Ask for the PDF,,front_desk,\"{\"\"id\"\":\"\"con_5yfu7fgeai0topzmqm7kj\"\",\"\"name\"\":\"\"Asha k1791617751628\"\",\"\"primary_phone\"\":\"\"+917775162881\"\",\"\"preference_tags\"\":[]}\",lead_ml3vq6d4yf6ysjaw22s8i,,,,,,,,brn_doo0tncnwpzg8yfgzyghv,2026-10-11T07:35:55.677Z,open,,,,,,,false,,normal,,false,,,2026-10-10T07:35:55.682Z,2026-10-10T07:35:55.839Z\r\n"
         },
         "meta": {
           "request_id": "ca7a0fd2-2371-40a0-9742-aec632c77363"
@@ -16279,6 +16281,7 @@
           "owner_changes": [],
           "can_clinozy_handle": false,
           "next_task_id": null,
+          "failed_message_id": null,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -26881,6 +26884,7 @@
           "owner_changes": [],
           "can_clinozy_handle": false,
           "next_task_id": null,
+          "failed_message_id": null,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -26996,6 +27000,7 @@
           ],
           "can_clinozy_handle": false,
           "next_task_id": null,
+          "failed_message_id": null,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -27121,6 +27126,7 @@
           ],
           "can_clinozy_handle": false,
           "next_task_id": null,
+          "failed_message_id": null,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -27237,6 +27243,7 @@
           "owner_changes": [],
           "can_clinozy_handle": false,
           "next_task_id": null,
+          "failed_message_id": null,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },
@@ -27335,6 +27342,7 @@
           "owner_changes": [],
           "can_clinozy_handle": false,
           "next_task_id": null,
+          "failed_message_id": null,
           "created_at": "2026-01-01T00:00:00.000Z",
           "updated_at": "2026-01-01T00:00:00.000Z"
         },

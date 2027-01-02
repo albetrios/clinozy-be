@@ -3399,6 +3399,12 @@ export const tasksRecordSchema = {
     },
     can_clinozy_handle: { type: 'boolean' },
     next_task_id: { type: 'string', nullable: true },
+    failed_message_id: {
+      type: 'string',
+      nullable: true,
+      description:
+        "On a `failed_message` task: the contact activity to send again — the contact's latest sent message, while it is a failed one the app did not stop; null otherwise and on every other task. Named even when the caller may not read that message — the resend refuses them",
+    },
     created_at: { type: 'string', format: 'date-time' },
     updated_at: { type: 'string', format: 'date-time' },
   },
@@ -3443,6 +3449,7 @@ export const tasksRecordExample = {
   owner_changes: [],
   can_clinozy_handle: true,
   next_task_id: null,
+  failed_message_id: null,
   created_at: '2026-10-07T10:30:00.000Z',
   updated_at: '2026-10-07T10:30:00.000Z',
 };
