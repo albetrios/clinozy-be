@@ -1,6 +1,6 @@
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import { BaseRecordService } from '@/domains/app/base-record.service.js';
-import { assertLineMedicinesLive } from '@/domains/app/sub-domains/patients/patient-prescriptions/patient-prescriptions.rules.js';
+import { linesWithLiveMedicines } from '@/domains/app/sub-domains/patients/patient-prescriptions/patient-prescriptions.rules.js';
 import { memberReference } from '@/domains/app/app-member-reference.js';
 import type { PrescriptionKitsRepository } from './prescription-kits.repository.js';
 import { serializePrescriptionKit } from './prescription-kits.serializer.js';
@@ -19,9 +19,10 @@ import {
  * @remarks
  * - **Algorithm:** the shared {@link BaseRecordService} on its table with `owner_membership_id` as
  *   the owner column: a create belongs to the caller's membership, and every read and write sees
- *   only the caller's kits (another member's is a 404). Each line's medicine is checked (P15).
+ *   only the caller's kits (another member's is a 404). Each line's medicine is checked (P15): a
+ *   medicine of the organization deleted since turns its line outside (bug #97).
  * - **Failure modes:** `NotFoundError('Prescription kit')`; `ValidationError` for a bad body or a
- *   line's medicine that is none; `ConflictError` for a name the caller already uses (any case), a
+ *   line's medicine that is not the organization's; `ConflictError` for a name the caller already uses (any case), a
  *   stale save, a restore of a live kit or of a name reused meanwhile; `ForbiddenError`
  *   `not_a_member` for a caller who is no member.
  */
@@ -39,9 +40,20 @@ export class PrescriptionKitsService extends BaseRecordService<PrescriptionKitOu
       conflicts: {
         idx_prescription_kits_owner_name_unique: 'errors:recordAlreadyExists',
       },
-      prepareCreate: (values, context) => assertLineMedicinesLive({ items: values.items, context }),
-      prepareUpdate: (values, existing, context) =>
-        assertLineMedicinesLive({ items: values.items, kept: existing.items, context }),
+      prepareCreate: async (values, context) => {
+        if ('items' in values) {
+          values.items = await linesWithLiveMedicines({ items: values.items, context });
+        }
+      },
+      prepareUpdate: async (values, existing, context) => {
+        if ('items' in values) {
+          values.items = await linesWithLiveMedicines({
+            items: values.items,
+            kept: existing.items,
+            context,
+          });
+        }
+      },
     });
   }
 }

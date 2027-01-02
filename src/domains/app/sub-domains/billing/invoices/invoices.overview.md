@@ -71,7 +71,7 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
   rules' `decorate` reads it once per page through the branches service (the `branchPhones` port);
   null when none is read. Nothing else of the branch is answered.
 - **Editable until settled (B12):** a payment on a closed day freezes it (`409 invoice_settled`);
-  the total never goes under what is paid; the date stays in its financial year.
+  the total never goes under the money the bill has taken in, refunds included; the date stays in its financial year.
 - **What moves with a change:** a new date moves the end date of its packages, except one set by
   hand (one that is not the old date plus the days it was sold with — `validity_days`; one sold
   before they were kept uses its offering's); a new contact, only while no money came in, takes the

@@ -20636,7 +20636,7 @@
           "type": "request_error",
           "code": "conflict",
           "reason": "below_paid",
-          "detail": "The new total is under what this invoice has already paid — refund with a credit note first",
+          "detail": "The new total is under the money this invoice has taken in, refunds included",
           "documentation_url": "https://example.com/resource"
         },
         "meta": {
