@@ -42,7 +42,10 @@ export interface ReceiptMessageCandidate {
   paymentId: number;
   contactId: number;
   firstName: string;
+  /** The money received (cash, UPI, card) — `0` when a pending credit paid it all. */
   amount: number;
+  /** The pending credit used on the bill (`credit_amount`, B24) — no money moved; `0` for none. */
+  creditAmount: number;
   invoiceNumber: string | null;
   /** `12 Oct`. */
   paidOn: string;
@@ -103,7 +106,7 @@ function toBooking(row: CandidateRow): BookingMessageCandidate {
  *   hour has passed, booked before it, nothing failed, no reminder yet), the confirm requests
  *   (scheduled bookings not asked yet, more than 2 hours and at most 60 days ahead, no walk-in)
  *   and the receipts (`receipt` payments of the last 24 hours with a contact, live and not
- *   reversed, with no receipt message yet).
+ *   reversed, with no receipt message yet — the money received and the credit used read apart).
  * - **Failure modes:** a database error propagates to the run (BullMQ retries it).
  */
 export class TaskRuleMessagesRepository {
@@ -157,7 +160,10 @@ export class TaskRuleMessagesRepository {
     return rows.map(toBooking);
   }
 
-  /** WC-9: the day's receipts with no receipt message yet. */
+  /**
+   * WC-9: the day's receipts with no receipt message yet — each with the money received and the
+   * pending credit used apart (a credit used on a bill is a receipt no money moved for, #210).
+   */
   async findReceiptCandidates(options: {
     organizationId: number;
     timeZone: string;
@@ -170,7 +176,8 @@ export class TaskRuleMessagesRepository {
     const rows = (
       await this.databaseHandle.execute<CandidateRow>(sql`select ${payments.id} as payment_id,
         ${payments.contact_id} as contact_id, ${contacts.first_name} as first_name,
-        ${payments.amount}::text as amount, ${invoices.invoice_number} as invoice_number,
+        (${payments.amount} - ${payments.credit_amount})::text as amount,
+        ${payments.credit_amount}::text as credit_amount, ${invoices.invoice_number} as invoice_number,
         to_char(${payments.paid_at} at time zone ${timeZone}, 'DD Mon') as paid_on
       from ${payments}
       join ${contacts} on ${contacts.id} = ${payments.contact_id}
@@ -190,6 +197,7 @@ export class TaskRuleMessagesRepository {
       contactId: Number(row.contact_id),
       firstName: String(row.first_name),
       amount: Number(row.amount),
+      creditAmount: Number(row.credit_amount),
       invoiceNumber:
         row.invoice_number === null || row.invoice_number === ''
           ? null

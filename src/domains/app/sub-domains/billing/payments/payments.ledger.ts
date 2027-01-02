@@ -386,13 +386,39 @@ export async function writeBillingActivity(options: {
   });
 }
 
-/** The activity line of a payment that moves a contact's money (B7). */
+/**
+ * The activity line of a receipt: the money received and the pending credit used apart — a credit
+ * used on a bill moved no money, so it never reads "Payment received" (#210).
+ */
+function receiptActivityBody(row: Readonly<Record<string, unknown>>): string {
+  const creditPaise = paiseOf(row.credit_amount);
+  const moneyPaise = paiseOf(row.amount) - creditPaise;
+  const received = `Payment received: ${rupees(moneyPaise / 100)}`;
+  const used = `Credit used: ${rupees(creditPaise / 100)}`;
+  if (creditPaise <= 0) return received;
+  return moneyPaise <= 0 ? used : `${received} · ${used}`;
+}
+
+/**
+ * The activity line of a reversal: a reversed credit use gave no money back, so it reads as a credit
+ * use reversed, apart from any money reversed (#210).
+ */
+function reversalActivityBody(row: Readonly<Record<string, unknown>>): string {
+  const creditPaise = paiseOf(row.credit_amount);
+  const moneyPaise = paiseOf(row.amount) - creditPaise;
+  const reversed = `Payment reversed: ${rupees(moneyPaise / 100)}`;
+  const creditReversed = `Credit use reversed: ${rupees(creditPaise / 100)}`;
+  if (creditPaise <= 0) return reversed;
+  return moneyPaise <= 0 ? creditReversed : `${reversed} · ${creditReversed}`;
+}
+
+/** The activity line of a payment that moves a contact's money (B7); a used credit says so (#210). */
 export function paymentActivityBody(row: Readonly<Record<string, unknown>>): string | null {
+  if (row.kind === PAYMENT_KIND.RECEIPT) return receiptActivityBody(row);
   const amount = rupees(toAmount(row.amount) ?? 0);
-  if (row.kind === PAYMENT_KIND.RECEIPT) return `Payment received: ${amount}`;
   if (row.kind === PAYMENT_KIND.REFUND) return `Refund given: ${amount}`;
   if (row.kind === PAYMENT_KIND.MONEY_BACK) return `Money back: ${amount}`;
-  if (row.kind === PAYMENT_KIND.REVERSAL) return `Payment reversed: ${amount}`;
+  if (row.kind === PAYMENT_KIND.REVERSAL) return reversalActivityBody(row);
   return null;
 }
 
