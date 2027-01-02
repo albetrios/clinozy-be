@@ -171,6 +171,29 @@ export class BranchesService {
     });
   }
 
+  /**
+   * The phone of each branch among `branchPublicIds`, open or closed, whoever reads — one read for
+   * a page of bills, each printing its own branch's phone (bug 76). `organizationId` is the scope's
+   * organization, already resolved by the caller (a rule's context), so the page costs one query. A
+   * branch of another organization, or none, has no entry; nothing else of the branch is answered.
+   */
+  async findPhones({
+    scope,
+    organizationId,
+    branchPublicIds,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    branchPublicIds: readonly string[];
+  }): Promise<ReadonlyMap<string, string>> {
+    if (branchPublicIds.length === 0) return new Map();
+    return withAppDatabaseContext({
+      scope,
+      callback: () =>
+        this.branchesRepository.findPhonesByPublicIds(branchPublicIds, organizationId),
+    });
+  }
+
   async create({
     scope,
     body,

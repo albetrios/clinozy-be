@@ -56,8 +56,8 @@ export function serializeInvoiceItem({
 
 /**
  * Shapes an `app.invoices` row as the API returns it (routes-final 8.A.6). The lines, the billed
- * contact, the patient file, `is_settled` and who billed it are the rules' `decorate` (one read
- * each per page) — empty here.
+ * contact, the patient file, `is_settled`, who billed it and the branch's phone are the rules'
+ * `decorate` (one read each per page) — empty here.
  */
 export function serializeInvoice({
   row,
@@ -74,6 +74,7 @@ export function serializeInvoice({
     type: row.type as string,
     branch_id: references.publicIdOf({ field: 'branch_id', row }) ?? '',
     gst_number: (row.gst_number as string | null) ?? null,
+    branch_phone: null,
     contact: billedContactRef(references.publicIdOf({ field: 'contact_id', row })),
     patient_id: null,
     member_ids: references.listOf({ field: 'member_ids', row }),
