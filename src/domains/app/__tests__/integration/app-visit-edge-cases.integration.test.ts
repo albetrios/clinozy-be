@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { invalidateOrganizationPermissions } from '@/domains/tenancy/sub-domains/permission/permission-cache.service.js';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -11,7 +12,11 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  calendarDay,
+  workingCalendarDays,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 const REPAIR = '20261229102220_repair_moved_walk_ins.sql';
 const TREATMENT = 'Chemical peel for acne scars';
@@ -35,16 +40,6 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
   let people = 0;
   let day = '';
   let laterDay = '';
-
-  /** The next `count` Monday-to-Saturday dates from `from` days ahead — the branch is open. */
-  function workingDays(from: number, count: number): string[] {
-    const found: string[] = [];
-    for (let offset = from; found.length < count; offset += 1) {
-      const date = calendarDay(fixture, offset);
-      if (new Date(`${date}T00:00:00Z`).getUTCDay() !== 0) found.push(date);
-    }
-    return found;
-  }
 
   async function contact(firstName: string): Promise<string> {
     people += 1;
@@ -113,6 +108,14 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
         appointment_date = (now() at time zone ${fixture.organization.timezone} + interval '26 hours')::date,
         start_time = date_trunc('hour', now() at time zone ${fixture.organization.timezone} + interval '26 hours')::time
       WHERE public_id = ${appointment}`;
+  }
+
+  /** Waits until the clinic's clock is at least `minutes` into its day (never longer than that). */
+  async function clinicMinutePassed(minutes: number): Promise<void> {
+    const [row] = await operatorQuery<{ into: number }[]>`
+      SELECT extract(epoch from (now() at time zone ${fixture.organization.timezone})::time)::int AS into`;
+    const waitSeconds = minutes * 60 - Number(row?.into ?? minutes * 60);
+    if (waitSeconds > 0) await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
   }
 
   async function move(appointment: string, action: string, body: unknown = {}): Promise<void> {
@@ -193,7 +196,8 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     flow = new AppFlow(app, fixture).as('owner');
     branch = fixture.branches.vesu;
     doctor = fixture.members.doctor.membershipPublicId;
-    [day = '', laterDay = ''] = workingDays(3, 2);
+    // Two working days in a row: the second skips a closed day between them
+    [day, laterDay] = workingCalendarDays(fixture, { from: 3, count: 2 }) as [string, string];
     // A clinic may give Marketing the CSV — before anyone reads the role's permissions
     await operatorQuery`
       INSERT INTO tenancy.role_permissions (role_id, permission_code)
@@ -256,7 +260,7 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     flow.expectValue('with both tasks', '.data.row_count >= 2', true);
     expect.soft(flow.last('.data.content')).not.toContain('peel');
     flow.as('owner');
-    // What a person wrote for the team is not the check-in's text
+    // A task by hand on the session: what a person typed next to it is as clinical (iteration 16 TR21, supersedes lane-six LS5)
     await flow.expect(200, 'a task by hand', 'POST', '/app/tasks', {
       title: 'Send the leaflet',
       why: 'She asked for it',
@@ -267,7 +271,375 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     const byHand = flow.last('.data.id');
     flow.as('marketing');
     await flow.expect(200, 'marketing reads its own task', 'GET', `/app/tasks/${byHand}`);
-    flow.expectValue('by hand: shown', '.data.why', 'She asked for it');
+    flow.expectValue('by hand on a session: hidden too', '.data.why', 'null');
+    flow.expectValue('by hand: said so', '.data.is_why_hidden', true);
+  });
+
+  it('A-1b (iteration 16 TR18, bug 138): the note a session task was closed with stays with those who may read the session', async () => {
+    const NOTE = 'Redness on the left cheek, no blisters';
+    // A clinic may let its Accountant see tasks — they still may not read a session
+    await operatorQuery`
+      INSERT INTO tenancy.role_permissions (role_id, permission_code)
+      SELECT id, 'task:read' FROM tenancy.roles WHERE public_id = ${fixture.roles.accountant}
+      ON CONFLICT DO NOTHING`;
+    flow.as('owner');
+    const meera = await patient('Meera');
+    await flow.expect(200, 'a session', 'POST', `/app/patients/${meera.file}/treatments`, {
+      name: TREATMENT,
+      aftercare_call: 'next_day',
+    });
+    await runTaskRules();
+    await openTasks('aftercare', `contact_id=${meera.contact}`);
+    flow.expectValue('one aftercare call', COUNT, 1);
+    const aftercare = flow.last('.data[0].id');
+    await flow.expect(200, 'closed with a note', 'POST', `/app/tasks/${aftercare}/resolve`, {
+      outcome: 'doing_well',
+      note: NOTE,
+    });
+    // A task with no clinical record: what was written on it is for everyone who sees tasks
+    await flow.expect(200, 'a task by hand', 'POST', '/app/tasks', {
+      title: 'Post the leaflet',
+      owner_membership_id: fixture.members.owner.membershipPublicId,
+      due_at: `${day}T05:00:00Z`,
+      contact_id: meera.contact,
+    });
+    const plain = flow.last('.data.id');
+    await flow.expect(200, 'closed with a note', 'POST', `/app/tasks/${plain}/resolve`, {
+      outcome: 'done',
+      note: 'Posted on Monday',
+    });
+    const done = `/app/tasks?scope=everyone&tab=done&contact_id=${meera.contact}&rule_key=aftercare`;
+
+    for (const role of ['owner', 'doctor'] as const) {
+      flow.as(role);
+      await flow.expect(200, `${role} opens it`, 'GET', `/app/tasks/${aftercare}`);
+      flow.expectValue(`${role} reads the note`, '.data.note', NOTE);
+      await flow.expect(200, `${role} lists it`, 'GET', done);
+      flow.expectValue(`${role}: the note in the list`, '.data[0].note', NOTE);
+    }
+    for (const role of ['accountant', 'marketing'] as const) {
+      flow.as(role);
+      await flow.expect(200, `${role} opens it`, 'GET', `/app/tasks/${aftercare}`);
+      flow.expectValue(`${role}: no note`, '.data.note', 'null');
+      flow.expectValue(`${role}: hidden, and said so`, '.data.is_why_hidden', true);
+      expect.soft(JSON.stringify(flow.lastBody())).not.toContain('cheek');
+      await flow.expect(200, `${role} lists it`, 'GET', done);
+      flow.expectValue(`${role} still sees the task`, COUNT, 1);
+      flow.expectValue(`${role}: no note in the list`, '.data[0].note', 'null');
+      expect.soft(JSON.stringify(flow.lastBody())).not.toContain('cheek');
+      await flow.expect(200, `${role} opens the plain task`, 'GET', `/app/tasks/${plain}`);
+      flow.expectValue(`${role}: its note shows`, '.data.note', 'Posted on Monday');
+    }
+  });
+
+  it('A-1c (iteration 16 TR21, bug 138): a follow-up or a task by hand on a session keeps its words, outcome and note from those who may not read the session', async () => {
+    const NOTE = 'Peeling on the chin, asked her to skip retinol';
+    const NEXT = 'Call again on Friday about the peeling chin';
+    // A clinic may let its Accountant see tasks — they still may not read a session
+    await operatorQuery`
+      INSERT INTO tenancy.role_permissions (role_id, permission_code)
+      SELECT id, 'task:read' FROM tenancy.roles WHERE public_id = ${fixture.roles.accountant}
+      ON CONFLICT DO NOTHING`;
+    flow.as('owner');
+    const tara = await patient('Tara');
+    await flow.expect(200, 'a session', 'POST', `/app/patients/${tara.file}/treatments`, {
+      name: TREATMENT,
+      aftercare_call: 'next_day',
+    });
+    await runTaskRules();
+    await openTasks('aftercare', `contact_id=${tara.contact}`);
+    const aftercare = flow.last('.data[0].id');
+    // "What's next": the follow-up takes the session link, and the closer's words as its reason
+    await flow.expect(200, 'closed with a follow-up', 'POST', `/app/tasks/${aftercare}/resolve`, {
+      outcome: 'doing_well',
+      next: {
+        title: 'Check on Tara',
+        note: NEXT,
+        owner_membership_id: fixture.members.owner.membershipPublicId,
+        due_at: `${laterDay}T05:00:00Z`,
+      },
+    });
+    const followUps = `/app/tasks?scope=everyone&tab=done&contact_id=${tara.contact}&kind=follow_up`;
+    await flow.expect(
+      200,
+      'the follow-up',
+      'GET',
+      `/app/tasks?scope=everyone&contact_id=${tara.contact}&kind=follow_up`,
+    );
+    flow.expectValue('one follow-up', COUNT, 1);
+    const followUp = flow.last('.data[0].id');
+    await flow.expect(200, 'the follow-up closed', 'POST', `/app/tasks/${followUp}/resolve`, {
+      outcome: 'done',
+      result_text: 'Skin settling after the chin peel',
+      note: NOTE,
+    });
+    // By hand, with no clinical record: what was written on it is for everyone who sees tasks
+    await flow.expect(200, 'a plain task by hand', 'POST', '/app/tasks', {
+      title: 'Print the price list',
+      why: 'For the front desk',
+      owner_membership_id: fixture.members.owner.membershipPublicId,
+      due_at: `${day}T05:00:00Z`,
+      contact_id: tara.contact,
+    });
+    const plain = flow.last('.data.id');
+    await flow.expect(200, 'closed with a note', 'POST', `/app/tasks/${plain}/resolve`, {
+      outcome: 'done',
+      result_text: 'Printed',
+      note: 'Printed ten copies',
+    });
+
+    // The person's timeline is one line for every reader (TR29): the title alone on the session's
+    // task, the words too on the plain one
+    const lines = await operatorQuery<{ body: string }[]>`
+      SELECT a.body FROM app.contact_activities a JOIN app.tasks t ON t.id = a.task_id
+      WHERE t.public_id IN (${aftercare}, ${followUp}, ${plain}) ORDER BY a.id`;
+    expect(lines.map((line) => line.body)).toEqual([
+      'Task done: Aftercare call: Tara',
+      'Task done: Check on Tara',
+      'Task done: Print the price list · Printed',
+    ]);
+
+    for (const role of ['owner', 'doctor'] as const) {
+      flow.as(role);
+      await flow.expect(200, `${role} opens the follow-up`, 'GET', `/app/tasks/${followUp}`);
+      flow.expectValue(`${role} reads its reason`, '.data.why', NEXT);
+      flow.expectValue(`${role} reads its note`, '.data.note', NOTE);
+      flow.expectValue(`${role} reads its outcome`, '.data.outcome', 'done');
+      flow.expectValue(
+        `${role} reads its words`,
+        '.data.result_text',
+        'Skin settling after the chin peel',
+      );
+      flow.expectValue(`${role}: nothing hidden`, '.data.is_why_hidden', false);
+      await flow.expect(
+        200,
+        `${role} searches the reason`,
+        'GET',
+        `/app/tasks?scope=everyone&tab=done&q=Friday&contact_id=${tara.contact}`,
+      );
+      flow.expectValue(`${role}: the search finds the follow-up`, COUNT, 1);
+    }
+    for (const role of ['accountant', 'marketing'] as const) {
+      flow.as(role);
+      await flow.expect(200, `${role} opens the follow-up`, 'GET', `/app/tasks/${followUp}`);
+      flow.expectValue(`${role}: no reason`, '.data.why', 'null');
+      flow.expectValue(`${role}: no note`, '.data.note', 'null');
+      flow.expectValue(`${role}: no outcome`, '.data.outcome', 'null');
+      flow.expectValue(`${role}: no outcome words`, '.data.result_text', 'null');
+      flow.expectValue(`${role}: hidden, and said so`, '.data.is_why_hidden', true);
+      expect.soft(JSON.stringify(flow.lastBody())).not.toContain('chin');
+      await flow.expect(200, `${role} lists it`, 'GET', followUps);
+      flow.expectValue(`${role} still sees the task`, COUNT, 1);
+      expect.soft(JSON.stringify(flow.lastBody())).not.toContain('chin');
+      await flow.expect(
+        200,
+        `${role} searches the reason`,
+        'GET',
+        `/app/tasks?scope=everyone&tab=done&q=Friday&contact_id=${tara.contact}`,
+      );
+      flow.expectValue(`${role}: the search does not tell`, COUNT, 0);
+      await flow.expect(200, `${role} opens the plain task`, 'GET', `/app/tasks/${plain}`);
+      flow.expectValue(`${role}: its reason shows`, '.data.why', 'For the front desk');
+      flow.expectValue(`${role}: its note shows`, '.data.note', 'Printed ten copies');
+      flow.expectValue(`${role}: its outcome shows`, '.data.outcome', 'done');
+      flow.expectValue(`${role}: nothing hidden`, '.data.is_why_hidden', false);
+    }
+    // The CSV: Marketing's copy of the done list carries none of the follow-up's words
+    flow.as('marketing');
+    await flow.expect(
+      200,
+      'the CSV',
+      'GET',
+      `/app/tasks/exports?scope=everyone&tab=done&contact_id=${tara.contact}`,
+    );
+    flow.expectValue('with the follow-up', '.data.row_count >= 1', true);
+    expect.soft(flow.last('.data.content')).not.toContain('chin');
+    expect.soft(flow.last('.data.content')).not.toContain('Friday');
+  });
+
+  it("A-1d (iteration 16 TR23, bug 138): those who may not read a task's words may not change them, and nothing is said hidden when nothing was", async () => {
+    const WHY = 'She reacted to the glycolic peel';
+    const ATTEMPT = 'Left a voicemail about the peel';
+    flow.as('owner');
+    const neha = await patient('Neha');
+    await flow.expect(200, 'a session', 'POST', `/app/patients/${neha.file}/treatments`, {
+      name: TREATMENT,
+    });
+    const session = flow.last('.data.id');
+    const handTask = async (title: string, why?: string) => {
+      flow.as('owner');
+      await flow.expect(200, title, 'POST', '/app/tasks', {
+        title,
+        ...(why ? { why } : {}),
+        owner_membership_id: fixture.members.marketing.membershipPublicId,
+        due_at: `${day}T05:00:00Z`,
+        patient_treatment_id: session,
+      });
+      return flow.last('.data.id');
+    };
+    // A `why` they cannot read: refused, whether overwritten or cleared; the title stays theirs
+    const worded = await handTask('Call Neha', WHY);
+    flow.as('marketing');
+    for (const why of ['Called her', null]) {
+      await flow.expect(403, `marketing sends why ${why}`, 'PATCH', `/app/tasks/${worded}`, {
+        why,
+      });
+      flow.expectValue(
+        'refused: the field needs a permission',
+        '.error.reason',
+        'field_permission_required',
+      );
+    }
+    await flow.expect(200, 'marketing renames it', 'PATCH', `/app/tasks/${worded}`, {
+      title: 'Call Neha back',
+    });
+    flow.as('owner');
+    await flow.expect(200, 'the owner opens it', 'GET', `/app/tasks/${worded}`);
+    flow.expectValue('the reason is untouched', '.data.why', WHY);
+    flow.expectValue('the new title', '.data.title', 'Call Neha back');
+    // An earlier attempt's words stay when Marketing closes it without words of its own
+    await flow.expect(200, 'no answer, with a note', 'POST', `/app/tasks/${worded}/resolve`, {
+      outcome: 'no_answer',
+      note: ATTEMPT,
+    });
+    flow.as('marketing');
+    await flow.expect(200, 'marketing closes it', 'POST', `/app/tasks/${worded}/resolve`, {
+      outcome: 'done',
+    });
+    flow.as('owner');
+    await flow.expect(200, 'the owner opens it', 'GET', `/app/tasks/${worded}`);
+    // TR25: the note kept may be an earlier attempt's, beside Marketing's close
+    flow.expectValue('the earlier attempt note kept', '.data.note', ATTEMPT);
+    flow.expectValue('closed', '.data.status', 'done');
+    // No words at all: the outcome is kept from Marketing, but nothing was withheld
+    const bare = await handTask('Send Neha the map');
+    flow.as('marketing');
+    await flow.expect(200, 'marketing closes it', 'POST', `/app/tasks/${bare}/resolve`, {
+      outcome: 'done',
+    });
+    await flow.expect(200, 'marketing opens it', 'GET', `/app/tasks/${bare}`);
+    flow.expectValue('no outcome shown', '.data.outcome', 'null');
+    flow.expectValue('nothing said hidden', '.data.is_why_hidden', false);
+    flow.as('owner');
+    await flow.expect(200, 'the owner opens it', 'GET', `/app/tasks/${bare}`);
+    flow.expectValue('the owner reads the outcome', '.data.outcome', 'done');
+  });
+
+  it('A-1e (iteration 16 TR25, bug 138): a close by someone who may not read the earlier note adds to it, never replaces it', async () => {
+    const CLINICAL = 'Rash on the chin after the glycolic peel';
+    // A clinic may let its Accountant work tasks — they still may not read a session or check-in
+    await operatorQuery`
+      INSERT INTO tenancy.role_permissions (role_id, permission_code)
+      SELECT id, code FROM tenancy.roles, unnest(ARRAY['task:read', 'task:update']) AS code
+      WHERE public_id = ${fixture.roles.accountant}
+      ON CONFLICT DO NOTHING`;
+    await invalidateOrganizationPermissions(fixture.organization.publicId);
+    flow.as('owner');
+    const mira = await patient('Mira');
+    await flow.expect(200, 'a session', 'POST', `/app/patients/${mira.file}/treatments`, {
+      name: TREATMENT,
+    });
+    const session = flow.last('.data.id');
+    const checkInId = await checkIn(mira.file, { feel: 'worse', score: 3 });
+    const handTask = async (title: string, link: Record<string, string>, why?: string) => {
+      flow.as('owner');
+      await flow.expect(200, title, 'POST', '/app/tasks', {
+        title,
+        ...(why ? { why } : {}),
+        owner_membership_id: fixture.members.marketing.membershipPublicId,
+        due_at: `${day}T05:00:00Z`,
+        ...link,
+      });
+      return flow.last('.data.id');
+    };
+    const owner = async (id: string) => {
+      flow.as('owner');
+      await flow.expect(200, 'the owner opens it', 'GET', `/app/tasks/${id}`);
+    };
+
+    // The owner's clinical note on a no-answer, then Marketing closes with its own words
+    const call = await handTask('Call Mira', { patient_treatment_id: session });
+    await flow.expect(200, 'no answer', 'POST', `/app/tasks/${call}/resolve`, {
+      outcome: 'no_answer',
+      note: CLINICAL,
+    });
+    flow.as('marketing');
+    await flow.expect(200, 'marketing closes it', 'POST', `/app/tasks/${call}/resolve`, {
+      outcome: 'done',
+      note: 'Called',
+    });
+    await flow.expect(200, 'marketing opens it', 'GET', `/app/tasks/${call}`);
+    flow.expectValue('marketing reads no note', '.data.note', 'null');
+    await owner(call);
+    flow.expectValue(
+      'the owner reads both',
+      '.data.note',
+      `${CLINICAL}\n— later attempt —\nCalled`,
+    );
+
+    // A restricted no-answer over an earlier no-answer note keeps it too
+    const retry = await handTask('Call Mira again', { patient_treatment_id: session });
+    await flow.expect(200, 'no answer', 'POST', `/app/tasks/${retry}/resolve`, {
+      outcome: 'no_answer',
+      note: CLINICAL,
+    });
+    flow.as('accountant');
+    await flow.expect(200, 'no answer again', 'POST', `/app/tasks/${retry}/resolve`, {
+      outcome: 'no_answer',
+      note: 'Rang twice',
+    });
+    await owner(retry);
+    flow.expectValue(
+      'both attempts kept',
+      '.data.note',
+      `${CLINICAL}\n— later attempt —\nRang twice`,
+    );
+    // No room left beside the earlier words: refused with a fixed message that tells nothing of
+    // the hidden note's length (TR26), nothing cut
+    flow.as('marketing');
+    await flow.expect(400, 'a note too long to fit', 'POST', `/app/tasks/${retry}/resolve`, {
+      outcome: 'done',
+      note: 'x'.repeat(250),
+    });
+    const refusal = JSON.stringify(flow.lastBody());
+    expect(refusal).toContain('"field":"note"');
+    expect(refusal).not.toMatch(/"max"|\bat most \d/);
+    await owner(retry);
+    flow.expectValue(
+      'the words untouched',
+      '.data.note',
+      `${CLINICAL}\n— later attempt —\nRang twice`,
+    );
+    // The owner's own close replaces, as before
+    await flow.expect(200, 'the owner closes it', 'POST', `/app/tasks/${retry}/resolve`, {
+      outcome: 'done',
+      note: 'Spoke to her',
+    });
+    flow.expectValue('the owner writes over', '.data.note', 'Spoke to her');
+
+    // A `why` is refused only over stored words: a linked task with none takes one
+    for (const [label, link] of [
+      ['session', { patient_treatment_id: session }],
+      ['check-in', { patient_check_in_id: checkInId }],
+    ] as const) {
+      const bare = await handTask(`Send Mira the map (${label})`, link);
+      const worded = await handTask(`Ask Mira (${label})`, link, CLINICAL);
+      for (const role of ['accountant', 'marketing'] as const) {
+        flow.as(role);
+        await flow.expect(403, `${role}: why over words`, 'PATCH', `/app/tasks/${worded}`, {
+          why: 'Called',
+        });
+        flow.expectValue('refused', '.error.reason', 'field_permission_required');
+      }
+      flow.as('accountant');
+      await flow.expect(200, 'accountant adds a why', 'PATCH', `/app/tasks/${bare}`, {
+        why: 'Bring the parking pass',
+      });
+      await owner(bare);
+      flow.expectValue('the why taken', '.data.why', 'Bring the parking pass');
+      await owner(worded);
+      flow.expectValue('the words untouched', '.data.why', CLINICAL);
+    }
   });
 
   it('A-2 (bug 28): a call-back closes with the review or check-in it is about', async () => {
@@ -356,88 +728,98 @@ describe('App — visit and task edge cases (fix-lane-six-edge-cases)', () => {
     flow.expectValue('the second call-back is back', COUNT, 1);
   });
 
-  it('A-3 (bug 50): a finished visit task stays finished until the visit gets a new time', async () => {
-    flow.as('owner');
-    const kavya = await contact('Kavya');
-    const visit = await book(kavya, day, '11:00');
-    const filter = `appointment_id=${visit}`;
-    await place(visit, 'soon');
-    await runTaskRules();
-    await finishTask('confirm', filter);
-    await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${visit}`, {
-      notes: 'Bring old reports',
-    });
-    await runTaskRules();
-    await openTasks('confirm', filter);
-    flow.expectValue('a note does not ask again', COUNT, 0);
+  it(
+    'A-3 (bug 50): a finished visit task stays finished until the visit gets a new time',
+    async () => {
+      flow.as('owner');
+      const kavya = await contact('Kavya');
+      const visit = await book(kavya, day, '11:00');
+      const filter = `appointment_id=${visit}`;
+      await place(visit, 'soon');
+      await runTaskRules();
+      await finishTask('confirm', filter);
+      await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${visit}`, {
+        notes: 'Bring old reports',
+      });
+      await runTaskRules();
+      await openTasks('confirm', filter);
+      flow.expectValue('a note does not ask again', COUNT, 0);
 
-    await flow.expect(200, 'moved', 'PATCH', `/app/appointments/${visit}`, {
-      appointment_date: laterDay,
-      start_time: '12:00',
-    });
-    await place(visit, 'soon');
-    await runTaskRules();
-    await finishTask('confirm', filter);
+      await flow.expect(200, 'moved', 'PATCH', `/app/appointments/${visit}`, {
+        appointment_date: laterDay,
+        start_time: '12:00',
+      });
+      await place(visit, 'soon');
+      await runTaskRules();
+      await finishTask('confirm', filter);
 
-    await move(visit, 'cancel', { cancel_reason: 'patient_asked' });
-    await operatorQuery`UPDATE app.appointments SET appointment_date = ${day}, start_time = '12:30' WHERE public_id = ${visit}`;
-    await move(visit, 'reinstate');
-    await place(visit, 'soon');
-    await runTaskRules();
-    await openTasks('confirm', filter);
-    flow.expectValue('booked again, asked again', COUNT, 1);
+      await move(visit, 'cancel', { cancel_reason: 'patient_asked' });
+      await operatorQuery`UPDATE app.appointments SET appointment_date = ${day}, start_time = '12:30' WHERE public_id = ${visit}`;
+      await move(visit, 'reinstate');
+      await place(visit, 'soon');
+      await runTaskRules();
+      await openTasks('confirm', filter);
+      flow.expectValue('booked again, asked again', COUNT, 1);
 
-    // Moved within the day: the due moment stays, the task still says the new time
-    const same = await book(await contact('Sam'), day, '14:00', {
-      doctor_membership_id: fixture.members.admin.membershipPublicId,
-    });
-    await place(same, 'soon');
-    await runTaskRules();
-    await openTasks('confirm', `appointment_id=${same}`);
-    const old = flow.last('.data[0].id');
-    await operatorQuery`
+      // Moved within the day: the due moment stays, the task still says the new time
+      const same = await book(await contact('Sam'), day, '14:00', {
+        doctor_membership_id: fixture.members.admin.membershipPublicId,
+      });
+      await place(same, 'soon');
+      await runTaskRules();
+      await openTasks('confirm', `appointment_id=${same}`);
+      const old = flow.last('.data[0].id');
+      await operatorQuery`
       UPDATE app.appointments SET slot_set_at = now(), start_time = start_time + interval '15 minutes'
       WHERE public_id = ${same}`;
-    await runTaskRules();
-    await openTasks('confirm', `appointment_id=${same}`);
-    flow.expectValue(
-      'one task, a fresh one',
-      `[(.data | length), (.data[0].id != "${old}")] | map(tostring) | join(",")`,
-      '1,true',
-    );
+      await runTaskRules();
+      await openTasks('confirm', `appointment_id=${same}`);
+      flow.expectValue(
+        'one task, a fresh one',
+        `[(.data | length), (.data[0].id != "${old}")] | map(tostring) | join(",")`,
+        '1,true',
+      );
 
-    // Moved to another branch at the same time: the task goes along, and is finished once
-    const fresh = flow.last('.data[0].id');
-    await operatorQuery`UPDATE app.appointments SET slot_set_at = now() WHERE public_id = ${same}`;
-    await runTaskRules();
-    await openTasks('confirm', `appointment_id=${same}`);
-    flow.expectValue('the same task', '.data[0].id', fresh);
-    await finishTask('confirm', `appointment_id=${same}`);
-    await runTaskRules();
-    await openTasks('confirm', `appointment_id=${same}`);
-    flow.expectValue('it stays finished', COUNT, 0);
+      // Moved to another branch at the same time: the task goes along, and is finished once
+      const fresh = flow.last('.data[0].id');
+      await operatorQuery`UPDATE app.appointments SET slot_set_at = now() WHERE public_id = ${same}`;
+      await runTaskRules();
+      await openTasks('confirm', `appointment_id=${same}`);
+      flow.expectValue('the same task', '.data[0].id', fresh);
+      await finishTask('confirm', `appointment_id=${same}`);
+      await runTaskRules();
+      await openTasks('confirm', `appointment_id=${same}`);
+      flow.expectValue('it stays finished', COUNT, 0);
 
-    // The other two tasks of a visit
-    const late = await book(await contact('Late'), day, '12:00');
-    await place(late, 'today');
-    await runTaskRules();
-    await finishTask('arrive', `appointment_id=${late}`);
-    await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${late}`, { notes: 'In traffic' });
-    await runTaskRules();
-    await openTasks('arrive', `appointment_id=${late}`);
-    flow.expectValue('arrive stays finished', COUNT, 0);
-    await move(late, 'check-in');
-    await move(late, 'undo-check-in');
-    await runTaskRules();
-    await finishTask('arrive', `appointment_id=${late}`); // checked in by mistake: awaited again
-    await move(late, 'no-show');
-    await runTaskRules();
-    await finishTask('rebook', `appointment_id=${late}`);
-    await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${late}`, { notes: 'Will call' });
-    await runTaskRules();
-    await openTasks('rebook', `appointment_id=${late}`);
-    flow.expectValue('rebook stays finished', COUNT, 0);
-  });
+      // The other two tasks of a visit. A visit at 00:00 today is late only from 00:15 clinic time,
+      // so a run in the day's first minutes waits for that moment instead of failing
+      await clinicMinutePassed(16);
+      const late = await book(await contact('Late'), day, '12:00');
+      await place(late, 'today');
+      await runTaskRules();
+      await finishTask('arrive', `appointment_id=${late}`);
+      await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${late}`, {
+        notes: 'In traffic',
+      });
+      await runTaskRules();
+      await openTasks('arrive', `appointment_id=${late}`);
+      flow.expectValue('arrive stays finished', COUNT, 0);
+      await move(late, 'check-in');
+      await move(late, 'undo-check-in');
+      await runTaskRules();
+      await finishTask('arrive', `appointment_id=${late}`); // checked in by mistake: awaited again
+      await move(late, 'no-show');
+      await runTaskRules();
+      await finishTask('rebook', `appointment_id=${late}`);
+      await flow.expect(200, 'a note', 'PATCH', `/app/appointments/${late}`, {
+        notes: 'Will call',
+      });
+      await runTaskRules();
+      await openTasks('rebook', `appointment_id=${late}`);
+      flow.expectValue('rebook stays finished', COUNT, 0);
+    },
+    20 * 60_000,
+  ); // up to 16 minutes in the first quarter hour after clinic midnight
 
   it('A-3 (bug 50): an aftercare call made is not asked for again by an edit of the session', async () => {
     flow.as('owner');

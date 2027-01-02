@@ -164,14 +164,24 @@ export const TASK_HAND_OUTCOME_VALUES: readonly TaskOutcome[] = [
 ];
 
 /**
- * The clinical records whose own words a rule copies into its task's `why` — a check-in's context
- * (`call_back`), a session's treatment (`aftercare`) — and who may read them there: whoever reads
- * them on the record (B1-1). A reason a person typed is not theirs to hide.
+ * The clinical records a task can be linked to — a check-in, a session — and who may read that
+ * task's words: whoever reads the record itself (B1-1). Any task linked to one (a rule's, a
+ * follow-up, one added by hand) hides its `why`, note, outcome and outcome words from everyone else,
+ * whoever typed them (iteration 16 TR21), and refuses their change to a `why` they cannot read (TR23).
  */
 export const TASK_CLINICAL_REASON_READERS = {
   patient_check_in_id: PATIENT_MEDICAL_DETAIL_READERS,
   patient_treatment_id: [...PATIENT_MEDICAL_DETAIL_READERS, APP_PERMISSIONS.PATIENT_TREATMENT_READ],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
+
+/** The longest note a task keeps — the `tasks.note` column's length and the resolve body's limit. */
+export const TASK_NOTE_MAX_LENGTH = 280;
+
+/**
+ * TR25: the line between an earlier note the resolving caller may not read and the note it adds —
+ * both are kept, the earlier one first, so words the caller never saw are never replaced.
+ */
+export const TASK_NOTE_ATTEMPT_SEPARATOR = '\n— later attempt —\n';
 
 /** A record link of {@link TASK_CLINICAL_REASON_READERS}. */
 export type TaskClinicalLink = keyof typeof TASK_CLINICAL_REASON_READERS;

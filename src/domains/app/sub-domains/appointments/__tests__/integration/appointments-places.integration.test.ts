@@ -6,7 +6,10 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  workingCalendarDays,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 /**
  * Places that change under a booking (task P1, docs/reviews/launch-confidence-plan-2026-10-09.md;
@@ -44,13 +47,7 @@ describe('Appointments — places that change (A2, A4)', () => {
     fixture = await createAppFixture(app);
     flow = new AppFlow(app, fixture).as('owner');
     vesu = fixture.branches.vesu;
-    const timeZone = fixture.organization.timezone;
-    for (let offset = 3; workDays.length < 2 && offset < 14; offset += 1) {
-      const at = new Date(Date.now() + offset * 86_400_000);
-      if (new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(at) !== 'Sun') {
-        workDays = [...workDays, new Intl.DateTimeFormat('en-CA', { timeZone }).format(at)];
-      }
-    }
+    workDays = workingCalendarDays(fixture, { from: 3, count: 2 });
     await flow.expect(200, 'a contact', 'POST', '/app/contacts', {
       first_name: 'Nita',
       last_name: T,

@@ -635,9 +635,10 @@ async function handleIdempotencyClaimRace({
     sendCachedIdempotencyResponse({ reply, response: raceEntry });
     return reply;
   }
-  // The winner is still computing: the same answer as a duplicate seen in flight, so a client
-  // that keeps its first try on `conflict_in_flight` keeps it here too (bug 145 review).
-  return sendInFlightConflict(request, reply);
+  // Still running, as far as this request can tell: the same answer as a duplicate seen in flight
+  // (never a plain `conflict`, which a client reads as a business refusal).
+  sendInFlightConflict(request, reply);
+  return reply;
 }
 
 async function idempotencyOnRequest(request: FastifyRequest, _reply: FastifyReply): Promise<void> {

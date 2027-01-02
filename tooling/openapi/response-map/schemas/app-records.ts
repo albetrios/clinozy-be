@@ -3426,7 +3426,7 @@ export const tasksRecordSchema = {
     is_why_hidden: {
       type: 'boolean',
       description:
-        '`why` is null because it is the words of a check-in or a session that the caller may not read',
+        'Words were withheld: the task is linked to a check-in or a session the caller may not read, and its `why`, `note` or `result_text` held text — all three are null, with `outcome`. False when the task held no words; a linked task still shows no `outcome` to such a caller',
     },
     owner_membership_id: { type: 'string', nullable: true },
     owner_role: {
@@ -3475,13 +3475,20 @@ export const tasksRecordSchema = {
       type: 'string',
       enum: ['done', 'no_answer', 'doing_well', 'log_check_in', 'happy', 'unhappy'],
       nullable: true,
+      description:
+        'The outcome picked on resolve; null while open, and null for a caller who may not read the check-in or session the task is linked to',
     },
     result_text: {
       type: 'string',
       nullable: true,
-      description: `The outcome's label as the resolver sent it; \`${TASK_DONE_BY_CLINOZY}\` (English) when the rule closed the task itself (\`is_resolved_automatically\`) — render by \`outcome\` and \`is_resolved_automatically\``,
+      description: `The outcome's label as the resolver sent it; \`${TASK_DONE_BY_CLINOZY}\` (English) when the rule closed the task itself (\`is_resolved_automatically\`) — render by \`outcome\` and \`is_resolved_automatically\`; null for a caller who may not read the check-in or session the task is linked to (see \`is_why_hidden\`)`,
     },
-    note: { type: 'string', nullable: true },
+    note: {
+      type: 'string',
+      nullable: true,
+      description:
+        'The note the task was resolved with; null for a caller who may not read the check-in or session the task is linked to (see `is_why_hidden`)',
+    },
     resolved_at: { type: 'string', format: 'date-time', nullable: true },
     is_resolved_automatically: { type: 'boolean' },
     resolved_by_membership_id: { type: 'string', nullable: true },

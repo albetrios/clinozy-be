@@ -7,7 +7,11 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  calendarDay,
+  workingCalendarDays,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 /**
  * Sub-domain 6, Appointments (routes-final §6, launch ROUTE #132): booking and walk-ins, the slot
@@ -55,24 +59,6 @@ describe('Appointments — integration (routes-final §6)', () => {
   let belaWalkIn = '';
   let ashaPatient = '';
   let copy = '';
-
-  /**
-   * `count` dates from today + `from` whose weekday is a working one (`work`, Monday–Saturday)
-   * or a Sunday (`sunday`), in the organization's time zone.
-   */
-  function days(kind: 'work' | 'sunday', from: number, count: number): string[] {
-    const timeZone = fixture.organization.timezone;
-    const found: string[] = [];
-    for (let offset = from; found.length < count && offset < from + 60; offset += 1) {
-      const at = new Date(Date.now() + offset * 86_400_000);
-      const isSunday =
-        new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(at) === 'Sun';
-      if ((kind === 'sunday') === isSunday) {
-        found.push(new Intl.DateTimeFormat('en-CA', { timeZone }).format(at));
-      }
-    }
-    return found;
-  }
 
   /** A contact of this run with its own number. */
   async function person(firstName: string, suffix: string): Promise<string> {
@@ -126,8 +112,8 @@ describe('Appointments — integration (routes-final §6)', () => {
     adajan = fixture.branches.adajan;
     admin = fixture.members.admin.membershipPublicId;
     doctor = fixture.members.doctor.membershipPublicId;
-    [day = '', laterDay = '', holiday = ''] = days('work', 2, 3);
-    [sunday = ''] = days('sunday', 2, 1);
+    [day = '', laterDay = '', holiday = ''] = workingCalendarDays(fixture, { from: 2, count: 3 });
+    [sunday = ''] = workingCalendarDays(fixture, { from: 2, count: 1, closed: true });
     today = calendarDay(fixture, 0);
     yesterday = calendarDay(fixture, -1);
 

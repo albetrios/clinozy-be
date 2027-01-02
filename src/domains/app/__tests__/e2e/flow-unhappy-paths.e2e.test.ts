@@ -8,7 +8,11 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  calendarDay,
+  workingCalendarDays,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import { runTaskRulesJob } from '@/domains/app/sub-domains/tasks/workers/task-rules.processor.js';
 import { TASK_DONE_BY_CLINOZY } from '@/domains/app/sub-domains/tasks/tasks.constants.js';
 
@@ -73,13 +77,7 @@ describe('Flow — no-show, cancel and an expired package', () => {
     flow = new AppFlow(app, fixture);
     vesu = fixture.branches.vesu;
     doctor = fixture.members.doctor.membershipPublicId;
-    const timeZone = fixture.organization.timezone;
-    for (let offset = 5; workDays.length < 3 && offset < 20; offset += 1) {
-      const at = new Date(Date.now() + offset * 86_400_000);
-      if (new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(at) !== 'Sun') {
-        workDays = [...workDays, new Intl.DateTimeFormat('en-CA', { timeZone }).format(at)];
-      }
-    }
+    workDays = workingCalendarDays(fixture, { from: 5, count: 3 });
   });
 
   afterAll(async () => {
