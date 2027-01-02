@@ -33,7 +33,7 @@ export const recordExportSchema = {
     content: {
       type: 'string',
       description:
-        "The CSV text (RFC 4180, CRLF): a header of the list rows' fields, in their order, then one line per row. A null is an empty cell; an object is its JSON text in one cell (a task's `contact`); a list is its items joined with `|`, an object item as its JSON (a task's `owner_changes`); a cell that starts like a formula (`=`, `+`, `-`, `@`) is prefixed with `'`",
+        "The CSV text (RFC 4180, CRLF): a header of the list rows' fields, in their order, then one line per row. A null is an empty cell; an object is its JSON text in one cell (a task's `contact`); a list is its items joined with `|` (an item that holds `|` or a double quote in double quotes), and a list of objects is one JSON array (a task's `owner_changes`); an empty list is an empty cell; a cell that starts like a formula (`=`, `+`, `-`, `@`) is prefixed with `'`",
     },
   },
 };
@@ -287,6 +287,43 @@ export const offeringsRecordSchema = {
       type: 'string',
       nullable: true,
     },
+    billed_prices: {
+      type: 'array',
+      description:
+        "Read-only: the price a bill of today takes (the organization's day, routes-final §3.10, M26) — the best live offer, never below the lowest price, whether or not the caller may read `min_price` (never sent to them; a billed price equals it when an offer goes below it). One entry per branch the offering is offered at, switched on or off (exactly what a bill there takes), led by the `branch_id` null entry: it counts only offers that run at every one of those branches, so it is the price a bill at any of them takes unless an offer of only some branches beats it there. Empty when no bill takes the offering today (switched off). In the CSV export the whole list is one cell, one JSON array — an empty cell when the list is empty.",
+      items: {
+        type: 'object',
+        properties: {
+          branch_id: {
+            type: 'string',
+            nullable: true,
+            description:
+              'The branch; null = any branch the offering is offered at (only offers that run at all of them).',
+            example: 'brn_k7x9m2pqr4w8n1v3a1b2c',
+          },
+          price: {
+            type: 'number',
+            description: 'The rate billed today, rupees.',
+          },
+          price_offer_id: {
+            type: 'string',
+            nullable: true,
+            description: 'The price offer that wins, or null.',
+            example: 'ofr_k7x9m2pqr4w8n1v3a1b2c',
+          },
+          extra_offer_id: {
+            type: 'string',
+            nullable: true,
+            description:
+              'The extra-sessions offer that wins, or null — always null on a product or a consultation (they sell no sessions).',
+          },
+          extra_sessions: {
+            type: 'integer',
+            description: 'Free sessions a unit adds; 0 without one.',
+          },
+        },
+      },
+    },
     created_at: {
       type: 'string',
       format: 'date-time',
@@ -319,6 +356,22 @@ export const offeringsRecordExample = {
   is_gst_inclusive: true,
   search_terms: ['sample'],
   description: 'Sample description',
+  billed_prices: [
+    {
+      branch_id: null,
+      price: 80,
+      price_offer_id: 'ofr_k7x9m2pqr4w8n1v3a1b2c',
+      extra_offer_id: null,
+      extra_sessions: 0,
+    },
+    {
+      branch_id: 'brn_k7x9m2pqr4w8n1v3a1b2c',
+      price: 80,
+      price_offer_id: 'ofr_k7x9m2pqr4w8n1v3a1b2c',
+      extra_offer_id: null,
+      extra_sessions: 0,
+    },
+  ],
   created_at: '2026-10-07T10:30:00.000Z',
   updated_at: '2026-10-07T10:30:00.000Z',
 };

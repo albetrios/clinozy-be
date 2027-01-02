@@ -15,7 +15,6 @@ import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.uti
 import {
   APPOINTMENT_MOVABLE_STATUS_VALUES,
   APPOINTMENT_SLOT_CONSTRAINTS,
-  APPOINTMENT_BOOKING_MESSAGES_RESET,
   APPOINTMENT_STATUS,
   APPOINTMENT_VISIT_STAGE_VALUES,
 } from './appointments.constants.js';
@@ -131,9 +130,8 @@ export class AppointmentsService extends BaseRecordService<AppointmentOutput> {
             status: APPOINTMENT_STATUS.SCHEDULED,
             cancel_reason: null,
             cancel_note: null,
-            ...APPOINTMENT_BOOKING_MESSAGES_RESET,
           },
-          stamp: ['slot_set_at'],
+          // Its booking messages start over (WC-7) — the rules' `prepareTransition`
         },
         // The status it goes back to is the one the check-in kept (the rules' `prepareTransition`)
         'undo-check-in': {

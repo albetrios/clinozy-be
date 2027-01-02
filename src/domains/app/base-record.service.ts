@@ -51,6 +51,13 @@ import { BASE_RECORD_EXPORT_ROW_LIMIT } from './base-record.types.js';
 import { branches } from '@/domains/app/sub-domains/branches/branches.schema.js';
 import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
+/** The reference lists a write sent, by field, as ids — what the rules' prepare hooks read. */
+function sentListIds(
+  lists: ReadonlyMap<BaseRecordReferenceList, readonly number[]>,
+): Readonly<Record<string, readonly number[]>> {
+  return Object.fromEntries([...lists].map(([list, ids]) => [list.field, ids]));
+}
+
 /**
  * The base service every `app.*` record extends: list, get, create, update, soft-delete with a reason,
  * restore and lifecycle actions, inside the caller's organization context.
@@ -367,7 +374,7 @@ export class BaseRecordService<Output> {
         }
         const lists = await this.takeReferenceLists({ organizationId, values });
         const context = this.writeContext({ scope, organizationId, userId, visibility });
-        await this.descriptor.prepareCreate?.(values, context);
+        await this.descriptor.prepareCreate?.(values, context, sentListIds(lists));
         this.descriptor.checkValues?.(values);
         const children = this.takeChildLists(values);
         const row = await this.mapConflicts(() =>
@@ -430,7 +437,7 @@ export class BaseRecordService<Output> {
         await this.assertBranchWritable({ organizationId, userId, visibility, values, existing });
         const lists = await this.takeReferenceLists({ organizationId, values });
         const context = this.writeContext({ scope, organizationId, userId, visibility });
-        await this.descriptor.prepareUpdate?.(values, existing, context);
+        await this.descriptor.prepareUpdate?.(values, existing, context, sentListIds(lists));
         this.descriptor.checkValues?.({ ...existing, ...values });
         const children = this.takeChildLists(values);
         const updated = await this.mapConflicts(() =>

@@ -74,7 +74,11 @@ request of each scheduled booking not asked yet — more than 2 hours and at mos
 walk-in (WC-5, `confirm_requested`) — and the receipt of each `receipt` payment of the last 24 hours
 (WC-9) — a pending credit used on the bill is named as a credit used, never as money received (#210). Reminders go first, so a booking due both gets the reminder alone. A notice moves only the
 contact's `last_activity_at` (a question the person asked still waits for a person — the `reply`
-rule). `confirm`'s own step sends nothing when the booking was asked already. A booking, a move,
+rule). `confirm`'s own step sends nothing when the booking was asked already. Before a booking message is written the run claims its booking (bug 104): one conditional update
+takes the booking's row lock and moves its reminder status only if the booking is still live, in
+the status and at the slot the text was written for, with the reminder status the run read — a
+booking moved, cancelled, missed or removed since the run read it gets nothing, and the next run
+writes the right message; a move's reset to `not_sent` is never overwritten. A booking, a move,
 a status change and a delete ask for the run right after their commit, and so does a message or a
 call (D81 T7, WC-48) — a reply or a confirm closes its task at once rather than at the next sweep;
 the job asks for delivery when it queued anything. One job waits per organization, and one more

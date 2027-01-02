@@ -6,7 +6,8 @@ import type { ContactActivityLinkColumn } from './contact-activities.constants.j
  *
  * @remarks
  * - **Notes:** at most one of the twelve record links is set (M5); `group` is derived from the
- *   type and the link (M10, D63); the delivery fields are the messaging worker's (M8).
+ *   type and the link (M10, D63); the delivery fields are the messaging worker's (M8);
+ *   `can_resend` is filled per read by the rules' `decorate` (bug 104).
  */
 export type ContactActivityOutput = {
   /** `msg_…` */
@@ -29,6 +30,12 @@ export type ContactActivityOutput = {
   author_membership_id: string | null;
   /** `messages` · `clinical` · `money` · `tasks`. */
   group: string;
+  /**
+   * Whether `POST …/resend` would queue it again now (bug 104): a failed message the app did not
+   * stop, whose visit (a booking message's) is still to come as booked and has no newer message.
+   * Advisory — the resend checks again.
+   */
+  can_resend: boolean;
   created_at: string;
   updated_at: string;
 } & Record<ContactActivityLinkColumn, string | null>;

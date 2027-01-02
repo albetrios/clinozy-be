@@ -10,6 +10,7 @@ import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js'
 import { contactLinkedSearchCondition } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
 import { contact_activities } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.schema.js';
 import {
+  CONTACT_ACTIVITY_AUTOMATION_KIND,
   CONTACT_ACTIVITY_BOOKING_AUTOMATION_KINDS,
   CONTACT_ACTIVITY_DELIVERY_STATUS,
   CONTACT_ACTIVITY_REMINDER_STOPPED_REASON,
@@ -114,6 +115,53 @@ export class AppointmentsRepository extends BaseRecordRepository {
           eq(contact_activities.delivery_status, CONTACT_ACTIVITY_DELIVERY_STATUS.QUEUED),
         ),
       );
+  }
+
+  /**
+   * Bug 104: whether the visit's current slot still has a day-before reminder that was not
+   * stopped — queued, sent, delivered, read, or failed for a reason of its own. A reminder the app
+   * stopped (`failed`, `reminder_stopped`) does not count, so a restore knows the delete took the
+   * only one; neither does a reminder of a slot the visit no longer has (written before its
+   * `slot_set_at` — a move or a reinstate stamps it), so an old slot's sent reminder never hides
+   * the stopped one of the current slot.
+   */
+  async hasUnstoppedBookingReminder(appointmentId: number): Promise<boolean> {
+    const rows = await getRequestDatabase()
+      .select({ id: contact_activities.id })
+      .from(contact_activities)
+      .innerJoin(appointments, eq(appointments.id, contact_activities.appointment_id))
+      .where(
+        and(
+          eq(contact_activities.appointment_id, appointmentId),
+          gte(contact_activities.created_at, appointments.slot_set_at),
+          eq(contact_activities.automation_kind, CONTACT_ACTIVITY_AUTOMATION_KIND.BOOKING_REMINDER),
+          or(
+            ne(contact_activities.delivery_status, CONTACT_ACTIVITY_DELIVERY_STATUS.FAILED),
+            ne(contact_activities.failure_reason, CONTACT_ACTIVITY_REMINDER_STOPPED_REASON),
+          ),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  /**
+   * Bug 104: writes a removed visit's booking-message state before its restore (the restore then
+   * returns the row with it) — {@link BaseRecordRepository.update} writes live rows only.
+   */
+  async writeRemovedBookingMessagesState(options: {
+    appointmentId: number;
+    values: Record<string, unknown>;
+    userId: number | null;
+  }): Promise<void> {
+    await getRequestDatabase()
+      .update(appointments)
+      .set({
+        ...options.values,
+        updated_at: databaseUpdatedAtTimestamp(appointments.created_at),
+        updated_by_user_id: options.userId,
+      } as never)
+      .where(eq(appointments.id, options.appointmentId));
   }
 
   /** Whether the organization has any live appointment, of any status (feat-clinic-setup: the guide's first booking). */

@@ -64,7 +64,8 @@ const LINK_REFERENCES: readonly (BaseRecordReference & { field: ContactActivityL
  * - **Failure modes:** `NotFoundError('Contact activity')` / `('Contact')`; `ValidationError` for a
  *   bad body, a reference that is no live record here, more than one record link, a template of
  *   the other type, an unconfirmed upload or an answered entry of another contact; `ConflictError`
- *   (`transition_not_allowed`) for re-queuing an entry that has not failed.
+ *   (`transition_not_allowed`) for re-queuing an entry that has not failed, and (`message_stopped`)
+ *   for one the app stopped, or a booking message that no longer speaks for its visit (bug 104).
  */
 export class ContactActivitiesService extends BaseRecordService<ContactActivityOutput> {
   constructor(organizationService: OrganizationService, repository: ContactActivitiesRepository) {
