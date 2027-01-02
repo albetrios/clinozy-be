@@ -86,6 +86,19 @@ export const CONTACT_ACTIVITY_BOOKING_AUTOMATION_KINDS = [
 /** The failure reason of a booking message stopped before it went (WC-7) — no `failed_message` task. */
 export const CONTACT_ACTIVITY_REMINDER_STOPPED_REASON = 'reminder_stopped';
 
+/**
+ * The 409 reason of a resend refused because the app stopped the message — its visit was
+ * cancelled, missed, moved or removed (bug 104).
+ */
+export const CONTACT_ACTIVITY_RESEND_STOPPED_REASON = 'message_stopped';
+
+/**
+ * The 409 reason of a resend refused because a newer booking message of the same visit was
+ * written after it — the day-before reminder after a failed confirm, the new time's confirm after a
+ * move (bug 104).
+ */
+export const CONTACT_ACTIVITY_RESEND_REPLACED_REASON = 'message_replaced';
+
 /** The stream's groups (M10): conversation, clinical, money and task entries. */
 export const CONTACT_ACTIVITY_GROUP = {
   MESSAGES: 'messages',

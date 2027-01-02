@@ -85,6 +85,9 @@ export interface ClinozyStepTask {
   invoiceId: number | null;
   visitDate: string | null;
   visitTime: string | null;
+  /** The booking's date and start as stored — the slot a confirm's text is written for (bug 104). */
+  appointmentDate: string | null;
+  startTime: string | null;
   /** The booking's messages so far (`confirm` — D78: the confirm step sends only when none went). */
   reminderStatus: string | null;
   invoiceNumber: string | null;
@@ -312,6 +315,8 @@ export class TaskRulesRepository {
         invoiceId: tasks.invoice_id,
         visitDate: sql<string | null>`to_char(${appointments.appointment_date}, 'DD Mon')`,
         visitTime: sql<string | null>`to_char(${appointments.start_time}, 'HH24:MI')`,
+        appointmentDate: sql<string | null>`${appointments.appointment_date}::text`,
+        startTime: sql<string | null>`${appointments.start_time}::text`,
         reminderStatus: appointments.reminder_status,
         invoiceNumber: invoices.invoice_number,
         dueAmount: sql<string | null>`${invoices.due_amount}::text`,
@@ -394,23 +399,43 @@ export class TaskRulesRepository {
   }
 
   /**
-   * A booking message went into the queue (TK10 `confirm`, D78 WC-5, WC-6): the booking's reminder
-   * status moves to `to` — only from one of `from`, so a write in between is never undone.
+   * Claims a booking's next message before it is written (TK10 `confirm`, D78 WC-5, WC-6; bug 104):
+   * moves the booking's reminder status to `to` — only from one of `from`, only while the booking
+   * is live, in one of `statuses` and still at the `slot` the message's text was written for.
+   * False (write nothing — the next run writes the right message) when any of that changed.
+   *
+   * @remarks
+   * - **Algorithm:** one conditional `UPDATE … RETURNING`: it takes the booking's row lock before
+   *   the message exists, and Postgres checks the conditions again on the row as last committed —
+   *   so a move, cancel, no-show or delete saved after the run read the booking is seen here (or
+   *   waits for the run and then stops the queued message), and a move's reset to `not_sent` is
+   *   never overwritten by a status the run read before it.
    */
-  async markBookingMessageQueued(options: {
+  async claimBookingMessage(options: {
     appointmentId: number;
+    slot: { appointmentDate: string; startTime: string; branchId: number | null };
+    statuses: readonly string[];
     from: readonly string[];
     to: string;
-  }): Promise<void> {
-    await this.databaseHandle
+  }): Promise<boolean> {
+    const rows = await this.databaseHandle
       .update(appointments)
       .set({ reminder_status: options.to } as never)
       .where(
         and(
           eq(appointments.id, options.appointmentId),
+          isNull(appointments.deleted_at),
+          inArray(appointments.status, [...options.statuses]),
           inArray(appointments.reminder_status, [...options.from]),
+          sql`${appointments.appointment_date} = ${options.slot.appointmentDate}::date`,
+          sql`${appointments.start_time} = ${options.slot.startTime}::time`,
+          options.slot.branchId === null
+            ? undefined
+            : eq(appointments.branch_id, options.slot.branchId),
         ),
-      );
+      )
+      .returning({ id: appointments.id });
+    return rows.length > 0;
   }
 
   /**

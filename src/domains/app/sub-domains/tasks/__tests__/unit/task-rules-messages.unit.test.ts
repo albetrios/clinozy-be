@@ -14,6 +14,7 @@ const booking: BookingMessageCandidate = {
   visitDate: '12 Oct',
   visitTime: '10:30',
   status: 'scheduled',
+  slot: { appointmentDate: '2026-10-12', startTime: '10:30:00', branchId: 3 },
 };
 
 /** The texts of the app's booking messages and receipts (launch D78 — WC-5, WC-6, WC-9). */

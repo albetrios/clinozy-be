@@ -26,3 +26,29 @@ export interface OfferOutput {
   created_at: string;
   updated_at: string;
 }
+
+/** An offer that names an offering — live or not, at any branch (the rules decide). */
+export interface OfferCandidate {
+  /** The offer's public id. */
+  id: string;
+  kind: string;
+  /** `percent` 1–100 · `amount` / `fixed` rupees · `extra` whole sessions (O11). */
+  value: number;
+  starts_on: string | null;
+  ends_on: string | null;
+  is_active: boolean;
+  /** The branches it runs at (internal ids); empty = every branch (O5). */
+  branch_ids: readonly number[];
+}
+
+/** What an offering bills on a day at a branch (routes-final §3.10, M26). */
+export interface BilledPrice {
+  /** The line's rate (rupees) — the best price offer on the base, never below the lowest price. */
+  rate: number;
+  /** The price offer that won, or null. */
+  priceOfferId: string | null;
+  /** The free sessions the best extra-sessions offer adds per unit; 0 when none. */
+  extraSessions: number;
+  /** The extra-sessions offer that won, or null. */
+  extraOfferId: string | null;
+}

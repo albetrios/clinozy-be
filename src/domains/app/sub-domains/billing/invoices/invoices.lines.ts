@@ -14,6 +14,16 @@ import { unitSellingRate } from '@/domains/app/sub-domains/medical/medicines/med
 import { offerings } from '@/domains/app/sub-domains/offerings/offerings.schema.js';
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
 import {
+  billedPriceOf,
+  categorySellsSessions,
+  offersRunningAt,
+} from '@/domains/app/sub-domains/offerings/offers/offers.pricing.js';
+import { OffersRepository } from '@/domains/app/sub-domains/offerings/offers/offers.repository.js';
+import type {
+  BilledPrice,
+  OfferCandidate,
+} from '@/domains/app/sub-domains/offerings/offers/offers.types.js';
+import {
   type OfferingSaleRefusal,
   offeringSaleRefusal,
 } from '@/domains/app/sub-domains/offerings/offerings.sale.js';
@@ -31,21 +41,16 @@ import {
   toAmount,
 } from '@/shared/utils/validation/record-fields.util.js';
 import { computeInvoiceAmounts, type InvoiceLineAmounts } from './invoices.amounts.js';
-import { INVOICE_SESSION_CATEGORY_VALUES, INVOICE_TYPE } from './invoices.constants.js';
+import { INVOICE_TYPE } from './invoices.constants.js';
 import type { InvoiceItemInput } from './invoices.dto.js';
-import {
-  billedPriceOf,
-  type InvoiceBilledPrice,
-  type InvoiceOfferCandidate,
-} from './invoices.pricing.js';
-import { type InvoiceItemWriteRow, InvoicesRepository } from './invoices.repository.js';
+import type { InvoiceItemWriteRow, InvoicesRepository } from './invoices.repository.js';
 
 const medicinesRepository = new MedicinesRepository();
 const offeringsRepository = new OfferingsRepository();
+const offersRepository = new OffersRepository();
 const patientOfferingsRepository = new PatientOfferingsRepository();
 const suggestionsRepository = new PatientOfferingSuggestionsRepository();
 const treatmentsRepository = new PatientTreatmentsRepository();
-const invoicesRepository = new InvoicesRepository();
 
 /** The offering category of a consultation invoice's lines (B8). */
 const CONSULTATION_CATEGORY = 'consultation';
@@ -121,10 +126,7 @@ function itemsError({
 
 /** Whether an offering sells sessions — its line creates a patient offering (PK4). */
 function sellsSessions(offering: BaseRecordRow | null): boolean {
-  return (
-    offering !== null &&
-    (INVOICE_SESSION_CATEGORY_VALUES as readonly unknown[]).includes(offering.category)
-  );
+  return offering !== null && categorySellsSessions(offering.category);
 }
 
 /** The ids of a list of public ids (live rows of the organization) — unknown ones absent. */
@@ -252,15 +254,19 @@ async function resolveTreatments(options: {
 function billedPriceOfOffering(options: {
   offering: BaseRecordRow;
   header: InvoiceLineHeader;
-  offers: ReadonlyMap<number, InvoiceOfferCandidate[]>;
-}): InvoiceBilledPrice {
+  offers: ReadonlyMap<number, OfferCandidate[]>;
+}): BilledPrice {
   const { offering } = options;
   return billedPriceOf({
     price: toAmount(offering.price) ?? 0,
     offerPrice: toAmount(offering.offer_price),
     minPrice: toAmount(offering.min_price) ?? 0,
-    offers: options.offers.get(offering.id) ?? [],
+    offers: offersRunningAt({
+      offers: options.offers.get(offering.id) ?? [],
+      branchIds: [options.header.branchId],
+    }),
     day: options.header.invoiceDate,
+    sellsSessions: sellsSessions(offering),
   });
 }
 
@@ -274,7 +280,7 @@ function snapshotOf(options: {
   offering: BaseRecordRow | null;
   medicine: BaseRecordRow | null;
   batch: MedicineBatchRow | null;
-  billed: InvoiceBilledPrice | null;
+  billed: BilledPrice | null;
 }): Record<string, unknown> {
   const { offering, medicine } = options;
   if (offering) {
@@ -434,8 +440,8 @@ interface LinePlanContext {
   header: InvoiceLineHeader;
   ids: InvoiceLineIds;
   offeredBranches: Map<number, number[]>;
-  /** The offers that name each offering and run at the invoice's branch (M26). */
-  offers: Map<number, InvoiceOfferCandidate[]>;
+  /** The offers that name each offering, at every branch — {@link offersRunningAt} picks (M26). */
+  offers: Map<number, OfferCandidate[]>;
   /** The invoice moves to another patient: its lines leave the old one's plan rows (LO7). */
   movesPatient: boolean;
   readOffering: (id: number) => Promise<BaseRecordRow | null>;
@@ -697,10 +703,7 @@ export async function planInvoiceLines(options: {
     ids,
     offeredBranches: await offeringsRepository.findOfferedBranches([...ids.offerings.values()]),
     // Only a sent offering takes a new snapshot — a kept line keeps its rate (B12)
-    offers: await invoicesRepository.findOfferCandidates({
-      offeringIds: [...ids.offerings.values()],
-      branchId: header.branchId,
-    }),
+    offers: await offersRepository.findOfferCandidates([...ids.offerings.values()]),
     movesPatient: options.movesPatient === true,
     readOffering: async (id) => {
       if (!offeringRows.has(id)) {

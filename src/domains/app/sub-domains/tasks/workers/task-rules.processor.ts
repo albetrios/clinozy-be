@@ -6,7 +6,10 @@ import {
   type ContactActivityAutomationKind,
   CONTACT_ACTIVITY_AUTOMATION_KIND,
 } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.constants.js';
-import { APPOINTMENT_REMINDER_STATUS } from '@/domains/app/sub-domains/appointments/appointments.constants.js';
+import {
+  APPOINTMENT_REMINDER_STATUS,
+  APPOINTMENT_STATUS,
+} from '@/domains/app/sub-domains/appointments/appointments.constants.js';
 import {
   type ClinozyMessageLink,
   type ClinozyStepTask,
@@ -120,14 +123,23 @@ async function takeClinozyStep(options: {
   } else if (!alreadyAsked(step)) {
     const message = clinozyMessageOf(step);
     if (message === null) return false;
-    await repository.queueClinozyMessage({ organizationId, contactId: step.contactId, ...message });
+    // Bug 104: the booking is claimed before its confirm is written — still scheduled, at the slot
+    // the text names, not asked yet; a booking changed since the run read it waits for the next run.
     if (step.rule === TASK_RULE.CONFIRM && step.appointmentId !== null) {
-      await repository.markBookingMessageQueued({
+      const isClaimed = await repository.claimBookingMessage({
         appointmentId: step.appointmentId,
+        slot: {
+          appointmentDate: String(step.appointmentDate),
+          startTime: String(step.startTime),
+          branchId: null,
+        },
+        statuses: [APPOINTMENT_STATUS.SCHEDULED],
         from: [APPOINTMENT_REMINDER_STATUS.NOT_SENT],
         to: APPOINTMENT_REMINDER_STATUS.CONFIRM_REQUESTED,
       });
+      if (!isClaimed) return false;
     }
+    await repository.queueClinozyMessage({ organizationId, contactId: step.contactId, ...message });
   }
   await repository.closeTaskByClinozy(step.taskId);
   return true;

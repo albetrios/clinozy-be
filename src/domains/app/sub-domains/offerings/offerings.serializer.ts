@@ -31,6 +31,8 @@ export function serializeOffering({
     is_gst_inclusive: row.is_gst_inclusive as boolean,
     search_terms: row.search_terms as string[],
     description: row.description as string | null,
+    // Filled per response by the rules' decorate (the organization's day, its offers and branches)
+    billed_prices: [],
     created_at: row.created_at.toISOString(),
     updated_at: row.updated_at.toISOString(),
   };

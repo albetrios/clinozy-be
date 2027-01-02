@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
     openTasks: vi.fn(),
     findDueClinozySteps: vi.fn(),
     queueClinozyMessage: vi.fn(),
-    markBookingMessageQueued: vi.fn(),
+    claimBookingMessage: vi.fn(),
     openRetargetLead: vi.fn(),
     closeTaskByClinozy: vi.fn(),
     findLapsedPatients: vi.fn(),
@@ -58,6 +58,8 @@ function step(overrides: Record<string, unknown>) {
     invoiceId: null,
     visitDate: '12 Oct',
     visitTime: '10:30',
+    appointmentDate: '2026-10-12',
+    startTime: '10:30:00',
     reminderStatus: 'not_sent',
     invoiceNumber: null,
     dueAmount: null,
@@ -133,6 +135,7 @@ describe('runTaskRulesJob', () => {
       step({}),
       step({ taskId: 2, rule: 'gone_quiet', appointmentId: null }),
     ]);
+    repository.claimBookingMessage.mockResolvedValue(true);
 
     const counts = await runTaskRulesJob({
       databaseHandle: {} as never,
@@ -150,13 +153,32 @@ describe('runTaskRulesJob', () => {
         automationKind: 'booking_confirm',
       }),
     );
-    expect(repository.markBookingMessageQueued).toHaveBeenCalledWith({
+    expect(repository.claimBookingMessage).toHaveBeenCalledWith({
       appointmentId: 9,
+      slot: { appointmentDate: '2026-10-12', startTime: '10:30:00', branchId: null },
+      statuses: ['scheduled'],
       from: ['not_sent'],
       to: 'confirm_requested',
     });
     expect(repository.openRetargetLead).toHaveBeenCalledOnce();
     expect(repository.closeTaskByClinozy.mock.calls.map((call) => call[0])).toEqual([1, 2]);
+  });
+
+  it('bug 104: a confirm whose booking changed since the run read it is not written, the task stays', async () => {
+    repository.findRuleSwitches.mockResolvedValue(
+      new Map([['confirm', { isOn: true, isAutomatic: true }]]),
+    );
+    repository.findDueClinozySteps.mockResolvedValue([step({})]);
+    repository.claimBookingMessage.mockResolvedValue(false);
+
+    const counts = await runTaskRulesJob({
+      databaseHandle: {} as never,
+      organizationPublicId: ORGANIZATION,
+    });
+
+    expect(counts.handledCount).toBe(0);
+    expect(repository.queueClinozyMessage).not.toHaveBeenCalled();
+    expect(repository.closeTaskByClinozy).not.toHaveBeenCalled();
   });
 
   it('D78: a confirm task whose booking was already asked closes without a second message', async () => {

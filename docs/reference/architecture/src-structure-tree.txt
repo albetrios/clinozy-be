@@ -104,7 +104,8 @@ src/
     │   │   │   │   │   ├── invoice-branch-phone.integration.test.ts
     │   │   │   │   │   ├── invoice-gst-number.integration.test.ts
     │   │   │   │   │   ├── invoice-numbering.integration.test.ts
-    │   │   │   │   │   └── invoices-branch-cover.integration.test.ts
+    │   │   │   │   │   ├── invoices-branch-cover.integration.test.ts
+    │   │   │   │   │   └── invoices-extra-sessions.integration.test.ts
     │   │   │   ├── day-closes/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
@@ -158,7 +159,6 @@ src/
     │   │   │   │   │   │   ├── invoices.amounts.unit.test.ts
     │   │   │   │   │   │   ├── invoices.branch-phone.unit.test.ts
     │   │   │   │   │   │   ├── invoices.lines.unit.test.ts
-    │   │   │   │   │   │   ├── invoices.pricing.unit.test.ts
     │   │   │   │   │   │   ├── invoices.service.unit.test.ts
     │   │   │   │   │   │   └── invoices.validator.unit.test.ts
     │   │   │   │   ├── seed/
@@ -169,7 +169,6 @@ src/
     │   │   │   │   ├── invoices.dto.ts
     │   │   │   │   ├── invoices.lines.ts
     │   │   │   │   ├── invoices.overview.md
-    │   │   │   │   ├── invoices.pricing.ts
     │   │   │   │   ├── invoices.repository.ts
     │   │   │   │   ├── invoices.routes.ts
     │   │   │   │   ├── invoices.rules.ts
@@ -304,6 +303,7 @@ src/
     │   │   ├── contacts/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── contact-activities-booking-resend.integration.test.ts
     │   │   │   │   │   ├── contact-activities.integration.test.ts
     │   │   │   │   │   ├── contacts-age.integration.test.ts
     │   │   │   │   │   ├── contacts-household.integration.test.ts
@@ -616,8 +616,10 @@ src/
     │   │   ├── offerings/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── offerings-billed-prices.integration.test.ts
     │   │   │   │   │   ├── offerings.integration.test.ts
-    │   │   │   │   │   └── offers-edges.integration.test.ts
+    │   │   │   │   │   ├── offers-edges.integration.test.ts
+    │   │   │   │   │   └── offers-extra-sessions.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   └── offerings.service.unit.test.ts
     │   │   │   ├── offering-groups/
@@ -638,11 +640,13 @@ src/
     │   │   │   ├── offers/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── offers.pricing.unit.test.ts
     │   │   │   │   │   │   └── offers.service.unit.test.ts
     │   │   │   │   ├── offers.constants.ts
     │   │   │   │   ├── offers.controller.ts
     │   │   │   │   ├── offers.dto.ts
     │   │   │   │   ├── offers.overview.md
+    │   │   │   │   ├── offers.pricing.ts
     │   │   │   │   ├── offers.repository.ts
     │   │   │   │   ├── offers.routes.ts
     │   │   │   │   ├── offers.rules.ts

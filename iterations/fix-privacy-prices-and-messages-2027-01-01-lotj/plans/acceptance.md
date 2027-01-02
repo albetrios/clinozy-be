@@ -1,0 +1,9 @@
+# fix-privacy-prices-and-messages-2027-01-01-lotj — acceptance (server)
+
+The website's half of A-4, A-7 and A-8, and A-1 – A-3, A-5, A-6, A-9 and A-10, are proven in clinozy-fe's iteration of the same name.
+
+| Item | Source | Result | Evidence |
+| --- | --- | --- | --- |
+| A-4 (104) After a cancel, a no-show and a move, resend is refused (409); a real failure still resends (200) | `BRIEF.md:43` | pass | `contact-activities-booking-resend.integration.test.ts` › a cancel stops the confirm request, a no-show stops the message, a move stops the old message, a deleted visit, old data, a real failure of a visit still as booked resends, double click, a cancel and a resend at the same moment, `can_resend`; `pnpm ci:local` full suite green on `ab7f12b`; the contacts and appointments suites green after `df6e4a7`, and this file green under `pnpm test:rls-role` |
+| A-7 (178) Desk and owner get the same billed price; `min_price` still null for the desk | `BRIEF.md:46` | pass | `offerings-billed-prices.integration.test.ts` › the front desk sees the price the bill takes, the invoice bills what `billed_prices` said, a branch-only offer, offers ending or starting today; `offers.pricing.unit.test.ts`; `pnpm ci:local` full suite green on `ab7f12b`; the offerings suites green after `df6e4a7` |
+| A-8 (182) Extra sessions on a product → 400 with a clear text; the peel still gets 2 sessions | `BRIEF.md:47` | pass | `offers-extra-sessions.integration.test.ts` › a new extra-sessions offer names only treatments, packages and laser, old offers stay readable and editable, category change and restore refused (409 `offering_in_extra_offer`) in either order; `invoices-extra-sessions.integration.test.ts` › the peel gets two sessions, the products none and no offer named; `pnpm ci:local` full suite green on `ab7f12b`; the offerings suites green after `df6e4a7`, and `offers-extra-sessions.integration.test.ts` green under `pnpm test:rls-role` |
