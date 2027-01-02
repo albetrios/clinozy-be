@@ -25,5 +25,5 @@ Not changed: `DELETE /api/v1/app/tasks/{task_id}` (204), and
 
 | # | Route | What changes | Before | After | Why |
 | --- | --- | --- | --- | --- | --- |
-| RC-1 – RC-8 | tasks | output | nothing named the message; the website took the latest sent message of the contact's activity list, which leaves out entries the reader may not read | also `failed_message_id` (`string \| null`): on a `failed_message` task the contact's latest sent message while it is a failed one the app did not stop, whoever reads the task; null otherwise and on every other task | FM2 – FM5 |
+| RC-1 – RC-8 | tasks | output | nothing named the message; the website took the latest sent message of the contact's activity list, which leaves out entries the reader may not read | also `failed_message_id` (`string \| null`): on a `failed_message` task the contact's latest sent message while it is a failed one the app did not stop, whoever reads the task; null otherwise, on a done task and on every other task | FM2 – FM6 |
 | RC-9 | tasks' CSV | output | no such column | a `failed_message_id` column | FM5 |

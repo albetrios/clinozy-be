@@ -23,7 +23,7 @@ the caller may not read); no table, migration or background work.
 
 ## 3. Locked decisions
 
-[FM1 – FM5](plans/decisions.md).
+[FM1 – FM6](plans/decisions.md).
 
 ## 4. ROUTE
 

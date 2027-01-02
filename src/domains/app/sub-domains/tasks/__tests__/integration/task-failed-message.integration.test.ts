@@ -189,17 +189,24 @@ describe('Task — the failed message a Retry resends (bug 104)', () => {
     });
     flow.expectValue('reassign', '.data.failed_message_id', newer);
     await flow.expect(200, 'resolve', 'POST', `/app/tasks/${task}/resolve`, { outcome: 'done' });
-    flow.expectValue('resolve', '.data.failed_message_id', newer);
+    const named =
+      '[(.data | has("failed_message_id")), .data.failed_message_id] | map(tostring) | join(",")';
+    flow.expectValue('resolve: a done task names none', named, 'true,null');
+    await message({ contact, minutesAgo: 1, status: 'failed' });
+    await flow.expect(200, 'get the done task', 'GET', `/app/tasks/${task}`);
+    flow.expectValue('a later failure is not what it was about', named, 'true,null');
+
+    const { contact: exported, message: kept } = await personWithFailedMessage('Ayesha');
     flow.as('owner');
     await flow.expect(
       200,
       'export',
       'GET',
-      `/app/tasks/exports?scope=everyone&tab=done&rule_key=failed_message&contact_id=${contact}`,
+      `/app/tasks/exports?scope=everyone&rule_key=failed_message&contact_id=${exported}`,
     );
     const [header = '', row = ''] = flow.last('.data.content').split('\r\n');
     expect(header).toContain(',next_task_id,failed_message_id,created_at');
-    expect(row).toContain(`,${newer},`);
+    expect(row).toContain(`,${kept},`);
   });
 
   it('names a payment receipt to a member without payment:read, whose list shows only an older message', async () => {
@@ -242,9 +249,19 @@ describe('Task — the failed message a Retry resends (bug 104)', () => {
     await flow.expect(200, 'the task', 'GET', `/app/tasks/${taraTask}`);
     flow.expectValue(
       'queued again: no message to resend',
-      '.data.failed_message_id | tostring',
-      'null',
+      '[(.data | has("failed_message_id")), .data.failed_message_id] | map(tostring) | join(",")',
+      'true,null',
     );
+  });
+
+  it('names an Instagram message as it does a WhatsApp one', async () => {
+    const { contact } = await personWithFailedMessage('Anu');
+    const onInstagram = await message({ contact, minutesAgo: 10, status: 'failed' });
+    await operatorQuery`
+      UPDATE app.contact_activities SET type = 'instagram' WHERE public_id = ${onInstagram}
+    `;
+    await failedMessageTasks(contact);
+    flow.expectValue('the Instagram one, the latest', MESSAGE, onInstagram);
   });
 
   it('is null once a newer message was delivered', async () => {

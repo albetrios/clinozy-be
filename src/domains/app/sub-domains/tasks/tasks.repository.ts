@@ -484,8 +484,9 @@ export class TasksRepository extends BaseRecordRepository {
   /**
    * Bug 104: the failed message each `failed_message` task is about — its contact's latest sent
    * message as the rule reads it ({@link FAILED_LAST_MESSAGE}), by task id, in one read for a page.
-   * A task whose person's latest message no longer qualifies has no entry. Not narrowed to what the
-   * reader may read: the id alone leaves here, and the resend checks the message itself.
+   * A task whose person's latest message no longer qualifies has no entry, nor has a done one: it
+   * would name a message from after it was closed. Not narrowed to what the reader may read: the id
+   * alone leaves here, and the resend checks the message itself.
    */
   async findFailedMessageIds(options: {
     organizationId: number;
@@ -502,6 +503,7 @@ export class TasksRepository extends BaseRecordRepository {
           eq(contacts.organization_id, options.organizationId),
           eq(tasks.rule_key, TASK_RULE.FAILED_MESSAGE),
           inArray(tasks.id, [...options.taskIds]),
+          inArray(tasks.status, [...TASK_OPEN_STATUS_VALUES]),
           FAILED_LAST_MESSAGE.qualifies,
         ),
       );

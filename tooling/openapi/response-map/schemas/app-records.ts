@@ -3403,7 +3403,7 @@ export const tasksRecordSchema = {
       type: 'string',
       nullable: true,
       description:
-        "On a `failed_message` task: the contact activity to send again — the contact's latest sent message, while it is a failed one the app did not stop; null otherwise and on every other task. Named even when the caller may not read that message — the resend refuses them",
+        "On a `failed_message` task: the contact activity to send again — the contact's latest sent message, while it is a failed one the app did not stop; null otherwise, on a done task and on every other task. Named even when the caller may not read that message — the resend refuses them (404); it may also refuse a booking message whose visit changed or that was replaced (409) — the activity's `can_resend` says so",
     },
     created_at: { type: 'string', format: 'date-time' },
     updated_at: { type: 'string', format: 'date-time' },

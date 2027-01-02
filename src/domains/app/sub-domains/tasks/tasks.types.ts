@@ -79,7 +79,7 @@ export interface TaskOutput {
   next_task_id: string | null;
   /**
    * The message a `failed_message` task is about — its contact's latest sent one, as the rule reads
-   * it; null once that is no failed message, and for every other task (bug 104).
+   * it; null once that is no failed message, on a done task, and for every other task (bug 104).
    */
   failed_message_id: string | null;
   created_at: string;
