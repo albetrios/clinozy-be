@@ -49,7 +49,10 @@ export interface TaskOutput {
   rule_key: string | null;
   title: string;
   why: string | null;
-  /** The task has a reason taken from a clinical record the caller may not read (`why` is null). */
+  /**
+   * Words were withheld: the task is linked to a clinical record the caller may not read, and its
+   * `why`, note or outcome words held text — now null, with `outcome` (TR21, TR23).
+   */
   is_why_hidden: boolean;
   owner_membership_id: string | null;
   owner_role: string | null;

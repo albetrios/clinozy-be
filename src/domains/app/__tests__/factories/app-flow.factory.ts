@@ -8,10 +8,12 @@ import type {
 import { type JsonValue, jsonQuery } from '@/tests/helpers/json-query.helper.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { injectAuthenticated, injectRoute } from '@/tests/helpers/test-http-inject.helper.js';
+import { DEFAULT_WORKING_DAYS } from '@/shared/constants/record-fields.constants.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import {
   addDaysToCalendarDate,
   calendarDateInTimeZone,
+  weekdayOfCalendarDate,
 } from '@/shared/utils/validation/record-fields.util.js';
 
 /** HTTP methods the app routes answer. */
@@ -165,6 +167,44 @@ export function calendarDay(fixture: AppFixture, offset: number): string {
     date: calendarDateInTimeZone({ timeZone: fixture.organization.timezone }),
     days: offset,
   });
+}
+
+/**
+ * `count` of the fixture branches' working days (`DEFAULT_WORKING_DAYS`, Monday to Saturday) — or,
+ * with `closed`, of the days they are closed (Sunday) — `from` or more days from now, as
+ * `YYYY-MM-DD`, in order. A booking on a working one never meets `closed_day`, on whichever weekday
+ * the suite runs.
+ *
+ * @remarks
+ * - **Algorithm:** walks {@link calendarDay} forward from `from` for at most `count` weeks.
+ * - **Notes:** the one copy — every suite that books ahead uses it (or {@link workingCalendarDay})
+ *   instead of its own weekday loop.
+ */
+export function workingCalendarDays(
+  fixture: AppFixture,
+  options: { from: number; count: number; closed?: boolean },
+): string[] {
+  const { from, count, closed = false } = options;
+  const found: string[] = [];
+  for (let offset = from; found.length < count && offset < from + 7 * count; offset += 1) {
+    const day = calendarDay(fixture, offset);
+    if (DEFAULT_WORKING_DAYS.includes(weekdayOfCalendarDate(day)) !== closed) found.push(day);
+  }
+  if (found.length < count) throw new Error(`fewer than ${count} matching days in ${count} weeks`);
+  return found;
+}
+
+/**
+ * The first of the fixture branches' working days `from` or more days from now, as `YYYY-MM-DD`.
+ *
+ * @remarks
+ * - **Algorithm:** the first of {@link workingCalendarDays}.
+ * - **Notes:** the one-day form of the one copy.
+ */
+export function workingCalendarDay(fixture: AppFixture, from: number): string {
+  const [day] = workingCalendarDays(fixture, { from, count: 1 });
+  if (day === undefined) throw new Error('no working day in a week');
+  return day;
 }
 
 /** The `Etc/GMT` zone of a whole-hour UTC offset (`Etc/GMT-5` is UTC+5 — POSIX's sign). */

@@ -233,10 +233,11 @@ describe('Patients — no known allergies (bug 69)', () => {
       `;
       return row;
     };
-    // The release before copies a row without naming the column
+    // The release before copies a row without naming the column (a fresh last character: a
+    // public id that already ends in "x" must not collide with itself)
     const [old] = await operatorQuery<{ marked: boolean }[]>`
       INSERT INTO app.patients (public_id, organization_id, contact_id, home_branch_id, deleted_at, delete_reason)
-      SELECT left(public_id, 24) || 'x', organization_id, contact_id, home_branch_id, now(), 'duplicate'
+      SELECT left(public_id, 24) || CASE WHEN right(public_id, 1) = 'x' THEN 'y' ELSE 'x' END, organization_id, contact_id, home_branch_id, now(), 'duplicate'
       FROM app.patients WHERE public_id = ${publicId}
       RETURNING has_no_known_allergies AS marked
     `;

@@ -541,6 +541,7 @@ Table app.invoices {
   organization_id bigint [not null]
   overall_discount numeric(12, 2) [not null]
   paid_amount numeric(12, 2) [not null]
+  paid_in_full_at timestamptz
   patient_prescription_id bigint
   payment_status varchar(7)
   public_id varchar(28) [not null]

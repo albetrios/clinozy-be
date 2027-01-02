@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, type SQL, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
@@ -129,8 +129,9 @@ function ruleQueueOf(rule: string): string | undefined {
 const ROLE_KEY = sql<string>`replace(lower(${roles.name}), ' ', '_')`;
 
 /**
- * `q` over the title, the person's name and why (10.A.8 #1) — a rule's reason taken from a clinical
- * record the caller may not read is not searched: finding the task would tell it.
+ * `q` over the title, the person's name and why (10.A.8 #1) — the `why` of a task linked to a
+ * clinical record the caller may not read, of any kind (TR21), is not searched: finding the task
+ * would tell it.
  */
 function searchCondition(value: unknown): SQL {
   const { text, hiddenReasonLinks } = value as TaskSearch;
@@ -138,10 +139,7 @@ function searchCondition(value: unknown): SQL {
   const readable = hiddenReasonLinks.map((link) => isNull(tasks[link]));
   return or(
     sql`${tasks.title} ilike ${pattern}`,
-    and(
-      sql`${tasks.why} ilike ${pattern}`,
-      readable.length === 0 ? undefined : or(ne(tasks.kind, TASK_KIND.RULE), and(...readable)),
-    ),
+    and(sql`${tasks.why} ilike ${pattern}`, readable.length === 0 ? undefined : and(...readable)),
     sql`exists (select 1 from ${contacts} where ${contacts.id} = ${tasks.contact_id} and (${contacts.first_name} || ' ' || coalesce(${contacts.last_name}, '')) ilike ${pattern})`,
   ) as SQL;
 }

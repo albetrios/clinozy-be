@@ -11,7 +11,7 @@ import {
   type AppFixtureRole,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import { AppFlow, workingCalendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 /**
  * `meta.covers_every_branch` of `GET /app/payments` and `GET /app/appointments` (iteration
@@ -63,7 +63,7 @@ describe('Payments and appointments — whether the list covers every branch (bu
       branch_id: adajan,
       // Any doctor who works at Adajan: the admin reads every branch (bug 202)
       doctor_membership_id: fixture.members.admin.membershipPublicId,
-      appointment_date: calendarDay(fixture, 3),
+      appointment_date: workingCalendarDay(fixture, 3),
       start_time: '11:00',
       service_label: 'Consultation',
     });

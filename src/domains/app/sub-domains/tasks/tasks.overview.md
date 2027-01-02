@@ -52,7 +52,10 @@ first takes the organization's run lock (`TaskRulesRepository.lockRun` — a tra
 advisory lock in the `TASK_RULES_RUN` space, main's `acquireResourceQuotaLock` on the worker's handle), so a retried or stalled job running beside a fresh
 one waits its turn and then finds the steps taken and the notices queued. Then it:
 wakes the snoozed tasks whose time came; per rule closes the open tasks whose record no longer
-qualifies ("Done by Clinozy"), then — when the rule is on — opens one task for each record that
+qualifies ("Done by Clinozy"), then rewrites the words of the open and snoozed tasks of the rules
+whose words carry money — `payment_due` and `settle_by`, `wordsFollowRecord` — to the amount owed
+now (iteration 16 TR4, `refreshTaskWords`; id, owner, snooze and due stay, a finished task keeps its
+words), then — when the rule is on — opens one task for each record that
 qualifies and has no open one (nor one a person resolved for the same occasion — below); then takes
 the step of the due tasks of the rules set to "Let Clinozy handle" (a queued WhatsApp message for
 `confirm`, `payment_due` and `feedback` — none to a person who replied STOP, D32: their task stays
@@ -64,7 +67,8 @@ tasks per rule per run.
 
 It then opens a re-target lead (launch D35, D79 WC-17 — `kind` `retarget`, no owner) for each
 patient whose last visit — checked in or completed — is the clinic's `retarget_after_days` (default
-90) or more ago, with marketing consent, nothing booked, no open lead and no re-target lead since that
+90) or more ago, with marketing consent, nothing booked from today on (clinic time — the rules' own
+`nothingBooked`; a booking left open on a past day blocks nothing, iteration 16 TR8), no open lead and no re-target lead since that
 visit; staff send the first message.
 
 Then, when the clinic's WhatsApp is connected and delivery is on, it queues Clinozy's notices
@@ -96,17 +100,32 @@ while it runs, so a write committed during a run is picked up by the next.
 - **What an occasion is (fix-lane-six-edge-cases):** a visit's tasks (`confirm`, `arrive`, `rebook`) count
   from when the booking took its time (`appointments.slot_set_at`; `arrive` also from the undo of a
   check-in, `check_in_undone_at`), and an open one of before a move closes for a fresh one; `aftercare` and `medical_rep_visit`
-  from their due moment (`anchorAt` null); a message, a visit or a follow-up date from its own time. Only
-  `claim`, `payment_due` and `settle_by` count from the record's `updated_at`: any change there may
-  change what is owed or who holds it.
+  from their due moment (`anchorAt` null); a message, a visit or a follow-up date from its own time.
+  `payment_due` counts from the bill's creation, or from when the bill was last paid in full
+  (`invoices.paid_in_full_at`, kept by a database trigger) — whichever is later (iteration 16 TR15):
+  a part payment or an edit is the same debt, so one task and one reminder per debt; a bill due again
+  after it was paid in full is a new one, however its earlier task closed. Only `claim` and `settle_by` count from the
+  record's `updated_at`: any change there may change what is owed or who holds it.
+- **Book the next visit (iteration 16 TR7):** `next_visit` opens when the patient has no follow-up
+  date still to come — none, or one before today (clinic time); a date today or later keeps it away.
+  A passed follow-up date is a new occasion (TR16) from the end of that clinic-local day (TR20): a task
+  closed with "Set follow-up date" comes back once that date has gone by with no visit.
 - **A call-back follows its record (TR4):** `call_back` stays open while its check-in or review is live, of
   a live patient, low and without an action (`CALL_BACK_NEEDED`); an edit rewords it, a delete or a
   correction asks for the run that closes it, and the undo of a delete opens the same task again
   (`reopenCallBacks`, and the run for one it was closing at that moment) unless a person finished it. An `unhappy` visit's call-back has no record and
   waits for a person.
-- **A clinical reason stays private (B1-1):** a rule's `why` taken from a check-in or a session
-  (`TASK_CLINICAL_REASON_READERS`) is null, with `is_why_hidden`, in every read and the CSV for a caller
-  who may not read it on the record, and `q` does not search it for them.
+- **A clinical reason stays private (B1-1):** a task of any kind — a rule's, a follow-up set from
+  one, one added by hand — linked to a check-in or a session (`TASK_CLINICAL_REASON_READERS`) loses its
+  `why`, closing note, `outcome` and `result_text` (null, with `is_why_hidden`) in every read and the CSV
+  for a caller who may not read that record, and `q` does not search its `why` for them (iteration 16
+  TR18, TR21). The title stays. A task with no such record keeps everything. `is_why_hidden` is true
+  only when one of `why`, `note` or `result_text` held words (TR23).
+- **Words a caller cannot read are never changed blind (TR23, TR25):** on such a task, a `why` sent over
+  stored words is a 403 `field_permission_required` (a task with no `why` takes one); a resolve with no
+  note keeps the earlier note, and one with a note keeps the earlier note first, then a
+  `TASK_NOTE_ATTEMPT_SEPARATOR` line, then the new note — within the 280 of `TASK_NOTE_MAX_LENGTH`, else a
+  400 `note` with a fixed message (it names no length, TR26; trying shorter notes can still show the room left, an accepted limit, TR27). The kept note may be an earlier attempt's, beside the closer's name.
 - **Retry resends the rule's own message (bug 104):** a `failed_message` task names it in
   `failed_message_id` — the contact's latest sent message while the rule holds, read with the rule's
   own SQL (`FAILED_LAST_MESSAGE` in `task-rule-conditions.repository.ts`), one read for a page; null
@@ -180,7 +199,9 @@ while it runs, so a write committed during a run is picked up by the next.
   task of a removed or closed lead is closed by the next rules run (its record no longer qualifies).
 - **The person's timeline (LT25, QA #143):** a task a person closes — any outcome but `no_answer` —
   writes one `system` entry on its person's timeline, linked to the task (`task_id`, the `tasks`
-  group): `Task done: <title> · <answer>` (`TASK_DONE_ACTIVITY_LABEL`). Only holders of `task:read`
+  group): `Task done: <title> · <answer>` (`TASK_DONE_ACTIVITY_LABEL`). A task linked to a
+  check-in or a session writes its title alone — the answer is kept from those who may not read that
+  record (iteration 16 TR29). Only holders of `task:read`
   read it (the entry's link gate); the rules' own closes, a snooze and a task about nobody write
   none, and a second resolve of a done task is a 409 that writes nothing.
 - **An answer after its own record (`record_saved`):** an answer whose form was saved first ("Rebooked" and

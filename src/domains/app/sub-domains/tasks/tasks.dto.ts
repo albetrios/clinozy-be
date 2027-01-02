@@ -10,6 +10,7 @@ import {
 } from '@/shared/utils/validation/record-fields.util.js';
 import {
   TASK_KIND_VALUES,
+  TASK_NOTE_MAX_LENGTH,
   TASK_OUTCOME_VALUES,
   TASK_OWNER_ROLE_VALUES,
   TASK_PRIORITY_VALUES,
@@ -98,7 +99,7 @@ const nextTaskDto = z
     title: taskFields.title,
     due_at: taskFields.due_at,
     ...taskOwnerFields,
-    note: trimmedStringMinMax({ min: 1, max: 280 }).optional(),
+    note: trimmedStringMinMax({ min: 1, max: TASK_NOTE_MAX_LENGTH }).optional(),
   })
   .strict();
 
@@ -112,7 +113,7 @@ export const ResolveTaskDto = z
   .object({
     outcome: z.enum(TASK_OUTCOME_VALUES),
     result_text: trimmedStringMinMax({ min: 1, max: 200 }).optional(),
-    note: trimmedStringMinMax({ min: 1, max: 280 }).optional(),
+    note: trimmedStringMinMax({ min: 1, max: TASK_NOTE_MAX_LENGTH }).optional(),
     next: nextTaskDto.optional(),
     record_saved: z.boolean().optional(),
   })

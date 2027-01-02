@@ -8,7 +8,11 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  calendarDay,
+  workingCalendarDay,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import { runTaskRulesJob } from '@/domains/app/sub-domains/tasks/workers/task-rules.processor.js';
 
 /**
@@ -34,19 +38,6 @@ describe("The app's messages — integration (launch D78, ROUTE #140–#142)", (
   let bela = '';
   let chirag = '';
   let ashaBooking = '';
-
-  /** `count` working dates (Monday–Saturday) from today + `from`, in the fixture's time zone. */
-  function workDays(from: number, count: number): string[] {
-    const timeZone = fixture.organization.timezone;
-    const found: string[] = [];
-    for (let offset = from; found.length < count && offset < from + 30; offset += 1) {
-      const at = new Date(Date.now() + offset * 86_400_000);
-      if (new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(at) !== 'Sun') {
-        found.push(new Intl.DateTimeFormat('en-CA', { timeZone }).format(at));
-      }
-    }
-    return found;
-  }
 
   /** A contact of this run with its own number. */
   async function person(firstName: string, suffix: string): Promise<string> {
@@ -113,7 +104,7 @@ describe("The app's messages — integration (launch D78, ROUTE #140–#142)", (
     organizationPublicId = fixture.organization.publicId;
     vesu = fixture.branches.vesu;
     doctor = fixture.members.doctor.membershipPublicId;
-    [day = ''] = workDays(3, 1);
+    day = workingCalendarDay(fixture, 3);
     tomorrow = calendarDay(fixture, 1);
 
     flow.as('owner');

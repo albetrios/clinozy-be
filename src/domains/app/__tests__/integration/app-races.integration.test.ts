@@ -9,7 +9,11 @@ import {
   type AppFixtureRole,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  calendarDay,
+  workingCalendarDay,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 
 /** One answer of a parallel call: its status and what a jq expression reads of its body. */
 interface RaceAnswer {
@@ -65,18 +69,6 @@ describe('App races — integration (A3, S5, MD5, TR7, L5)', () => {
   const statuses = (answers: readonly RaceAnswer[]) =>
     answers.map((answer) => answer.status).sort((a, b) => a - b);
 
-  /** The first working day (Monday–Saturday) from `from` days ahead, in the organization's zone. */
-  function nextWorkDay(from: number): string {
-    const timeZone = fixture.organization.timezone;
-    for (let offset = from; offset < from + 7; offset += 1) {
-      const at = new Date(Date.now() + offset * 86_400_000);
-      if (new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(at) !== 'Sun') {
-        return new Intl.DateTimeFormat('en-CA', { timeZone }).format(at);
-      }
-    }
-    throw new Error('no working day in a week');
-  }
-
   /** A contact of this run with its own number. */
   async function person(firstName: string, suffix: string): Promise<string> {
     await flow.expect(200, `contact ${firstName}`, 'POST', '/app/contacts', {
@@ -94,7 +86,7 @@ describe('App races — integration (A3, S5, MD5, TR7, L5)', () => {
     flow = new AppFlow(app, fixture);
     vesu = fixture.branches.vesu;
     doctor = fixture.members.doctor.membershipPublicId;
-    workDay = nextWorkDay(2);
+    workDay = workingCalendarDay(fixture, 2);
     flow.as('owner');
     asha = await person('Asha', '01');
     bela = await person('Bela', '02');

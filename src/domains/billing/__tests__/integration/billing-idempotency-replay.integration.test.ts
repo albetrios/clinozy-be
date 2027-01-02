@@ -127,7 +127,7 @@ describe('Billing idempotency replay — 409 while a key is in flight', () => {
   function expectInFlightConflict(response: { statusCode: number; json: () => unknown }): void {
     expect(response.statusCode).toBe(409);
     const body = response.json() as { error?: { code?: string; type?: string } };
-    // Pinning the code, not just the status: 409 with `conflict`/`conflict_in_flight` tells the
+    // Pinning the code, not just the status: 409 with `conflict_in_flight` tells the
     // client to retry the same key; the 422 `idempotency_key_reuse` tells it never to.
     expect(body.error?.code).toBe('conflict_in_flight');
     expect(body.error?.type).toBe('request_error');

@@ -41,6 +41,8 @@ import {
   TASK_HAND_OUTCOME_VALUES,
   TASK_KIND,
   TASK_NO_ANSWER_SNOOZE_HOURS,
+  TASK_NOTE_ATTEMPT_SEPARATOR,
+  TASK_NOTE_MAX_LENGTH,
   TASK_OUTCOME,
   TASK_OWNER_ROLE,
   TASK_PATIENT_OUTCOME_VALUES,
@@ -305,7 +307,10 @@ async function holdBeforeTaskAction(options: {
 /**
  * LT25 (QA #143): a task a person closes writes one `system` line on its person's timeline, linked
  * to the task — read only by holders of `task:read` (the entry's link gate, M10). The rules' own
- * closes and `no_answer` write none; a task about nobody has no timeline.
+ * closes and `no_answer` write none; a task about nobody has no timeline. A task linked to a clinical
+ * record ({@link TASK_CLINICAL_REASON_READERS}) writes its title alone: the line is stored once for
+ * every reader, and the answer's words are kept from those who may not read the record (iteration
+ * 16 TR29).
  */
 async function writeTaskDoneActivity(options: {
   task: BaseRecordRow;
@@ -313,7 +318,10 @@ async function writeTaskDoneActivity(options: {
 }): Promise<void> {
   const { task, context } = options;
   if (typeof task.contact_id !== 'number') return;
-  const words = typeof task.result_text === 'string' ? ` · ${task.result_text}` : '';
+  const isClinical = Object.keys(TASK_CLINICAL_REASON_READERS).some(
+    (link) => typeof task[link] === 'number',
+  );
+  const words = typeof task.result_text === 'string' && !isClinical ? ` · ${task.result_text}` : '';
   await contactActivitiesRepository.insertSystemEntry({
     organizationId: context.organizationId,
     contactId: task.contact_id,
@@ -643,6 +651,31 @@ async function setNextTask(options: {
   nextTasks.set(context, created.public_id);
 }
 
+/**
+ * TR25: the note a resolve stores when the caller may not read the task's earlier note — the
+ * earlier note whole, then {@link TASK_NOTE_ATTEMPT_SEPARATOR}, then the caller's own. Words the
+ * caller never saw are never replaced or cut; a new note with no room left beside them is refused
+ * with a fixed message that names no length (TR26); a caller who tries shorter notes can still work
+ * out the room left — accepted, the words themselves stay hidden (TR27). Lengths
+ * count characters (code points), as the `varchar(280)` column does, not UTF-16 units.
+ */
+function noteBesideHidden(options: { hidden: unknown; added: string | undefined }): string | null {
+  const hidden = typeof options.hidden === 'string' ? options.hidden : null;
+  const { added } = options;
+  if (added === undefined) return hidden;
+  if (hidden === null) return added;
+  const characters = (text: string): number => [...text].length;
+  const stored = characters(hidden) + characters(TASK_NOTE_ATTEMPT_SEPARATOR) + characters(added);
+  if (stored > TASK_NOTE_MAX_LENGTH) {
+    throw fieldValidationError({
+      field: 'note',
+      messageKey: 'errors:validation.taskNoteBesideHiddenNote',
+      messageParams: { field: 'note' },
+    });
+  }
+  return `${hidden}${TASK_NOTE_ATTEMPT_SEPARATOR}${added}`;
+}
+
 /** The values a resolve writes — `no_answer` snoozes the task three hours, the rest close it. */
 async function resolvedValues(options: {
   existing: BaseRecordRow;
@@ -650,8 +683,17 @@ async function resolvedValues(options: {
   repository: TasksRepository;
   context: BaseRecordWriteContext;
 }): Promise<Record<string, unknown>> {
-  const { body, context } = options;
-  const kept = { result_text: body.result_text ?? null, note: body.note ?? null };
+  const { existing, body, context } = options;
+  // TR23: a resolve writes this close's own words; a caller who may not read the earlier ones
+  // (a no-answer attempt's) leaves them in place when it sends none, instead of clearing them.
+  // TR25: nor may such a caller's new note replace them — the earlier note stays, the new one after it.
+  const keepsHidden = await wordsHiddenFrom({ existing, context });
+  const kept = {
+    result_text: body.result_text ?? (keepsHidden ? (existing.result_text ?? null) : null),
+    note: keepsHidden
+      ? noteBesideHidden({ hidden: existing.note, added: body.note })
+      : (body.note ?? null),
+  };
   if (body.outcome === TASK_OUTCOME.NO_ANSWER) {
     return {
       ...kept,
@@ -813,7 +855,17 @@ export async function hiddenReasonLinks(
   return hidden;
 }
 
-/** Takes a rule's clinical reason out of a task the caller may read but its record's words not. */
+/**
+ * Takes what a task says about a clinical record out of a task the caller may read but that
+ * record's words not (iteration 16 TR18, TR21): its `why`, the note it was closed with, the
+ * outcome picked and the outcome's words (`result_text`). Any kind of task — a rule's, a follow-up
+ * set from one ("What's next" copies the record link and takes the closer's words as its `why`), or
+ * one added by hand on the record — since what a person typed next to a session or check-in is as
+ * clinical as the record. A task with no such record keeps everything. The title stays: it is how
+ * the task is worked, and the website's own rules never put the record's words in it. The outcome is
+ * always taken out; `is_why_hidden` says words were withheld only when one of the three held text
+ * (TR23), so a task closed with no words is not said to hide any.
+ */
 function hideClinicalReason({
   output,
   hiddenLinks,
@@ -821,10 +873,53 @@ function hideClinicalReason({
   output: Record<string, unknown>;
   hiddenLinks: readonly TaskClinicalLink[];
 }): void {
-  if (output.kind !== TASK_KIND.RULE || output.why === null) return;
   if (hiddenLinks.every((link) => output[link] === null)) return;
-  output.why = null;
-  output.is_why_hidden = true;
+  const words = ['why', 'note', 'result_text'] as const;
+  const withheld = words.some((field) => (output[field] ?? null) !== null);
+  for (const field of words) output[field] = null;
+  output.outcome = null;
+  output.is_why_hidden = withheld;
+}
+
+/**
+ * TR23: a caller who may not read a task's words may not change them either — a `why` sent on a
+ * task linked to a record they may not open, over a stored `why`, is refused, else it could
+ * overwrite or clear clinical text they never saw (as `assertReasonReadable` does for a plan row's
+ * reason). A task with no `why` yet takes one (TR25); every other field stays theirs to change. The
+ * permission named is the link's first reader, `patient:clinical_record:read`, the one clinical
+ * detail is read through.
+ */
+async function assertMayChangeWords(options: {
+  values: Record<string, unknown>;
+  existing: BaseRecordRow;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const { values, existing, context } = options;
+  if (!('why' in values) || existing.why === null || existing.why === undefined) return;
+  const link = await hiddenLinkOf({ existing, context });
+  if (link === null) return;
+  throw new ForbiddenError('errors:fieldNeedsPermission', {
+    field: 'why',
+    permission: TASK_CLINICAL_REASON_READERS[link][0],
+  }).withReason('field_permission_required');
+}
+
+/** The clinical record link of `existing` whose words the caller may not read, or null (TR21). */
+async function hiddenLinkOf(options: {
+  existing: BaseRecordRow;
+  context: BaseRecordWriteContext;
+}): Promise<TaskClinicalLink | null> {
+  const { existing, context } = options;
+  const hidden = await hiddenReasonLinks(context.can);
+  return hidden.find((link) => existing[link] !== null && existing[link] !== undefined) ?? null;
+}
+
+/** Whether the caller may not read `existing`'s words (TR21, TR23). */
+async function wordsHiddenFrom(options: {
+  existing: BaseRecordRow;
+  context: BaseRecordWriteContext;
+}): Promise<boolean> {
+  return (await hiddenLinkOf(options)) !== null;
 }
 
 /**
@@ -923,7 +1018,10 @@ export function createTasksRules(repository: TasksRepository): BaseRecordRules {
         branchId: (values.branch_id as number | null | undefined) ?? null,
       });
     },
-    prepareUpdate: (_values, existing) => assertMadeByHand(existing),
+    prepareUpdate: async (values, existing, context) => {
+      assertMadeByHand(existing);
+      await assertMayChangeWords({ values, existing, context });
+    },
     prepareRemove: (existing) => assertMadeByHand(existing),
     prepareTransition: (action, values) => {
       if (action !== 'snooze') return;
