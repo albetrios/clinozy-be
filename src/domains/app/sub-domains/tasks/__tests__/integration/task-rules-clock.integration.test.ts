@@ -16,7 +16,12 @@ import {
   type AppFixture,
   createAppFixture,
 } from '@/domains/app/__tests__/factories/app-fixture.factory.js';
-import { AppFlow, calendarDay } from '@/domains/app/__tests__/factories/app-flow.factory.js';
+import {
+  AppFlow,
+  calendarDay,
+  offsetAtLocalHour,
+  zoneOfOffset,
+} from '@/domains/app/__tests__/factories/app-flow.factory.js';
 import { TASK_DONE_BY_CLINOZY } from '@/domains/app/sub-domains/tasks/tasks.constants.js';
 
 const HOUR = 3_600_000;
@@ -39,21 +44,6 @@ const RULES = [
   'settle_by',
   'medical_rep_visit',
 ] as const;
-
-/** The `Etc/GMT` zone of a whole-hour UTC offset (`Etc/GMT-5` is UTC+5 — POSIX's sign). */
-function zoneOfOffset(offsetHours: number): string {
-  if (offsetHours === 0) return 'Etc/GMT';
-  return `Etc/GMT${offsetHours > 0 ? '-' : '+'}${Math.abs(offsetHours)}`;
-}
-
-/**
- * The whole-hour UTC offset whose local hour is `hour` right now — kept within −10…+13, so the
- * offset one hour on (the same instant an hour later on the wall) is a real zone too.
- */
-function offsetAtLocalHour(hour: number): number {
-  const offset = (((hour - new Date().getUTCHours()) % 24) + 24) % 24;
-  return offset > 13 ? offset - 24 : offset;
-}
 
 /** Waits out the last seconds of a UTC hour, so a step's local hour cannot turn under it. */
 async function clearOfTheHour(): Promise<void> {

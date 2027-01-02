@@ -214,6 +214,8 @@ export function validateListContactsQuery(data: unknown): BaseRecordListInput {
       preference_tags: query.preference_tags?.split(','),
       is_patient: query.is_patient === undefined ? undefined : query.is_patient === 'true',
       has_open_lead: query.has_open_lead === undefined ? undefined : query.has_open_lead === 'true',
+      // A flag here; ContactsService.list turns it into the caller's ContactOpenableFilter (#170)
+      is_openable: query.is_openable === undefined ? undefined : query.is_openable === 'true',
       age: readContactAgeRange(query),
     },
     ranges: {

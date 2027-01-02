@@ -43,6 +43,7 @@ export const NOTIFICATION_TYPES = [
   'membership.invite_accepted',
   'membership.invite_declined',
   'lead.assigned',
+  'task.released',
   'subscription.updated',
   'webhook.delivery_failed',
 ] as const;

@@ -47,6 +47,7 @@ import {
 } from '@/domains/app/sub-domains/patients/patients.dto.js';
 import {
   CreateLeadDto as appCreateLeadDto,
+  LeadInvolvedMemberDto as appLeadInvolvedMemberDto,
   UpdateLeadDto as appUpdateLeadDto,
 } from '@/domains/app/sub-domains/leads/leads.dto.js';
 import {
@@ -464,6 +465,7 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
     UpdateContactMessageTemplateDto,
   'POST /api/v1/app/contact-message-templates': CreateContactMessageTemplateDto,
   'PATCH /api/v1/app/leads/{lead_id}': appUpdateLeadDto,
+  'POST /api/v1/app/leads/{lead_id}/involved-members': appLeadInvolvedMemberDto,
   'POST /api/v1/app/leads': appCreateLeadDto,
   'PATCH /api/v1/app/patients/{patient_id}': appUpdatePatientDto,
   'POST /api/v1/app/patients': appCreatePatientDto,

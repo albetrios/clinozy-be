@@ -31,6 +31,7 @@ src/
     │   │   │   ├── app-advance-credit-by-hand.integration.test.ts
     │   │   │   ├── app-advance-on-bill.integration.test.ts
     │   │   │   ├── app-automation.integration.test.ts
+    │   │   │   ├── app-booking-lock-order.integration.test.ts
     │   │   │   ├── app-branch-access.integration.test.ts
     │   │   │   ├── app-branch-cover.integration.test.ts
     │   │   │   ├── app-branch-edge-cases.integration.test.ts
@@ -40,8 +41,10 @@ src/
     │   │   │   ├── app-exports.integration.test.ts
     │   │   │   ├── app-idempotency-replay.integration.test.ts
     │   │   │   ├── app-member-leaving.integration.test.ts
+    │   │   │   ├── app-membership-access.integration.test.ts
     │   │   │   ├── app-money-edge-cases.integration.test.ts
     │   │   │   ├── app-money-repair.integration.test.ts
+    │   │   │   ├── app-owner-lock-order.integration.test.ts
     │   │   │   ├── app-package-repair.integration.test.ts
     │   │   │   ├── app-patient-edge-cases.integration.test.ts
     │   │   │   ├── app-previous-release-writes.integration.test.ts
@@ -55,6 +58,7 @@ src/
     │   │   │   ├── app-route-smoke.integration.test.ts
     │   │   │   ├── app-stock-edge-cases.integration.test.ts
     │   │   │   ├── app-stock-repair.integration.test.ts
+    │   │   │   ├── app-task-lock-order.integration.test.ts
     │   │   │   ├── app-task-restore.integration.test.ts
     │   │   │   ├── app-team-access.integration.test.ts
     │   │   │   ├── app-upload-binding.integration.test.ts
@@ -67,6 +71,7 @@ src/
     │   │   │   ├── app-record-purge.worker.unit.test.ts
     │   │   │   ├── app-role-presets.policy.unit.test.ts
     │   │   │   ├── base-record-collection-response.unit.test.ts
+    │   │   │   ├── base-record-lock-order.unit.test.ts
     │   │   │   └── base-record-organization-filter.unit.test.ts
     │   ├── seed/
     │   │   └── index.ts
@@ -229,6 +234,7 @@ src/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
     │   │   │   │   │   ├── branches-schema.integration.test.ts
+    │   │   │   │   │   ├── branches-team-hold-restart.integration.test.ts
     │   │   │   │   │   └── branches.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── branches.serializer.unit.test.ts
@@ -316,6 +322,7 @@ src/
     │   │   │   │   │   ├── contact-activities.integration.test.ts
     │   │   │   │   │   ├── contacts-age.integration.test.ts
     │   │   │   │   │   ├── contacts-household.integration.test.ts
+    │   │   │   │   │   ├── contacts-openable.integration.test.ts
     │   │   │   │   │   └── contacts.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── contacts.service.unit.test.ts
@@ -385,9 +392,15 @@ src/
     │   │   ├── leads/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── leads-claim-and-team.integration.test.ts
+    │   │   │   │   │   ├── leads-claim-lock-order.integration.test.ts
+    │   │   │   │   │   ├── leads-open-lead-branch.integration.test.ts
+    │   │   │   │   │   ├── leads-team-audit.integration.test.ts
+    │   │   │   │   │   ├── leads-team-review.integration.test.ts
     │   │   │   │   │   └── leads.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── leads-claim.rules.unit.test.ts
+    │   │   │   │   │   ├── leads-team-openapi.unit.test.ts
     │   │   │   │   │   └── leads.service.unit.test.ts
     │   │   │   ├── events/
     │   │   │   │   └── leads.events.ts
@@ -1055,7 +1068,11 @@ src/
     │   │   └── tasks/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
+    │   │   │       │   ├── task-action-lock-order.integration.test.ts
     │   │   │       │   ├── task-answer-after-record.integration.test.ts
+    │   │   │       │   ├── task-answer-review.integration.test.ts
+    │   │   │       │   ├── task-answers-and-timeline.integration.test.ts
+    │   │   │       │   ├── task-claim-lead.integration.test.ts
     │   │   │       │   ├── task-rules-clock.integration.test.ts
     │   │   │       │   ├── task-rules-receipts.integration.test.ts
     │   │   │       │   ├── task-rules-requested.integration.test.ts
@@ -1067,10 +1084,14 @@ src/
     │   │   │       │   ├── task-rules.processor.unit.test.ts
     │   │   │       │   ├── task-rules.queue.unit.test.ts
     │   │   │       │   ├── task-rules.worker.unit.test.ts
+    │   │   │       │   ├── tasks.action-hold.unit.test.ts
     │   │   │       │   ├── tasks.organization-clock.unit.test.ts
+    │   │   │       │   ├── tasks.owner-check.unit.test.ts
     │   │   │       │   ├── tasks.serializer.unit.test.ts
     │   │   │       │   ├── tasks.service.unit.test.ts
     │   │   │       │   └── tasks.validator.unit.test.ts
+    │   │   │   ├── events/
+    │   │   │       └── tasks.events.ts
     │   │   │   ├── queues/
     │   │   │       ├── task-rules.job.schema.ts
     │   │   │       └── task-rules.queue.ts
@@ -1099,6 +1120,7 @@ src/
     │   │   │   ├── task-rule-conditions.repository.ts
     │   │   │   ├── task-rule-messages.repository.ts
     │   │   │   ├── task-rules.repository.ts
+    │   │   │   ├── tasks.access-release.ts
     │   │   │   ├── tasks.constants.ts
     │   │   │   ├── tasks.controller.ts
     │   │   │   ├── tasks.dto.ts
@@ -1643,7 +1665,8 @@ src/
     │   │   │   │   │   ├── events/
     │   │   │   │   │       ├── worker/
     │   │   │   │   │       │   └── notification-retention.worker.unit.test.ts
-    │   │   │   │   │       └── membership-invitation.event-handlers.unit.test.ts
+    │   │   │   │   │       ├── membership-invitation.event-handlers.unit.test.ts
+    │   │   │   │   │       └── task.event-handlers.unit.test.ts
     │   │   │   │   │   ├── notification-decision.util.unit.test.ts
     │   │   │   │   │   ├── notification-dispatch.service.unit.test.ts
     │   │   │   │   │   ├── notification-email-content.unit.test.ts
@@ -1662,7 +1685,8 @@ src/
     │   │   │   │   │   └── notification.worker.unit.test.ts
     │   │   │   ├── events/
     │   │   │   │   ├── lead.event-handlers.ts
-    │   │   │   │   └── membership-invitation.event-handlers.ts
+    │   │   │   │   ├── membership-invitation.event-handlers.ts
+    │   │   │   │   └── task.event-handlers.ts
     │   │   │   ├── queues/
     │   │   │   │   ├── notification.job.schema.ts
     │   │   │   │   └── notification.queue.ts

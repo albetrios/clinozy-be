@@ -110,8 +110,12 @@ export function createDomainContainers(
   // REQ-4: late-wire billing's subscription service into the membership service so seat enforcement
   // + Stripe seat reconciliation work in the worker process too (membership↔subscription cycle).
   tenancyDomain.membershipService.wireSeatEnforcement(billingDomain.subscriptionService);
-  // Launch K4: a re-driven account deletion ends memberships through the same leave step.
-  tenancyDomain.membershipService.wireLeaveStep(createAppMembershipLeaveStep());
+  // Launch K4: a re-driven account deletion ends memberships through the same leave step; QA #171:
+  // the same step hands on the open tasks of a member who sees less (the hourly seat reconcile
+  // suspends members here).
+  const membershipLeaveStep = createAppMembershipLeaveStep();
+  tenancyDomain.membershipService.wireLeaveStep(membershipLeaveStep);
+  tenancyDomain.memberRolePermissionService.wireAccessRelease(membershipLeaveStep);
 
   userDomain.userDataExportService.wireCrossDomainServices({
     authSessionService: authDomain.authSessionService,

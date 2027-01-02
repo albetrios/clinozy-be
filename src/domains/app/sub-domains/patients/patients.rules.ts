@@ -1,11 +1,11 @@
 import type { BaseRecordRules, BaseRecordWriteContext } from '@/domains/app/base-record.types.js';
 import { AppointmentsRepository } from '@/domains/app/sub-domains/appointments/appointments.repository.js';
 import { ContactsRepository } from '@/domains/app/sub-domains/contacts/contacts.repository.js';
-import { CONTACT_ACTIVITY_TYPE } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.constants.js';
 import { ContactActivitiesRepository } from '@/domains/app/sub-domains/contacts/contact-activities/contact-activities.repository.js';
 import { ContactMembersRepository } from '@/domains/app/sub-domains/contacts/contact-members/contact-members.repository.js';
 import { OfferingsRepository } from '@/domains/app/sub-domains/offerings/offerings.repository.js';
 import { TasksRepository } from '@/domains/app/sub-domains/tasks/tasks.repository.js';
+import { tellTaskReleases } from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
 import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
 import { calendarDateInTimeZone } from '@/shared/utils/validation/record-fields.util.js';
 import { PatientOfferingsRepository } from './patient-offerings/patient-offerings.repository.js';
@@ -141,15 +141,13 @@ export async function writePatientFileActivity(options: {
   isPrivatePhoto?: boolean;
 }): Promise<void> {
   const { context } = options;
-  await contactActivitiesRepository.insert({
-    organization_id: context.organizationId,
-    contact_id: await contactOfPatient(options.patientId),
-    type: CONTACT_ACTIVITY_TYPE.SYSTEM,
+  await contactActivitiesRepository.insertSystemEntry({
+    organizationId: context.organizationId,
+    contactId: await contactOfPatient(options.patientId),
     body: options.body,
-    ...options.link,
-    is_private_photo: options.isPrivatePhoto ?? false,
-    created_by_user_id: context.userId,
-    updated_by_user_id: context.userId,
+    link: options.link,
+    isPrivatePhoto: options.isPrivatePhoto ?? false,
+    userId: context.userId,
   });
 }
 
@@ -228,7 +226,12 @@ export const patientsRules: BaseRecordRules = {
         userId: context.userId,
       });
     }
-    if (change.kind === 'restore') await tasksRepository.reopenCallBacks({ patientId: row.id });
+    if (change.kind === 'restore') {
+      await tellTaskReleases({
+        organizationId: context.organizationId,
+        released: await tasksRepository.reopenCallBacks({ patientId: row.id }),
+      });
+    }
     if (change.kind === 'delete' || typeof row.doctor_membership_id !== 'number') return;
     await contactMembersRepository.addForContact({
       organizationId: context.organizationId,

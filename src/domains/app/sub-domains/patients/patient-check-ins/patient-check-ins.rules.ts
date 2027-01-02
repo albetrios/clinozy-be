@@ -11,6 +11,7 @@ import {
   type TaskCallBackLink,
   TasksRepository,
 } from '@/domains/app/sub-domains/tasks/tasks.repository.js';
+import { tellTaskReleases } from '@/domains/app/sub-domains/tasks/tasks.access-release.js';
 import { requestTaskRulesRun } from '@/domains/app/sub-domains/tasks/queues/task-rules.queue.js';
 import { runEnqueueAfterCommit } from '@/core/events/event-bus.js';
 import { openCallBackTask } from '@/domains/app/sub-domains/tasks/tasks.rule-tasks.js';
@@ -132,7 +133,10 @@ export async function followCallBackTask(options: {
 }): Promise<void> {
   const { context, row, change, link, isFlagged, title, why } = options;
   if (change.kind === 'restore') {
-    await tasksRepository.reopenCallBacks({ link, recordId: row.id });
+    await tellTaskReleases({
+      organizationId: context.organizationId,
+      released: await tasksRepository.reopenCallBacks({ link, recordId: row.id }),
+    });
     await requestRulesRun(context);
     return;
   }

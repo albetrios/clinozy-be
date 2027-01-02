@@ -131,6 +131,8 @@ describe('Security: app records are isolated per organization (models organizati
     victimFlow = new AppFlow(app, victim);
     attackFlow = new AppFlow(app, attacker);
     Object.assign(victimIds, await seedAppRecordOfEveryKind({ app, fixture: victim }));
+    // A route that names a member (a lead's involved member) points at one of the victim's.
+    victimIds.membership_id = victim.members.front_desk.membershipPublicId;
 
     attackFlow.as('owner');
     await attackFlow.expect(200, 'attacker: an offering of their own', 'POST', '/app/offerings', {

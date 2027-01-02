@@ -236,6 +236,7 @@ export function appRouteBody(options: {
     'PUT /app/branches/:branch_id/members': { membership_ids: [references.membershipId] },
     'PUT /app/contacts/:contact_id/members': { membership_ids: [references.membershipId] },
     // Actions and nested creates.
+    'POST /app/leads/:lead_id/involved-members': { membership_id: references.membershipId },
     'POST /app/appointments/:appointment_id/cancel': { cancel_reason: 'patient_asked' },
     'POST /app/appointments/:appointment_id/copy': {
       appointment_date: references.laterDay,
