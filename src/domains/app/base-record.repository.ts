@@ -363,7 +363,7 @@ function liveRowFilter(table: PgTable): SQL | undefined {
 
 /**
  * Internal ids of the live rows of `table` in the organization among `publicIds`, keyed by
- * public id.
+ * public id — with `includeDeleted`, of its soft-deleted rows too.
  *
  * @remarks
  * - **Algorithm:** one `public_id IN (...)` read on the request's handle (RLS scopes it to the
@@ -382,6 +382,8 @@ export async function resolveRecordIds(options: {
   /** Column values each row must also have (`{ is_active: true }`). */
   equals?: Readonly<Record<string, unknown>> | undefined;
   forShare?: boolean | undefined;
+  /** Soft-deleted rows count too — to tell a row deleted since from one that never was. */
+  includeDeleted?: boolean | undefined;
 }): Promise<Map<string, number>> {
   const unique = [...new Set(options.publicIds)];
   if (unique.length === 0) return new Map();
@@ -394,7 +396,7 @@ export async function resolveRecordIds(options: {
       and(
         inArray(publicIdColumn, unique),
         eq(columnOf(options.table, 'organization_id'), options.organizationId),
-        liveRowFilter(options.table),
+        options.includeDeleted ? undefined : liveRowFilter(options.table),
         ...Object.entries(options.equals ?? {}).map(([name, value]) =>
           eq(columnOf(options.table, name), value),
         ),

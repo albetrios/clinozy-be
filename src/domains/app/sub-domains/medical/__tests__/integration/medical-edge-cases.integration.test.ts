@@ -337,7 +337,7 @@ describe('Medical store — edge cases (fix-lane-five-edge-cases)', () => {
     expect(await broughtBackBy(id, 'medical_purchase_order_public_id')).toEqual([order]);
   });
 
-  it('A-10: an order, a draft and a kit keep a medicine deleted since; a new line needs a live one', async () => {
+  it('A-10: an order keeps a medicine deleted since and a new line needs a live one; a kit turns it outside', async () => {
     const kept = await medicine('Kept', [], { gst_percent: 18 });
     const other = await medicine('Other', []);
     const gone = await medicine('Gone', []);
@@ -371,18 +371,29 @@ describe('Medical store — edge cases (fix-lane-five-edge-cases)', () => {
     await flow.expect(400, 'one more line of the kept one is new', 'PATCH', order, {
       items: [...items(kept, 1), ...items(kept, 2)],
     });
+    // A kit's line of a medicine deleted since is kept as an outside line with its name (bug 97).
     await flow.expect(200, 'change the kit', 'PATCH', kit, {
       items: [{ medicine_name: 'Kept', medicine_id: kept, quantity: 2 }],
     });
-    await flow.expect(400, 'one more line of the kept one is new', 'PATCH', kit, {
+    await flow.expect(200, 'one more line of the kept one', 'PATCH', kit, {
       items: [
         { medicine_name: 'Kept', medicine_id: kept, quantity: 2 },
         { medicine_name: 'Kept', medicine_id: kept, quantity: 1 },
       ],
     });
-    await flow.expect(400, 'a new line of a deleted one', 'PATCH', kit, {
+    flow.expectValue(
+      'both outside, names kept',
+      '[.data.items[] | [.medicine_name, (.medicine_id | tostring)] | join("|")] | join(",")',
+      'Kept|null,Kept|null',
+    );
+    await flow.expect(200, 'a new line of a deleted one', 'PATCH', kit, {
       items: [{ medicine_name: 'Gone', medicine_id: gone, quantity: 1 }],
     });
+    flow.expectValue(
+      'outside, name kept',
+      '.data.items[0] | [.medicine_name, (.medicine_id | tostring)] | join("|")',
+      'Gone|null',
+    );
   });
 
   it('A-10: a kept batch keeps its deleted supplier; anything new needs a live one', async () => {
