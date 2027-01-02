@@ -42,7 +42,7 @@ export function invoicesRoutes(service: InvoicesService): FastifyPluginAsync {
         ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
         schema: {
           summary: 'List invoices',
-          description: `Returns one page of the organization's invoices, each with its lines, the billed \`contact\` and \`patient_id\`, the server's amounts, \`paid_amount\`, \`refunded_amount\` (what its credit notes refunded — a refund moves its money there from paid), \`due_amount\` (total − paid − refunded), \`payment_status\`, \`is_settled\` (a payment on a closed day), \`created_by_membership_id\` (who billed it) and \`gst_number\` (the branch's GSTIN on the day it was billed, kept for every reprint — bug 76). \`meta.due_total\` and \`meta.paid_total\` sum what is due and paid over every invoice the filters match (every page); \`meta.covers_every_branch\` says whether that is over every branch of the clinic, closed ones included — false when the caller sees some branches only, or \`branch_id\` leaves one out, or a filter names no record here (the two totals are absent then). ${LIST_FILTERS} Requires payment:read.`,
+          description: `Returns one page of the organization's invoices, each with its lines, the billed \`contact\` and \`patient_id\`, the server's amounts, \`paid_amount\`, \`refunded_amount\` (what its credit notes refunded — a refund moves its money there from paid), \`due_amount\` (total − paid − refunded), \`payment_status\`, \`is_settled\` (a payment on a closed day), \`created_by_membership_id\` (who billed it), \`gst_number\` (the branch's GSTIN on the day it was billed, kept for every reprint — bug 76) and \`branch_phone\` (its own branch's phone today, a closed branch's too — null when none is read; bug 76). \`meta.due_total\` and \`meta.paid_total\` sum what is due and paid over every invoice the filters match (every page); \`meta.covers_every_branch\` says whether that is over every branch of the clinic, closed ones included — false when the caller sees some branches only, or \`branch_id\` leaves one out, or a filter names no record here (the two totals are absent then). ${LIST_FILTERS} Requires payment:read.`,
           tags: ['Invoice'],
           querystring: listInvoicesQueryDto,
         },
@@ -105,7 +105,7 @@ export function invoicesRoutes(service: InvoicesService): FastifyPluginAsync {
         schema: {
           summary: 'Get an invoice',
           description:
-            "Returns one invoice — the print preview: its lines (what each sold and bills), the amounts, what is paid and due, and `gst_number` (its branch's GSTIN when it was made, null when it had none — print this one). Another branch's without branch:read is a 404. Requires payment:read.",
+            "Returns one invoice — the print preview: its lines (what each sold and bills), the amounts, what is paid and due, `gst_number` (its branch's GSTIN when it was made, null when it had none — print this one) and `branch_phone` (its own branch's phone today, read live — a closed branch and one you do not work at included, null when none is read; print this one, bug 76). Another branch's without branch:read is a 404. Requires payment:read.",
           tags: ['Invoice'],
           params: invoicesIdParamsDto,
         },

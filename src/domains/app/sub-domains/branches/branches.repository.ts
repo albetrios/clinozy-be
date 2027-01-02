@@ -303,6 +303,22 @@ export class BranchesRepository {
   }
 
   /**
+   * The phone of each branch of the organization among `public_ids`, open or closed, as
+   * `public_id → phone` — one read for a page of bills (bug 76); nothing else of the branch.
+   */
+  async findPhonesByPublicIds(
+    public_ids: readonly string[],
+    organization_id: number,
+  ): Promise<Map<string, string>> {
+    if (public_ids.length === 0) return new Map();
+    const rows = await getRequestDatabase()
+      .select({ public_id: branches.public_id, phone: branches.phone })
+      .from(branches)
+      .where(and(inOrganization(organization_id), inArray(branches.public_id, [...public_ids])));
+    return new Map(rows.map((row) => [row.public_id, row.phone]));
+  }
+
+  /**
    * The live branches of the organization among `public_ids`, as `public_id → id`. `forShare` holds
    * them until the transaction ends, so one that is closing is waited for (LS10). The rows are
    * locked in internal id order — the order `lockManyForSave` takes them in — so two saves naming

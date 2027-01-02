@@ -7,8 +7,8 @@
 // WARN (systemMessage): edits to protected paths, cross-domain imports in a service, and a
 //   `git push` of auth, RLS, billing, migration or route changes with no clean
 //   /be-pre-merge-review recorded for HEAD (`pnpm agent-os:review-clean` records it).
-// Nothing here asks (the settings ask before a push or a merge); the permission mode decides
-// every call no rule blocks.
+// Nothing here asks (the settings allow a push and a merge, and deny a force push or a push to
+// main); the permission mode decides every call no rule blocks.
 //
 // Reads the PreToolUse payload on stdin (_be-hook.mjs). Fails CLOSED (H-6): a payload it cannot
 // read, a rule module it cannot load, or an error while it checks blocks the call (exit 2, the
