@@ -4577,6 +4577,7 @@
             "type": "clinic",
             "branch_id": "brn_example00000000000000",
             "gst_number": null,
+            "branch_phone": "+919876543210",
             "contact": {
               "id": "con_example00000000000000",
               "name": "Meera d1798629109837",
@@ -4676,6 +4677,7 @@
           "type": "clinic",
           "branch_id": "brn_example00000000000000",
           "gst_number": null,
+          "branch_phone": "+919876543210",
           "contact": {
             "id": "con_example00000000000000",
             "name": "Kavya d1798629109837",
@@ -13570,6 +13572,8 @@
           "financial_year": "2026-27",
           "type": "clinic",
           "branch_id": "brn_example00000000000000",
+          "gst_number": null,
+          "branch_phone": "+919876543210",
           "contact": {
             "id": "con_example00000000000000",
             "name": "Kavya d1791617575936",
@@ -20337,6 +20341,7 @@
           "type": "clinic",
           "branch_id": "brn_example00000000000000",
           "gst_number": null,
+          "branch_phone": "+919876543210",
           "contact": {
             "id": "con_example00000000000000",
             "name": "Kavya d1798629109837",
@@ -20659,6 +20664,8 @@
           "financial_year": "2026-27",
           "type": "consultation",
           "branch_id": "brn_example00000000000000",
+          "gst_number": null,
+          "branch_phone": "+919876543210",
           "contact": {
             "id": "con_example00000000000000",
             "name": "Bina v1791617769047",

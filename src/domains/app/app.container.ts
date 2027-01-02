@@ -78,6 +78,14 @@ export function createAppContainer({
   const appointmentsRepository = new AppointmentsRepository();
   const membershipPreferencesRepository = new MembershipPreferencesRepository();
   const records = createAppRecordServices(organizationService);
+  const branchesService = new BranchesService(
+    organizationService,
+    membershipService,
+    branchesRepository,
+    branchMembersRepository,
+    appointmentsRepository,
+    membershipPreferencesRepository,
+  );
   // What table rules may call outside the app records (BaseRecordPorts) — wired once here.
   const ports: BaseRecordPorts = {
     organizationSettings: async (scope) => {
@@ -129,17 +137,12 @@ export function createAppContainer({
     thumbnailReadUrls: () => {
       throw new Error('App uploads are not wired (domain-containers.plugin.ts → wireAppUploads)');
     },
+    // Bug 76: a bill prints its own branch's phone — the branches service, one read per page.
+    branchPhones: (options) => branchesService.findPhones(options),
   };
   for (const service of Object.values(records)) service.usePorts(ports);
   return {
-    branchesService: new BranchesService(
-      organizationService,
-      membershipService,
-      branchesRepository,
-      branchMembersRepository,
-      appointmentsRepository,
-      membershipPreferencesRepository,
-    ),
+    branchesService,
     onboardingSetupService: new OnboardingSetupService(
       organizationService,
       membershipService,

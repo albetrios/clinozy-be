@@ -242,6 +242,16 @@ export interface BaseRecordPorts {
     organizationPublicId: string;
     thumbnailKeys: readonly string[];
   }) => Promise<ReadonlyMap<string, string>>;
+  /**
+   * The phone of each branch among `branchPublicIds` of the organization, open or closed, as
+   * `public id → phone` — one read for a page of bills, each printing its own branch's phone
+   * (bug 76). Nothing else of the branch; a branch that is not the organization's has no entry.
+   */
+  branchPhones: (options: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    branchPublicIds: readonly string[];
+  }) => Promise<ReadonlyMap<string, string>>;
 }
 
 /** The member a notice goes to, and what writing it needs. */

@@ -175,6 +175,29 @@ export async function attachBilledContacts({
   }
 }
 
+/**
+ * Each invoice's own branch's phone on a page (bug 76, BP4): one read through the branches service
+ * (the `branchPhones` port) for every branch the page names — open or closed, whoever reads — so a
+ * print needs no second read. Null when no phone is read for the invoice's branch.
+ */
+export async function attachBranchPhones({
+  outputs,
+  context,
+}: {
+  outputs: Record<string, unknown>[];
+  context: Pick<BaseRecordWriteContext, 'scope' | 'organizationId' | 'ports'>;
+}): Promise<void> {
+  const branchPublicIds = [...new Set(outputs.map((output) => String(output.branch_id)))];
+  const phones = await context.ports.branchPhones({
+    scope: context.scope,
+    organizationId: context.organizationId,
+    branchPublicIds,
+  });
+  for (const output of outputs) {
+    output.branch_phone = phones.get(String(output.branch_id)) ?? null;
+  }
+}
+
 /** B13: the drawer's "Paid now" — a receipt against the new bill, up to its total. */
 async function recordPaidNow(options: {
   invoice: BaseRecordRow;
@@ -311,18 +334,17 @@ async function planNewInvoice(options: {
 
 /** Plans a new invoice and keeps the plan for its write: the totals on the row, the lines after (B8–B13). */
 async function prepareInvoiceCreate({
-  repository,
   values,
   context,
 }: {
-  repository: InvoicesRepository;
   values: Record<string, unknown>;
   context: BaseRecordWriteContext;
 }): Promise<void> {
   const { plan, patientId } = await planNewInvoice({ values, context });
   Object.assign(values, plan.totals);
-  // Bug 76: the bill keeps its branch's GSTIN of today — a reprint shows it whatever the branch says later.
-  values.gst_number = await repository.findBranchGstNumber(values.branch_id as number);
+  // Bug 76: the bill keeps its branch's GSTIN of today — set by the numbering trigger
+  // (`trg_invoices_invoice_number`) from the same locked branch read as its number's series, so the
+  // GSTIN printed is the one it is counted under (bug 73, VC25).
   pendingSaves.set(context, {
     plan,
     patientId,
@@ -577,7 +599,7 @@ export async function recordInvoice(options: {
 }): Promise<BaseRecordRow> {
   const { repository, context } = options;
   const { member_ids: memberIds = [], ...values } = options.values;
-  await prepareInvoiceCreate({ repository, values, context });
+  await prepareInvoiceCreate({ values, context });
   const row = await repository.insert({
     ...values,
     organization_id: context.organizationId,
@@ -623,7 +645,7 @@ export function createInvoicesRules(repository: InvoicesRepository): BaseRecordR
   return {
     prepareCreate: (values, context) => {
       refuseStoreSale(values);
-      return prepareInvoiceCreate({ repository, values, context });
+      return prepareInvoiceCreate({ values, context });
     },
     prepareUpdate: (values, existing, context) =>
       prepareInvoiceUpdate({ repository, values, existing, context }),
@@ -685,6 +707,7 @@ export function createInvoicesRules(repository: InvoicesRepository): BaseRecordR
         output.created_by_membership_id = id === undefined ? null : (recordedBy.get(id) ?? null);
       }
       await attachBilledContacts({ outputs, organizationId: context.organizationId });
+      await attachBranchPhones({ outputs, context });
     },
   };
 }

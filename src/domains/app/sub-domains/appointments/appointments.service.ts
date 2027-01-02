@@ -10,6 +10,7 @@ import { branch_machines } from '@/domains/app/sub-domains/branches/branch-machi
 import { branch_rooms } from '@/domains/app/sub-domains/branches/branch-rooms/branch-rooms.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contacts/contacts.schema.js';
 import { offerings } from '@/domains/app/sub-domains/offerings/offerings.schema.js';
+import { PatientPrescriptionsRepository } from '@/domains/app/sub-domains/patients/patient-prescriptions/patient-prescriptions.repository.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import {
   APPOINTMENT_MOVABLE_STATUS_VALUES,
@@ -22,7 +23,7 @@ import type { AppointmentsRepository } from './appointments.repository.js';
 import { createAppointmentsRules } from './appointments.rules.js';
 import { appointments } from './appointments.schema.js';
 import { serializeAppointment } from './appointments.serializer.js';
-import type { AppointmentOutput } from './appointments.types.js';
+import type { AppointmentDetailOutput, AppointmentOutput } from './appointments.types.js';
 import {
   validateCancelAppointment,
   validateCopiedAppointment,
@@ -31,6 +32,9 @@ import {
   validateStageAppointment,
   validateUpdateAppointment,
 } from './appointments.validator.js';
+
+/** The prescriptions an appointment's own read asks about (VC20) — a yes or no, no clinical field. */
+const patientPrescriptionsRepository = new PatientPrescriptionsRepository();
 
 /** What leaving the floor clears — the stage and its times (A10). */
 const OFF_THE_FLOOR = { visit_stage: null, visit_stage_changed_at: null, visit_paused_at: null };
@@ -148,6 +152,50 @@ export class AppointmentsService extends BaseRecordService<AppointmentOutput> {
   }
 
   /**
+   * One appointment (its own read, RC-3) with `has_prescription_to_fill` — whether a live,
+   * approved prescription of this visit is not yet filled (VC20, bug 189): the checkout of a paid
+   * visit moves it to Pharmacy, else completes it. Only a visit in progress (`checked_in`) says it;
+   * any other status answers false without asking. Only this read asks, so a list costs nothing.
+   */
+  override async get({
+    scope,
+    publicId,
+    actingUserPublicId,
+    visibility,
+    parentPublicId,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    publicId: string;
+    actingUserPublicId?: string | undefined;
+    visibility?: BaseRecordVisibility | undefined;
+    parentPublicId?: string | undefined;
+  }): Promise<AppointmentDetailOutput> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const appointment = await super.get({
+          scope,
+          publicId,
+          actingUserPublicId,
+          visibility,
+          parentPublicId,
+        });
+        // Only a visit in progress says it: no more than Today's Pharmacy stage shows (least exposure)
+        if (appointment.status !== APPOINTMENT_STATUS.CHECKED_IN) {
+          return { ...appointment, has_prescription_to_fill: false };
+        }
+        return {
+          ...appointment,
+          has_prescription_to_fill: await patientPrescriptionsRepository.hasPrescriptionToFill({
+            organizationId: await this.organizationId(scope),
+            appointmentPublicId: appointment.id,
+          }),
+        };
+      },
+    });
+  }
+
+  /**
    * Books again on another day (route 17, A7): the booking's contact, branch, people, places,
    * service and length at the new `appointment_date` and `start_time`, through the create path —
    * the slot rules and the clash 409s — with `copied_from_appointment_id`. Works on any live booking;
@@ -175,7 +223,7 @@ export class AppointmentsService extends BaseRecordService<AppointmentOutput> {
     return withAppDatabaseContext({
       scope,
       callback: async () => {
-        const source = await this.get({ scope, publicId, actingUserPublicId, visibility });
+        const source = await super.get({ scope, publicId, actingUserPublicId, visibility });
         // Optional, and nobody is asked for one here: one who cannot work is left out
         const therapist = (await isInactiveMember({
           organizationId: await this.organizationId(scope),

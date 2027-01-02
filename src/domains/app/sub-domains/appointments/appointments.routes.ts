@@ -116,7 +116,7 @@ export function appointmentsRoutes(service: AppointmentsService): FastifyPluginA
         schema: {
           summary: 'Get appointment',
           description:
-            "Returns one appointment with its contact summary, the contact's patient file and open lead, and the floor stage while checked in. An appointment in a branch you cannot see is a 404. Requires appointment:read.",
+            "Returns one appointment with its contact summary, the contact's patient file and open lead, and the floor stage while checked in, and `has_prescription_to_fill` — true when the visit is in progress (checked in) and a live, approved prescription of it is not yet filled by a medical sale; only a visit in progress says it, any other status is false (a yes or no only, no clinical content, so appointment:read is enough; the checkout moves a paid visit to Pharmacy, else completes it). The list does not carry it. An appointment in a branch you cannot see is a 404. Requires appointment:read.",
           tags: ['Appointment'],
           params: appointmentsIdParamsDto,
         },
