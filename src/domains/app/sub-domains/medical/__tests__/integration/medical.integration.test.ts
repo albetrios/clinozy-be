@@ -2045,6 +2045,194 @@ describe('Medical store — integration (routes-final §11)', () => {
       '[.data.status, .data.invoice.due_amount] | map(tostring) | join(",")',
       'paid,0',
     );
+    // Money got back on a credit of the store's sale is the store's money (bug 192): the payment
+    // names the credit, not the invoice, so the store reads it through the credit's invoice.
+    const threeDaysAgo = calendarDay(fixture, -3);
+    await flow.expect(
+      200,
+      'the named credit got back in cash',
+      'POST',
+      `/app/pending-credits/${named}/settle`,
+      {
+        amount: 10,
+        method: 'money',
+        branch_id: vesu,
+        paid_at: `${threeDaysAgo}T10:00:00+05:30`,
+        splits: [{ mode: 'cash', amount: 10 }],
+      },
+    );
+    await flow.expect(
+      200,
+      "the store's money got back",
+      'GET',
+      `/app/medical-payments?contact_id=${bela}&kind=money_back&limit=100`,
+    );
+    flow.expectValue(
+      "one row, the named credit's",
+      '[(.data | length), .data[0].pending_credit_id, .data[0].invoice_id] | map(tostring) | join(",")',
+      `1,${named},null`,
+    );
+    const gotBack = flow.last('.data[0].id');
+    const gotBackNumber = flow.last('.data[0].payment_number');
+    await flow.expect(
+      200,
+      "the store's payments CSV has it",
+      'GET',
+      `/app/medical-payments/exports?contact_id=${bela}&kind=money_back`,
+    );
+    flow.expectValue(
+      'one row, its number',
+      `[.data.row_count, (.data.content | contains("${gotBackNumber}"))] | map(tostring) | join(",")`,
+      '1,true',
+    );
+    await flow.expect(
+      200,
+      "the clinic's credit given back in cash",
+      'POST',
+      `/app/pending-credits/${clinic}/settle`,
+      {
+        amount: 20,
+        method: 'money',
+        branch_id: vesu,
+        splits: [{ mode: 'cash', amount: 20 }],
+      },
+    );
+    await flow.expect(200, 'the ledger has it', 'GET', `/app/payments?pending_credit_id=${clinic}`);
+    flow.expectValue("the clinic's money in the ledger", '.data | length', 1);
+    await flow.expect(
+      200,
+      "the store's payments for Bela",
+      'GET',
+      `/app/medical-payments?contact_id=${bela}&limit=100`,
+    );
+    flow.expectValue(
+      "never the clinic's credit; the named credit's once",
+      `[([.data[] | select(.pending_credit_id == "${clinic}")] | length), ([.data[] | select(.id == "${gotBack}")] | length)] | map(tostring) | join(",")`,
+      '0,1',
+    );
+    await flow.expect(200, 'open that day', 'POST', '/app/day-closes', {
+      branch_id: vesu,
+      close_date: threeDaysAgo,
+    });
+    const dayClose = flow.last('.data.id');
+    await flow.expect(200, 'and close it', 'POST', `/app/day-closes/${dayClose}/close`, {
+      counted_cash: 0,
+      difference_reason: 'Counted elsewhere',
+    });
+    await flow.expect(
+      200,
+      'the money got back reversed',
+      'POST',
+      `/app/payments/${gotBack}/reverse`,
+      {
+        reason: 'Entered twice',
+      },
+    );
+    const reversal = flow.last('.data.id');
+    await flow.expect(
+      200,
+      "the store's reversals for Bela",
+      'GET',
+      `/app/medical-payments?contact_id=${bela}&kind=reversal&limit=100`,
+    );
+    flow.expectValue(
+      'the reversal once, pointing at the money got back',
+      `[.data[] | select(.id == "${reversal}") | .reverses_payment_id] | join(",")`,
+      gotBack,
+    );
+    await flow.expect(
+      200,
+      "the clinic's ledger for the store's credit",
+      'GET',
+      `/app/payments?pending_credit_id=${named}&limit=100`,
+    );
+    const ledgerIds = flow.last('[.data[].id] | sort | join(",")');
+    await flow.expect(
+      200,
+      "the store's list for the store's credit",
+      'GET',
+      `/app/medical-payments?contact_id=${bela}&limit=100`,
+    );
+    flow.expectValue(
+      "the same entries as the clinic's ledger",
+      `[.data[] | select(.pending_credit_id == "${named}") | .id] | sort | join(",")`,
+      ledgerIds,
+    );
+  });
+
+  it('money got back on a store credit twice at once settles at most the credit, each payment listed once (bug 192)', async () => {
+    flow.as('owner');
+    await flow.expect(200, 'Bela buys one, paid now', 'POST', '/app/medical-sales', {
+      branch_id: vesu,
+      contact_id: bela,
+      items: [{ medicine_id: glycolac, quantity: 1 }],
+      payment: { splits: [{ mode: 'cash', amount: 369 }] },
+    });
+    const invoice = flow.last('.data.invoice.id');
+    await flow.expect(200, 'a credit naming the sale', 'POST', '/app/pending-credits', {
+      direction: 'take',
+      contact_id: bela,
+      amount: 10,
+      reason: `Short ${T}`,
+      invoice_id: invoice,
+    });
+    const credit = flow.last('.data.id');
+    const settle = (amount: number) => ({
+      amount,
+      method: 'money',
+      branch_id: vesu,
+      splits: [{ mode: 'cash', amount }],
+    });
+    // Two counters take 7 each on a credit of 10 at the same moment: the credit's lock lets one in.
+    const answers = await Promise.all([
+      flow.call('POST', `/app/pending-credits/${credit}/settle`, settle(7)),
+      flow.call('POST', `/app/pending-credits/${credit}/settle`, settle(7)),
+    ]);
+    const succeeded = answers.filter((answer) => answer.status === 200).length;
+    flow.expectEqual('one settles', String(succeeded), '1');
+    flow.expectEqual(
+      'the other is a 4xx',
+      String(answers.filter((answer) => Math.floor(answer.status / 100) === 4).length),
+      '1',
+    );
+    const retryKey = `retry-${T}-${credit}`;
+    await flow.expect(
+      200,
+      'the rest, sent',
+      'POST',
+      `/app/pending-credits/${credit}/settle`,
+      settle(3),
+      {
+        idempotencyKey: retryKey,
+      },
+    );
+    await flow.expect(
+      200,
+      'and sent again',
+      'POST',
+      `/app/pending-credits/${credit}/settle`,
+      settle(3),
+      {
+        idempotencyKey: retryKey,
+      },
+    );
+    await flow.expect(200, 'the credit', 'GET', `/app/pending-credits/${credit}`);
+    flow.expectValue(
+      'got back in full, never more',
+      '[.data.status, .data.left_amount] | map(tostring) | join(",")',
+      'got_back,0',
+    );
+    await flow.expect(
+      200,
+      "the store's money got back",
+      'GET',
+      `/app/medical-payments?contact_id=${bela}&kind=money_back&limit=100`,
+    );
+    flow.expectValue(
+      'the two that went through, once each',
+      `[.data[] | select(.pending_credit_id == "${credit}") | .amount] | sort | map(tostring) | join(",")`,
+      '3,7',
+    );
   });
 
   it("a return's store credit stays the return's; one return at a time; giving it back is the store's money (MD33)", async () => {

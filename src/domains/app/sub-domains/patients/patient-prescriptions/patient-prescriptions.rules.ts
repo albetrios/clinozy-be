@@ -22,17 +22,27 @@ function prescriptionApprovedError(): ConflictError {
 }
 
 /**
- * Every line's `medicine_id` is a live medicine of the organization (P15) — else a 400 on `items`
- * naming the line. A line `kept` from the saved record keeps its medicine, deleted since or not: a
- * reference is checked when it is set — one more line of it is a new one. Shared by prescriptions and kits.
+ * A prescription's or a kit's lines as they are saved (P15): a line's `medicine_id` is a live
+ * medicine of the organization, or the line becomes an outside one — `medicine_id` null, its
+ * written name, doses and remarks kept — when the medicine is one of the organization's deleted
+ * since the screen read it (Repeat last Rx, an open draft, Copy prescription, a saved kit — bug #97).
+ * Any other id is a 400 on `items` naming the line. Shared by prescriptions and kits.
+ *
+ * @remarks
+ * - **Algorithm:** one read of the named ids among the organization's medicines, deleted ones
+ *   included; a live one stays linked (the pharmacy can sell it), a deleted one turns outside. A
+ *   line `kept` from the saved record whose medicine is gone altogether turns outside too — the
+ *   saved line named it, so it was the organization's; one more line of it is a new one.
+ * - **Failure modes:** `ValidationError` on `items` (`prescriptionMedicineNotLive`) for an id that
+ *   is not the organization's medicine — another clinic's or none.
  */
-export async function assertLineMedicinesLive(options: {
+export async function linesWithLiveMedicines(options: {
   items: unknown;
   /** The saved record's lines, on a change. */
   kept?: unknown;
   context: BaseRecordWriteContext;
-}): Promise<void> {
-  if (!Array.isArray(options.items)) return;
+}): Promise<unknown> {
+  if (!Array.isArray(options.items)) return options.items;
   const lines = options.items as PatientPrescriptionLine[];
   const isKept = takeAsListed(
     Array.isArray(options.kept)
@@ -40,19 +50,20 @@ export async function assertLineMedicinesLive(options: {
       : [],
   );
   const named = lines.flatMap((line) => (line.medicine_id ? [line.medicine_id] : []));
-  const live = await resolveRecordIds({
-    table: medicines,
-    organizationId: options.context.organizationId,
-    publicIds: named,
-  });
-  lines.forEach((line, index) => {
-    if (line.medicine_id && !live.has(line.medicine_id) && !isKept(line.medicine_id)) {
-      throw fieldValidationError({
-        field: 'items',
-        messageKey: 'errors:validation.prescriptionMedicineNotLive',
-        messageParams: { line: index + 1 },
-      });
+  const lookup = { table: medicines, organizationId: options.context.organizationId };
+  const live = await resolveRecordIds({ ...lookup, publicIds: named });
+  const gone = named.filter((publicId) => !live.has(publicId));
+  const ours = await resolveRecordIds({ ...lookup, publicIds: gone, includeDeleted: true });
+  return lines.map((line, index) => {
+    if (!line.medicine_id || live.has(line.medicine_id)) return line;
+    if (ours.has(line.medicine_id) || isKept(line.medicine_id)) {
+      return { ...line, medicine_id: null };
     }
+    throw fieldValidationError({
+      field: 'items',
+      messageKey: 'errors:validation.prescriptionMedicineNotLive',
+      messageParams: { line: index + 1 },
+    });
   });
 }
 
@@ -99,6 +110,31 @@ export function keepUnnamedDays(options: { items: unknown; kept: unknown }): unk
   });
 }
 
+/**
+ * Refuses a prescription whose follow-up date is before its prescription date (bug 190): a
+ * follow-up on the same day or later, or none, passes.
+ *
+ * @remarks
+ * - **Algorithm:** both dates are `YYYY-MM-DD` calendar days, so their text order is their day
+ *   order; only a follow-up strictly before the date is refused. It is the prescriptions'
+ *   `checkValues`, so the base service passes the values a write would leave — the create values,
+ *   or the stored row with the change (or the approval) laid over it — and a change of either date
+ *   alone, any change to an old draft holding a bad pair, and its approval are all checked.
+ * - **Failure modes:** `ValidationError` on `follow_up_date` (`prescriptionFollowUpBeforeDate`).
+ */
+export function assertFollowUpNotBeforeDate(options: {
+  prescriptionDate: unknown;
+  followUpDate: unknown;
+}): void {
+  const { prescriptionDate, followUpDate } = options;
+  if (typeof prescriptionDate !== 'string' || typeof followUpDate !== 'string') return;
+  if (followUpDate >= prescriptionDate) return;
+  throw fieldValidationError({
+    field: 'follow_up_date',
+    messageKey: 'errors:validation.prescriptionFollowUpBeforeDate',
+  });
+}
+
 /** MD29: each prescription names its patient — "Prescriptions to fill" in one read. */
 async function attachPatients({
   outputs,
@@ -118,22 +154,26 @@ async function attachPatients({
 
 /**
  * The patient prescription rules (launch ROUTE #133, routes-final 7.C): a draft until approved,
- * then final; lines name live medicines; the visit is the patient's; approving shows in the
+ * then final; lines name live medicines (a deleted one's line saves as outside); the visit is the patient's; approving shows in the
  * contact's activity.
  *
  * @remarks
- * - **Algorithm:** a create or change checks each line's medicine (P15) and the visit (TR3); a
+ * - **Algorithm:** a create or change checks each line's medicine (P15 — a deleted one of the
+ *   organization turns the line outside, see {@link linesWithLiveMedicines}), the visit (TR3) and
+ *   that the follow-up is not before the prescription date, on every save and approval (bug 190,
+ *   {@link assertFollowUpNotBeforeDate}, wired as the service's `checkValues`); a
  *   `PATCH` or `DELETE` of an approved prescription is refused (P15). `approve` needs at least one
  *   line and records the caller's membership as the approver (a caller who is not a member is a
  *   403); after it a `system` entry linked to the prescription joins the contact's activity —
  *   shown only to `patient_prescription:read` holders (7.10, M10). Every read names the patient
  *   (`patient` — number, contact, name; MD29).
- * - **Failure modes:** `ConflictError` `prescription_approved`; `ValidationError` on `items` or
- *   `appointment_id`; `ForbiddenError` `not_a_member`.
+ * - **Failure modes:** `ConflictError` `prescription_approved`; `ValidationError` on `items`,
+ *   `appointment_id` or `follow_up_date`; `ForbiddenError` `not_a_member`.
  */
 export const patientPrescriptionsRules: BaseRecordRules = {
   prepareCreate: async (values, context) => {
-    await assertLineMedicinesLive({ items: values.items, context });
+    if ('items' in values)
+      values.items = await linesWithLiveMedicines({ items: values.items, context });
     await assertAppointmentOfPatient({
       appointmentId: values.appointment_id,
       patientId: values.patient_id as number,
@@ -141,9 +181,13 @@ export const patientPrescriptionsRules: BaseRecordRules = {
   },
   prepareUpdate: async (values, existing, context) => {
     if (existing.status === PATIENT_PRESCRIPTION_STATUS.APPROVED) throw prescriptionApprovedError();
-    await assertLineMedicinesLive({ items: values.items, kept: existing.items, context });
     if ('items' in values) {
-      values.items = keepUnnamedDays({ items: values.items, kept: existing.items });
+      const items = await linesWithLiveMedicines({
+        items: values.items,
+        kept: existing.items,
+        context,
+      });
+      values.items = keepUnnamedDays({ items, kept: existing.items });
     }
     if ('appointment_id' in values) {
       await assertAppointmentOfPatient({
@@ -171,6 +215,12 @@ export const patientPrescriptionsRules: BaseRecordRules = {
       throw new ForbiddenError('errors:forbidden').withReason('not_a_member');
     }
     values.approved_by_membership_id = membershipId;
+    // A line of a medicine deleted since the draft was saved turns outside before the record is final (#97).
+    values.items = await linesWithLiveMedicines({
+      items: existing.items,
+      kept: existing.items,
+      context,
+    });
   },
   decorate: (outputs, context) =>
     attachPatients({ outputs, organizationId: context.organizationId }),
