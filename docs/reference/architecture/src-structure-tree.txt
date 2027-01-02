@@ -831,7 +831,12 @@ src/
     │   │   │   │   └── patient-offerings.validator.ts
     │   │   │   ├── patient-prescriptions/
     │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   ├── patient-prescriptions-deleted-medicine.integration.test.ts
+    │   │   │   │   │   │   └── patient-prescriptions-follow-up-date.integration.test.ts
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── patient-prescriptions-follow-up-date.rules.unit.test.ts
+    │   │   │   │   │   │   ├── patient-prescriptions-line-medicines.rules.unit.test.ts
     │   │   │   │   │   │   └── patient-prescriptions.service.unit.test.ts
     │   │   │   │   ├── patient-prescriptions.constants.ts
     │   │   │   │   ├── patient-prescriptions.controller.ts
@@ -1032,6 +1037,7 @@ src/
     │   │   │       ├── integration/
     │   │   │       │   ├── task-answer-after-record.integration.test.ts
     │   │   │       │   ├── task-rules-clock.integration.test.ts
+    │   │   │       │   ├── task-rules-receipts.integration.test.ts
     │   │   │       │   ├── task-rules-requested.integration.test.ts
     │   │   │       │   ├── task-rules.worker.integration.test.ts
     │   │   │       │   └── tasks.integration.test.ts
