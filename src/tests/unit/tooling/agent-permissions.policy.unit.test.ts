@@ -11,8 +11,9 @@ const permissions = (
 /**
  * Locks in the agent permission rules: the chain commands run without a prompt (`pnpm exec` only
  * for a named dev binary), GitHub stays read-only without one, the destructive commands are denied
- * outright, and the two that publish — `git push` and a merge — ask (H-6). No hook asks; every
- * other call is the permission mode's to decide. clinozy-fe pins its own in
+ * outright, and the two that publish — `git push` and a merge — run without a prompt while a force
+ * push or a push to main is denied (H-6). No hook asks; every other call is the permission mode's
+ * to decide. clinozy-fe pins its own in
  * tests/ci/agent-permissions.policy.test.ts.
  */
 describe('Claude Code permission rules', () => {
@@ -32,12 +33,12 @@ describe('Claude Code permission rules', () => {
     }
   });
 
-  it('GitHub MCP tools are allowed for reading only', () => {
+  it('GitHub MCP tools are allowed for reading, plus a PR merge', () => {
     const github = permissions.allow.filter((rule) => rule.startsWith('mcp__github__'));
     expect(github.length).toBeGreaterThan(0);
     for (const rule of github) {
       expect(rule).toMatch(
-        /^mcp__github__(get_\*|list_\*|search_\*|pull_request_read|issue_read|actions_get|actions_list)$/,
+        /^mcp__github__(get_\*|list_\*|search_\*|pull_request_read|issue_read|actions_get|actions_list|merge_pull_request)$/,
       );
     }
   });
@@ -63,16 +64,25 @@ describe('Claude Code permission rules', () => {
     expect(covered('pnpm exec biome check src')).toBe(true);
   });
 
-  it('asks before a push or a merge, the same as clinozy-fe (H-6)', () => {
-    // One policy for both repositories: a session that holds both merges their rules, and an ask
-    // outranks every allow (`Bash(gh pr*)` reads PRs without a prompt; a merge asks).
-    expect(permissions.ask).toEqual([
+  it('lets a push or a merge run without a prompt, the same as clinozy-fe (H-6)', () => {
+    // One policy for both repositories: a session that holds both merges their rules, and a deny
+    // outranks every allow, so a force push or a push to main stays blocked.
+    expect(permissions.ask).toBeUndefined();
+    for (const rule of [
       'Bash(git push)',
       'Bash(git push *)',
       'Bash(gh pr merge*)',
       'mcp__github__merge_pull_request',
-    ]);
-    expect(permissions.allow.filter((rule) => rule.startsWith('Bash(git push'))).toEqual([]);
+    ]) {
+      expect(permissions.allow).toContain(rule);
+    }
+    for (const rule of [
+      'Bash(git push * main)',
+      'Bash(git push * main *)',
+      'Bash(git push *:main*)',
+    ]) {
+      expect(permissions.deny).toContain(rule);
+    }
   });
 
   it('no hook script asks the user (permissionDecision "ask")', () => {
