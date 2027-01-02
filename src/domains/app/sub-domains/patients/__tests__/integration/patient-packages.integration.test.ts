@@ -302,6 +302,101 @@ describe('A package stays a package — integration (PK4, A-4 – A-6)', () => {
     expect(await perUnit(), 'another item: what it sells').toBe(1);
   });
 
+  it("bug 130: a sold package keeps its bill line's name and sessions after the price list changes", async () => {
+    const asha = await patient('Asha');
+    const pack = await offering('Hair pack of 4', 4);
+    const { id } = await bill(asha.contact, pack);
+    await flow.expect(200, 'the bill', 'GET', `/app/invoices/${id}`);
+    const lineName = flow.last('.data.items[0].name');
+    expect(lineName, 'the line is sold as the price list named it').toBe(`Hair pack of 4 ${S}`);
+    await flow.expect(200, 'the price list renamed', 'PATCH', `/app/offerings/${pack}`, {
+      name: `Hair pack of 6 ${S}`,
+      sessions: 6,
+      price: 6000,
+    });
+    const SOLD = '[.offering_name, .sessions_total, .sessions_left] | map(tostring) | join(",")';
+    const want = `${lineName},4,4`;
+    await flow.expect(200, 'what she bought', 'GET', asha.bought);
+    flow.expectValue('the list', `.data[0] | ${SOLD}`, want);
+    await flow.expect(200, 'her packages', 'GET', `${asha.bought}?is_package=true`);
+    flow.expectValue('the Packages read', `.data[0] | ${SOLD}`, want);
+    const bought = flow.last('.data[0].id');
+    await flow.expect(200, 'by item', 'GET', `${asha.bought}?offering_id=${pack}&status=active`);
+    flow.expectValue('the filters still find it', `.data[0] | ${SOLD}`, want);
+    await flow.expect(200, 'the read', 'GET', `${asha.bought}/${bought}`);
+    flow.expectValue('the single read', `.data | ${SOLD}`, want);
+    await flow.expect(200, 'a date', 'PATCH', `${asha.bought}/${bought}`, {
+      valid_until: '2099-01-01',
+    });
+    flow.expectValue("the change's answer", `.data | ${SOLD}`, want);
+
+    const bela = await patient('Bela');
+    await bill(bela.contact, pack);
+    await flow.expect(200, 'her packages', 'GET', `${bela.bought}?is_package=true`);
+    flow.expectValue('a new sale', `.data[0] | ${SOLD}`, `Hair pack of 6 ${S},6,6`);
+  });
+
+  it("bug 130: an invoiced plan row reads its bill line's name; one not yet billed, today's", async () => {
+    const asha = await patient('Asha');
+    const plan = asha.bought.replace(/offerings$/, 'offering-suggestions');
+    const pack = await offering('Plan pack of 4', 4);
+    const other = await offering('Plan facial', 1);
+    await flow.expect(200, 'plan the pack', 'POST', plan, { offering_id: pack });
+    const billed = flow.last('.data.id');
+    await flow.expect(200, 'plan the facial', 'POST', plan, { offering_id: other });
+    const open = flow.last('.data.id');
+    const { id } = await bill(asha.contact, pack);
+    flow.expectValue(
+      'the bill bills the plan row',
+      '.data.items[0].patient_offering_suggestion_id',
+      billed,
+    );
+    await flow.expect(200, 'the bill', 'GET', `/app/invoices/${id}`);
+    const lineName = flow.last('.data.items[0].name');
+    await flow.expect(200, 'the pack renamed', 'PATCH', `/app/offerings/${pack}`, {
+      name: `Plan pack of 6 ${S}`,
+      sessions: 6,
+      price: 6000,
+    });
+    await flow.expect(200, 'the facial renamed', 'PATCH', `/app/offerings/${other}`, {
+      name: `Plan facial renamed ${S}`,
+    });
+    await flow.expect(200, 'the plan', 'GET', plan);
+    flow.expectValue(
+      'the invoiced row reads as sold',
+      `.data[] | select(.id == "${billed}") | .offering_name`,
+      lineName,
+    );
+    flow.expectValue(
+      'the open row offers the price list as it is',
+      `.data[] | select(.id == "${open}") | .offering_name`,
+      `Plan facial renamed ${S}`,
+    );
+    await flow.expect(200, 'the invoiced row', 'GET', `${plan}/${billed}`);
+    flow.expectValue('the single read', '.data.offering_name', lineName);
+  });
+
+  it("bug 130: a package written before the change reads its line's name, no migration", async () => {
+    const asha = await patient('Asha');
+    const pack = await offering('Legacy pack', 3);
+    const { line } = await bill(asha.contact, pack);
+    const [sold] = await operatorQuery<{ organization_id: number; patient_id: number }[]>`
+      SELECT organization_id::int, patient_id::int FROM app.patient_offerings
+      WHERE invoice_item_id = (SELECT id FROM app.invoice_items WHERE public_id = ${line})`;
+    await erasePackageOfLine(line);
+    // The row as an earlier release wrote it, then the price list renamed in the database
+    await operatorQuery`
+      INSERT INTO app.patient_offerings
+        (public_id, organization_id, patient_id, offering_id, invoice_item_id, sessions_total)
+      SELECT ${generatePublicId('patientOffering')}, ${sold!.organization_id}, ${sold!.patient_id},
+        offering_id, id, 3
+      FROM app.invoice_items WHERE public_id = ${line}`;
+    await operatorQuery`
+      UPDATE app.offerings SET name = ${`Legacy pack renamed ${S}`} WHERE public_id = ${pack}`;
+    await flow.expect(200, 'what she bought', 'GET', asha.bought);
+    flow.expectValue('the sold name', '.data[0].offering_name', `Legacy pack ${S}`);
+  });
+
   it('the previous release cannot erase a package whose line stays; this one still removes it', async () => {
     const asha = await patient('Asha');
     const pack = await offering('Guarded pack', 6);

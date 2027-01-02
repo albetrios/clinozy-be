@@ -2045,14 +2045,52 @@ describe('Medical store — integration (routes-final §11)', () => {
       '[.data.status, .data.invoice.due_amount] | map(tostring) | join(",")',
       'paid,0',
     );
-    // Money got back on a credit of the store's sale is the store's money (bug 192): the payment
-    // names the credit, not the invoice, so the store reads it through the credit's invoice.
     const threeDaysAgo = calendarDay(fixture, -3);
+    // Bug 150 (RC10): money got back on a credit naming a bill lands on that bill — her sale is paid,
+    // so nothing is taken twice.
     await flow.expect(
-      200,
-      'the named credit got back in cash',
+      409,
+      'the credit naming her paid sale got back in cash',
       'POST',
       `/app/pending-credits/${named}/settle`,
+      {
+        amount: 10,
+        method: 'money',
+        branch_id: vesu,
+        paid_at: `${threeDaysAgo}T10:00:00+05:30`,
+        splits: [{ mode: 'cash', amount: 10 }],
+      },
+    );
+    flow.expectValue('the bill is paid: why', '.error.reason', 'invoice_paid');
+    // A credit naming a sale voided since has no bill to land on: it is money got back, still the
+    // store's (bug 192) — the payment names the credit, not the invoice, so the store reads it
+    // through the credit's invoice.
+    await flow.expect(200, 'Bela buys a third, unpaid', 'POST', '/app/medical-sales', {
+      branch_id: vesu,
+      contact_id: bela,
+      items: [{ medicine_id: glycolac, quantity: 1 }],
+    });
+    const voidedSale = flow.last('.data.id');
+    const voidedInvoice = flow.last('.data.invoice.id');
+    await flow.expect(200, 'a credit naming that sale', 'POST', '/app/pending-credits', {
+      direction: 'take',
+      contact_id: bela,
+      amount: 10,
+      reason: 'Strip opened',
+      invoice_id: voidedInvoice,
+    });
+    const gotBackCredit = flow.last('.data.id');
+    await flow.expect(
+      204,
+      'the sale voided',
+      'DELETE',
+      `/app/medical-sales/${voidedSale}?reason=customer_changed_mind`,
+    );
+    await flow.expect(
+      200,
+      'that credit got back in cash',
+      'POST',
+      `/app/pending-credits/${gotBackCredit}/settle`,
       {
         amount: 10,
         method: 'money',
@@ -2068,9 +2106,9 @@ describe('Medical store — integration (routes-final §11)', () => {
       `/app/medical-payments?contact_id=${bela}&kind=money_back&limit=100`,
     );
     flow.expectValue(
-      "one row, the named credit's",
+      "one row, that credit's",
       '[(.data | length), .data[0].pending_credit_id, .data[0].invoice_id] | map(tostring) | join(",")',
-      `1,${named},null`,
+      `1,${gotBackCredit},null`,
     );
     const gotBack = flow.last('.data[0].id');
     const gotBackNumber = flow.last('.data[0].payment_number');
@@ -2106,7 +2144,7 @@ describe('Medical store — integration (routes-final §11)', () => {
       `/app/medical-payments?contact_id=${bela}&limit=100`,
     );
     flow.expectValue(
-      "never the clinic's credit; the named credit's once",
+      "never the clinic's credit; that credit's once",
       `[([.data[] | select(.pending_credit_id == "${clinic}")] | length), ([.data[] | select(.id == "${gotBack}")] | length)] | map(tostring) | join(",")`,
       '0,1',
     );
@@ -2144,7 +2182,7 @@ describe('Medical store — integration (routes-final §11)', () => {
       200,
       "the clinic's ledger for the store's credit",
       'GET',
-      `/app/payments?pending_credit_id=${named}&limit=100`,
+      `/app/payments?pending_credit_id=${gotBackCredit}&limit=100`,
     );
     const ledgerIds = flow.last('[.data[].id] | sort | join(",")');
     await flow.expect(
@@ -2155,19 +2193,21 @@ describe('Medical store — integration (routes-final §11)', () => {
     );
     flow.expectValue(
       "the same entries as the clinic's ledger",
-      `[.data[] | select(.pending_credit_id == "${named}") | .id] | sort | join(",")`,
+      `[.data[] | select(.pending_credit_id == "${gotBackCredit}") | .id] | sort | join(",")`,
       ledgerIds,
     );
   });
 
   it('money got back on a store credit twice at once settles at most the credit, each payment listed once (bug 192)', async () => {
     flow.as('owner');
-    await flow.expect(200, 'Bela buys one, paid now', 'POST', '/app/medical-sales', {
+    // Bug 150 (RC10): a take naming a live bill lands on it — the sale is voided, so what is got
+    // back stays money got back, the store's through the credit's invoice (bug 192)
+    await flow.expect(200, 'Bela buys one, unpaid', 'POST', '/app/medical-sales', {
       branch_id: vesu,
       contact_id: bela,
       items: [{ medicine_id: glycolac, quantity: 1 }],
-      payment: { splits: [{ mode: 'cash', amount: 369 }] },
     });
+    const sale = flow.last('.data.id');
     const invoice = flow.last('.data.invoice.id');
     await flow.expect(200, 'a credit naming the sale', 'POST', '/app/pending-credits', {
       direction: 'take',
@@ -2177,6 +2217,12 @@ describe('Medical store — integration (routes-final §11)', () => {
       invoice_id: invoice,
     });
     const credit = flow.last('.data.id');
+    await flow.expect(
+      204,
+      'the sale voided',
+      'DELETE',
+      `/app/medical-sales/${sale}?reason=customer_changed_mind`,
+    );
     const settle = (amount: number) => ({
       amount,
       method: 'money',

@@ -601,7 +601,7 @@ function respondIdempotencyStoreUnavailable({
 
 /**
  * Lost the SETNX race: another concurrent claim landed between our GET miss and SETNX. Re-read
- * so we can tell apart "still computing" (409 in_flight) from "already completed" (replay).
+ * so we can tell apart "still computing" (409 `conflict_in_flight`) from "already completed" (replay).
  */
 async function handleIdempotencyClaimRace({
   request,

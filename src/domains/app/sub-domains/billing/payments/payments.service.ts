@@ -70,6 +70,7 @@ export class PaymentsService extends BaseRecordService<PaymentOutput> {
         { field: 'invoice_credit_note_id', table: invoice_credit_notes, label: 'credit note' },
         { field: 'pending_credit_id', table: pending_credits, label: 'pending credit' },
         { field: 'reverses_payment_id', table: payments, label: 'payment' },
+        { field: 'advance_payment_id', table: payments, label: 'payment' },
         { field: 'stock_purchase_id', table: stock_purchases, label: 'stock purchase' },
         {
           field: 'medical_purchase_order_id',

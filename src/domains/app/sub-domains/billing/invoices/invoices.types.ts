@@ -24,6 +24,8 @@ export interface InvoiceItemOutput {
   quantity: number;
   rate: number;
   discount_percent: number;
+  /** The amount agreed for the line, GST included, kept to the paisa (bug 185); null: priced by its percent. */
+  final_amount: number | null;
   discount_amount: number;
   gst_percent: number;
   is_gst_inclusive: boolean;
@@ -104,6 +106,8 @@ export interface InvoicePreviewItemOutput {
   quantity: number;
   rate: number;
   discount_percent: number;
+  /** The amount agreed for the line, GST included, kept to the paisa (bug 185); null: priced by its percent. */
+  final_amount: number | null;
   discount_amount: number;
   gst_percent: number;
   is_gst_inclusive: boolean;

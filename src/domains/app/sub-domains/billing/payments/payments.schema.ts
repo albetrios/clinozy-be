@@ -77,6 +77,11 @@ const paymentColumns = {
     (): AnyPgColumn => payments.id,
     { onDelete: 'restrict' },
   ),
+  // Bug 151: the advance a use-on-bill receipt (and its reversal) draws from
+  advance_payment_id: bigint('advance_payment_id', { mode: 'number' }).references(
+    (): AnyPgColumn => payments.id,
+    { onDelete: 'restrict' },
+  ),
   // The stock purchase a supplier bill pays (launch #137, S11)
   stock_purchase_id: bigint('stock_purchase_id', { mode: 'number' }).references(
     (): AnyPgColumn => stock_purchases.id,
@@ -138,9 +143,16 @@ function paymentIndexes(table: PaymentTable) {
     index('idx_payments_medical_purchase_order_id')
       .on(table.medical_purchase_order_id)
       .where(sql`${table.medical_purchase_order_id} IS NOT NULL`),
-    uniqueIndex('idx_payments_reverses_payment_id')
+    // RC12: one live reversal per payment — a deleted one no longer counts, so it may be reversed again
+    uniqueIndex('idx_payments_live_reverses_payment_id')
+      .on(table.reverses_payment_id)
+      .where(sql`${table.reverses_payment_id} IS NOT NULL AND ${table.deleted_at} IS NULL`),
+    index('idx_payments_reverses_payment_id')
       .on(table.reverses_payment_id)
       .where(sql`${table.reverses_payment_id} IS NOT NULL`),
+    index('idx_payments_advance_payment_id')
+      .on(table.advance_payment_id)
+      .where(sql`${table.advance_payment_id} IS NOT NULL`),
     uniqueIndex('idx_payments_invoice_credit_note_id')
       .on(table.invoice_credit_note_id)
       .where(sql`${table.invoice_credit_note_id} IS NOT NULL`),
@@ -229,7 +241,7 @@ function paymentChecks(table: PaymentTable) {
  * - **Notes:** the kind fixes the direction (B17, `chk_payments_kind_direction` — a reversal runs
  *   opposite to what it undoes); the splits are columns that add up to `amount` (B18), `credit`
  *   only with a pending credit; a receipt names its contact; a reversal points at what it undoes,
- *   once (unique); a supplier bill may pay a stock purchase (S11). Its day — the organization date of `paid_at` — locks it once closed (B6, the
+ *   one live reversal at a time (a partial unique index — a deleted one does not count, RC12); a supplier bill may pay a stock purchase (S11). Its day — the organization date of `paid_at` — locks it once closed (B6, the
  *   service). "PAY-12" from the record counter. RLS on the organization GUC with the
  *   retention-cleanup arm for the purge; the branch is an application filter.
  */

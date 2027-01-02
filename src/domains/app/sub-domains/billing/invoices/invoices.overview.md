@@ -61,11 +61,21 @@ previews answer what a bill or a change would come to and write nothing (D81, Q2
   the preview; not known for some old sales — then what is stored is shared over the quantity); one that sold none sells none. Taking a unit away when
   fewer sessions are left than it was sold with is a 400 `sessions_already_taken_off` on the line. A change or a delete holds the bill's
   patient offerings first, so sessions staff lower or a treatment spends meanwhile count.
+- **A line's agreed final amount (bug 185, RC14):** a line may be sent as `final_amount` (GST
+  included, not with `discount_percent`, at most what it comes to with no discount) — it is priced
+  as if GST were inside that amount, so it comes to it to the paisa, and `discount_percent` stores
+  the percent it comes to (what the previous release and the print read). On a change a kept line
+  keeps its final while its item and quantity stay; a percent sent, or another quantity, drops it.
+  Lines saved before hold null and are priced by their percent as always. A medicine sale shares an
+  item's final across its batch lines.
 - **A preview writes nothing (D81, Q2):** it plans exactly as the save does and refuses what the
   save would (a bill's contact may wait until the patient is picked).
 - **A line's description (feat-bill-line-description BD4):** optional free text (1–280), printed
   under the line's name; on a change a kept line keeps it unless sent, `null` clears it. It never
   moves an amount. Medical sale lines show it too (taken on `POST /app/medical-sales`).
+- **A line's name is what it sold (bug 130):** the patient's package and an invoiced plan row read
+  the name of the live line that billed them (`findInvoicesOfItems`, `findInvoicedNames` — the
+  latest line when several), not today's price list.
 - **A bill keeps its GSTIN (bug 76):** a new bill — `POST /app/invoices` and a medical sale's —
   takes its branch's `gst_number` as it is then, once; the branch of a bill never changes, and a branch
   edited or closed later changes no bill, so a reprint shows what the first print did. Bills made

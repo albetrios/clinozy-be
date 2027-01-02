@@ -7,7 +7,11 @@ import { organizationToday } from '@/domains/app/sub-domains/patients/patients.r
 import { fieldValidationError, ForbiddenError } from '@/shared/errors/index.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { invoice_items } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
-import { PATIENT_OFFERING_STATUS } from './patient-offerings.constants.js';
+import {
+  PATIENT_OFFERING_SESSIONS_MAX,
+  PATIENT_OFFERING_STATUS,
+} from './patient-offerings.constants.js';
+
 import { PatientOfferingsRepository } from './patient-offerings.repository.js';
 
 const invoicesRepository = new InvoicesRepository();
@@ -37,6 +41,28 @@ async function assertSessionsRaiseAllowed({
 }
 
 /**
+ * B5b (bug 145): a package keeps `sessions_total + sessions_cancelled` within 999, so undoing the
+ * refund that cancelled sessions always has room to give them back — a 400 on `sessions_total`
+ * naming the most it can be. The row is read locked, so no refund slips in between.
+ */
+function assertRoomForCancelled({
+  values,
+  existing,
+}: {
+  values: Record<string, unknown>;
+  existing: Record<string, unknown>;
+}): void {
+  if (typeof values.sessions_total !== 'number') return;
+  const cancelled = Number(existing.sessions_cancelled ?? 0);
+  if (values.sessions_total + cancelled <= PATIENT_OFFERING_SESSIONS_MAX) return;
+  throw fieldValidationError({
+    field: 'sessions_total',
+    messageKey: 'errors:validation.patientOfferingSessionsOverCancelled',
+    messageParams: { count: cancelled, most: PATIENT_OFFERING_SESSIONS_MAX - cancelled },
+  });
+}
+
+/**
  * The patient offering rules (launch ROUTE #135, routes-final 7.L): a change keeps what was spent
  * and the bill's date; a page reads the offering's name, whether it is a package and the expired status.
  *
@@ -45,8 +71,9 @@ async function assertSessionsRaiseAllowed({
  *   was spent); raising it gives sessions nobody paid for, so it needs `offering:update` — the code
  *   that sets what a package gives and costs (O2) — beyond the route's `payment:update` (B1-4);
  *   `valid_until` is never before its invoice's date (through its line). `decorate`
- *   names each offering and its invoice, says whether it is a package by its sale (one read each per
- *   page) and marks one with a session left
+ *   names each offering by the invoice line that sold it (the bill's name, not today's price list
+ *   — bug 130; the price list's name only for a row with no line) and its invoice, says whether
+ *   it is a package by its sale (one read each per page) and marks one with a session left
  *   past `valid_until` (the organization's today) `expired` (PK5).
  * - **Failure modes:** `ValidationError` on `sessions_total`, `valid_until`; `ForbiddenError`
  *   `field_permission_required` for a raise without `offering:update`.
@@ -64,6 +91,7 @@ export const patientOfferingsRules: BaseRecordRules = {
         messageParams: { used: Number(existing.sessions_used) },
       });
     }
+    assertRoomForCancelled({ values, existing });
     if (typeof values.valid_until !== 'string' || typeof existing.invoice_item_id !== 'number') {
       return;
     }
@@ -96,11 +124,13 @@ export const patientOfferingsRules: BaseRecordRules = {
     );
     const today = await organizationToday(context);
     for (const output of outputs) {
-      output.offering_name = summaries.get(String(output.offering_id))?.name ?? '';
-      output.is_package = packages.has(String(output.id));
       const itemId = itemIds.get(String(output.invoice_item_id));
-      output.invoice_id =
-        itemId === undefined ? null : (invoicesOfItems.get(itemId)?.public_id ?? null);
+      const line = itemId === undefined ? undefined : invoicesOfItems.get(itemId);
+      // Bug 130: the name the bill sold it under, never today's price list (that one only if no line)
+      output.offering_name =
+        line?.item_name ?? summaries.get(String(output.offering_id))?.name ?? '';
+      output.is_package = packages.has(String(output.id));
+      output.invoice_id = line?.public_id ?? null;
       const isExpired = typeof output.valid_until === 'string' && output.valid_until < today;
       if (output.status === PATIENT_OFFERING_STATUS.ACTIVE && isExpired) {
         output.status = PATIENT_OFFERING_STATUS.EXPIRED;

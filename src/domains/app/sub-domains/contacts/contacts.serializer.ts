@@ -60,6 +60,7 @@ export function serializeContact({
     open_lead_status: null,
     last_visit_on: null,
     next_visit_on: null,
+    advance_total: null,
     last_activity_at: toInstant(row.last_activity_at),
     last_sent_at: toInstant(row.last_sent_at),
     last_received_at: toInstant(row.last_received_at),

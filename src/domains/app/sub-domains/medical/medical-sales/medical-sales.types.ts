@@ -19,6 +19,8 @@ export interface MedicalSaleItemOutput {
   quantity: number;
   rate: number;
   discount_percent: number;
+  /** The line's share of the agreed final amount, GST included (bug 185); null: priced by its percent. */
+  final_amount: number | null;
   amount: number;
   returned_quantity: number;
 }
@@ -27,7 +29,10 @@ export interface MedicalSaleItemOutput {
 export interface MedicalSaleReturnOutput {
   id: string;
   reason: string;
+  /** How the money went back, as its refund payment says now (bug 148) — its largest split when split; `credit` for store credit. */
   refund_mode: string;
+  /** The refund payment's splits — `[]` for store credit or packs given free. */
+  refund_splits: { mode: string; amount: number }[];
   note: string | null;
   amount: number;
   /** Null when the packs were given free: no money moved. */
@@ -37,6 +42,12 @@ export interface MedicalSaleReturnOutput {
   items: { invoice_item_id: string; quantity: number; amount: number; is_restocked: boolean }[];
   returned_by_membership_id: string | null;
   created_at: string;
+  /** When it was undone (RC9) — null while it is live; an undone return counts in no total. */
+  undone_at: string | null;
+  /** Why it was undone (mistake, wrong_mode, wrong_items, other) — null while it is live. */
+  undo_reason: string | null;
+  /** The undo's note. */
+  undo_note: string | null;
 }
 
 /**
@@ -45,7 +56,8 @@ export interface MedicalSaleReturnOutput {
  * @remarks
  * - **Notes:** money in rupees; `status` is `voided` (deleted), `returned` (any return), `paid` or
  *   `unpaid` (its invoice's due, MD21); the margin is the lines' amounts less their batches'
- *   purchase cost. Everything but the row's own columns is the rules' `decorate`.
+ *   purchase cost, net of live returns (their money back; the cost only of packs restocked, RC17).
+ *   Everything but the row's own columns is the rules' `decorate`.
  */
 export interface MedicalSaleOutput {
   id: string;

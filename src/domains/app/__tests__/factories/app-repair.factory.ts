@@ -113,13 +113,15 @@ export interface PreviousReleaseTrigger {
 }
 
 /**
- * The previous-release triggers of iteration fix-day-close-and-bill-form-2026-12-30-xgbp, which a
- * test turns off to prove this release's own writes.
+ * The previous-release triggers of iterations fix-day-close-and-bill-form-2026-12-30-xgbp and
+ * fix-refunds-credits-and-package-changes-2027-01-01-hzjx, which a test turns off to prove this
+ * release's own writes.
  *
  * @remarks
  * Each completes a write the previous release leaves short, so while it is on a test of this
  * release's write passes even when the write is gone: `invoiceGstNumber` fills a bill's GSTIN,
- * `dayCloseEventFigures` an event's figures, `dayCloseCarry` the carry of a close and a reopen.
+ * `dayCloseEventFigures` an event's figures, `dayCloseCarry` the carry of a close and a reopen,
+ * `invoiceItemsCost` a medicine line's cost (bug 207).
  */
 export const PREVIOUS_RELEASE_TRIGGER = {
   invoiceGstNumber: {
@@ -133,6 +135,10 @@ export const PREVIOUS_RELEASE_TRIGGER = {
   dayCloseCarry: {
     table: 'app.day_closes',
     trigger: 'trg_day_closes_carry_for_previous_release',
+  },
+  invoiceItemsCost: {
+    table: 'app.invoice_items',
+    trigger: 'trg_invoice_items_cost_for_previous_release',
   },
 } as const satisfies Record<string, PreviousReleaseTrigger>;
 

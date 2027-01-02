@@ -20,6 +20,8 @@ export function serializeInvoiceCreditNote({
     invoice_id: references.publicIdOf({ field: 'invoice_id', row }) ?? '',
     amount: toAmount(row.amount) ?? 0,
     reason: row.reason as string,
+    patient_offering_id: references.publicIdOf({ field: 'patient_offering_id', row }),
+    sessions_cancelled: Number(row.sessions_cancelled ?? 0),
     payment_id: null,
     created_at: row.created_at.toISOString(),
     updated_at: row.updated_at.toISOString(),

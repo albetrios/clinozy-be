@@ -12,6 +12,7 @@ import {
 } from '@/shared/utils/validation/record-fields.util.js';
 import { invoicePaymentSplitDto } from '@/domains/app/sub-domains/billing/invoices/invoices.dto.js';
 import { PAYMENT_MONEY_MODE_VALUES } from '@/domains/app/sub-domains/billing/payments/payments.constants.js';
+import { cancelSessionsDto } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.dto.js';
 import {
   PENDING_CREDIT_DIRECTION_VALUES,
   PENDING_CREDIT_NOTE_MAX,
@@ -93,7 +94,9 @@ export const UpdatePendingCreditDto = z
 /**
  * Body of `POST /app/pending-credits/{pending_credit_id}/settle` (8.D.8 #27): `amount*` (up to
  * what is left), `method*`; `money` takes `branch_id*`, `splits*` (cash · UPI · card) and an
- * optional `paid_at`; `use_on_bill` takes `invoice_id*` (the party's, with a due).
+ * optional `paid_at`; `use_on_bill` takes `invoice_id*` (the party's, with a due). Optional
+ * `cancel_sessions` (bug 145): on a `give` credit that names a bill, the sessions of a package that
+ * bill sold which go with the money.
  */
 export const SettlePendingCreditDto = z
   .object({
@@ -110,6 +113,7 @@ export const SettlePendingCreditDto = z
       .optional(),
     paid_at: instantSchema.optional(),
     invoice_id: recordIdSchema.optional(),
+    cancel_sessions: cancelSessionsDto.optional(),
   })
   .strict()
   .superRefine((value, context) => {

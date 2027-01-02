@@ -24,7 +24,10 @@ import {
 /** True when every entry of a list is different. */
 const distinct = (values: readonly unknown[]) => new Set(values).size === values.length;
 
-/** A percentage with two decimals, 0–100 — a typed "Final" maps back exactly (B9). */
+/**
+ * A percentage with two decimals, 0–100. A typed "Final" does not map back to it exactly under GST
+ * (₹4,000 on ₹3,500 + 18% is 3.15% → ₹3,999.91) — it is sent as `final_amount` (bug 185).
+ */
 const percentSchema = z.number().min(0).max(100).multipleOf(0.01);
 
 /** One invoice line as sent (8.A.8 #3, #5): an offering or a medicine, how many, the discount. */
@@ -33,6 +36,8 @@ const invoiceItemFields = {
   medicine_id: recordIdSchema,
   quantity: z.number().int().min(1).max(INVOICE_ITEM_QUANTITY_MAX),
   discount_percent: percentSchema,
+  // Bug 185 (RC14): the amount agreed for the line, GST included — kept to the paisa; not with a percent
+  final_amount: moneySchema,
   patient_offering_suggestion_id: recordIdSchema.nullable(),
   // B28: the patient's done, unbilled treatments of the line's offering it pays for
   patient_treatment_ids: z
@@ -44,6 +49,30 @@ const invoiceItemFields = {
   description: trimmedStringMinMax({ min: 1, max: INVOICE_ITEM_DESCRIPTION_MAX }).nullable(),
 };
 
+/**
+ * Bug 185: a line's discount is a percent or an agreed final amount, never both — a 400 on the line
+ * naming `final_amount`. A `null` final (a change clearing it) goes with a percent.
+ */
+export function finalAmountOrPercent({
+  item,
+  context,
+}: {
+  item: { final_amount?: number | null | undefined; discount_percent?: number | undefined };
+  context: z.RefinementCtx;
+}): void {
+  if (
+    item.final_amount !== undefined &&
+    item.final_amount !== null &&
+    item.discount_percent !== undefined
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['final_amount'],
+      message: 'errors:validation.finalAmountOrDiscountPercent',
+    });
+  }
+}
+
 /** A new line: exactly one of the offering and the medicine. */
 const newInvoiceItem = z
   .object({
@@ -51,6 +80,7 @@ const newInvoiceItem = z
     medicine_id: invoiceItemFields.medicine_id.optional(),
     quantity: invoiceItemFields.quantity,
     discount_percent: invoiceItemFields.discount_percent.optional(),
+    final_amount: invoiceItemFields.final_amount.optional(),
     patient_offering_suggestion_id: invoiceItemFields.patient_offering_suggestion_id.optional(),
     patient_treatment_ids: invoiceItemFields.patient_treatment_ids.optional(),
     batch_number: invoiceItemFields.batch_number.optional(),
@@ -59,7 +89,8 @@ const newInvoiceItem = z
   .strict()
   .refine((item) => (item.offering_id === undefined) !== (item.medicine_id === undefined), {
     message: 'errors:validation.offeringIdOrMedicineId',
-  });
+  })
+  .superRefine((item, context) => finalAmountOrPercent({ item, context }));
 
 /** A line of a change (B12): with its `id` it is changed (the item may stay as it is), without it added. */
 const changedInvoiceItem = z
@@ -69,12 +100,15 @@ const changedInvoiceItem = z
     medicine_id: invoiceItemFields.medicine_id.optional(),
     quantity: invoiceItemFields.quantity,
     discount_percent: invoiceItemFields.discount_percent.optional(),
+    // On a change: omitted keeps a kept line's (same item and quantity), null clears it
+    final_amount: invoiceItemFields.final_amount.nullable().optional(),
     patient_offering_suggestion_id: invoiceItemFields.patient_offering_suggestion_id.optional(),
     patient_treatment_ids: invoiceItemFields.patient_treatment_ids.optional(),
     batch_number: invoiceItemFields.batch_number.optional(),
     description: invoiceItemFields.description.optional(),
   })
   .strict()
+  .superRefine((item, context) => finalAmountOrPercent({ item, context }))
   .refine(
     (item) =>
       item.id === undefined
@@ -130,7 +164,8 @@ export const invoicesIdParamsDto = z
 
 /**
  * Body of `POST /app/invoices` (routes-final 8.A.8 #3): `branch_id*` (one of yours), `items*`
- * (1–50: an offering or a medicine, `quantity*`, a `discount_percent`, the plan row, the treatments
+ * (1–50: an offering or a medicine, `quantity*`, a `discount_percent` or the agreed `final_amount`
+ * (bug 185), the plan row, the treatments
  * it bills), `contact_id` (required except `medical`), the type, date, team, overall discount,
  * remark, prescription — and `payment`, the drawer's "Paid now".
  */

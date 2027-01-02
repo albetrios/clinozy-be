@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
+import { alias, type AnyPgColumn, type PgTable } from 'drizzle-orm/pg-core';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
@@ -24,7 +24,11 @@ import { DAY_CLOSE_STATUS } from '@/domains/app/sub-domains/billing/day-closes/d
 import { stock_purchases } from '@/domains/app/sub-domains/stock/stock-purchases/stock-purchases.schema.js';
 import { MEDICAL_PURCHASE_ORDER_STAGE } from '@/domains/app/sub-domains/medical/medical-purchase-orders/medical-purchase-orders.constants.js';
 import { medical_purchase_orders } from '@/domains/app/sub-domains/medical/medical-purchase-orders/medical-purchase-orders.schema.js';
-import { medical_sale_returns } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
+import {
+  medical_sale_returns,
+  medical_sales,
+} from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
+import { PENDING_CREDIT_DIRECTION } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.constants.js';
 import { INVOICE_TYPE } from '@/domains/app/sub-domains/billing/invoices/invoices.constants.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { paiseOf } from '@/shared/utils/validation/record-fields.util.js';
@@ -35,6 +39,11 @@ import {
   type SupplierBillPurchaseField,
 } from './payments.constants.js';
 import { payment_edits, payments } from './payments.schema.js';
+import { ConflictError } from '@/shared/errors/index.js';
+import {
+  getPostgresConstraintName,
+  isPostgresUniqueViolation,
+} from '@/shared/utils/infrastructure/postgres-error.util.js';
 
 /**
  * The membership (public id) a user holds in the organization, as SQL — the live one, else the one
@@ -198,6 +207,41 @@ function medicalStorePayment(): SQL {
 }
 
 /**
+ * Bug 151: whether the `payments` row is a live advance — a receipt that names no bill, settles no
+ * credit and is paid in money, not deleted, and not undone by a live reversal.
+ */
+function liveAdvanceSql(): SQL {
+  return sql`(${payments.kind} = ${PAYMENT_KIND.RECEIPT} and ${payments.invoice_id} is null and ${payments.pending_credit_id} is null and ${payments.credit_amount} = 0 and ${payments.deleted_at} is null and not exists (select 1 from ${payments} as undo where undo.reverses_payment_id = ${payments.id} and undo.deleted_at is null))`;
+}
+
+/**
+ * Bug 151: what the live `give` credits from the `payments` row hold of it (`source_payment_id`) —
+ * a credit used on a bill (use-on-bill) is live exactly while its use counts, so this is what is
+ * used.
+ */
+function advanceUsedSql(): SQL {
+  return sql`coalesce((select sum(${pending_credits.amount}) from ${pending_credits} where ${pending_credits.source_payment_id} = ${payments.id} and ${pending_credits.deleted_at} is null and ${pending_credits.direction} = ${PENDING_CREDIT_DIRECTION.GIVE}), 0)`;
+}
+
+/** Bug 151: what is left of the `payments` row as an advance — 0 once it is no live advance. */
+function advanceLeftSql(): SQL {
+  return sql`(case when ${liveAdvanceSql()} then greatest(${payments.amount} - ${advanceUsedSql()}, 0) else 0 end)`;
+}
+
+/** RC12 (bug 155): the partial unique index that keeps one live reversal per payment. */
+const LIVE_REVERSAL_INDEX = 'idx_payments_live_reverses_payment_id';
+
+/**
+ * Bug 155: the 409 `already_reversed` of a write that clashed with a payment's live reversal — a
+ * new Reverse or a restored old reversal racing another; null for any other error.
+ */
+export function liveReversalConflictOf(error: unknown): ConflictError | null {
+  if (!isPostgresUniqueViolation(error)) return null;
+  if (getPostgresConstraintName(error) !== LIVE_REVERSAL_INDEX) return null;
+  return new ConflictError('errors:paymentAlreadyReversed').withReason('already_reversed');
+}
+
+/**
  * A pending credit's settlements as its reads show them (B24, bug 79).
  *
  * @remarks
@@ -258,10 +302,27 @@ export class PaymentsRepository extends BaseRecordRepository {
         is_settled: (value, organizationId) =>
           value === true ? daySettled(organizationId) : sql`not ${daySettled(organizationId)}`,
         is_medical_store: () => medicalStorePayment(),
+        // Bug 151: the advances with something left
+        is_advance: () => sql`${advanceLeftSql()} > 0`,
       },
       defaultSort: 'paid_at',
       defaultOrder: 'desc',
     });
+  }
+
+  /**
+   * Bug 155: a restored reversal that meets a live one (a new Reverse at the same moment) is a 409
+   * `already_reversed`, as a second Reverse is — not the generic restore conflict.
+   */
+  override async restore(
+    id: number,
+    updated_by_user_id: number | null,
+  ): Promise<BaseRecordRow | null> {
+    try {
+      return await super.restore(id, updated_by_user_id);
+    } catch (error) {
+      throw liveReversalConflictOf(error) ?? error;
+    }
   }
 
   /**
@@ -486,14 +547,167 @@ export class PaymentsRepository extends BaseRecordRepository {
     return new Map(rows.map((row) => [row.reverses as number, row.id]));
   }
 
-  /** Whether a payment was reversed (live or not — a reversal is once, B21). */
-  async hasReversal(paymentId: number): Promise<boolean> {
+  /**
+   * Bug 151: whether a payment is an advance kind of row — a receipt naming no bill, settling no
+   * credit, paid in money (live or not, reversed or not).
+   */
+  static isAdvanceRow(row: Readonly<Record<string, unknown>>): boolean {
+    return (
+      row.kind === PAYMENT_KIND.RECEIPT &&
+      row.invoice_id === null &&
+      row.pending_credit_id === null &&
+      Number(row.credit_amount ?? 0) === 0
+    );
+  }
+
+  /**
+   * Bug 151: what is left of each advance among the payments (by id) — absent for a payment that is
+   * no advance; 0 for one deleted or reversed, or used up. One read for a page.
+   */
+  async findAdvanceLeft(paymentIds: readonly number[]): Promise<Map<number, number>> {
+    if (paymentIds.length === 0) return new Map();
+    const rows = await getRequestDatabase()
+      .select({ id: payments.id, left: sql<string>`${advanceLeftSql()}` })
+      .from(payments)
+      .where(
+        and(
+          inArray(payments.id, [...paymentIds]),
+          eq(payments.kind, PAYMENT_KIND.RECEIPT),
+          isNull(payments.invoice_id),
+          isNull(payments.pending_credit_id),
+          sql`${payments.credit_amount} = 0`,
+        ),
+      );
+    return new Map(rows.map((row) => [row.id, Number(row.left)]));
+  }
+
+  /** Bug 151: what the live `give` credits from an advance hold of it — any there are, used or open. */
+  async advanceUsed(paymentId: number): Promise<number> {
+    const rows = await getRequestDatabase()
+      .select({ used: sql<string>`${advanceUsedSql()}` })
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    return Number(rows[0]?.used ?? 0);
+  }
+
+  /**
+   * Bug 151: each contact's advances left, in total (public id → amount) — the live advances in the
+   * branches given (`null` for every branch); a contact with none is absent.
+   */
+  async sumAdvanceLeftOfContacts(options: {
+    organizationId: number;
+    contactPublicIds: readonly string[];
+    branchIds: readonly number[] | null;
+  }): Promise<Map<string, number>> {
+    if (options.contactPublicIds.length === 0) return new Map();
+    if (options.branchIds !== null && options.branchIds.length === 0) return new Map();
+    const rows = await getRequestDatabase()
+      .select({
+        contact: contacts.public_id,
+        total: sql<string>`sum(${advanceLeftSql()})`,
+      })
+      .from(payments)
+      .innerJoin(contacts, eq(contacts.id, payments.contact_id))
+      .where(
+        and(
+          eq(payments.organization_id, options.organizationId),
+          inArray(contacts.public_id, [...options.contactPublicIds]),
+          eq(payments.kind, PAYMENT_KIND.RECEIPT),
+          isNull(payments.invoice_id),
+          isNull(payments.pending_credit_id),
+          isNull(payments.deleted_at),
+          sql`${payments.credit_amount} = 0`,
+          options.branchIds === null
+            ? undefined
+            : inArray(payments.branch_id, [...options.branchIds]),
+        ),
+      )
+      .groupBy(contacts.public_id);
+    return new Map(rows.map((row) => [row.contact, Number(row.total)]));
+  }
+
+  /**
+   * Whether a payment has a live reversal (B21) — a deleted one no longer undoes it, so the payment
+   * may be reversed again (RC12); the partial unique index keeps one live reversal at most.
+   */
+  async hasLiveReversal(paymentId: number): Promise<boolean> {
     const rows = await getRequestDatabase()
       .select({ id: payments.id })
       .from(payments)
-      .where(eq(payments.reverses_payment_id, paymentId))
+      .where(and(eq(payments.reverses_payment_id, paymentId), isNull(payments.deleted_at)))
       .limit(1);
     return rows.length > 0;
+  }
+
+  /**
+   * Bug 148: the medical sale and return each payment belongs to — a return's refund, or the
+   * reversal of one (the same ids) — by payment id, in one read for a page; any other payment is
+   * absent.
+   */
+  async findSaleReturnsOfPayments(
+    paymentIds: readonly number[],
+  ): Promise<Map<number, { medicalSaleId: string; medicalSaleReturnId: string }>> {
+    if (paymentIds.length === 0) return new Map();
+    const refunds = alias(payments, 'reversed_refunds');
+    const rows = await getRequestDatabase()
+      .select({
+        id: payments.id,
+        medicalSaleId: medical_sales.public_id,
+        medicalSaleReturnId: medical_sale_returns.public_id,
+      })
+      .from(payments)
+      .leftJoin(refunds, eq(refunds.id, payments.reverses_payment_id))
+      .innerJoin(
+        medical_sale_returns,
+        eq(
+          medical_sale_returns.invoice_credit_note_id,
+          sql`case when ${payments.kind} = ${PAYMENT_KIND.REFUND} then ${payments.invoice_credit_note_id} when ${refunds.kind} = ${PAYMENT_KIND.REFUND} then ${refunds.invoice_credit_note_id} end`,
+        ),
+      )
+      .innerJoin(medical_sales, eq(medical_sales.id, medical_sale_returns.medical_sale_id))
+      .where(inArray(payments.id, [...paymentIds]));
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        { medicalSaleId: row.medicalSaleId, medicalSaleReturnId: row.medicalSaleReturnId },
+      ]),
+    );
+  }
+
+  /**
+   * RC9: the medicine return a credit note refunds, and whether it was undone — null when the credit
+   * note is no return's (a plain refund).
+   */
+  async findReturnOfCreditNote(
+    creditNoteId: number,
+  ): Promise<{ id: number; isUndone: boolean } | null> {
+    const rows = await getRequestDatabase()
+      .select({ id: medical_sale_returns.id, deleted_at: medical_sale_returns.deleted_at })
+      .from(medical_sale_returns)
+      .where(eq(medical_sale_returns.invoice_credit_note_id, creditNoteId))
+      .limit(1);
+    const row = rows[0];
+    return row ? { id: row.id, isUndone: row.deleted_at !== null } : null;
+  }
+
+  /**
+   * RC9: the refund payment of a credit note, locked — the live one, else the one deleted last;
+   * null when there is none (store credit).
+   */
+  async lockRefundOfCreditNote(creditNoteId: number): Promise<BaseRecordRow | null> {
+    const rows = (await getRequestDatabase()
+      .select()
+      .from(payments)
+      .where(
+        and(
+          eq(payments.invoice_credit_note_id, creditNoteId),
+          eq(payments.kind, PAYMENT_KIND.REFUND),
+        ),
+      )
+      .orderBy(sql`${payments.deleted_at} desc nulls first`)
+      .limit(1)
+      .for('update')) as BaseRecordRow[];
+    return rows[0] ?? null;
   }
 
   /**
@@ -549,14 +763,47 @@ export class PaymentsRepository extends BaseRecordRepository {
     return settlements;
   }
 
-  /** The live refund payment of each credit note (B16). */
+  /** The live refund payment of each credit note (B16) — a deleted one is no longer its refund. */
   async findRefundsOfCreditNotes(creditNoteIds: readonly number[]): Promise<Map<number, string>> {
     if (creditNoteIds.length === 0) return new Map();
     const rows = await getRequestDatabase()
       .select({ creditNote: payments.invoice_credit_note_id, id: payments.public_id })
       .from(payments)
-      .where(inArray(payments.invoice_credit_note_id, [...creditNoteIds]));
+      .where(
+        and(
+          inArray(payments.invoice_credit_note_id, [...creditNoteIds]),
+          isNull(payments.deleted_at),
+        ),
+      );
     return new Map(rows.map((row) => [row.creditNote as number, row.id]));
+  }
+
+  /**
+   * Bug 147: the invoice a credit note lowers — a deleted note's too (a restored receipt reads it
+   * before its note comes back); null when there is none.
+   */
+  async findInvoiceIdOfCreditNote(creditNoteId: number): Promise<number | null> {
+    const rows = await getRequestDatabase()
+      .select({ invoiceId: invoice_credit_notes.invoice_id })
+      .from(invoice_credit_notes)
+      .where(eq(invoice_credit_notes.id, creditNoteId))
+      .limit(1);
+    return rows[0]?.invoiceId ?? null;
+  }
+
+  /**
+   * Bug 147: takes invoices `FOR UPDATE` in id order — a write that moves two bills (a credit used on
+   * another bill, its undo) always locks them the same way round, so two such writes never wait for
+   * each other in a circle.
+   */
+  async lockInvoices(invoiceIds: readonly number[]): Promise<void> {
+    if (invoiceIds.length === 0) return;
+    await getRequestDatabase()
+      .select({ id: invoices.id })
+      .from(invoices)
+      .where(inArray(invoices.id, [...invoiceIds]))
+      .orderBy(invoices.id)
+      .for('update');
   }
 
   /** Whether an invoice has a live payment on a closed day — then it is settled (B12). */

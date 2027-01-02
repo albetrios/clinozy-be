@@ -21,6 +21,11 @@ export interface InvoiceLinePricing {
   discountPercent: number;
   gstPercent: number;
   isGstInclusive: boolean;
+  /**
+   * The amount agreed for the line, GST included (bug 185, RC14) — the line comes to it to the
+   * paisa and `discountPercent` is ignored; null or absent: priced by the percent.
+   */
+  finalAmount?: number | null;
 }
 
 /** One line's computed amounts (rupees, to the paisa). */
@@ -28,6 +33,11 @@ export interface InvoiceLineAmounts {
   gross: number;
   /** The line's own discount plus its share of the overall discount. */
   discountAmount: number;
+  /**
+   * The line's own discount as a percent of its gross, 2 decimals — the percent sent, or the one an
+   * agreed final amount comes to (what `discount_percent` stores and shows).
+   */
+  discountPercent: number;
   /** What the line comes to after both discounts, before GST is added (B10's per-unit floor reads it). */
   net: number;
   taxableAmount: number;
@@ -47,7 +57,7 @@ export interface InvoiceAmounts {
   afterLineDiscounts: number;
 }
 
-/** Paise → rupees. */
+/** Rupees to the paisa — a value in paise as rupees. */
 function toRupees(paise: number): number {
   return paise / 100;
 }
@@ -90,13 +100,48 @@ function spillShareExcess(options: {
 }
 
 /**
+ * What a line comes to with no discount (rupees, GST included) — the most an agreed final amount
+ * may be (bug 185): gross, plus GST on top when the price is without it.
+ */
+export function fullLineAmountOf(line: InvoiceLinePricing): number {
+  const gross = line.quantity * paiseOf(line.rate);
+  return toRupees(
+    line.isGstInclusive ? gross : gross + Math.round((gross * line.gstPercent) / 100),
+  );
+}
+
+/**
+ * A line's value after its own discount, before GST is added (paise): by the percent, or — with
+ * an agreed final amount — the final less the GST inside it, never above the gross (bug 185).
+ */
+function afterLineDiscountOf({ line, gross }: { line: InvoiceLinePricing; gross: number }): number {
+  if (line.finalAmount === null || line.finalAmount === undefined) {
+    return gross - Math.round((gross * paiseOf(line.discountPercent)) / 10_000);
+  }
+  const agreed = paiseOf(line.finalAmount);
+  const beforeGst = line.isGstInclusive
+    ? agreed
+    : Math.round((agreed * 100) / (100 + line.gstPercent));
+  return Math.min(gross, beforeGst);
+}
+
+/** The percent a line's own discount is of its gross, 2 decimals, 0–100. */
+function percentOf({ discount, gross }: { discount: number; gross: number }): number {
+  if (gross <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((discount * 10_000) / gross) / 100));
+}
+
+/**
  * Computes every line's and the invoice's amounts (routes-final 8.A, B9) — gross = quantity ×
- * rate; the line discount = gross × `discount_percent` ÷ 100; the overall discount shared across
+ * rate; the line discount = gross × `discount_percent` ÷ 100 — or, for a line with an agreed
+ * `finalAmount` (bug 185), gross less the final's value before GST; the overall discount shared across
  * the lines in proportion to what is left after their own discounts, the last line that has
  * something left absorbing the rounding (never past what it has left — any excess moves to the
  * lines before it); net = gross − both; taxable = net ÷ (1 + GST ÷ 100) when
  * the GST is inclusive, else net; GST = taxable × GST ÷ 100 (inclusive: net − taxable, so the line
- * comes to its price exactly); amount = taxable + GST.
+ * comes to its price exactly); amount = taxable + GST. An agreed line with no share of the overall
+ * discount is priced as if GST were inside its final — GST = final − taxable — so it comes to the
+ * final to the paisa whatever its GST slab (GST within ½ paisa of the rate, as inclusive prices).
  *
  * @remarks
  * - **Algorithm:** whole paise throughout, each line rounded to the paisa; the totals are the
@@ -110,10 +155,10 @@ export function computeInvoiceAmounts(options: {
   overallDiscount: number;
 }): InvoiceAmounts {
   const gross = options.lines.map((line) => line.quantity * paiseOf(line.rate));
-  const lineDiscounts = options.lines.map((line, index) =>
-    Math.round(((gross[index] ?? 0) * paiseOf(line.discountPercent)) / 10_000),
+  const after = options.lines.map((line, index) =>
+    afterLineDiscountOf({ line, gross: gross[index] ?? 0 }),
   );
-  const after = gross.map((value, index) => value - (lineDiscounts[index] ?? 0));
+  const lineDiscounts = gross.map((value, index) => value - (after[index] ?? 0));
   const afterTotal = sum(after);
   const overall = Math.min(paiseOf(options.overallDiscount), afterTotal);
   const absorbingIndex = lastIndexWithValue(after);
@@ -127,11 +172,22 @@ export function computeInvoiceAmounts(options: {
   const lines = options.lines.map((line, index): InvoiceLineAmounts => {
     const net = (after[index] ?? 0) - (shares[index] ?? 0);
     const taxable = line.isGstInclusive ? Math.round((net * 100) / (100 + line.gstPercent)) : net;
-    // An inclusive price is what the line comes to: its GST is the rest, never a rounded extra paisa
-    const gst = line.isGstInclusive ? net - taxable : Math.round((taxable * line.gstPercent) / 100);
+    const agreed =
+      line.finalAmount === null || line.finalAmount === undefined || (shares[index] ?? 0) > 0
+        ? null
+        : paiseOf(line.finalAmount);
+    // An inclusive price, or an agreed final, is what the line comes to: its GST is the rest, never
+    // a rounded extra paisa
+    let gst = Math.round((taxable * line.gstPercent) / 100);
+    if (agreed !== null) gst = agreed - taxable;
+    else if (line.isGstInclusive) gst = net - taxable;
     return {
       gross: toRupees(gross[index] ?? 0),
       discountAmount: toRupees((lineDiscounts[index] ?? 0) + (shares[index] ?? 0)),
+      discountPercent:
+        line.finalAmount === null || line.finalAmount === undefined
+          ? line.discountPercent
+          : percentOf({ discount: lineDiscounts[index] ?? 0, gross: gross[index] ?? 0 }),
       net: toRupees(net),
       taxableAmount: toRupees(taxable),
       gstAmount: toRupees(gst),

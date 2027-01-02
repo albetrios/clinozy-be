@@ -1,4 +1,10 @@
-import { assertMoneyBranch } from '@/domains/app/sub-domains/billing/payments/payments.ledger.js';
+import {
+  assertMoneyBranch,
+  takeBackReturnRefund,
+} from '@/domains/app/sub-domains/billing/payments/payments.ledger.js';
+import { InvoiceCreditNotesRepository } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.repository.js';
+import { PaymentsRepository } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
+import { PendingCreditsRepository } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.repository.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
 import {
@@ -28,14 +34,21 @@ import { MedicinesRepository } from '@/domains/app/sub-domains/medical/medicines
 import { medicines } from '@/domains/app/sub-domains/medical/medicines/medicines.schema.js';
 import {
   drawMedicineFromBatches,
+  type MedicineBatchDraw,
   moveMedicineBatch,
+  unitSellingRate,
 } from '@/domains/app/sub-domains/medical/medicines/medicines.stock.js';
 import { PATIENT_PRESCRIPTION_STATUS } from '@/domains/app/sub-domains/patients/patient-prescriptions/patient-prescriptions.constants.js';
 import { PatientPrescriptionsRepository } from '@/domains/app/sub-domains/patients/patient-prescriptions/patient-prescriptions.repository.js';
 import { organizationToday } from '@/domains/app/sub-domains/patients/patients.rules.js';
-import { ConflictError, fieldValidationError } from '@/shared/errors/index.js';
+import { ConflictError, fieldValidationError, NotFoundError } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
-import { paiseOf, splitRecordIds, toAmount } from '@/shared/utils/validation/record-fields.util.js';
+import {
+  paiseOf,
+  rupees,
+  splitRecordIds,
+  toAmount,
+} from '@/shared/utils/validation/record-fields.util.js';
 import {
   MEDICAL_SALE_REFUND_MODE,
   MEDICAL_SALE_RESTOCKED_REASON_VALUES,
@@ -44,12 +57,16 @@ import {
 import {
   type CreateMedicalSaleInput,
   ReturnMedicalSaleDto,
+  UndoMedicalSaleReturnDto,
   medicalSaleDuesQueryDto,
 } from './medical-sales.dto.js';
 import type { MedicalSaleLineRow, MedicalSalesRepository } from './medical-sales.repository.js';
 import { serverDate } from '@/shared/utils/infrastructure/server-clock.util.js';
 
 const contactsRepository = new ContactsRepository();
+const creditNotesRepository = new InvoiceCreditNotesRepository();
+const paymentsRepository = new PaymentsRepository();
+const pendingCreditsRepository = new PendingCreditsRepository();
 const invoicesRepository = new InvoicesRepository();
 const medicinesRepository = new MedicinesRepository();
 const prescriptionsRepository = new PatientPrescriptionsRepository();
@@ -106,6 +123,52 @@ async function resolveMemberIds({
 }
 
 /**
+ * Bug 185 (RC15): a sale line's agreed final amount shared across the batches it drew — each batch
+ * line's share in proportion to what it comes to at its MRP (GST inside), the last one taking the
+ * paise left and never more than its own full price (any excess moves to the lines before it), so
+ * the lines add up to the final exactly. A final above the item's full price is a 400 on
+ * `items/<n>`.
+ */
+function shareFinalAmount(options: {
+  finalAmount: number;
+  draws: readonly MedicineBatchDraw[];
+  medicine: BaseRecordRow;
+  index: number;
+}): number[] {
+  const { medicine } = options;
+  const full = options.draws.map(
+    (draw) =>
+      draw.quantity *
+      paiseOf(
+        unitSellingRate({
+          packMrp: toAmount(draw.batch.mrp) ?? toAmount(medicine.mrp) ?? 0,
+          unitsPerPack: Number(medicine.units_per_pack ?? 1),
+        }),
+      ),
+  );
+  const total = full.reduce((sum, value) => sum + value, 0);
+  const agreed = paiseOf(options.finalAmount);
+  if (agreed > total) {
+    throw fieldValidationError({
+      field: `items/${options.index}`,
+      messageKey: 'errors:validation.invoiceFinalAboveFullPrice',
+      messageParams: { name: String(medicine.name), full: rupees(total / 100) },
+    }).withReason('final_above_full_price');
+  }
+  const shares = full.map((value) => (total === 0 ? 0 : Math.floor((agreed * value) / total)));
+  const last = shares.length - 1;
+  shares[last] = agreed - shares.slice(0, last).reduce((sum, value) => sum + value, 0);
+  let excess = (shares[last] ?? 0) - (full[last] ?? 0);
+  if (excess > 0) shares[last] = full[last] ?? 0;
+  for (let at = last - 1; at >= 0 && excess > 0; at -= 1) {
+    const moved = Math.min((full[at] ?? 0) - (shares[at] ?? 0), excess);
+    shares[at] = (shares[at] ?? 0) + moved;
+    excess -= moved;
+  }
+  return shares.map((value) => value / 100);
+}
+
+/**
  * MD5, MD19: each line's medicine taken from its unexpired batches, earliest expiry first — the
  * invoice's lines, one per batch drawn (its number and id), at the line's discount (unless sent, the
  * medicine's near-expiry discount on a batch that is near expiry and none on another, MD14), each
@@ -134,12 +197,20 @@ async function drawSaleLines(options: {
     }
     const nearExpiryDiscount = toAmount(medicine.near_expiry_discount_percent) ?? 0;
     const draws = await drawMedicineFromBatches({ context, medicine, quantity: item.quantity });
-    for (const draw of draws) {
+    const finals =
+      item.final_amount === undefined
+        ? null
+        : shareFinalAmount({ finalAmount: item.final_amount, draws, medicine, index });
+    for (const [at, draw] of draws.entries()) {
       lines.push({
         medicine_id: item.medicine_id,
         quantity: draw.quantity,
-        discount_percent:
-          item.discount_percent ?? (draw.batch.is_near_expiry ? nearExpiryDiscount : 0),
+        ...(finals
+          ? { final_amount: finals[at] ?? 0 }
+          : {
+              discount_percent:
+                item.discount_percent ?? (draw.batch.is_near_expiry ? nearExpiryDiscount : 0),
+            }),
         description: item.description ?? null,
         batch_number: draw.batch.batch_number,
         medicine_batch_id: draw.batch.id,
@@ -151,13 +222,15 @@ async function drawSaleLines(options: {
 
 /**
  * MD19: a new sale — the prescription checked, the stock drawn by earliest expiry, the `medical`
- * invoice written through the invoice ledger (its lines, team, "Paid now" and activity entry), and
- * the sale pointing at it; one transaction.
+ * invoice written through the invoice ledger (its lines, team, "Paid now" and activity entry), its
+ * lines' cost frozen (bug 207), and the sale pointing at it; one transaction.
  */
 async function prepareSale({
+  repository,
   values,
   context,
 }: {
+  repository: MedicalSalesRepository;
   values: Record<string, unknown>;
   context: BaseRecordWriteContext;
 }): Promise<void> {
@@ -190,6 +263,8 @@ async function prepareSale({
   for (const key of ['items', 'overall_discount', 'member_ids', 'remark', 'payment']) {
     delete values[key];
   }
+  // Bug 207 (RC16): the lines keep their cost, read while the drawn batches are still locked
+  await repository.freezeLineCosts(invoice.id);
   values.invoice_id = invoice.id;
   values.sold_at = serverDate();
 }
@@ -412,6 +487,103 @@ async function returnSale(input: BaseRecordActionInput): Promise<BaseRecordRow> 
   return sale;
 }
 
+/** The 409 of a return undone already (RC9). */
+function returnUndoneConflict(): ConflictError {
+  return new ConflictError('errors:medicalSaleReturnUndone').withReason('return_undone');
+}
+
+/**
+ * RC9: a store-credit return's credit goes with it — only while none of it was used (a 409
+ * `credit_settled`); its credit note with it.
+ */
+async function takeBackStoreCredit(options: {
+  creditId: number;
+  creditNoteId: number | null;
+  note: string;
+  context: BaseRecordWriteContext;
+}): Promise<void> {
+  const { context } = options;
+  const credit = await pendingCreditsRepository.findById(options.creditId, { forUpdate: true });
+  if (credit && paiseOf(credit.settled_amount) > 0) {
+    throw new ConflictError('errors:pendingCreditSettled').withReason('credit_settled');
+  }
+  const removal = { delete_reason: 'other', delete_note: options.note };
+  if (credit) await pendingCreditsRepository.softDelete(credit.id, removal, context.userId);
+  if (options.creditNoteId !== null) {
+    await creditNotesRepository.softDelete(options.creditNoteId, removal, context.userId);
+  }
+}
+
+/**
+ * RC9 (bug 148): "Undo return" — a return taken back whole, in one transaction: its restocked packs
+ * leave their batches again (sold since is a 409 `not_enough_stock`), its money comes back (the
+ * refund deleted on its open day, reversed today when its day is closed, or the store credit taken
+ * back — a 409 `credit_settled` once any is used), and the return is marked undone, so no reader
+ * counts it. Serialized with returns and other undos by the sale's and the invoice's locks; an
+ * undone return is a 409 `return_undone`. Lock order: the return row, then its refund payment or
+ * its store credit `FOR UPDATE`, then the invoice — payment row, then pending credit, then bills, as
+ * every money write takes them.
+ */
+async function undoReturn(input: BaseRecordActionInput): Promise<BaseRecordRow> {
+  const { existing: sale, context } = input;
+  const repository = input.repository as MedicalSalesRepository;
+  const { medical_sale_return_id: returnPublicId, ...rest } = input.input;
+  const body = parseWithSchema({ schema: UndoMedicalSaleReturnDto, data: rest });
+  await assertMoneyBranch({ branchId: sale.branch_id as number, context });
+  const returned = await repository.lockReturn({
+    saleId: sale.id,
+    publicId: String(returnPublicId),
+  });
+  if (!returned) throw new NotFoundError('Medical sale return');
+  if (returned.deleted_at !== null) throw returnUndoneConflict();
+  // Lock order (payment row, then pending credit, then invoices): a refund return's payment, or a
+  // store-credit return's credit, before the bill
+  const refund =
+    returned.pending_credit_id === null && returned.invoice_credit_note_id !== null
+      ? await paymentsRepository.lockRefundOfCreditNote(returned.invoice_credit_note_id)
+      : null;
+  if (returned.pending_credit_id !== null) {
+    await pendingCreditsRepository.findById(returned.pending_credit_id, { forUpdate: true });
+  }
+  // The lock a return takes: a return and an undo of one sale run one after the other
+  await invoicesRepository.lockPaidAmount(sale.invoice_id as number);
+  for (const line of await repository.findReturnedLines(returned.id)) {
+    if (!line.is_restocked || line.medicine_batch_id === null) continue;
+    await moveMedicineBatch({
+      context,
+      batchId: line.medicine_batch_id,
+      change: -line.quantity,
+      name: line.name,
+    });
+  }
+  const note = `Sale ${saleLabel(sale)} return undone: ${body.reason}${
+    body.note === undefined ? '' : ` — ${body.note}`
+  }`.slice(0, 280);
+  if (returned.pending_credit_id !== null) {
+    await takeBackStoreCredit({
+      creditId: returned.pending_credit_id,
+      creditNoteId: returned.invoice_credit_note_id,
+      note,
+      context,
+    });
+  } else if (returned.invoice_credit_note_id !== null) {
+    await takeBackReturnRefund({
+      context,
+      creditNoteId: returned.invoice_credit_note_id,
+      refund,
+      note,
+    });
+  }
+  const marked = await repository.markReturnUndone({
+    id: returned.id,
+    reason: body.reason,
+    note: body.note ?? null,
+    userId: context.userId,
+  });
+  if (!marked) throw returnUndoneConflict();
+  return sale;
+}
+
 /** A sold line as a page shows it (11.H.6). */
 function lineOutput(line: MedicalSaleLineRow): Record<string, unknown> {
   return {
@@ -427,12 +599,13 @@ function lineOutput(line: MedicalSaleLineRow): Record<string, unknown> {
     quantity: line.quantity,
     rate: toAmount(line.rate) ?? 0,
     discount_percent: toAmount(line.discount_percent) ?? 0,
+    final_amount: line.final_amount === null ? null : (toAmount(line.final_amount) ?? 0),
     amount: toAmount(line.amount) ?? 0,
     returned_quantity: line.returned_quantity,
   };
 }
 
-/** MD21: a live sale's status — returned (any return), else paid or unpaid by its invoice's due. */
+/** MD21: a live sale's status — returned (any live return), else paid or unpaid by its invoice's due. */
 function liveStatus({
   hasReturns,
   dueAmount,
@@ -466,13 +639,23 @@ async function decorateSales(options: {
     const invoiceId = row.invoice_id as number;
     const invoice = invoiceRows.get(invoiceId);
     const own = lines.filter((line) => line.invoice_id === invoiceId);
-    const ownReturns = returns.filter((entry) => entry.medical_sale_id === row.id);
-    const salePaise = own.reduce((total, line) => total + paiseOf(line.amount), 0);
+    const saleReturns = returns.filter((entry) => entry.medical_sale_id === row.id);
+    // RC9: an undone return stays in the list, marked; only live ones count
+    const ownReturns = saleReturns.filter((entry) => entry.undone_at === null);
+    // RC17: live returns take their share out — the money they gave back, and the cost of the packs
+    // that went back on the shelf (a written-off pack stays a cost); an undone return counts for nothing
+    const salePaise = own.reduce(
+      (total, line) => total + paiseOf(line.amount) - paiseOf(line.returned_amount),
+      0,
+    );
     const costPaise = own.reduce(
       // The batch's purchase rate is a pack's; the line counts units (change-pharmacy-record-fields D5)
       (total, line) =>
         total +
-        Math.round((paiseOf(line.purchase_rate) * line.quantity) / (line.units_per_pack ?? 1)),
+        Math.round(
+          (paiseOf(line.purchase_rate) * (line.quantity - line.restocked_quantity)) /
+            (line.units_per_pack ?? 1),
+        ),
       0,
     );
     output.invoice = invoice
@@ -488,9 +671,10 @@ async function decorateSales(options: {
     output.remark = invoice?.remark ?? null;
     output.items = own.map(lineOutput);
     output.member_ids = members.get(invoiceId) ?? [];
-    output.returns = ownReturns.map(
-      ({ medical_sale_id: _sale, key, amount, created_at, ...entry }) => ({
+    output.returns = saleReturns.map(
+      ({ medical_sale_id: _sale, key, amount, created_at, undone_at, ...entry }) => ({
         ...entry,
+        undone_at: undone_at?.toISOString() ?? null,
         amount: toAmount(amount) ?? 0,
         items: items
           .filter((item) => item.medical_sale_return_id === key)
@@ -573,16 +757,18 @@ async function listDues({
  *   `medical` invoice with one line per batch, "Paid now" and its team (MD7, MD19) before the sale
  *   row. A void needs nothing paid and nothing returned; it puts the stock back and deletes the
  *   invoice; the undo takes the stock again and restores the invoice. The `returns` action refunds
- *   the returned lines' share through a credit note and restocks or writes them off (MD21). Every
+ *   the returned lines' share through a credit note and restocks or writes them off (MD21); the
+ *   `undo_return` action takes one back whole — stock, money and mark together (RC9). Every
  *   read adds the buyer, the invoice, its lines and team, the returns, the margin and the status.
  *   The `dues` view groups the live sales still due by buyer, largest first (MD25).
  * - **Failure modes:** `ValidationError` on `items`, `member_ids`, `patient_prescription_id`;
  *   `ConflictError` `not_enough_stock`, `prescription_filled`, `day_closed`, `more_than_due`,
- *   `sale_has_payments`, `sale_has_returns`, `sale_not_paid`, `more_than_paid`.
+ *   `sale_has_payments`, `sale_has_returns`, `sale_not_paid`, `more_than_paid`, `return_undone`,
+ *   `credit_settled`; `NotFoundError` (a return not of this sale).
  */
 export function createMedicalSalesRules(repository: MedicalSalesRepository): BaseRecordRules {
   return {
-    prepareCreate: (values, context) => prepareSale({ values, context }),
+    prepareCreate: (values, context) => prepareSale({ repository, values, context }),
     prepareRemove: async (existing, context) => {
       await assertMoneyBranch({ branchId: existing.branch_id as number, context });
       await assertVoidable({ repository, sale: existing });
@@ -592,7 +778,7 @@ export function createMedicalSalesRules(repository: MedicalSalesRepository): Bas
       await assertMoneyBranch({ branchId: deleted.branch_id as number, context });
       await moveSaleStock({ repository, sale: deleted, sign: -1, context });
     },
-    actions: { returns: returnSale },
+    actions: { returns: returnSale, undo_return: undoReturn },
     decorate: (outputs, context) => decorateSales({ repository, outputs, context }),
     collectionViews: { dues: (collection) => listDues({ repository, collection }) },
   };

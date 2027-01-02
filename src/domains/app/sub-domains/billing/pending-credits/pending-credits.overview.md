@@ -48,6 +48,28 @@ routes-final 8.D, B23–B24). Table `app.pending_credits`.
   credit and moves its settled amount in the same transaction. A use on a bill lands at the
   invoice's branch, dated now, as one `credit` split — that day must be open (`409 day_closed`;
   D81 PAY-M6).
+- **Sessions go with the money (bug 145):** a `give` credit that names a bill may send
+  `cancel_sessions` with its settlement (money or use on another bill) — the credit note on the named
+  bill keeps them and the package loses them; without a named bill, or on a `take`, a 400.
+- **A credit that names a bill moves that bill (bugs 147, 150):** a `give` credit for bill A used on
+  bill B writes a credit note on A that the receipt on B carries, so the one payment moves A from
+  paid to refunded and pays B — at most what A has paid (`409 more_than_paid`), never on A itself
+  (`409 credit_own_invoice`, RC8). Its delete, restore, reversal and the reversal's delete move both
+  bills back (`payments.ledger.ts` `creditNoteInvoiceEffect`); both bills are locked in id order
+  first, and A may be another branch's (no money moves there). A contact's `take` settled with money
+  is a receipt on the bill it names (the bill paid, the credit `got_back`) — on a bill already paid
+  `409 invoice_paid`, over its due `409 more_than_due` (RC10), the bill locked first; no bill named,
+  or a typed party (a supplier), stays `money_back`. Settlements written before the fix stay as they
+  were (RC5: listed, not repaired).
+- **A credit from an advance takes only what is left of it (bug 151):** a credit that names a
+  `source_payment_id` — written, changed (source, amount, contact or way) or restored — names a live
+  advance (a receipt with no bill, no credit, paid in money, not reversed; `409 not_advance`) of its
+  own contact (`409 other_contact`), and a `give` one holds at most `advance_left`
+  (`409 more_than_left`, its own hold counted back on a change); a `take` credit names no advance
+  (`400 source_payment_id`). The advance is locked first, so a use on a bill at the same moment
+  runs after it. An advance's use credit (use-on-bill) comes back only with its use: restored on its
+  own it is a `409 advance_use_credit` — known by its use receipt (a payment, live or deleted, that
+  settles it and draws from its advance), never by its reason text.
 - **A settlement names the party:** the credit's contact, or — a typed party with no contact — its
   `party_name` as the refund's or money back's `payee_name`, so the ledger's FROM / TO, Day-close
   review and `GET /app/payments?q=` show and find it (QA FIN-001).

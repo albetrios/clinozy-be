@@ -11,6 +11,7 @@ import type {
 } from '@/domains/app/base-record.types.js';
 import type { InvoicesService } from '@/domains/app/sub-domains/billing/invoices/invoices.service.js';
 import { invoices } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
+import { patient_offerings } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.schema.js';
 import type { InvoiceCreditNotesRepository } from './invoice-credit-notes.repository.js';
 import { createInvoiceCreditNotesRules } from './invoice-credit-notes.rules.js';
 import { serializeInvoiceCreditNote } from './invoice-credit-notes.serializer.js';
@@ -52,7 +53,10 @@ export class InvoiceCreditNotesService extends BaseRecordService<InvoiceCreditNo
       parseUpdate: refuseInvoiceCreditNoteUpdate,
       parseList: validateListInvoiceCreditNotesQuery,
       serialize: serializeInvoiceCreditNote,
-      references: [{ field: 'invoice_id', table: invoices, label: 'invoice' }],
+      references: [
+        { field: 'invoice_id', table: invoices, label: 'invoice' },
+        { field: 'patient_offering_id', table: patient_offerings, label: 'package' },
+      ],
       parent: { field: 'invoice_id', table: invoices, label: 'Invoice' },
       ...createInvoiceCreditNotesRules(),
     });

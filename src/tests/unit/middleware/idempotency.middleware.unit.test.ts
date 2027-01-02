@@ -511,7 +511,7 @@ describe('idempotency middleware happy paths and conflicts', () => {
     );
   });
 
-  it('returns 409 when another request wins the SETNX race', async () => {
+  it('returns 409 conflict_in_flight when another request wins the SETNX race', async () => {
     mockRedisSet.mockResolvedValue(null);
     const { claimPreHandler } = await registerIdempotencyHooks();
 

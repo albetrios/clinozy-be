@@ -1,9 +1,10 @@
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   BaseRecordRepository,
   type BaseRecordLinkTable,
+  type BaseRecordRow,
 } from '@/domains/app/base-record.repository.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { medicines } from '@/domains/app/sub-domains/medical/medicines/medicines.schema.js';
@@ -12,6 +13,7 @@ import { patients } from '@/domains/app/sub-domains/patients/patients.schema.js'
 import { patient_offerings } from '@/domains/app/sub-domains/patients/patient-offerings/patient-offerings.schema.js';
 import { patient_offering_suggestions } from '@/domains/app/sub-domains/patients/patient-offering-suggestions/patient-offering-suggestions.schema.js';
 import { patient_treatments } from '@/domains/app/sub-domains/patients/patient-treatments/patient-treatments.schema.js';
+import { pending_credits } from '@/domains/app/sub-domains/billing/pending-credits/pending-credits.schema.js';
 import { invoice_credit_notes } from '@/domains/app/sub-domains/billing/invoice-credit-notes/invoice-credit-notes.schema.js';
 import { medical_sales } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
 import { contactSearchSql } from '@/domains/app/sub-domains/billing/payments/payments.repository.js';
@@ -40,6 +42,8 @@ export interface InvoiceItemReadRow {
   quantity: number;
   rate: string;
   discount_percent: string;
+  /** The agreed final amount (bug 185); null on a line priced by its percent. */
+  final_amount: string | null;
   discount_amount: string;
   gst_percent: number;
   is_gst_inclusive: boolean;
@@ -65,6 +69,8 @@ export interface InvoiceItemWriteRow {
   quantity: number;
   rate: string;
   discount_percent: string;
+  /** The agreed final amount (bug 185); null on a line priced by its percent. */
+  final_amount: string | null;
   gst_percent: number;
   is_gst_inclusive: boolean;
   patient_offering_suggestion_id: number | null;
@@ -110,6 +116,42 @@ export class InvoicesRepository extends BaseRecordRepository {
     });
   }
 
+  /**
+   * A row of the organization by public id, as the base — a write's lock (`forUpdate`: a change,
+   * a delete, a restore) first holds the pending credits that name the invoice
+   * ({@link holdNamingCredits}), so a write here takes them in the order a settle does.
+   *
+   * @remarks
+   * - **Algorithm:** the project's lock order after row B1b — a pending credit is always locked
+   *   before any invoice. A settle holds its credit, then the bill it names (bugs 147, 150); a
+   *   contact change holds the bill and then clears `invoice_id` on every credit naming it (B12,
+   *   B23). Taking the credits first keeps the two from waiting in a circle.
+   */
+  override async findByPublicId(
+    public_id: string,
+    organization_id: number,
+    options: { deleted?: boolean; forUpdate?: boolean } = {},
+  ): Promise<BaseRecordRow | null> {
+    if (options.forUpdate) await this.holdNamingCredits({ public_id, organization_id });
+    return super.findByPublicId(public_id, organization_id, options);
+  }
+
+  /**
+   * Holds every pending credit (live or deleted) that names an invoice `FOR UPDATE`, in id order —
+   * before the invoice is locked, so a settle holding one of them and then waiting for the bill
+   * never waits in a circle with a write of the bill that moves them.
+   */
+  async holdNamingCredits(options: { public_id: string; organization_id: number }): Promise<void> {
+    await getRequestDatabase()
+      .select({ id: pending_credits.id })
+      .from(pending_credits)
+      .where(
+        sql`${pending_credits.invoice_id} = (select ${invoices.id} from ${invoices} where ${invoices.public_id} = ${options.public_id} and ${invoices.organization_id} = ${options.organization_id})`,
+      )
+      .orderBy(asc(pending_credits.id))
+      .for('update');
+  }
+
   /** The lines of a page's invoices, in order — with the patient offering each sold (8.A.6). */
   async findItems(invoiceIds: readonly number[]): Promise<InvoiceItemReadRow[]> {
     if (invoiceIds.length === 0) return [];
@@ -127,6 +169,7 @@ export class InvoicesRepository extends BaseRecordRepository {
         quantity: invoice_items.quantity,
         rate: invoice_items.rate,
         discount_percent: invoice_items.discount_percent,
+        final_amount: invoice_items.final_amount,
         discount_amount: invoice_items.discount_amount,
         gst_percent: invoice_items.gst_percent,
         is_gst_inclusive: invoice_items.is_gst_inclusive,
@@ -214,6 +257,7 @@ export class InvoicesRepository extends BaseRecordRepository {
         quantity: invoice_items.quantity,
         rate: invoice_items.rate,
         discount_percent: invoice_items.discount_percent,
+        final_amount: invoice_items.final_amount,
         gst_percent: invoice_items.gst_percent,
         is_gst_inclusive: invoice_items.is_gst_inclusive,
         patient_offering_suggestion_id: invoice_items.patient_offering_suggestion_id,
@@ -297,16 +341,20 @@ export class InvoicesRepository extends BaseRecordRepository {
       .where(and(ofInvoice, options.deleted ? isNull(patient_offerings.deleted_at) : sql`true`));
   }
 
-  /** The invoice of each line (`patient_offerings.invoice_item_id` → the bill, PK4). */
+  /**
+   * The invoice of each line (`patient_offerings.invoice_item_id` → the bill, PK4), with the name
+   * the line sold it under (`item_name`, kept as sold — bug 130).
+   */
   async findInvoicesOfItems(
     itemIds: readonly number[],
-  ): Promise<Map<number, { public_id: string; invoice_date: string }>> {
+  ): Promise<Map<number, { public_id: string; invoice_date: string; item_name: string }>> {
     if (itemIds.length === 0) return new Map();
     const rows = await getRequestDatabase()
       .select({
         item_id: invoice_items.id,
         public_id: invoices.public_id,
         invoice_date: invoices.invoice_date,
+        item_name: invoice_items.name,
       })
       .from(invoice_items)
       .innerJoin(invoices, eq(invoices.id, invoice_items.invoice_id))
@@ -335,6 +383,34 @@ export class InvoicesRepository extends BaseRecordRepository {
       )
       .groupBy(invoice_items.patient_offering_suggestion_id);
     return new Map(rows.map((row) => [row.suggestion_id as number, row.quantity]));
+  }
+
+  /**
+   * The name live invoices' lines billed each plan row under (bug 130) — the latest line when
+   * several did (newest invoice date, then newest line); a deleted invoice's lines do not count
+   * (B14), as in {@link findInvoicedQuantities}.
+   */
+  async findInvoicedNames(suggestionIds: readonly number[]): Promise<Map<number, string>> {
+    if (suggestionIds.length === 0) return new Map();
+    const rows = await getRequestDatabase()
+      .selectDistinctOn([invoice_items.patient_offering_suggestion_id], {
+        suggestion_id: invoice_items.patient_offering_suggestion_id,
+        name: invoice_items.name,
+      })
+      .from(invoice_items)
+      .innerJoin(invoices, eq(invoices.id, invoice_items.invoice_id))
+      .where(
+        and(
+          inArray(invoice_items.patient_offering_suggestion_id, [...suggestionIds]),
+          isNull(invoices.deleted_at),
+        ),
+      )
+      .orderBy(
+        invoice_items.patient_offering_suggestion_id,
+        desc(invoices.invoice_date),
+        desc(invoice_items.id),
+      );
+    return new Map(rows.map((row) => [row.suggestion_id as number, row.name]));
   }
 
   /**

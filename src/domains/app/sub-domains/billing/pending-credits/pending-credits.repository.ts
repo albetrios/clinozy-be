@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
   BaseRecordRepository,
@@ -9,6 +9,7 @@ import { contactSearchSql } from '@/domains/app/sub-domains/billing/payments/pay
 import { INVOICE_TYPE } from '@/domains/app/sub-domains/billing/invoices/invoices.constants.js';
 import { invoices } from '@/domains/app/sub-domains/billing/invoices/invoices.schema.js';
 import { medical_sale_returns } from '@/domains/app/sub-domains/medical/medical-sales/medical-sales.schema.js';
+import { ConflictError } from '@/shared/errors/index.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { PENDING_CREDIT_STATUS } from './pending-credits.constants.js';
 import { pending_credits } from './pending-credits.schema.js';
@@ -65,6 +66,32 @@ export class PendingCreditsRepository extends BaseRecordRepository {
       .where(eq(medical_sale_returns.pending_credit_id, id))
       .limit(1);
     return rows.length > 0;
+  }
+
+  /**
+   * RC9 (bug 148): a store credit left by a return that was undone stays deleted — it would give the
+   * customer money the return no longer gives; a 409 `return_undone` ("This store credit belongs to a
+   * return that was undone" — "Undo return" took it back).
+   * Any other credit is restored as any record.
+   */
+  override async restore(
+    id: number,
+    updated_by_user_id: number | null,
+  ): Promise<BaseRecordRow | null> {
+    const undone = await getRequestDatabase()
+      .select({ id: medical_sale_returns.id })
+      .from(medical_sale_returns)
+      .where(
+        and(
+          eq(medical_sale_returns.pending_credit_id, id),
+          isNotNull(medical_sale_returns.deleted_at),
+        ),
+      )
+      .limit(1);
+    if (undone.length > 0) {
+      throw new ConflictError('errors:pendingCreditOfUndoneReturn').withReason('return_undone');
+    }
+    return super.restore(id, updated_by_user_id);
   }
 
   /**
