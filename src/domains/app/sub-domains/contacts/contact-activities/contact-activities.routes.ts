@@ -34,7 +34,7 @@ export function contactActivitiesRoutes(service: ContactActivitiesService): Fast
         schema: {
           summary: 'List contact activities',
           description:
-            "Returns one page of a contact's stream — messages, call logs, notes and server events — oldest first by default (`order=desc` for the newest page), with the total on the first page. Filters: `group` and `type` (several, comma-separated), `direction`, `delivery_status`, `task_id`, `appointment_id`, `occurred_at_from` / `occurred_at_to` (`to` exclusive), `q` on the text; `sort` `occurred_at` | `created_at`. An entry linked to a record the caller cannot read is left out (M10). The Chat tab's count is `direction=received&occurred_at_from=<the contact's last_sent_at>`. Requires contact_activity:read.",
+            "Returns one page of a contact's stream — messages, call logs, notes and server events — oldest first by default (`order=desc` for the newest page), with the total on the first page. Filters: `group` and `type` (several, comma-separated), `direction`, `delivery_status`, `task_id`, `appointment_id`, `occurred_at_from` / `occurred_at_to` (`to` exclusive), `q` on the text; `sort` `occurred_at` | `created_at`. An entry linked to a record the caller cannot read is left out (M10). The Chat tab's count is `direction=received&occurred_at_from=<the contact's last_sent_at>`. Each entry's `can_resend` says whether `POST …/resend` would queue it again now — show Retry only then. Requires contact_activity:read.",
           tags: ['Contact activity'],
           params: contactActivitiesParentParamsDto,
           querystring: listContactActivitiesQueryDto,
@@ -99,7 +99,7 @@ export function contactActivitiesRoutes(service: ContactActivitiesService): Fast
         schema: {
           summary: 'Get contact activity',
           description:
-            "Returns one entry of the contact's stream; an entry of another contact, or one linked to a record the caller cannot read, is a 404. Requires contact_activity:read.",
+            "Returns one entry of the contact's stream; an entry of another contact, or one linked to a record the caller cannot read, is a 404. `can_resend` says whether `POST …/resend` would queue it again now (a failed message the app did not stop, whose visit is still to come as booked, with no newer message). Requires contact_activity:read.",
           tags: ['Contact activity'],
           params: contactActivitiesIdParamsDto,
         },
@@ -115,7 +115,7 @@ export function contactActivitiesRoutes(service: ContactActivitiesService): Fast
         schema: {
           summary: 'Resend contact message',
           description:
-            'Puts a failed WhatsApp or Instagram message back in the queue (`delivery_status` `queued`, the failure cleared). An entry that has not failed — or is not a message — is a 409 `transition_not_allowed`. Requires contact_activity:update.',
+            'Puts a failed WhatsApp or Instagram message back in the queue (`delivery_status` `queued`, the failure cleared). An entry that has not failed — or is not a message — is a 409 `transition_not_allowed`. A message the app stopped is a 409 `message_stopped` and is never sent again: `failure_reason` `reminder_stopped`, or a booking message whose visit was cancelled, missed, removed or already done, whose start has passed, or whose messages started over (a move, reinstate or restore). A booking message a newer message of the same visit replaced (the day-before reminder after the confirm) is a 409 `message_replaced`. Every entry read carries `can_resend` — whether this would pass now. Requires contact_activity:update.',
           tags: ['Contact activity'],
           params: contactActivitiesIdParamsDto,
         },
